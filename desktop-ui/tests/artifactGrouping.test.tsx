@@ -3,7 +3,7 @@ import { cleanup, render, screen } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
 import { Tooltip } from "radix-ui";
 import type { CatalogItem, StudioApi, StudioSnapshot } from "../src/api";
-import { artifactGroup, latestPublishedItems, type ArtifactGroups } from "../src/artifactGrouping";
+import { artifactFamilies, artifactGroup, latestPublishedItems, restoreScenarioExpansions, type ArtifactGroups } from "../src/artifactGrouping";
 import { ScenarioLibrary } from "../src/ScenarioLibrary";
 import { PackLibrary } from "../src/PackLibrary";
 
@@ -20,6 +20,7 @@ const members = [item("original"), item("draft", "", "Maple Office - PowerShell 
 const groups: ArtifactGroups = Object.fromEntries(members.map((member) => [member.id, {
   key: "shared-family", name: member.name, publisher: "davidjbianco",
 }]));
+const familyKey = artifactFamilies(members, groups)[0].key;
 
 function scenarios(items: CatalogItem[], artifact_groups = groups, expandedFamilies: string[] = []) {
   const snapshot = {
@@ -41,7 +42,7 @@ test("scenario lineage collapses originals and anonymous drafts into one expanda
   expect(screen.getByRole("button", { name: "Show 2 other versions of Test_scenario_1" })).toHaveAttribute("aria-expanded", "false");
   expect(screen.queryByRole("button", { name: "Open scenario Maple Office - PowerShell Discovery" })).toBeNull();
   view.unmount();
-  scenarios(members, groups, ["shared-family"]);
+  scenarios(members, groups, [familyKey]);
   expect(document.querySelectorAll(".scenario-row")).toHaveLength(3);
   expect(document.querySelectorAll(".scenario-row.family-member")).toHaveLength(2);
   expect(screen.getByRole("button", { name: "Open scenario Maple Office - PowerShell Discovery" })).toBeInTheDocument();
@@ -51,7 +52,7 @@ test("scenario lineage collapses originals and anonymous drafts into one expanda
 });
 
 test("filtered scenario lists retain the family from the complete workspace ancestry", () => {
-  scenarios(members.slice(1), groups, ["shared-family"]);
+  scenarios(members.slice(1), groups, [familyKey]);
   expect(document.querySelectorAll(".scenario-row")).toHaveLength(2);
   expect(screen.getByRole("button", { name: "Hide 1 other version of A Published Title" })).toHaveAttribute("aria-expanded", "true");
 });
@@ -77,8 +78,15 @@ test("pack lists use the same ancestry families and keep each exact version avai
   expect(screen.getByRole("button", { name: "Open Maple Office - PowerShell Discovery" })).toBeInTheDocument();
 });
 
-test("families headline the newest published release, then legacy versions, then drafts", async () => {
-  const { artifactFamilies } = await import("../src/artifactGrouping");
+test("older saved expansions are restored in each project that holds the scenario family", () => {
+  const copies = members.map((member, index) => ({ ...member, project_id: index === 1 ? "other-project" : "project" }));
+  const keys = artifactFamilies(copies, groups).map((family) => family.key);
+  expect(keys).toHaveLength(2);
+  expect(restoreScenarioExpansions(["shared-family"], copies, groups)).toEqual(keys);
+  expect(restoreScenarioExpansions(keys, copies, groups)).toEqual(keys);
+});
+
+test("families headline the newest published release, then legacy versions, then drafts", () => {
   const old = { ...item("old", "team"), version: "1.0.9" };
   const current = { ...item("current", "team"), version: "1.0.10" };
   const draft = item("active", "team");

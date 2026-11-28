@@ -2775,6 +2775,45 @@ test("scenario library shows the latest release and expands its family to previo
   }
 });
 
+test("the scenario library keeps related versions and drafts in their assigned projects", async () => {
+  const { items, projects, artifact_groups } = snapshot;
+  const release = { ...items[0], id: "release", name: "INC001", display_name: "Original release", project_id: "talos", version: "1.0.0" };
+  const prior = { ...release, id: "prior", display_name: "Prior release", version: "0.9.0" };
+  const draft = { ...release, id: "draft", display_name: "Moved draft", project_id: "talus", version: "" };
+  snapshot.projects = [
+    { id: "talos", workspace, name: "Talos Enterprises", description: "", updated_at: 1 },
+    { id: "talus", workspace, name: "Talus Enterprises", description: "", updated_at: 1 },
+  ];
+  snapshot.items = [release, prior, draft];
+  snapshot.artifact_groups = Object.fromEntries(snapshot.items.map((item) => [item.id, {
+    key: "shared-family", name: item.name, publisher: "testing", published_version: item.version || null,
+  }]));
+  try {
+    await renderExpandedApp();
+    const user = userEvent.setup();
+    const library = within(screen.getByRole("list", { name: "Scenario library" }));
+    const rowTitles = () => Array.from(
+      library.getAllByRole("listitem"), (row) => row.querySelector("strong")?.textContent,
+    );
+    expect(rowTitles()).toEqual(["Talos Enterprises", "Original release", "Talus Enterprises", "Moved draft"]);
+    expect(screen.getByRole("button", { name: "All scenarios" })).toHaveTextContent("2");
+    expect(screen.getByRole("button", { name: "Open project Talus Enterprises" })).toHaveTextContent("1");
+    await user.click(library.getByRole("button", { name: "Show 1 other version of Original release" }));
+    expect(rowTitles()).toEqual(["Talos Enterprises", "Original release", "Prior release", "Talus Enterprises", "Moved draft"]);
+    await user.click(screen.getByRole("button", { name: "Open project Talus Enterprises" }));
+    expect(library.getByRole("button", { name: "Open scenario Moved draft" })).toBeVisible();
+    expect(library.queryByRole("button", { name: "Open scenario Original release" })).toBeNull();
+    await user.click(screen.getByRole("button", { name: "All scenarios" }));
+    await chooseSort(user, "Name A–Z");
+    expect(library.getByRole("button", { name: "Open scenario Moved draft" })).toBeVisible();
+    expect(library.queryByRole("button", { name: "Collapse Talus Enterprises" })).toBeNull();
+  } finally {
+    snapshot.items = items;
+    snapshot.projects = projects;
+    snapshot.artifact_groups = artifact_groups;
+  }
+});
+
 test("the sidebar logo goes to Scenarios like the navigation button and the version shows under Settings", async () => {
   const user = userEvent.setup();
   const { container } = await renderExpandedApp();

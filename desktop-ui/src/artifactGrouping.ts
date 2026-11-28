@@ -14,6 +14,25 @@ export function artifactGroupLabel(group: ReturnType<typeof artifactGroup>) {
   return `${group.publisher || "anonymous"}/${group.name}`;
 }
 
+function scenarioFamilyKey(projectId: string | null, identity: string): string {
+  return JSON.stringify([projectId ?? null, identity]);
+}
+
+/** Keep expansions saved before scenario families were scoped to projects. */
+export function restoreScenarioExpansions(keys: string[], items: CatalogItem[], groups?: ArtifactGroups): string[] {
+  if (!keys.length) return keys;
+  const saved = new Set(keys);
+  const restored = new Set(keys);
+  for (const item of items) {
+    if (item.kind !== "scenario") continue;
+    const identity = artifactGroup(item, groups).key;
+    if (!saved.has(identity)) continue;
+    restored.delete(identity);
+    restored.add(scenarioFamilyKey(item.project_id, identity));
+  }
+  return [...restored];
+}
+
 /** Keep active drafts and legacy files, and select the newest release in each family. */
 export function latestPublishedItems(items: CatalogItem[], groups?: ArtifactGroups): CatalogItem[] {
   const latest = new Map<string, CatalogItem>();
@@ -52,14 +71,15 @@ const newestVersion = (groups?: ArtifactGroups) => (a: CatalogItem, b: CatalogIt
   releaseVersion(b, groups).localeCompare(releaseVersion(a, groups), undefined, { numeric: true }) || b.modified_at - a.modified_at || a.id.localeCompare(b.id);
 
 /**
- * Group items by family. The primary is the newest published release, else the newest versioned
- * legacy file (such as a bundled pack), else the most recently edited draft. Others list drafts
- * first, then the remaining versions newest first.
+ * Group items by family, within each project for scenarios. The primary is the newest published
+ * release, else the newest versioned legacy file, else the most recently edited draft. Others
+ * list drafts first, then the remaining versions newest first.
  */
 export function artifactFamilies(items: CatalogItem[], groups?: ArtifactGroups): ArtifactFamily[] {
   const families = new Map<string, CatalogItem[]>();
   for (const item of items) {
-    const key = artifactGroup(item, groups).key;
+    const identity = artifactGroup(item, groups).key;
+    const key = item.kind === "scenario" ? scenarioFamilyKey(item.project_id, identity) : identity;
     families.set(key, [...(families.get(key) || []), item]);
   }
   return [...families.entries()].map(([key, members]) => {

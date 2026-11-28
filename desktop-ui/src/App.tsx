@@ -55,7 +55,7 @@ import { JobActionContext } from "./JobActionContext";
 import { currentPrediction, ResourceForecastPanel } from "./ResourceForecastPanel";
 import "./App.css";
 import { revealAction, revealLabel, revealPath, canReveal } from "./RevealInFinder";
-import { artifactFamilies } from "./artifactGrouping";
+import { artifactFamilies, restoreScenarioExpansions } from "./artifactGrouping";
 import { PackPicker } from "./PackPicker";
 
 type Section = "scenarios" | "packs" | "bundles" | "jobs" | "settings";
@@ -162,7 +162,8 @@ function App() {
     pack_kind: packFilter, publisher: packCriteria.publisher, version: packCriteria.version,
     pack_source: packCriteria.source as "" | "bundled" | "workspace",
   }, (view) => {
-    setExpandedGroups(view.expanded_groups || []);
+    const keys = view.expanded_groups || [];
+    setExpandedGroups(section === "scenarios" ? restoreScenarioExpansions(keys, snapshot?.items || [], snapshot?.artifact_groups) : keys);
     setSearch(view.search); setShowHidden(view.show_hidden); setScenarioSort(view.sort);
     setSelectedProjectId(view.project_id === "ungrouped" || snapshot?.projects.some((project) => project.id === view.project_id) ? view.project_id : null);
     setPackFilter(view.pack_kind); setPackCriteria({ publisher: view.publisher, version: view.version, source: view.pack_source });
@@ -173,7 +174,7 @@ function App() {
   const projectName = selectedProjectId === "ungrouped" ? "Ungrouped" : selectedProject?.name;
   const inLibrary = (entryKind: string | null | undefined) => !!entryKind && (section === "packs" ? entryKind !== "scenario" : entryKind === "scenario");
   const allDrafts = snapshot?.conversations.filter((chat) => !chat.item_id && inLibrary(chat.draft_kind)) || [];
-  // Counts match the table: one per artifact family, not one per version.
+  // Counts match the table: one row per scenario family in each project, or per pack family.
   const familyCount = (entries: CatalogItem[]) => artifactFamilies(entries, snapshot?.artifact_groups).length;
   const scenarioCount = familyCount(snapshot?.items.filter((entry) => inLibrary(entry.kind) && !entry.hidden) || []) + allDrafts.length;
   const ungroupedCount = familyCount(snapshot?.items.filter((entry) => inLibrary(entry.kind) && !entry.hidden && !entry.project_id) || []) + allDrafts.filter((draft) => !draft.draft_project_id).length;
@@ -385,7 +386,8 @@ function App() {
       setPackFilter(view.kind);
       setPackCriteria({ publisher: view.publisher || "", version: view.version || "", source: view.pack_source || "" });
     }
-    setExpandedGroups(view.expanded_groups || []);
+    const keys = view.expanded_groups || [];
+    setExpandedGroups(view.kind === "scenario" ? restoreScenarioExpansions(keys, snapshot?.items || [], snapshot?.artifact_groups) : keys);
     setScenarioSort(view.sort || "name");
     setSearch(view.search);
     setShowHidden(view.show_hidden);

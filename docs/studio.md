@@ -431,10 +431,11 @@ destination project or **Ungrouped**, and you can open the same review after cre
 **Scenarios** open grouped by project and **Packs**
 grouped by publisher; use **Views** to sort by name or by most recently updated instead (packs can
 also be grouped by project). Select a group heading to collapse or expand it; groups start expanded. **Filter** holds every filter for the current
-library, including hidden items and pack type, author, version and location. Each scenario or pack
-appears once, headlined by its newest release; select its **+N** expander to list its other versions
-and drafts. An orange **N draft** badge marks rows that hold unpublished drafts. Library counts count
-these rows, not individual versions.
+library, including hidden items and pack type, author, version and location. Related scenario
+versions and drafts share a row within their assigned project. Related packs share a row in the
+pack library. Select a row's **+N** expander to see its other versions and drafts. An orange
+**N draft** badge marks rows that hold unpublished drafts. Library counts reflect the number of
+family rows.
 **Views** also applies and saves named views of a search, its filters, the ordering and the project.
 Studio rescans workspace files when you open a library or return to the app; use **Refresh library**
 in the command menu (⌘K) to rescan immediately. Bundles and asset lists use the same Search, Filter
