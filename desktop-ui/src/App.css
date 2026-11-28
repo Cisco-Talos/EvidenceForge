@@ -940,6 +940,8 @@ html[data-platform="linux"] select optgroup { color: var(--text-1); background-c
 .scenario-split-button { gap: 0; }
 .scenario-split-button:has(.split-trigger) > button:first-child { border-top-right-radius: 0; border-bottom-right-radius: 0; }
 .scenario-split-button .split-trigger { padding: 0 8px; border-top-left-radius: 0; border-bottom-left-radius: 0; border-left-color: var(--accent); }
+/* The import menu is portaled to the document and must sit above the dialog. */
+.import-action-menu { z-index: 102; }
 .import-action-menu [role="menuitemradio"] { padding: 8px 12px; display: flex; align-items: center; gap: 8px; border-radius: var(--radius-sm); cursor: pointer; outline: none; }
 .import-action-menu [role="menuitemradio"] > span { width: 16px; }
 .import-action-menu [data-highlighted] { background: var(--surface-3); }
