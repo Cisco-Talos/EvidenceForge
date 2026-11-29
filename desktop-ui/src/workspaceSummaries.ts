@@ -1,7 +1,7 @@
 import type { CatalogItem, DependencyHealth, ImportedBundle, StudioJob, StudioSnapshot, ValidationResult } from "./api";
 import { formatBundleSize, formatTime } from "./components";
 import { recentJobs, jobSubmittedAt } from "./jobOrder";
-import { jobDisplayStatus } from "./jobOutcomes";
+import { generationFailureCleanup, jobDisplayStatus } from "./jobOutcomes";
 import { generationInputs, generationIsCurrent, inputsNeedAttention, jobState, type OperationState, type RunInputStatus } from "./ScenarioStates";
 
 export interface SectionSummary {
@@ -45,6 +45,9 @@ export function latestRunState(label: string, job: StudioJob | undefined, curren
 export function generationSummary(job: StudioJob | undefined, item: CatalogItem, snapshot: StudioSnapshot, size: number | null | undefined, estimate?: number): SectionSummary {
   if (!job) return { headline: estimate == null ? "Not generated" : `Estimated data ${formatBundleSize(estimate)}`, detail: "No runs yet" };
   const progress = job.progress;
+  if (generationFailureCleanup(job)) {
+    return { headline: "Failed · Cleaning up", detail: progress?.detail || "Generation failed.", inputs: generationInputs(job, item, snapshot) };
+  }
   const hours = progress?.total_hours ? `${progress.completed_hours} of ${progress.total_hours} simulated hours · ${Math.min(100, Math.round(progress.completed_hours / progress.total_hours * 100))}%` : "";
   const status = job.status[0].toUpperCase() + job.status.slice(1);
   return { headline: [status, job.status !== "completed" && hours, size != null ? `${job.status === "completed" ? "Generated data" : "Partial data"} ${formatBundleSize(size)}` : job.status === "completed" ? "Size unavailable" : ""].filter(Boolean).join(" · "),
@@ -56,7 +59,7 @@ export function scoringSummary(generation: StudioJob | undefined, evaluation: St
   if (!generation) return { headline: "Not evaluated", detail: "No generated run yet" };
   const context = runContext(generation, item, snapshot);
   const inputs = generationInputs(generation, item, snapshot);
-  if (!evaluation) return { headline: "Not evaluated", detail: `${context}${generation.status === "completed" ? "" : ` · Generation ${generation.status}`}`, inputs };
+  if (!evaluation) return { headline: "Not evaluated", detail: `${context}${generation.status === "completed" ? "" : ` · Generation ${jobDisplayStatus(generation)}`}`, inputs };
   const report = evaluation.scorecard;
   const status = report?.acceptance_passed === true ? "Passed" : report?.acceptance_passed === false ? "Failed" : "Indeterminate";
   const headline = evaluation.status === "completed" && report && !report.error

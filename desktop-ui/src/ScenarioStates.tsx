@@ -4,6 +4,7 @@ import { Tooltip } from "radix-ui";
 import { CatalogItem, DependencyHealth, StudioJob, StudioSnapshot, ValidationRecord } from "./api";
 import { recentJobs, jobSubmittedAt } from "./jobOrder";
 import { StatusPill, summarizeStates } from "./StatusPill";
+import { generationFailureCleanup } from "./jobOutcomes";
 
 type State = "none" | "stale" | "working" | "success" | "warning" | "error";
 export interface OperationState { label: string; state: State; detail: string }
@@ -22,6 +23,9 @@ function latest(jobs: StudioJob[]): StudioJob | undefined {
 
 export function jobState(label: string, job: StudioJob | undefined, stale: boolean): OperationState {
   if (!job) return { label, state: stale ? "stale" : "none", detail: stale ? `${label} was completed for an older scenario revision.` : `${label} has not been run.` };
+  if (generationFailureCleanup(job)) {
+    return { label, state: "error", detail: job.progress?.detail || "Generation failed. Cleaning up." };
+  }
   if (job.status === "queued" || job.status === "running" || job.status === "paused") {
     return { label, state: "working", detail: `${label} is ${job.status}.` };
   }

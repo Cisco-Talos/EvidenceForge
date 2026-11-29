@@ -858,10 +858,20 @@ class GenerationEngine(EmitterSetupMixin, BaselineMixin, StorylineMixin):
 
         self._finalization_aborted = True
         secondary_errors: list[tuple[str, BaseException]] = []
+        phase = "failure_cleanup"
+        try:
+            message = " ".join(str(primary).split())[:2000] or type(primary).__name__
+        except BaseException:
+            message = type(primary).__name__
+        if isinstance(primary, KeyboardInterrupt):
+            phase = "interruption_cleanup"
+            description = "Generation interrupted. Cleaning up."
+        else:
+            description = f"Generation failed: {message}"
         try:
             self._report_progress(
                 "phase_start",
-                {"phase": "finalize", "description": "Finalizing generation"},
+                {"phase": phase, "description": description},
             )
         except BaseException as progress_error:
             secondary_errors.append(("Generation failure progress callback", progress_error))
@@ -870,7 +880,7 @@ class GenerationEngine(EmitterSetupMixin, BaselineMixin, StorylineMixin):
         except BaseException as cleanup_error:
             secondary_errors.append(("Generation failure cleanup", cleanup_error))
         try:
-            self._report_progress("phase_end", {"phase": "finalize"})
+            self._report_progress("phase_end", {"phase": phase})
         except BaseException as progress_error:
             secondary_errors.append(("Generation failure progress callback", progress_error))
         for label, error in secondary_errors:
@@ -888,7 +898,7 @@ class GenerationEngine(EmitterSetupMixin, BaselineMixin, StorylineMixin):
         try:
             self._report_progress(
                 "phase_start",
-                {"phase": "finalize", "description": "Retrying aborted generation cleanup"},
+                {"phase": "failure_cleanup", "description": "Retrying aborted generation cleanup"},
             )
         except BaseException as error:
             progress_error = error
@@ -901,7 +911,7 @@ class GenerationEngine(EmitterSetupMixin, BaselineMixin, StorylineMixin):
                 )
             raise
         try:
-            self._report_progress("phase_end", {"phase": "finalize"})
+            self._report_progress("phase_end", {"phase": "failure_cleanup"})
         except BaseException:
             if progress_error is None:
                 raise

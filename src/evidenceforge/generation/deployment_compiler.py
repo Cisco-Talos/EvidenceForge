@@ -998,9 +998,16 @@ def compile_deployment_registry(
                     profile_root=_profile_root(user.username, platform),
                 ),
             )
-    users_by_name = {
-        user.username.casefold(): user for user in scenario.environment.users if user.enabled
+    # Declared service accounts can act in authored sessions or processes without
+    # participating in ordinary user activity or application deployment.
+    authored_principals = {
+        account.casefold(): account for account in scenario.environment.service_accounts
     }
+    authored_principals.update(
+        (user.username.casefold(), user.username)
+        for user in scenario.environment.users
+        if user.enabled
+    )
     systems_by_name = {
         system.hostname.casefold(): system for system in scenario.environment.systems
     }
@@ -1011,20 +1018,20 @@ def compile_deployment_registry(
             for event in authored.events
         ):
             continue
-        user = users_by_name.get(authored.actor.casefold())
+        principal = authored_principals.get(authored.actor.casefold())
         system = systems_by_name.get(authored.system.casefold())
-        if user is None or system is None:
+        if principal is None or system is None:
             continue  # scenario cross-reference validation reports the authored defect
         platform = infer_system_platform(system)
         if platform is None:
             continue
         profiles_by_owner.setdefault(
-            (system.hostname.casefold(), user.username.casefold(), platform),
+            (system.hostname.casefold(), principal.casefold(), platform),
             UserProfileIdentity(
                 hostname=system.hostname,
-                principal=user.username,
+                principal=principal,
                 platform=platform,
-                profile_root=_profile_root(user.username, platform),
+                profile_root=_profile_root(principal, platform),
             ),
         )
     installations_by_id: dict[str, SoftwareInstallationIdentity] = {}

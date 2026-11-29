@@ -3110,6 +3110,32 @@ test("Clear finished removes jobs that cannot continue and keeps paused and resu
   } finally { snapshot.jobs = originalJobs; }
 });
 
+test("Activity surfaces a generation failure before its worker exits", async () => {
+  const originalJobs = snapshot.jobs;
+  const progress = { ...originalJobs[0].progress!, completed_hours: 33, total_hours: 49 };
+  snapshot.jobs = [{ ...originalJobs[0], progress }];
+  try {
+    const { container, rerender } = await renderExpandedApp();
+    const user = userEvent.setup();
+    await user.click(screen.getByRole("button", { name: /^Activity/ }));
+    const summary = () => within(container.querySelector("#job-job-1 summary")!);
+    expect(summary().getByRole("progressbar")).toHaveAttribute("aria-valuenow", "67");
+
+    const detail = "Generation failed: required account profile is missing";
+    snapshot.jobs = [{ ...snapshot.jobs[0], progress: { ...progress, phase: "Failure Cleanup", detail } }];
+    rerender(<App />);
+    expect(summary().getByText("Failed", { exact: true }).closest(".status-pill")).toHaveClass("tone-err");
+    expect(summary().getByText(detail)).toBeVisible();
+    expect(summary().getByText("Cleaning up…")).toBeVisible();
+    expect(summary().queryByRole("progressbar")).toBeNull();
+    expect(summary().getByRole("button", { name: "Stop" })).toBeEnabled();
+    await user.click(screen.getByRole("button", { name: "Needs attention (1)" }));
+    expect(summary().getByText(detail)).toBeVisible();
+  } finally {
+    snapshot.jobs = originalJobs;
+  }
+});
+
 test("a run copies its bundle path from the summary without toggling, and a completed run drops stale progress detail", async () => {
   const writeText = vi.fn(async (_value: string) => undefined);
   const clipboard = Object.getOwnPropertyDescriptor(navigator, "clipboard");

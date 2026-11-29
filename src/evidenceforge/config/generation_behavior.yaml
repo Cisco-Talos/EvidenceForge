@@ -1,7 +1,7 @@
 schema_version: '1.0'
-current_revision: 580
+current_revision: 581
 history_start_revision: 1
-behavior_surface_sha256: 67e08444640bbd4e53979c30f97aaf1cfc439db8189f2e09c92795b0d5e7d1cd
+behavior_surface_sha256: ad52a2821e5ccb5002c88e4b46e70c00c10a6e874ba847886585a06890749f05
 changes:
 - revision: 1
   id: initial-generation-behavior-contract
@@ -6715,3 +6715,12 @@ changes:
   formats: []
   summary: Compile Studio pack proposals without editing draft files. Bind portable release
     dependencies in the scenario's declaring YAML, including composition declared in an include.
+- revision: 581
+  id: exact-authored-account-artifact-ownership
+  impact: localized
+  domains:
+  - deployment-user-profile-eligibility
+  - runtime-content-identity
+  - generation-failure-cleanup
+  formats: []
+  summary: Provision exact profiles for declared service accounts on authored process and session hosts. Report the original generation error before failure cleanup.

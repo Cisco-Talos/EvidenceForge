@@ -222,9 +222,9 @@ function App() {
   // Counts follow what Activity lists: history cleared from Studio stays out unless the job is active again.
   const removedJobIds = new Set(snapshot?.removed_job_ids || []);
   const historyJobs = snapshot?.jobs.filter((job) => ["running", "queued", "paused"].includes(job.status) || !removedJobIds.has(job.id)) || [];
-  const liveJobs = historyJobs.filter((job) => ["running", "paused"].includes(job.status));
+  const liveJobs = historyJobs.filter((job) => ["running", "paused"].includes(jobDisplayStatus(job)));
   const queuedJobs = historyJobs.filter((job) => job.status === "queued");
-  const failedJobs = historyJobs.filter((job) => job.status === "failed" || jobDisplayStatus(job) === "failed");
+  const failedJobs = historyJobs.filter((job) => jobDisplayStatus(job) === "failed");
   const doneJobs = historyJobs.filter((job) => ["completed", "stopped", "cancelled"].includes(job.status) && jobDisplayStatus(job) !== "failed");
   const activityFilters: [ActivityFilter, string, number][] = [
     ["all", "All", 0], ["running", "Running", liveJobs.length + workingChats.length], ["queued", "Queued", queuedJobs.length],

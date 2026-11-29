@@ -13,6 +13,7 @@ from threading import Event, Thread
 
 import pytest
 
+from evidenceforge.desktop.progress import GenerationProgress, ProgressEvent
 from evidenceforge.formats.loader import load_format
 from evidenceforge.generation.emitters.base import (
     ExactPublicationAuthority,
@@ -1593,7 +1594,20 @@ def test_generation_failure_uses_terminal_aborted_legacy_close(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    engine = GenerationEngine(_scenario(), tmp_path / "output", scenario_root=tmp_path)
+    progress = GenerationProgress()
+
+    def report(event: str, data: dict[str, object]) -> None:
+        progress.apply(ProgressEvent(schema_version=1, event=event, data=data))
+
+    engine = GenerationEngine(
+        _scenario(), tmp_path / "output", scenario_root=tmp_path, progress_callback=report
+    )
+    finalize = engine._finalize
+
+    def verify_cleanup_report(*, generation_succeeded: bool) -> None:
+        assert progress.phase == "Failure Cleanup"
+        assert progress.detail == "Generation failed: body failed"
+        finalize(generation_succeeded=generation_succeeded)
 
     def failing_baseline(**_kwargs: object) -> None:
         engine.emitters["windows_event_security"].emit_event(
@@ -1602,8 +1616,10 @@ def test_generation_failure_uses_terminal_aborted_legacy_close(
         raise ValueError("body failed")
 
     monkeypatch.setattr(engine, "_generate_baseline", failing_baseline)
+    monkeypatch.setattr(engine, "_finalize", verify_cleanup_report)
     with pytest.raises(ValueError, match="body failed"):
         engine.generate()
+    assert progress.detail == "Generation failed: body failed"
 
     coordinator = engine._source_finalization_coordinator
     emitter = engine.emitters["windows_event_security"]
@@ -1663,7 +1679,7 @@ def test_generation_hostile_primary_and_progress_failure_cannot_skip_abort_clean
             raise AssertionError(f"hostile add_note: {note}")
 
     def progress(event_type: str, data: dict[str, object]) -> None:
-        if event_type == "phase_start" and data.get("phase") == "finalize":
+        if event_type == "phase_start" and data.get("phase") == "failure_cleanup":
             raise OSError("progress failed")
 
     engine = GenerationEngine(

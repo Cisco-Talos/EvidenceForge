@@ -249,17 +249,34 @@ def stop_studio_job(
 
 
 def progress_for(job: GenerationJob) -> GenerationProgress:
-    """Restore a progress card from the durable CLI JSONL stream."""
+    """Restore the current attempt's progress from the durable CLI JSONL streams."""
     progress = GenerationProgress()
+    is_resume = bool(job.progress_history) or job.progress_file.name.startswith(f"{job.id}-resume-")
+    prior_total_hours = 0
     for path in progress_files(job):
+        if is_resume and path == job.progress_file:
+            prior_total_hours = progress.total_hours
+            progress = GenerationProgress(
+                phase="Resuming",
+                detail="Starting from the saved checkpoint",
+                warmup_hours=progress.warmup_hours,
+            )
         if not path.is_file() or path.is_symlink():
             continue
         try:
             with path.open(encoding="utf-8", errors="replace") as stream:
                 for line in stream:
                     event = parse_progress_line(line)
-                    if event is not None:
-                        progress.apply(event)
+                    if event is None:
+                        continue
+                    if (
+                        event.event == "phase_end"
+                        and event.data.get("phase") == "baseline"
+                        and not progress.total_hours
+                    ):
+                        # A tail checkpoint completes the baseline without an hourly event.
+                        progress.total_hours = prior_total_hours
+                    progress.apply(event)
         except OSError:
             continue
     return progress
@@ -269,14 +286,12 @@ def progress_files(job: GenerationJob) -> list[Path]:
     """List each attempt's progress, including runs saved before history was tracked."""
     directory = job.progress_file.parent
     original = directory / f"{job.id}.jsonl"
-    if job.progress_history:
-        return list(dict.fromkeys([original, *job.progress_history, job.progress_file]))
-    resumes = (
-        sorted(directory.glob(f"{escape(job.id)}-resume-*.jsonl"), key=_modified_ns)
-        if directory.is_dir()
-        else []
-    )
-    return list(dict.fromkeys([original, *resumes, job.progress_file]))
+    history = job.progress_history
+    if not history and directory.is_dir():
+        history = sorted(directory.glob(f"{escape(job.id)}-resume-*.jsonl"), key=_modified_ns)
+    paths = dict.fromkeys([original, *history])
+    paths.pop(job.progress_file, None)
+    return [*paths, job.progress_file]
 
 
 def _modified_ns(path: Path) -> int:

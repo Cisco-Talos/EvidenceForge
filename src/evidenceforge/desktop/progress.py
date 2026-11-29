@@ -33,7 +33,19 @@ class GenerationProgress(BaseModel):
         """Update the GUI's bars from one canonical engine event."""
         data = event.data
         if event.event == "phase_start":
-            self.phase = str(data.get("phase", "working")).replace("_", " ").title()
+            phase = str(data.get("phase", "working"))
+            if (
+                phase == "finalize"
+                and data.get("description") == "Finalizing generation"
+                and self.phase in {"Warm-up", "Collection"}
+                and self.completed_hours < self.total_hours
+            ):
+                # Older engines used the same label for success and abort. Success
+                # ends the baseline before publishing this phase, even on resume.
+                self.phase = "Failure Cleanup"
+                self.detail = "Generation failed before collection completed."
+                return
+            self.phase = phase.replace("_", " ").title()
             self.detail = str(data.get("description", self.phase))
         elif event.event in {"warmup_progress", "hour_progress"}:
             self.completed_hours = int(data["completed_simulated_hours"])
@@ -52,6 +64,8 @@ class GenerationProgress(BaseModel):
             )
         elif event.event == "phase_end":
             phase = str(data.get("phase", ""))
+            if self.phase == "Failure Cleanup" and phase in {"failure_cleanup", "finalize"}:
+                return  # Keep the failure visible until the worker exits.
             if phase == "warmup" and self.warmup_hours:
                 self.completed_hours = max(self.completed_hours, self.warmup_hours)
             elif phase == "baseline" and self.total_hours:

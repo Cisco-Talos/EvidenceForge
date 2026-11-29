@@ -566,12 +566,19 @@ def test_delete_incomplete_bundle_rejects_unowned_and_completed_outputs(
         assert job.output_root.exists()
 
 
-def test_resume_retains_progress_from_prior_attempts(tmp_path: Path, monkeypatch: object) -> None:
+@pytest.mark.parametrize("legacy_job", [False, True])
+def test_resume_reports_only_current_attempt(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, legacy_job: bool
+) -> None:
     workspace = tmp_path / "workspace"
     scenario = _scenario(workspace, "alpha")
     original = tmp_path / "private" / "jobs" / "run-one.jsonl"
     original.parent.mkdir(parents=True)
-    original.write_text(_progress_line(2), encoding="utf-8")
+    previous_attempt = _progress_line(2) + (
+        '{"schema_version":1,"event":"phase_start","data":'
+        '{"phase":"finalize","description":"Finalizing generation"}}\n'
+    )
+    original.write_text(previous_attempt, encoding="utf-8")
     job = GenerationJob(
         id="run-one",
         scenario=scenario,
@@ -592,14 +599,37 @@ def test_resume_retains_progress_from_prior_attempts(tmp_path: Path, monkeypatch
         "evidenceforge.desktop.jobs._start_process", lambda command, cwd, log_file: (99, 1.0)
     )
     resume_generation(job, workspace, tmp_path / "private")
-    assert job.status == "running"
     assert job.progress_history == [original]
-    assert job_summary(json.loads(job.model_dump_json()))["progress"]["completed_hours"] == 2
-    job.progress_file.write_text(_progress_line(3), encoding="utf-8")
-    assert job_summary(json.loads(job.model_dump_json()))["progress"]["completed_hours"] == 3
+    if legacy_job:
+        job.progress_history = []
 
-    legacy = job.model_copy(update={"progress_history": []})
-    assert job_summary(json.loads(legacy.model_dump_json()))["progress"]["completed_hours"] == 3
+    summary = job_summary(job.model_dump(mode="json"))
+    assert summary["status"] == "running"
+    assert summary["progress"]["phase"] == "Resuming"
+    assert summary["progress"]["completed_hours"] == 0
+    assert summary["progress"]["total_hours"] == 0
+    job.progress_file.write_text('{"schema_version":1', encoding="utf-8")
+    assert job_summary(job.model_dump(mode="json"))["progress"] == summary["progress"]
+
+    initialize = '{"schema_version":1,"event":"phase_start","data":{"phase":"initialize"}}\n'
+    job.progress_file.write_text(initialize, encoding="utf-8")
+    progress = job_summary(job.model_dump(mode="json"))["progress"]
+    assert progress["phase"] == "Initialize"
+    assert progress["total_hours"] == 0
+
+    # A tail checkpoint can finish the baseline without reporting an hour.
+    baseline_end = '{"schema_version":1,"event":"phase_end","data":{"phase":"baseline"}}\n'
+    job.progress_file.write_text(initialize + baseline_end, encoding="utf-8")
+    progress = job_summary(job.model_dump(mode="json"))["progress"]
+    assert progress["phase"] == "Baseline complete"
+    assert progress["completed_hours"] == progress["total_hours"] == 4
+
+    failure = '{"schema_version":1,"event":"phase_start","data":{"phase":"failure_cleanup"}}\n'
+    job.progress_file.write_text(initialize + _progress_line(1) + failure, encoding="utf-8")
+    progress = job_summary(job.model_dump(mode="json"))["progress"]
+    assert progress["phase"] == "Failure Cleanup"
+    assert progress["completed_hours"] == 1
+    assert original.read_text(encoding="utf-8") == previous_attempt
 
 
 def test_progress_append_emits_job_update_without_status_change(

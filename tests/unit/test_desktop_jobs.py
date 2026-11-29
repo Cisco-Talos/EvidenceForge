@@ -13,9 +13,32 @@ import pytest
 
 from evidenceforge.desktop import jobs
 from evidenceforge.desktop.jobs import process_running, refresh_status
-from evidenceforge.desktop.progress import GenerationProgress, parse_progress_line
+from evidenceforge.desktop.progress import GenerationProgress, ProgressEvent, parse_progress_line
 from evidenceforge.desktop.state import StateStore
 from tests.support.studio_executable import prepare_script
+
+
+@pytest.mark.parametrize("collection_ended", [False, True])
+def test_legacy_finalizing_phase_only_reports_failure_if_collection_was_incomplete(
+    collection_ended: bool,
+) -> None:
+    progress = GenerationProgress(phase="Collection", completed_hours=33, total_hours=49)
+    if collection_ended:
+        progress.apply(
+            ProgressEvent(schema_version=1, event="phase_end", data={"phase": "baseline"})
+        )
+    progress.apply(
+        ProgressEvent(
+            schema_version=1,
+            event="phase_start",
+            data={"phase": "finalize", "description": "Finalizing generation"},
+        )
+    )
+    if collection_ended:
+        assert progress.phase == "Finalize" and progress.completed_hours == 49
+    else:
+        assert progress.phase == "Failure Cleanup" and progress.completed_hours == 33
+        assert "failed before collection completed" in progress.detail
 
 
 def test_detached_generation_can_be_rediscovered_after_launcher_exits(tmp_path: Path) -> None:

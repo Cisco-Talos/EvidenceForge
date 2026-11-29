@@ -245,6 +245,8 @@ class _GenerationProgressTracker:
             self._handle_phase_end(data)
         elif event_type == "storyline_progress":
             self._update_storyline_progress(data)
+        elif event_type == "phase_start" and data.get("phase") == "failure_cleanup":
+            self.progress.console.print(Text(data["description"], style="red"))
         elif event_type == "suspension_requested":
             self.progress.console.print(
                 "[yellow]Suspension requested; finishing simulated hour "

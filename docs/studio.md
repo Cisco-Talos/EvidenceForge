@@ -786,6 +786,9 @@ Studio retains the latest valid completed evaluation report for each run. An int
 unreadable evaluation preserves the previous score; a completed report replaces it even if
 quality checks fail. Resource estimates and process completion are separate from quality scores.
 
+When generation reports an error, **Activity** shows the failure and message while the worker
+cleans up. **Stop** remains available during cleanup.
+
 If generation stops, expand the run in **Generate & Evaluate** or **Activity**. A recorded CLI error
 appears in the run details; **View log** shows its captured output, and **Refresh log**
 updates the preview. Long logs show their last 32 KiB with a copyable path to the full

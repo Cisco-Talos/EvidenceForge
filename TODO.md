@@ -134,6 +134,11 @@ candidate histories. The previous benchmark is preserved at
   Closed November 18: the packaged retest (eb3d85fc) generated the Alderbrook draft inside MXC
   with no errors after the long-path SQLite, scratch-folder and deferred-session fixes.
 
+- [ ] **P1 — Improve generation engine throughput:** Profile representative long runs,
+  including Talus, and measure baseline generation, source delivery, checkpointing and
+  finalization separately. Prioritize the largest opportunities and measure end-to-end
+  gains while preserving evidence fidelity, deterministic output and exact resume.
+
 - [ ] **P1 — Windows generation time (3.0.0 stable; not an rc1 blocker):** Investigate why
   Windows generation is so much slower and whether it can be brought near macOS/Linux times.
   A packaged MXC run of the Alderbrook draft took about 1h40m end to end but only 11m48s in
@@ -217,6 +222,18 @@ candidate histories. The previous benchmark is preserved at
   cooperative idle event-socket shutdown, with native regression coverage. Laptop
   startup timing remains part of desktop acceptance. See the
   [Windows preview worklog](docs/worklog/2026-11-11-studio-windows-x86_64.md).
+
+- [ ] **P0 — Increase the Studio helper startup timeout (3.0.0 release blocker):**
+  Give slow cold starts more time before Studio shows a failure and asks the user
+  to retry. Verify that launches exceeding the current 24-second deadline on macOS
+  can connect on the first attempt and that an exited helper is still reported
+  promptly. This is an interim mitigation while the P2 startup work is pending.
+
+- [ ] **P2 — Reduce Studio helper cold-start time:** Recent macOS launches hit the
+  24-second readiness timeout. Workspace indexing took about seven seconds, and a
+  separate cold measurement spent about 15 seconds identifying captured scenarios for
+  saved job summaries. Move that work off the helper's event loop and measure
+  time to readiness with an established workspace.
 
 - [ ] **P1 — Review whether ES ingress sorting scratch is necessary:** Explain why
   `.eforge-es-ingress/<host>/.efsort-*` exists, what it retains, and whether its
@@ -360,6 +377,13 @@ exact instances and independent restrictions. Validation and comparison evidence
   full slow/portability checks pass; release coverage and packaged gates remain
   enforced. See the [CI investigation](docs/worklog/2026-11-09-ci-streamlining.md)
   and [a6 release handoff](docs/worklog/2026-11-09-release-2.2.0a6.md).
+
+- [ ] **P2 — Redesign CI and release workflows for reuse and speed:** Review the full
+  path from PR checks through candidate qualification and publication. Reuse verified
+  successful tests and installer artifacts wherever their inputs and provenance satisfy
+  the applicable gate, including qualification and publication of the same commit.
+  Measure and shorten the test and installer build critical paths while preserving
+  coverage, native platform checks and release verification.
 
 - [x] **P1 — Alpha-5 source-launched Studio acceptance:** On November 9 the user
   reported Studio testing is fine after chat-engine alignment, request feedback,
@@ -1214,6 +1238,13 @@ further per-loop or per-PR details in worklogs or PR descriptions.
   incomplete external bundles with recognized checkpoints. The Bundles page now indexes complete
   external bundles by folder or workspace discovery, while Studio-owned incomplete jobs already
   appear there. Keep external files outside Studio's delete controls.
+- [ ] **P3 — Personal notes on drafts, versions and runs:** Let users attach and edit
+  free-form notes on a specific scenario or pack draft, a published scenario or pack version,
+  or a generation run. Store them as Studio annotations alongside existing release notes
+  and preserve the integrity of published artifacts and generated bundles.
+- [ ] **P3 — Custom generation run names:** Let users give a generation run a display name
+  when queuing it or rename it later. Show the name in Activity and Bundles and preserve
+  the run's ID, output path and checkpoint associations.
 - [ ] Streaming output to SIEM/data lakes.
 - [ ] Log format auto-detection from samples.
 - [ ] D3FEND defensive response modeling through scenario defense profiles.
