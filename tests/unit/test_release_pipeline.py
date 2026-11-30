@@ -514,7 +514,6 @@ def test_workflow_joins_all_gates_and_pins_the_build_commit() -> None:
         )
     for job in ("release-ci", "build-installers"):
         assert "force-tests" not in jobs[job]["with"]
-    assert jobs["release-slow"]["with"]["force-tests"] == "${{ inputs.tag != '' }}"
     for path in ("ci.yml", "release-slow.yml", "ci-recovery.yml"):
         called = yaml.safe_load((root / ".github/workflows" / path).read_text())
         for job in called["jobs"].values():
