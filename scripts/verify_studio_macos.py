@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import json
 import platform
+import plistlib
 import subprocess
 import tempfile
 from pathlib import Path
@@ -17,8 +18,10 @@ def verify_signature(app: Path) -> None:
     subprocess.run(["/usr/bin/codesign", "--verify", "--deep", "--strict", str(app)], check=True)
 
 
-def verify_disk_image_app(dmg: Path) -> None:
-    """Verify the app exactly as users drag it from the disk image."""
+def verify_disk_image_app(
+    dmg: Path, architecture: str, *, release_checks: bool
+) -> dict[str, str] | None:
+    """Verify the exact app inside the disk image before detaching it."""
     with tempfile.TemporaryDirectory(prefix="eforge-dmg-") as mount:
         subprocess.run(
             [
@@ -34,9 +37,23 @@ def verify_disk_image_app(dmg: Path) -> None:
             capture_output=True,
         )
         try:
-            verify_signature(Path(mount) / "EvidenceForge Studio.app")
+            app = Path(mount) / "EvidenceForge Studio.app"
+            verify_signature(app)
+            if release_checks:
+                location = app / "Contents"
+                executable = plistlib.loads((location / "Info.plist").read_bytes())[
+                    "CFBundleExecutable"
+                ]
+                if not executable or Path(executable).name != executable:
+                    raise ValueError("Invalid macOS bundle executable name")
+                return verify_runtime(
+                    location / "Resources/runtime",
+                    architecture,
+                    app_command=[str(location / "MacOS" / executable)],
+                )
         finally:
             subprocess.run(["/usr/bin/hdiutil", "detach", mount], check=True, capture_output=True)
+    return None
 
 
 def main() -> None:
@@ -44,13 +61,21 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("app", type=Path)
     parser.add_argument("--dmg", type=Path, help="Also verify the app inside this disk image")
+    parser.add_argument("--release-checks", action="store_true")
     arguments = parser.parse_args()
+    if arguments.release_checks and arguments.dmg is None:
+        parser.error("--release-checks requires the actual release disk image")
     verify_signature(arguments.app.resolve())
-    if arguments.dmg is not None:
-        verify_disk_image_app(arguments.dmg.resolve())
-    resources = arguments.app.resolve() / "Contents/Resources/runtime"
     architecture = "aarch64" if platform.machine() == "arm64" else "x86_64"
-    print(json.dumps(verify_runtime(resources, architecture), indent=2))
+    report: dict[str, str] | None = None
+    if arguments.dmg is not None:
+        report = verify_disk_image_app(
+            arguments.dmg.resolve(), architecture, release_checks=arguments.release_checks
+        )
+    if report is None:
+        resources = arguments.app.resolve() / "Contents/Resources/runtime"
+        report = verify_runtime(resources, architecture)
+    print(json.dumps(report, indent=2))
 
 
 if __name__ == "__main__":

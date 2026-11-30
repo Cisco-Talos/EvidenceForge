@@ -183,11 +183,12 @@ bump or publication; wait for an explicit release request.
 require a different SemVer target. Increment the stage number for each new published snapshot;
 never overwrite a published tag or replace its build. Synchronize all Python and Studio versions,
 and commit the changelog with the version bump on `dev` (for example,
-`chore: bump version to 2.2.0a1`). Push the versioned source to `dev`. After explicit release
-authorization, dispatch Release from `dev` with `source-sha` set to the full candidate commit.
-The workflow validates the version and remote `dev` ancestry, runs fresh release gates, and builds
-and verifies the installers before creating the annotated tag. It uploads those same installers
-and their checksums to a draft, then publishes it as a **pre-release** with **latest** disabled.
+`chore: bump version to 2.2.0a1`). Push the versioned source to `dev`. Dispatch Release from
+`dev` with `source-sha` set to the full candidate commit to qualify it. The workflow validates
+the version and remote `dev` ancestry, runs fresh release gates alongside native installer
+builds, and records the qualified installer artifacts. After explicit publication authorization,
+dispatch Release from `dev` with `qualification-run` set to the successful run ID. The publisher
+verifies the receipt and publishes those installers as a **pre-release** with **latest** disabled.
 Document supported platforms, external requirements, signing/notarization status, known
 limitations, and validation evidence. Retain the applicable release and native acceptance gates;
 alpha status does not close outstanding gates.
@@ -206,20 +207,20 @@ chore: bump version to X.Y.Z
 **Release automation:** `.github/workflows/release.yml` checks stable release PRs to `main`.
 It rejects prerelease versions on that entry point and reused tags. On pushes to `main`, it
 publishes the stable version from the exact merged commit, creating its annotated tag after the
-build succeeds. A prerelease dispatch from `dev` publishes the requested commit after the same
-gates pass. It derives the annotated `vX.Y.ZaN`, `vX.Y.ZbN`, or `vX.Y.ZrcN` tag from the
-canonical product version.
+build succeeds. A prerelease qualification dispatch from `dev` runs the same gates.
+A separate authorized dispatch publishes the qualified commit and derives the annotated
+`vX.Y.ZaN`, `vX.Y.ZbN`, or `vX.Y.ZrcN` tag from the canonical product version.
 Both paths require synchronized Python/Studio metadata and a nonempty versioned changelog entry.
 
 The workflow calls the existing CI and slow/portability workflows on the exact snapshot, with
 70% Linux routine coverage, native macOS, both Linux architectures' and Windows Studio/state-recovery
 gates, and slow tests without coverage. It builds the Apple Silicon DMG, native Ubuntu 24.04
 ARM64/x86_64 AppImages and the unsigned Windows x86_64 NSIS setup, each with a checksum. It verifies
-isolated packaged CLI/resources, checkpoint-enabled generation, AppImage GStreamer plugins, DMG
-integrity and both Windows install scopes with uninstall, then publishes only after every
-required job succeeds.
-Publication uses this run's installer artifacts, creates/resumes a commit-bound draft, downloads
-and verifies uploaded bytes, and publishes the complete release. Only the publication job has
+isolated packaged CLI/resources, app and helper startup and checkpoint resume on every target.
+It also checks AppImage GStreamer plugins, DMG integrity and both Windows install scopes with
+uninstall, then publishes only after every required job succeeds.
+Publication uses the qualified installer artifacts, creates/resumes a commit-bound draft, downloads
+and verifies uploaded bytes, and publishes the complete release. Only publication jobs have
 repository write permission. Existing published releases are verified and left unchanged.
 
 Remote tags are immutable release history. Never force, delete/recreate, or move a release tag,
@@ -231,7 +232,8 @@ created by this pipeline are not adopted automatically. If a failure before asse
 a workflow correction, the manual recovery entry point can use the corrected dev workflow against
 the existing annotated prerelease tag. Every gate, build and publisher checks out its validated
 original commit; tags remain immutable. See [release instructions](docs/releases.md).
-Both release paths call the build and publish jobs within one workflow run. Publication requires
+Stable releases build and publish in one run. Prereleases reuse the successful qualification's
+installer artifacts and receipt, retained for 14 days. Publication requires
 the macOS DMG, both Linux AppImages, the Windows setup EXE and all four SHA256 files. Each release
 snapshot's own `scripts/release_pipeline.py` defines its required set. Snapshots made before
 Windows releases keep their three-installer contract. The read-only Installer Builds workflow

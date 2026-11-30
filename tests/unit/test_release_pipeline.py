@@ -413,7 +413,12 @@ def test_workflow_joins_all_gates_and_pins_the_build_commit() -> None:
     workflow = yaml.safe_load((root / ".github/workflows/release.yml").read_text())
     triggers = workflow[True]  # PyYAML treats YAML 1.1 'on' as a boolean.
     assert triggers["push"] == {"branches": ["main"]}
-    assert set(triggers["workflow_dispatch"]["inputs"]) == {"source-sha", "tag", "qualify-only"}
+    assert set(triggers["workflow_dispatch"]["inputs"]) == {
+        "source-sha",
+        "tag",
+        "qualify-only",
+        "qualification-run",
+    }
     assert triggers["workflow_dispatch"]["inputs"]["qualify-only"]["default"] is False
     jobs = workflow["jobs"]
     assert jobs["publish-release"]["needs"] == [
@@ -456,29 +461,27 @@ def test_workflow_joins_all_gates_and_pins_the_build_commit() -> None:
         "release-scope",
         "validate-release-version",
     ]
-    assert jobs["qualify-installers"]["needs"] == [
-        "validate-release-version",
-        "release-ci",
-        "release-slow",
-    ]
-    assert jobs["qualify-installers"]["uses"] == jobs["build-installers"]["uses"]
-    assert jobs["qualify-installers"]["with"] == {
-        "source-ref": source,
-        "release": True,
-        "force-tests": True,
-    }
-    assert "&& inputs.qualify-only &&" in jobs["qualify-installers"]["if"]
-    for job in ("build-installers", "build-installers-legacy", "publish-release"):
-        assert "&& !inputs.qualify-only &&" in jobs[job]["if"]
-    assert "qualify-installers" in jobs["release-gates"]["needs"]
+    assert jobs["record-qualification"]["needs"] == ["validate-release-version", "release-gates"]
+    assert jobs["record-qualification"]["steps"][-1]["with"]["retention-days"] == 14
+    assert jobs["publish-qualified-prerelease"]["needs"] == ["verify-qualification"]
+    assert "inputs.qualification-run != ''" in jobs["verify-qualification"]["if"]
+    assert "inputs.source-sha != ''" in jobs["record-qualification"]["if"]
+    assert "(github.event_name == 'push' || inputs.tag != '')" in jobs["publish-release"]["if"]
     assert jobs["release-gates"]["env"]["INSTALLER_RESULT"] == (
-        "${{ inputs.qualify-only && needs.qualify-installers.result || needs.build-installers.result }}"
+        "${{ needs.build-installers.result }}"
+    )
+    promote_commands = "\n".join(
+        step.get("run", "") for step in jobs["publish-qualified-prerelease"]["steps"]
+    )
+    assert promote_commands.index("release_qualification download") < promote_commands.index(
+        "release_pipeline publish"
     )
     installers = yaml.safe_load((root / ".github/workflows/installers.yml").read_text())
     build = "\n".join(step.get("run", "") for step in installers["jobs"]["build"]["steps"])
     assert "--build-app" in build and "--release" in build and "--skip-dmg" not in build
     assert "hdiutil verify" in build and "verify_studio_macos.py" in build
     assert "verify_studio_linux.py" in build and "verify-installer" in build
+    assert "xvfb-run" in build and "--release-checks" in build
     assert installers["permissions"] == {"contents": "read", "actions": "read"}
     assert installers["jobs"]["build"]["steps"][0]["with"]["ref"] == (
         "${{ inputs.source-ref || github.sha }}"

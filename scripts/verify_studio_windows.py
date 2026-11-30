@@ -12,17 +12,15 @@ import subprocess
 import sys
 import tempfile
 import time
-import urllib.error
-import urllib.request
 from pathlib import Path
 from typing import Any
 
 import psutil
 
 if __package__:
-    from .verify_studio_runtime import verify_runtime
+    from .verify_studio_runtime import helper_smoke, verify_packaged_checkpoint, verify_runtime
 else:
-    from verify_studio_runtime import verify_runtime
+    from verify_studio_runtime import helper_smoke, verify_packaged_checkpoint, verify_runtime
 
 
 def registry_location(scope: str) -> str | None:
@@ -366,80 +364,6 @@ def uninstall_app(destination: Path, scope: str) -> None:
         destination.rmdir()  # A nonempty app directory is an uninstall failure.
 
 
-def helper_smoke(app: Path, directory: Path) -> None:
-    """Launch the installed shell and authenticate to its retained-runtime helper."""
-    environment = {
-        **os.environ,
-        "EFORGE_STUDIO_HOME": str(directory / "private"),
-        "EFORGE_STUDIO_DEFAULT_WORKSPACE": str(directory / "workspace"),
-        "PATH": str(Path(os.environ["SystemRoot"]) / "System32"),
-    }
-    for name in ("EFORGE_STUDIO_PYTHON", "EFORGE_STUDIO_RUNTIME_ROOT", "PYTHONHOME", "PYTHONPATH"):
-        environment.pop(name, None)
-    working = directory / "launch-directory"
-    poison = working / "evidenceforge"
-    poison.mkdir(parents=True)
-    (poison / "__init__.py").write_text(
-        "raise RuntimeError('Studio imported the launch directory instead of its runtime')\n",
-        encoding="utf-8",
-    )
-    environment["PYTHONPATH"] = str(working)
-    environment["PYTHONHOME"] = str(working / "unavailable-python")
-    environment["PYTHONUTF8"] = "0"
-    environment["PYTHONIOENCODING"] = "ascii"
-    process = subprocess.Popen([str(app)], env=environment, cwd=working)
-    helper: psutil.Process | None = None
-    try:
-        discovery = directory / "private/state/service.json"
-        deadline = time.monotonic() + 180
-        descriptor: dict[str, Any] | None = None
-        while time.monotonic() < deadline:
-            if process.poll() is not None:
-                raise RuntimeError("Installed Studio window exited before helper startup")
-            try:
-                descriptor = json.loads(discovery.read_bytes())
-            except (FileNotFoundError, ValueError):
-                time.sleep(0.1)
-                continue
-            break
-        if descriptor is None:
-            raise RuntimeError("Installed Studio did not publish helper discovery")
-        helper = psutil.Process(descriptor["pid"])
-        assert abs(helper.create_time() - descriptor["created_at"]) < 0.01
-        assert Path(helper.exe()).is_relative_to(directory / "private/data/runtimes")
-        assert "evidenceforge.studio.bootstrap" in helper.cmdline()
-        request = urllib.request.Request(
-            f"http://127.0.0.1:{descriptor['port']}/v1/health",
-            headers={"X-EForge-Token": descriptor["token"]},
-        )
-        # Discovery is published before Uvicorn has finished starting. Retain
-        # the exact process identity while waiting for its authenticated health.
-        while time.monotonic() < deadline:
-            if process.poll() is not None or not helper.is_running():
-                raise RuntimeError("Installed Studio exited before authenticated readiness")
-            try:
-                with urllib.request.urlopen(request, timeout=5) as response:
-                    assert response.status == 200
-                break
-            except urllib.error.HTTPError:
-                raise  # Authentication failures must never become readiness retries.
-            except (urllib.error.URLError, TimeoutError):
-                time.sleep(0.1)
-        else:
-            raise RuntimeError("Installed Studio helper did not reach authenticated readiness")
-    finally:
-        # Clean only this harness's unreaped window and verified helper child.
-        if process.poll() is None:
-            process.terminate()
-        process.wait(timeout=15)
-        if helper is not None:
-            try:
-                helper.terminate()
-                helper.wait(timeout=15)
-            except psutil.NoSuchProcess:
-                pass
-
-
 def verify_installer(installer: Path) -> dict[str, Any]:
     """Exercise actual install/reinstall/scope refusal/uninstall and packaged code."""
     if sys.platform != "win32" or os.environ.get("GITHUB_ACTIONS") != "true":
@@ -537,7 +461,9 @@ def verify_installer(installer: Path) -> dict[str, Any]:
                 print(f"{scope}: verify packaged clean-uninstall inventory", flush=True)
                 verify_cleanup_payload(destination / "runtime", root / f"cleanup-{scope}")
                 print(f"{scope}: verify installed shell and helper", flush=True)
-                helper_smoke(destination / "evidenceforge-studio.exe", root / f"launch-{scope}")
+                helper_smoke(
+                    [str(destination / "evidenceforge-studio.exe")], root / f"launch-{scope}"
+                )
                 retained_database = root / f"launch-{scope}/private/data/studio.sqlite"
                 retained_bytes = retained_database.read_bytes()
                 authored.parent.mkdir(parents=True, exist_ok=True)
@@ -554,25 +480,7 @@ def verify_installer(installer: Path) -> dict[str, Any]:
                     / f"{selected['sha256']}-x86_64/python.exe"
                 )
                 print(f"{scope}: verify packaged checkpoint and resume", flush=True)
-                subprocess.run(
-                    [
-                        sys.executable,
-                        "-m",
-                        "pytest",
-                        "--no-cov",
-                        "-q",
-                        "tests/integration/test_checkpoint_smoke.py",
-                        "-k",
-                        "default and not 2026",
-                    ],
-                    check=True,
-                    timeout=600,
-                    env={
-                        **os.environ,
-                        "EFORGE_CHECKPOINT_TEST_PYTHON": str(native_python),
-                        "PYTHONUTF8": "1",
-                    },
-                )
+                verify_packaged_checkpoint(native_python)
                 report["scopes"][scope] = {
                     "install_reinstall_scope_refusal": "passed",
                     "packaged_cleanup_inventory": "passed",

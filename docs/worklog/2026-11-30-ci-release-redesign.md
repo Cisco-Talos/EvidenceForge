@@ -1,0 +1,72 @@
+# CI and release workflow redesign
+
+The agreed order is faster full PR feedback, then prerelease qualification and
+publication reuse. The target is under 25 minutes for a representative PR on
+which all checks execute fresh. Requiring branch protection on `dev` is deferred.
+Both Linux architectures remain release and native CI targets.
+
+## PR CI
+
+The sampled fresh PR runs took about 32–36 minutes. macOS Studio finished last,
+with Windows Studio near it. The [first successful sample](https://github.com/Cisco-Talos/EvidenceForge/actions/runs/44806671780)
+and [second successful sample](https://github.com/Cisco-Talos/EvidenceForge/actions/runs/44796557830)
+finished in about 32 and 34 minutes. Linux Studio finished by 22 minutes in
+the samples. Routine sharding and all existing native platforms remain in the
+aggregate gate.
+
+macOS and Windows Studio service and lifecycle tests now run beside desktop
+checks and builds. They have separate evidence identities. The desktop job
+still builds, verifies and uploads its Apple Silicon test ZIP even when it can
+reuse desktop test results. Historical source snapshots that do not emit the
+split-policy output keep the original combined Studio job. New service jobs
+upload JUnit case timings without rerunning tests.
+
+Measure representative fresh GitHub-hosted runs from workflow creation to
+`Required CI` completion. Compare the same type of source changes and runner
+images against the samples, accounting for queue and setup time. Record the
+last job, runner time, reuse, failures and retries separately. If the service
+suite still sets the pace, use the JUnit durations to decide whether to split
+it further. The 25-minute target has not been measured on the redesigned
+workflow.
+
+## Releases
+
+The [clean qualification sample](https://github.com/Cisco-Talos/EvidenceForge/actions/runs/45882881940)
+took 2 hours 43 minutes, with 53 minutes of installer work following the test
+gates. New prerelease qualifications run installer builds alongside the test
+gates and record a receipt only after the complete aggregate passes. Artifacts
+and receipts have 14-day retention. An explicit release dispatch identifies
+the qualification run. It verifies the producer, workflow policy, commit,
+artifact IDs, archive digests and individual installer checksums, then publishes
+the same files. Stable publication remains automatic on the exact merged
+`main` commit.
+
+All four release artifacts use the common packaged verifier. The macOS DMG
+and both Linux AppImages now also launch the packaged Studio app and verify
+checkpoint suspension and exact resume using the runtime installed by the
+app. The Windows verifier keeps its per-scope installed app and checkpoint
+checks and uses the same startup and checkpoint harness. Platform-specific
+installer checks remain required. Historical annotated-tag recovery retains
+the original snapshot policy.
+
+## Verification so far
+
+- All 175 focused workflow, evidence, and release tests passed. Actionlint
+  passed with only the repository's existing concurrency queue syntax
+  diagnostic excluded. Ruff and `git diff --check` passed.
+- The shared packaged checkpoint harness passed using the local macOS
+  development interpreter to exercise the harness itself.
+- A read-only replay of the download and checksum code accepted all eight
+  files in the four actual installer archives from the clean qualification.
+  This exercised the Actions artifact API, archive digests, and unpacked file
+  checks. It did not execute those installers.
+
+## Hosted verification still needed
+
+The first hosted validation should confirm the full native PR gate, then a
+qualification run for a new prerelease candidate. Confirm all four installers
+and the receipt are available without a tag or release. Validate publication
+using that run ID when publication is explicitly authorized. Starter timing
+budgets are 2–2½ hours for successful qualification and 5–10 minutes for
+the later dispatch, excluding installer review. These are estimates from the
+previous workflow, not measured results from the redesign.

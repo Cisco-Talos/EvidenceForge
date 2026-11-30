@@ -49,6 +49,7 @@ def main() -> None:
     """Extract the installer without FUSE and run the shared packaged acceptance checks."""
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("appimage", type=Path)
+    parser.add_argument("--release-checks", action="store_true")
     arguments = parser.parse_args()
     architecture = platform.machine()
     if sys.platform != "linux" or architecture not in {"aarch64", "x86_64"}:
@@ -76,7 +77,12 @@ def main() -> None:
         if len(manifests) != 1:
             raise ValueError("AppImage must contain exactly one private runtime manifest")
         verify_gstreamer(appdir, root)
-        report = verify_runtime(manifests[0].parent, architecture)
+        command = (
+            ["/usr/bin/env", f"APPDIR={appdir}", f"APPIMAGE={image}", str(appdir / "AppRun")]
+            if arguments.release_checks
+            else None
+        )
+        report = verify_runtime(manifests[0].parent, architecture, app_command=command)
         report["bundled_gstreamer_appsink"] = "passed"
         print(json.dumps(report, indent=2))
 

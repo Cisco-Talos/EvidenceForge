@@ -2,13 +2,17 @@
 
 from __future__ import annotations
 
+import argparse
 import subprocess
 import sys
 from pathlib import Path
 
 
-def main() -> None:
+def main(argv: list[str] | None = None) -> None:
     """Run every Studio/desktop unit module, leaving shared recovery to its gate."""
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--junitxml", type=Path)
+    arguments = parser.parse_args(argv)
     recovery = {
         "test_studio_runtime.py",
         "test_studio_state_durability.py",
@@ -32,6 +36,7 @@ def main() -> None:
             "pytest",
             "--no-cov",
             "--maxfail=5",
+            *(["--junitxml", str(arguments.junitxml)] if arguments.junitxml else []),
             *(str(test) for test in tests if test.name not in recovery),
         ],
         check=True,
