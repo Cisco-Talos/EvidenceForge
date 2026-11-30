@@ -109,6 +109,19 @@ a brief example of the before/after behavior.
 This is the maintained setup and build/test guide. Studio and release documentation link here;
 worklogs retain dated installation and acceptance evidence.
 
+Choose the setup for how you will run EvidenceForge:
+
+| Usage | Required setup |
+| --- | --- |
+| Packaged Studio installer | Bundled application and Python runtime; no development toolchains. Follow the [Studio guide](docs/studio.md#install-and-open-studio) for platform runtime requirements. |
+| Engine/CLI from a checkout | Git, uv, and Python 3.12+; Studio's Node.js/npm and Rust/Cargo toolchains are unnecessary. |
+| Studio from a checkout | CLI prerequisites plus Node.js 22/npm, stable Rust/Cargo, and the native build tools/libraries below. |
+
+`eforge-desktop` and `eforge-studio` both run `tauri dev` from the checkout and compile the
+desktop shell. Everyone using this source launch needs the Studio prerequisites, even without
+editing code. `uv sync` installs Python dependencies; it does not install Node.js or Rust.
+Codex-assisted authoring requires a separate Codex installation and sign-in in either mode.
+
 The engine/CLI routine suite runs on Python 3.12+ on Linux, macOS and native Windows. Studio
 builds and desktop acceptance currently target these native hosts:
 
@@ -136,6 +149,21 @@ xcode-select --install
 Install Node.js **22** with npm using the [official Node.js 22 downloads](https://nodejs.org/en/download/archive/v22.23.3).
 Then install uv and Rust as described below. A packaged Studio app can run without these tools;
 they are needed for source development and installer builds.
+
+For a Homebrew-managed Rust installation, use [Homebrew's rustup package](https://formulae.brew.sh/formula/rustup)
+instead of the standalone Rust installer below:
+
+```bash
+brew install rustup
+export PATH="$(brew --prefix rustup)/bin:$PATH"
+rustup default stable
+cargo --version
+```
+
+Add the same `export PATH=...` line to `~/.zshrc` for future interactive zsh sessions.
+Homebrew's rustup is keg-only, so its binaries need this explicit PATH entry. Rustup installs
+Rust and Cargo; a separate `brew install rust` is unnecessary. Apple's command-line tools
+still use `xcode-select --install` above.
 
 ### Ubuntu 24.04 prerequisites
 
@@ -184,11 +212,21 @@ existing Node 22 installation can be used instead.
 )
 ```
 
+### Windows prerequisites
+
+For native Windows Studio source launches and builds, install Git, uv, Node.js 22/npm,
+and stable Rust through rustup using the `x86_64-pc-windows-msvc` toolchain. Install
+Microsoft C++ Build Tools with the **Desktop development with C++** workload, and ensure
+Microsoft Edge WebView2 Runtime is installed. Follow
+[Tauri's Windows prerequisites](https://v2.tauri.app/start/prerequisites/#windows)
+for the native tools and runtime. Open a fresh terminal after installation so it discovers
+`node`, `npm`, `rustup`, and `cargo`.
+
 ### uv, Rust and login-shell PATH
 
 Use [uv's standalone installer](https://docs.astral.sh/uv/getting-started/installation/) for
-Python tooling. Studio also needs [stable Rust through rustup](https://rust-lang.org/tools/install/).
-On macOS or Linux:
+Python tooling. Studio source launches also need [stable Rust through rustup](https://rust-lang.org/tools/install/).
+On macOS or Linux, use the commands below; skip the Rust installer if you chose Homebrew rustup:
 
 ```bash
 curl -LsSf https://astral.sh/uv/install.sh | UV_NO_MODIFY_PATH=1 sh
@@ -320,12 +358,21 @@ exact validated source commit through the release workflow.
 
 ### Source launch and Studio tests
 
-After the managed-Python setup above, launch from a terminal in the logged-in graphical desktop
-session:
+After installing the native prerequisites, Node.js/npm, Rust/Cargo, and the locked Python/frontend
+dependencies above, launch from a terminal in the logged-in graphical desktop session:
 
 ```bash
 uv run --no-sync eforge-desktop
 ```
+
+`uv run --no-sync eforge-studio` is an equivalent entry point. The first launch compiles the
+Rust desktop shell and can take longer than subsequent launches.
+
+If Tauri reports `failed to run 'cargo metadata'` with `No such file or directory (os error 2)`,
+check `cargo --version` in the same terminal. Cargo is missing or cannot be found on PATH.
+Install Rust through rustup, or restore its PATH: use `source "$HOME/.cargo/env"` for the
+standalone installation, or `export PATH="$(brew --prefix rustup)/bin:$PATH"` for Homebrew.
+Confirm `cargo --version` succeeds, then retry the launch.
 
 SSH is sufficient for compilation and CLI/tests, but an SSH tty is not a desktop session.
 Use the VM desktop for native GUI acceptance. Headless packaged-runtime verification alone

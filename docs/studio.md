@@ -22,6 +22,13 @@ Node.js, or Rust to use it. Codex-assisted authoring requires you to install and
 yourself; Codex is not included with EvidenceForge. Validation, generation, evaluation, and bundle
 viewing work without Codex.
 
+**Running from the repository instead?** Both `uv run eforge-desktop` and
+`uv run eforge-studio` launch a Tauri development build. They require Python/uv,
+Node.js/npm, Rust/Cargo, and platform build tools, even if you are only using the app.
+Follow the [source setup guide](../CONTRIBUTING.md#development-setup), including the macOS
+Homebrew option and [Cargo troubleshooting](../CONTRIBUTING.md#source-launch-and-studio-tests).
+The standalone engine/CLI does not require Studio's Node.js/npm or Rust/Cargo toolchains.
+
 ## Windows x86_64 installation
 
 The Windows installer targets Windows 11 x86_64 on local NTFS. Windows ARM,
@@ -339,6 +346,9 @@ Existing Studio users can add it through **Settings → Workspace → Install ex
 The same action installs the current collection in any selected workspace and restores removed
 examples or a deleted examples project. The folder icon beside the bundled examples path opens the
 ordinary files.
+
+After installation, open windows refresh the library and project assignments automatically;
+no restart is required to see newly installed scenarios in **Example Scenarios**.
 
 Examples are published scenarios under the `evidenceforge` publisher. Like Packs, the library
 shows the latest installed release by default; its **+N** expander and **Versions** retain

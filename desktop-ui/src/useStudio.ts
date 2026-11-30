@@ -115,6 +115,7 @@ export function useStudio(): StudioState {
   const [validations, setValidations] = useState<Record<string, ValidationResult>>({});
   const socketRef = useRef<WebSocket | null>(null);
   const apiRef = useRef<StudioApi | null>(null);
+  const reloadRevision = useRef(0);
   const observedOperation = useRef<string | null>(null);
   const acceptedOperations = useRef(new Set<string>());
   const recoveryInFlight = useRef(false);
@@ -130,8 +131,10 @@ export function useStudio(): StudioState {
   const reload = useCallback(async () => {
     const client = apiRef.current;
     if (!client) return;
+    const revision = ++reloadRevision.current;
     const fresh = await client.request<StudioSnapshot>("/v1/bootstrap");
-    setSnapshot(fresh);
+    // An earlier scan can finish after an install's final refresh. Never restore its old grouping.
+    if (revision === reloadRevision.current && client === apiRef.current) setSnapshot(fresh);
   }, []);
 
   const recoverState = useCallback(async (restore = false) => {
@@ -176,6 +179,7 @@ export function useStudio(): StudioState {
       try {
         const client = await connectStudio((progress) => { if (!disposed) setStartup(progress); });
         if (disposed) return;
+        reloadRevision.current += 1;
         apiRef.current = client;
         setApi(client);
         await client.request("/v1/session/heartbeat", "POST");
@@ -224,7 +228,7 @@ export function useStudio(): StudioState {
                 [event.entity_id]: (event.payload as unknown as { result: ValidationResult }).result,
               }));
             }
-            if (event.kind === "library.refreshed" || event.kind === "workspace.selected") {
+            if (event.kind === "library.refreshed" || event.kind === "workspace.selected" || event.kind === "examples.updated") {
               void reload();
             }
           },
@@ -253,6 +257,7 @@ export function useStudio(): StudioState {
     void attach();
     return () => {
       disposed = true;
+      reloadRevision.current += 1;
       socketRef.current?.close();
       if (reconnectTimer) clearTimeout(reconnectTimer);
     };

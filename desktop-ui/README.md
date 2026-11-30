@@ -4,8 +4,10 @@ The Tauri/React frontend for EvidenceForge Studio. The local Python service owns
 workspace data, Codex conversations, and generation jobs; `eforge` remains the
 deterministic worker.
 
-The GUI currently supports macOS only. Linux and Windows GUI builds and native
-acceptance are deferred for later exploration; engine/CLI platform support is unchanged.
+Studio installers are available for Apple Silicon macOS, Ubuntu 24.04 Linux ARM64/x86_64,
+and Windows 11 x86_64. See the [Studio guide](../docs/studio.md) for platform requirements
+and acceptance limits. Installers bundle the app and Python runtime and do not need the
+development tools below; Codex is installed separately for assisted authoring.
 
 Studio and its bundled engine share one EvidenceForge release version. `pyproject.toml` is the
 source of truth. `npm run version:sync` updates npm/Tauri/Cargo metadata and lockfiles; source
@@ -15,10 +17,16 @@ writes and is required in Studio CI and release publishing. Python release candi
 About uses the main window's logo and Studio branding and includes the build commit for support.
 Storage schema versions and private runtime identities remain independent of the product version.
 
-From the repository root, install the Python dependencies with
-`uv sync --extra studio --extra dev`. Then run `npm ci` in this directory and
-`uv run eforge-studio` from the repository root for the native window. For a
-browser preview, run `uv run python -m evidenceforge.studio.bootstrap` to start
+To launch Studio from this checkout, first follow the
+[development setup guide](../CONTRIBUTING.md#development-setup): install uv and managed Python,
+Node.js 22/npm, stable Rust/Cargo, and the platform's native build tools and libraries.
+The guide includes a Homebrew rustup option for macOS. Install the locked Python and frontend
+dependencies as documented there, then run `uv run --no-sync eforge-studio` from the repository
+root for the native window. Both source entry points invoke `tauri dev` and compile the Rust
+shell; `uv sync` alone does not install its toolchain. If Cargo cannot be found, see
+[source-launch troubleshooting](../CONTRIBUTING.md#source-launch-and-studio-tests).
+
+For a browser preview, run `uv run python -m evidenceforge.studio.bootstrap` to start
 the local service, then set `VITE_STUDIO_URL` and `VITE_STUDIO_TOKEN` from its
 connection output before running `npm run dev` in this directory.
 

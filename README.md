@@ -211,7 +211,18 @@ examples, coverage interpretation and explicit limits.
 ## Quick Start
 
 For the packaged desktop app, follow the [Studio guide](docs/studio.md#install-and-open-studio).
+Installers bundle the application and Python runtime; no uv, Node.js/npm, or Rust/Cargo is needed.
+Codex is installed separately for assisted authoring, and platform runtime requirements are
+covered in the Studio guide.
+
+To run **Studio from this repository**, follow the
+[source setup instructions](CONTRIBUTING.md#development-setup) first. Both
+`uv run eforge-desktop` and `uv run eforge-studio` start Tauri's development build and require
+Node.js/npm, Rust/Cargo, and your platform's native build tools in addition to Python and uv.
+These requirements apply even if you only want to use Studio without changing its code.
+
 The commands below cover the traditional source-checkout CLI and chat-skill workflow.
+The CLI alone does not require Studio's Node.js/npm or Rust/Cargo toolchains.
 
 > [!IMPORTANT]
 > **Windows Studio:** Keep active workspaces and generated runs on local NTFS storage, such as `%USERPROFILE%\EvidenceForge`; OneDrive and other cloud-synced locations are unsupported. See [storage guidance](docs/studio.md#start-with-a-workspace).

@@ -5,6 +5,42 @@ import { useStudio } from "../src/useStudio";
 
 vi.mock("../src/api", () => ({ connectStudio: vi.fn() }));
 
+test("example installation refreshes grouping and ignores an older overlapping refresh", async () => {
+  const initial = { seq: 1, items: [{ id: "talus", project_id: null }], projects: [] } as unknown as StudioSnapshot;
+  const installed = { ...initial, seq: 3, items: [{ id: "talus", project_id: "examples" }],
+    projects: [{ id: "examples", name: "Example Scenarios" }] } as unknown as StudioSnapshot;
+  let onEvent!: (event: StudioEvent) => void;
+  const pending: ((value: StudioSnapshot) => void)[] = [];
+  let attached = false;
+  const client = {
+    request: vi.fn(async (path: string) => {
+      if (path === "/v1/state/status") return { state: "ready" };
+      if (path !== "/v1/bootstrap") return {};
+      if (!attached) { attached = true; return initial; }
+      return new Promise<StudioSnapshot>((resolve) => pending.push(resolve));
+    }),
+    subscribe: vi.fn((_after: number, event: (value: StudioEvent) => void) => {
+      onEvent = event;
+      return { close: vi.fn() } as unknown as WebSocket;
+    }),
+  } as unknown as StudioApi;
+  vi.mocked(connectStudio).mockResolvedValue(client);
+  const { result, unmount } = renderHook(useStudio);
+  try {
+    await waitFor(() => expect(result.current.snapshot).toBe(initial));
+    act(() => onEvent({ seq: 2, kind: "library.refreshed", entity_id: "workspace", payload: {} }));
+    expect(pending).toHaveLength(1);
+    // Completion must refresh every window, even if only the examples project changed.
+    act(() => onEvent({ seq: 3, kind: "examples.updated", entity_id: "workspace", payload: {} }));
+    expect(pending).toHaveLength(2);
+    await act(async () => pending[1](installed));
+    expect(result.current.snapshot?.items[0].project_id).toBe("examples");
+    await act(async () => pending[0]({ ...initial, seq: 2 }));
+    expect(result.current.snapshot?.items[0].project_id).toBe("examples");
+    expect(result.current.snapshot?.projects).toEqual(installed.projects);
+  } finally { unmount(); }
+});
+
 test("live service connection and Codex health update independently", async () => {
   const snapshot = {
     seq: 1,
