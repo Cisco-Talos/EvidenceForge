@@ -113,6 +113,7 @@ revision 579. The follow-up verified the affected cases directly.
 
 - Add parity fixtures for the evaluator's encrypted-HTTP capability rule.
 - Review and apply `requires_evidenceforge: <3.0.0` on bundled packs and scaffolds.
-- Author an example scenario for Talus Enterprises.
+- The Talus example ships as The Acceptance Files 1.0.0. See the
+  [Talus worklog](2026-11-27-talus-acceptance-files.md#bundled-example).
 - Review the personal Talos and Talus releases in the user workspace. Removal
   is optional and depends on the user's decision about those releases.

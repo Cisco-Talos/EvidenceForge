@@ -11,9 +11,9 @@ timeline and answers, and `RESEARCH.md` with technique references and modeling l
 User counts are modeled people; host counts include internal endpoints and servers, excluding
 logical sensors and third-party infrastructure. Collection hours exclude one hour of warmup.
 
-The table describes each example's latest version. Version 1.1.0 of every example models its
-network with authored routing, an edge Cisco ASA firewall and address translation. Earlier
-versions remain in this collection for scenarios that depend on them.
+The table describes each example's latest version. Each models its network with authored
+routing, an edge Cisco ASA firewall and address translation. Earlier versions remain in this
+collection for scenarios that depend on them.
 
 | Example | Pack / organization | Users | Hosts | Hours |
 | --- | --- | ---: | ---: | ---: |
@@ -22,6 +22,7 @@ versions remain in this collection for scenarios that depend on them.
 | [Web server compromise](lantern-works-web-compromise/1.1.0/source/README.md) | Technology / Lantern Works Software | 4 | 6 | 6 |
 | [Insider data theft](alderbrook-insider-exfiltration/1.1.0/source/README.md) | Finance / Alderbrook Lending | 8 | 10 | 24 |
 | [macOS persistence and DNS](juniper-vale-macos-dns/1.1.0/source/README.md) | Technology / Kestrel Ridge Engineering | 4 | 6 | 8 |
+| [The Acceptance Files](talus-enterprises-acceptance-files/1.0.0/source/README.md) | Talus Enterprises 1.0.0 / Technology | 56 | 85 | 48 |
 
 The phishing example includes authored benign and phishing email, with a receipt attachment.
 The Mac example uses explicit root/system LaunchDaemon stages and an installed Python
@@ -30,8 +31,10 @@ guide for the collection boundary. Current validation retains intentional opaque
 warnings for Alderbrook, Kestrel Ridge and Lantern Works, whose support portal now uses HTTPS;
 its web access logs carry the request results. The web example's older instructor notes describe path
 advisories from its original validation; the current validator preserves its explicit PHP worker
-and staged-helper locations without comparing them to guessed fallback paths. No generated
-datasets are included.
+and staged-helper locations without comparing them to guessed fallback paths. The Talus example
+includes synthetic case records and an intentional HTTPS visibility warning for its outbound
+transfer. Its longer capture and larger network require more generation time and disk space.
+No generated datasets are included.
 
 ## Release layout
 

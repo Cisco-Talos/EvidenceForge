@@ -41,6 +41,7 @@ def test_shipping_collection_is_complete_and_valid(tmp_path: Path) -> None:
         "lantern-works-web-compromise",
         "alderbrook-insider-exfiltration",
         "juniper-vale-macos-dns",
+        "talus-enterprises-acceptance-files",
     }
     releases = {(example.receipt.name, example.root.name) for example in examples}
     assert releases == set(_EXPECTED_WARNINGS), "update the expected findings for every release"
@@ -72,6 +73,8 @@ _EXPECTED_WARNINGS: dict[tuple[str, str], list[str]] = {
     # Superseded by 1.1.0, which uses Northstar Health 1.2.0's authored routing.
     ("northstar-stolen-credentials", "1.0.0"): ["use legacy segment-based visibility"],
     ("northstar-stolen-credentials", "1.1.0"): [],
+    # Passive sensors see the routed TLS transfer; they cannot see its HTTP result.
+    ("talus-enterprises-acceptance-files", "1.0.0"): [_OPAQUE_HTTPS],
 }
 
 

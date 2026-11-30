@@ -1,0 +1,193 @@
+storyline:
+  - id: supplier-inquiry
+    time: +3h8m
+    actor: support.proxy
+    system: HQ-PORTAL-01
+    activity: A supposed supplier contacts the public support portal about actuator qualification.
+    events:
+      - type: connection
+        source_ip: 198.51.100.118
+        dst_ip: 203.0.113.10
+        hostname: support.talus.lab
+        service: ssl
+        orig_bytes: 2735
+        resp_bytes: 6428
+  - id: engineer-sign-in
+    time: +3h22m
+    actor: felix.hart
+    system: HQ-HW-05
+    activity: Felix starts his morning engineering session.
+    events:
+      - type: logon
+        logon_type: 2
+  - id: attachment-open
+    time: +3h34m
+    actor: felix.hart
+    system: HQ-HW-05
+    activity: Felix opens the supplier attachment recorded in the case email. A new process appears beneath the document application.
+    events:
+      - type: process
+        process_name: 'C:\Program Files\Microsoft Office\root\Office16\WINWORD.EXE'
+        command_line: '"C:\Program Files\Microsoft Office\root\Office16\WINWORD.EXE" "C:\Users\felix.hart\Downloads\Actuator Qualification Summary.docx"'
+        process_ref: felix-document
+      - type: process
+        process_name: 'C:\ProgramData\DocumentReview\DocumentReview.exe'
+        parent_ref: felix-document
+        process_ref: document-followup
+  - id: recurring-hq-contact
+    time: +3h43m
+    actor: felix.hart
+    system: HQ-HW-05
+    activity: The compromised workstation begins contacting a new external service over TLS.
+    events:
+      - type: beacon
+        dst_ip: 203.0.113.87
+        hostname: syncdesk.example
+        service: ssl
+        start_time: +3h43m
+        end_time: +36h5m
+        interval: 27m
+        jitter: 0.18
+        orig_bytes: 710
+        resp_bytes: 340
+  - id: directory-review
+    time: +6h16m
+    actor: felix.hart
+    system: HQ-HW-05
+    activity: An unexpected process on Felix's workstation reviews privileged directory identities.
+    events:
+      - type: process
+        process_name: 'C:\ProgramData\DocumentReview\DirectoryReview.exe'
+  - id: credential-access-observation
+    time: +6h18m
+    actor: felix.hart
+    system: HQ-HW-05
+    activity: An unexpected process accesses the local security authority during the support session.
+    events:
+      - type: process_access
+        target_process: lsass.exe
+  - id: manufacturing-session
+    time: +33h8m
+    actor: adm-chloe.martin
+    system: MFG-JUMP-01
+    activity: The manufacturing admin identity is used for an unauthorized session from the compromised HQ workstation.
+    events:
+      - type: rdp_session
+        source_ip: 10.40.20.48
+  - id: cross-site-prototype-collection
+    time: +33h18m
+    actor: adm-chloe.martin
+    system: MFG-JUMP-01
+    activity: Two HQ prototype records appear in a staging folder on the manufacturing management host.
+    events:
+      - type: smb_activity
+        operation: copy
+        purpose: collection
+        source:
+          type: share
+          share: HQ-FS-01.engineering
+          file_ref: actuator-prototype-validation
+        destination:
+          type: client
+          path: 'C:\LabEvidence\Acceptance\Reports\Actuator Prototype Validation.pdf'
+      - type: smb_activity
+        operation: copy
+        purpose: collection
+        source:
+          type: share
+          share: HQ-FS-01.engineering
+          file_ref: actuator-cycle-response
+        destination:
+          type: client
+          path: 'C:\LabEvidence\Acceptance\Reports\Actuator Cycle Response.csv'
+  - id: factory-acceptance-collection
+    time: +33h32m
+    actor: adm-chloe.martin
+    system: MFG-JUMP-01
+    activity: Two manufacturing quality records appear in the same staging folder.
+    events:
+      - type: smb_activity
+        operation: copy
+        purpose: collection
+        source:
+          type: share
+          share: MFG-FS-01.manufacturing
+          file_ref: actuator-calibration-work-instruction
+        destination:
+          type: client
+          path: 'C:\LabEvidence\Acceptance\Reports\Actuator Calibration Work Instruction.pdf'
+      - type: smb_activity
+        operation: copy
+        purpose: collection
+        source:
+          type: share
+          share: MFG-FS-01.manufacturing
+          file_ref: actuator-pilot-acceptance
+        destination:
+          type: client
+          path: 'C:\LabEvidence\Acceptance\Reports\Actuator Pilot Acceptance Results.xlsx'
+  - id: local-archive
+    time: +33h45m
+    actor: adm-chloe.martin
+    system: MFG-JUMP-01
+    activity: The four files in the staging folder are compressed into one archive.
+    events:
+      - type: process
+        process_name: 'C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe'
+        command_line: 'powershell.exe -NoProfile -Command "Compress-Archive -Path C:\LabEvidence\Acceptance\Reports -DestinationPath C:\LabEvidence\Acceptance\acceptance-review.zip"'
+  - id: evening-manufacturing-session
+    time: +37h24m
+    actor: adm-chloe.martin
+    system: MFG-JUMP-01
+    activity: A second session under the same account starts after staffed hours.
+    events:
+      - type: rdp_session
+        source_ip: 10.40.20.48
+  - id: evening-external-transfer
+    time: +37h30m
+    actor: adm-chloe.martin
+    system: MFG-JUMP-01
+    activity: The staged archive leaves the manufacturing site over an allowed HTTPS connection via the HQ edge.
+    events:
+      - type: process
+        process_name: 'C:\ProgramData\TransferReview\TransferReview.exe'
+        command_line: '"C:\ProgramData\TransferReview\TransferReview.exe" "C:\LabEvidence\Acceptance\acceptance-review.zip"'
+        process_ref: evening-transfer-process
+      - type: connection
+        dst_ip: 192.0.2.194
+        hostname: files-review.example
+        service: https
+        method: POST
+        uri: /archive
+        status_code: 201
+        request_multipart:
+          parts:
+            - name: document
+              filename: acceptance-review.zip
+              local_source_path: 'C:\LabEvidence\Acceptance\acceptance-review.zip'
+              content_type: application/zip
+        response_body_len: 120
+red_herrings:
+  - id: scheduled-support
+    time: +5h41m
+    actor: adm-chloe.martin
+    system: HQ-HW-05
+    activity: A scheduled desk-side support visit opens an administrative session on the engineering workstation.
+    explanation: This is approved support. Its presence makes the identity exposure plausible but the local sign-in is routine.
+    events:
+      - type: logon
+        logon_type: 2
+  - id: approved-quality-review
+    time: +28h20m
+    actor: leo.fischer
+    system: HQ-QA-01
+    activity: The functional safety engineer reviews one factory acceptance workbook during normal hours.
+    explanation: Leo's Quality role permits this cross-site read. It belongs to a regular quality review.
+    events:
+      - type: smb_activity
+        operation: read
+        purpose: interactive
+        target:
+          type: share
+          share: MFG-FS-01.manufacturing
+          file_ref: actuator-pilot-acceptance
