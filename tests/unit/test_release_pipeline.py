@@ -631,7 +631,10 @@ def test_release_builds_and_publishes_the_qualified_windows_installer() -> None:
     root = Path(__file__).resolve().parents[2]
     installers = yaml.safe_load((root / ".github/workflows/installers.yml").read_text())
     windows_job = installers["jobs"]["windows-preview"]
-    assert windows_job["if"].startswith("${{ inputs.release ||")
+    assert installers[True]["workflow_call"]["inputs"]["platform"]["default"] == "all"
+    assert "inputs.platform == 'all'" in windows_job["if"]
+    assert "inputs.platform == 'windows-x86_64'" in windows_job["if"]
+    assert "inputs.release" not in windows_job["if"]
     assert windows_job["with"]["release"] == "${{ inputs.release || false }}"
     windows = yaml.safe_load((root / ".github/workflows/windows-preview.yml").read_text())
     assert windows[True]["workflow_call"]["inputs"]["release"]["default"] is False
