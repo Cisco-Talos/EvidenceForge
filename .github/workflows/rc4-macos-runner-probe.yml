@@ -30,10 +30,23 @@ jobs:
           import json
           import os
           from pathlib import Path
-          from scripts.verify_studio_macos import verify_disk_image_app
+          from tempfile import TemporaryDirectory
+          from scripts import verify_studio_macos
+          from scripts.verify_studio_runtime import helper_smoke, verify_packaged_checkpoint
+
+          def startup_and_resume(resources, architecture, *, app_command):
+              assert resources.is_dir() and architecture == "aarch64"
+              with TemporaryDirectory(prefix="eforge standalone 汉 ü ") as work:
+                  native_python = helper_smoke(app_command, Path(work).resolve() / "launch")
+                  verify_packaged_checkpoint(native_python)
+              return {"packaged_startup": "passed", "packaged_checkpoint_resume_equivalence": "passed"}
+
+          # This older image contains a different example inventory. Run only
+          # the two launch and recovery checks this diagnostic is intended to prove.
+          verify_studio_macos.verify_runtime = startup_and_resume
 
           [dmg] = (Path(os.environ["RUNNER_TEMP"]) / "rc4-probe-dmg").glob("*.dmg")
-          report = verify_disk_image_app(dmg, "aarch64", release_checks=True)
+          report = verify_studio_macos.verify_disk_image_app(dmg, "aarch64", release_checks=True)
           assert report and report["packaged_startup"] == "passed"
           assert report["packaged_checkpoint_resume_equivalence"] == "passed"
           print(json.dumps(report))
