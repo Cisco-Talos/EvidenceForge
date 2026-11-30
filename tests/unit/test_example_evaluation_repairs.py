@@ -59,6 +59,26 @@ def test_dns_txt_presentation_preserves_the_payload(actual: str) -> None:
     assert _fields_match(row, {"answers": [actual]})
 
 
+def test_native_zeek_dns_requirements_match_the_rendered_txt_value() -> None:
+    facts = {
+        "dns": {
+            "query": "example.test",
+            "query_type": "TXT",
+            "answers": ["Hello Studio"],
+            "rcode": "NOERROR",
+        }
+    }
+    [requirement] = native_requirements("zeek_dns", "dns_query", facts, {}, "sensor")
+    row = ParsedRecord(
+        source_format="zeek_dns",
+        raw="",
+        fields={"qtype_name": "TXT", "answers": ["TXT 12 Hello Studio"], "rcode_name": "NOERROR"},
+    )
+    assert _fields_match(row, requirement.required, native_dns_answers=True)
+    row.fields["answers"] = ["TXT 12 Hello studio"]
+    assert not _fields_match(row, requirement.required, native_dns_answers=True)
+
+
 def test_smb_audit_cardinality_is_scoped_to_the_file() -> None:
     requirements = native_requirements(
         "windows_event_security",

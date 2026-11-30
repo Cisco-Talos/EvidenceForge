@@ -209,13 +209,19 @@ def test_windows_qualified_artifact_requires_both_native_and_installer_gates() -
     jobs = workflow("windows-preview.yml")["jobs"]
     qualified = jobs["qualify"]
     assert set(qualified["needs"]) == {"preview", "native-tests"}
-    assert qualified["if"] == "${{ !inputs.build-only }}"
+    assert "needs.preview.result == 'success'" in qualified["if"]
+    assert "needs.native-tests.result == 'success'" in qualified["if"]
+    assert (
+        "inputs.source-gates-in-release-ci && needs.native-tests.result == 'skipped'"
+        in qualified["if"]
+    )
     for name in ("preview", "native-tests"):
         assert "source-sha" in jobs[name]["outputs"]
         for step in jobs[name]["steps"]:
             assert step.get("with", {}).get("name") != "preview-installer-windows-x86_64"
     script = "\n".join(step.get("run", "") for step in qualified["steps"])
     assert "$env:PACKAGE_SOURCE -ne $env:NATIVE_SOURCE" in script
+    assert "$env:PACKAGE_SOURCE -ne $env:EXPECTED_SOURCE" in script
     assert "$report.source_sha -ne $env:PACKAGE_SOURCE" in script
     assert "Get-FileHash" in script and "$report.sha256 -ne $hash" in script
     assert "$report.authoring.filesystem_permissions -ne 'passed'" in script
@@ -238,7 +244,10 @@ def test_windows_build_only_mode_skips_acceptance_and_never_uploads_as_qualified
         assert diagnostic["type"] == "boolean" and diagnostic["default"] is False
     jobs = preview["jobs"]
     full_only = "${{ !inputs.build-only }}"
-    assert jobs["native-tests"]["if"] == jobs["qualify"]["if"] == full_only
+    assert jobs["native-tests"]["if"] == (
+        "${{ !inputs.build-only && !inputs.source-gates-in-release-ci }}"
+    )
+    assert "!inputs.build-only" in jobs["qualify"]["if"]
     steps = jobs["preview"]["steps"]
     for step in steps:
         if step["name"].startswith(("Test ", "Verify ", "Check Python")) or step["name"] in {
@@ -386,6 +395,28 @@ def test_release_overlaps_builds_but_publication_requires_all_selected_gates() -
         assert old["uses"].endswith("@4302afd5f38126118ad4346efb7c76b3dac8d06d")
         assert old["with"]["source-ref"] == "${{ needs.validate-release-version.outputs.sha }}"
         assert "ci-modern == 'false'" in old["if"]
+
+
+def test_release_aggregate_owns_duplicate_installer_source_checks() -> None:
+    name = "source-gates-in-release-ci"
+    release = workflow("release.yml")["jobs"]
+    assert release["build-installers"]["with"][name] is True
+    assert (
+        release["build-installers"]["with"]["source-ref"]
+        == (release["release-ci"]["with"]["source-ref"])
+    )
+    assert {"release-ci", "build-installers"} <= set(release["release-gates"]["needs"])
+    for path in ("installers.yml", "windows-preview.yml"):
+        triggers = workflow(path)[True]
+        assert name not in triggers["workflow_dispatch"]["inputs"]
+        assert triggers["workflow_call"]["inputs"][name]["default"] is False
+    installer = workflow("installers.yml")["jobs"]
+    assert f"!inputs.{name}" in installer["native-recovery"]["if"]
+    assert "needs.native-recovery.result == 'success'" in installer["build"]["if"]
+    assert installer["windows-preview"]["with"][name] == (
+        "${{ inputs.source-gates-in-release-ci || false }}"
+    )
+    assert "inputs.release" not in installer["windows-preview"]["if"]
 
 
 def test_release_publisher_ignores_unused_branch_skips_but_requires_successful_gates() -> None:

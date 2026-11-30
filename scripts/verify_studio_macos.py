@@ -10,7 +10,10 @@ import subprocess
 import tempfile
 from pathlib import Path
 
-from verify_studio_runtime import verify_runtime
+if __package__:
+    from .verify_studio_runtime import verify_runtime
+else:
+    from verify_studio_runtime import verify_runtime
 
 
 def verify_signature(app: Path) -> None:
@@ -21,39 +24,48 @@ def verify_signature(app: Path) -> None:
 def verify_disk_image_app(
     dmg: Path, architecture: str, *, release_checks: bool
 ) -> dict[str, str] | None:
-    """Verify the exact app inside the disk image before detaching it."""
-    with tempfile.TemporaryDirectory(prefix="eforge-dmg-") as mount:
-        subprocess.run(
-            [
-                "/usr/bin/hdiutil",
-                "attach",
-                "-nobrowse",
-                "-readonly",
-                "-mountpoint",
-                mount,
-                str(dmg),
-            ],
-            check=True,
-            capture_output=True,
-        )
-        try:
-            app = Path(mount) / "EvidenceForge Studio.app"
-            verify_signature(app)
-            if release_checks:
-                location = app / "Contents"
-                executable = plistlib.loads((location / "Info.plist").read_bytes())[
-                    "CFBundleExecutable"
-                ]
-                if not executable or Path(executable).name != executable:
-                    raise ValueError("Invalid macOS bundle executable name")
-                return verify_runtime(
-                    location / "Resources/runtime",
-                    architecture,
-                    app_command=[str(location / "MacOS" / executable)],
+    """Check the signed image and launch its app the way a user installs it."""
+    with tempfile.TemporaryDirectory(prefix="eforge-installed-app-") as installed:
+        app = Path(installed).resolve() / "EvidenceForge Studio.app"
+        with tempfile.TemporaryDirectory(prefix="eforge-dmg-") as mount:
+            subprocess.run(
+                [
+                    "/usr/bin/hdiutil",
+                    "attach",
+                    "-nobrowse",
+                    "-readonly",
+                    "-mountpoint",
+                    mount,
+                    str(dmg),
+                ],
+                check=True,
+                capture_output=True,
+            )
+            try:
+                bundled = Path(mount) / app.name
+                verify_signature(bundled)
+                if release_checks:
+                    subprocess.run(
+                        ["/usr/bin/ditto", str(bundled), str(app)],
+                        check=True,
+                        capture_output=True,
+                    )
+            finally:
+                subprocess.run(
+                    ["/usr/bin/hdiutil", "detach", mount], check=True, capture_output=True
                 )
-        finally:
-            subprocess.run(["/usr/bin/hdiutil", "detach", mount], check=True, capture_output=True)
-    return None
+        if not release_checks:
+            return None
+        verify_signature(app)
+        location = app / "Contents"
+        executable = plistlib.loads((location / "Info.plist").read_bytes())["CFBundleExecutable"]
+        if not executable or Path(executable).name != executable:
+            raise ValueError("Invalid macOS bundle executable name")
+        return verify_runtime(
+            location / "Resources/runtime",
+            architecture,
+            app_command=[str(location / "MacOS" / executable)],
+        )
 
 
 def main() -> None:

@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import re
 import shutil
 import signal
 import subprocess
@@ -20,6 +21,7 @@ from typing import Any
 import psutil
 
 from evidenceforge.examples import collection_digest, discover_examples
+from evidenceforge.studio.state_io import private_directory
 
 
 def run_cli(
@@ -507,6 +509,9 @@ def helper_smoke(command: list[str], directory: Path) -> Path:
     poison = working / "evidenceforge"
     poison.mkdir(parents=True)
     if os.name != "nt":
+        # The native shell installs the runtime before Python starts. Prepare the
+        # caller-owned override so its umask cannot create a public Studio root.
+        private_directory(directory / "private/data")
         home = directory / "home"
         home.mkdir()
         environment.update(
@@ -542,7 +547,25 @@ def helper_smoke(command: list[str], directory: Path) -> Path:
                 continue
             break
         if descriptor is None:
-            raise RuntimeError("Installed Studio did not publish helper discovery")
+            private = directory / "private"
+            log = private / "logs/service.log"
+            phases: list[str] = []
+            if log.is_file():
+                with log.open("rb") as stream:
+                    stream.seek(max(0, log.stat().st_size - 8192))
+                    phases = [
+                        f"{role}:{phase}"
+                        for role, phase in re.findall(
+                            r"Studio lifecycle role=([a-z_]+) phase=([a-z_]+) elapsed_s=",
+                            stream.read(8192).decode("utf-8", errors="replace"),
+                        )
+                    ]
+            raise RuntimeError(
+                "Installed Studio did not publish helper discovery; "
+                f"runtime directory exists: {(private / 'data/runtimes').is_dir()}, "
+                f"launch agent exists: {(private / 'state/service-agent.plist').is_file()}, "
+                f"startup phases: {', '.join(phases[-10:]) or 'none'}"
+            )
         candidate = psutil.Process(descriptor["pid"])
         assert abs(candidate.create_time() - descriptor["created_at"]) < 0.01
         installed_python = Path(candidate.exe()).resolve()

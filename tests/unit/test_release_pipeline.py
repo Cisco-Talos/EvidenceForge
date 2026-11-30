@@ -2,6 +2,8 @@
 
 import hashlib
 import json
+import os
+import plistlib
 import shutil
 import subprocess
 from pathlib import Path
@@ -10,10 +12,80 @@ from typing import Any
 import pytest
 import yaml
 from scripts import release_pipeline as release
+from scripts import verify_studio_macos
 from scripts.package_studio_windows import built_nsis_installer
 from scripts.sync_studio_version import synchronize
+from scripts.verify_studio_runtime import helper_smoke
 
+from evidenceforge.studio.ownership import validate_private_paths
+from evidenceforge.studio.paths import studio_paths
 from tests.unit.test_studio_version import release_tree
+
+
+@pytest.mark.skipif(os.name == "nt", reason="POSIX Studio requires mode 700 for custom roots")
+def test_packaged_startup_prepares_private_custom_root(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    directory = tmp_path / "launch"
+
+    def stop_before_launch(
+        command: list[str], *, env: dict[str, str], cwd: Path, start_new_session: bool
+    ) -> None:
+        assert command == ["packaged-app"] and cwd.is_dir() and start_new_session
+        root = Path(env["EFORGE_STUDIO_HOME"])
+        assert root == directory / "private"
+        assert root.stat().st_mode & 0o777 == 0o700
+        assert (root / "data").stat().st_mode & 0o777 == 0o700
+        monkeypatch.setenv("EFORGE_STUDIO_HOME", str(root))
+        validate_private_paths(studio_paths())
+        raise OSError("stop after checking the launch environment")
+
+    monkeypatch.setattr(subprocess, "Popen", stop_before_launch)
+    with pytest.raises(OSError, match="stop after checking the launch environment"):
+        helper_smoke(["packaged-app"], directory)
+
+
+def test_macos_release_smoke_uses_signed_installed_copy(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    steps: list[str] = []
+    verified: list[Path] = []
+
+    def command(arguments: list[str], *, check: bool, capture_output: bool) -> None:
+        assert check and capture_output
+        if arguments[0] == "/usr/bin/ditto":
+            steps.append("copy")
+            shutil.copytree(arguments[1], arguments[2])
+        elif arguments[1] == "attach":
+            steps.append("attach")
+            mount = Path(arguments[arguments.index("-mountpoint") + 1])
+            contents = mount / "EvidenceForge Studio.app/Contents"
+            contents.mkdir(parents=True)
+            (contents / "Info.plist").write_bytes(
+                plistlib.dumps({"CFBundleExecutable": "evidenceforge-studio"})
+            )
+        else:
+            assert arguments[1] == "detach"
+            steps.append("detach")
+
+    def verify_runtime(
+        resources: Path, architecture: str, *, app_command: list[str]
+    ) -> dict[str, str]:
+        assert steps == ["attach", "copy", "detach"]
+        assert architecture == "aarch64"
+        assert resources == verified[1] / "Contents/Resources/runtime"
+        assert app_command == [str(verified[1] / "Contents/MacOS/evidenceforge-studio")]
+        assert verified[0] != verified[1]
+        assert not verified[0].exists()
+        return {"packaged_startup": "passed"}
+
+    monkeypatch.setattr(subprocess, "run", command)
+    monkeypatch.setattr(verify_studio_macos, "verify_signature", verified.append)
+    monkeypatch.setattr(verify_studio_macos, "verify_runtime", verify_runtime)
+    result = verify_studio_macos.verify_disk_image_app(
+        tmp_path / "studio.dmg", "aarch64", release_checks=True
+    )
+    assert result == {"packaged_startup": "passed"}
 
 
 def test_windows_packager_selects_the_synchronized_installer_from_a_warm_cache(
@@ -604,7 +676,10 @@ def test_release_builds_and_publishes_the_qualified_windows_installer() -> None:
     root = Path(__file__).resolve().parents[2]
     installers = yaml.safe_load((root / ".github/workflows/installers.yml").read_text())
     windows_job = installers["jobs"]["windows-preview"]
-    assert windows_job["if"].startswith("${{ inputs.release ||")
+    assert installers[True]["workflow_call"]["inputs"]["platform"]["default"] == "all"
+    assert "inputs.platform == 'all'" in windows_job["if"]
+    assert "inputs.platform == 'windows-x86_64'" in windows_job["if"]
+    assert "inputs.release" not in windows_job["if"]
     assert windows_job["with"]["release"] == "${{ inputs.release || false }}"
     windows = yaml.safe_load((root / ".github/workflows/windows-preview.yml").read_text())
     assert windows[True]["workflow_call"]["inputs"]["release"]["default"] is False
