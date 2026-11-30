@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
-from datetime import datetime
+from datetime import datetime, timedelta
 from itertools import chain
 from typing import TYPE_CHECKING, Literal
 
@@ -15,9 +15,14 @@ from evidenceforge.events.ground_truth_occurrence import (
     GroundTruthSourceExpectation,
 )
 from evidenceforge.generation.activity.timing_profiles import load_timing_profiles
+from evidenceforge.generation.source_timing import SourceTimingPlanner
+from evidenceforge.generation.timing import TimingRuntime
+from evidenceforge.utils.platforms import platform_for_os
+from evidenceforge.utils.time import generation_warmup_duration, resolve_time_window
 
 if TYPE_CHECKING:
     from evidenceforge.evaluation.ground_truth_agreement import _RecordIndex
+    from evidenceforge.models.scenario import Scenario
 
 
 class TimingAnchor(BaseModel):
@@ -65,6 +70,25 @@ class ProcessTimingReceipt(BaseModel):
         """Reject an ambiguous receipt clock."""
         if value.tzinfo is None:
             raise ValueError("Timing receipts require aware timestamps")
+        return value
+
+
+class SessionClosureReceipt(BaseModel):
+    """Source admission anchors for a session's rendered closure."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+    version: Literal[1]
+    phase: Literal["session_closure"]
+    group_id: str
+    logon_id: str
+    native_time: datetime
+    source_login: datetime | None
+
+    @field_validator("native_time", "source_login")
+    @classmethod
+    def aware_time(cls, value: datetime | None) -> datetime | None:
+        if value is not None and value.tzinfo is None:
+            raise ValueError("Session closure anchors require aware timestamps")
         return value
 
 
@@ -116,6 +140,8 @@ def verify_process_timing(
         return ["invalid_process_timing_provenance"]
     process = row.facts.get("process") or {}
     actor = row.facts.get("actor_process") or {}
+    if row.kind == "process_access" and actor:
+        process = actor
     transition = row.facts.get("process_transition") or {}
     policy = (
         "source.ecar_process_create"
@@ -303,3 +329,103 @@ def verify_process_timing(
     if not row.time.timestamp() - 2 <= receipt.native_time.timestamp() <= upper:
         errors.append("unjustified_source_time")
     return sorted(set(errors))
+
+
+def verify_ecar_session_closure(
+    row: GroundTruthOccurrence,
+    expectation: GroundTruthSourceExpectation,
+    index: _RecordIndex,
+    points: CanonicalTimingPoints,
+    scenario: Scenario,
+) -> list[str]:
+    """Check the close against its endpoint clock and same-session login floor."""
+    lifecycle = row.facts.get("lifecycle") or {}
+    start_value = lifecycle.get("canonical_start")
+    native_time = expectation.expected_time
+    if not start_value or native_time is None:
+        return ["unverifiable_session_closure"]
+    canonical_start = datetime.fromisoformat(start_value)
+    duration = max(timedelta(microseconds=1), row.time - canonical_start)
+    session = row.facts.get("subject_identity") or {}
+    logon_id = (row.facts.get("auth") or {}).get("logon_id")
+    host = index.host(expectation.source_host)
+    system = next(
+        (system for system in scenario.environment.systems if index.host(system.hostname) == host),
+        None,
+    )
+    if system is None or not logon_id:
+        return ["unverifiable_session_closure"]
+    # The projection owner already finalized the exported endpoint clock.
+    # The separately sampled collection delay is not a second shift to undo.
+    recorded = expectation.provenance.get("timing")
+    source_login = None
+    if recorded:
+        try:
+            receipt = SessionClosureReceipt.model_validate(recorded)
+        except ValidationError:
+            return ["invalid_session_closure_provenance"]
+        if (
+            receipt.group_id != lifecycle.get("group_id")
+            or receipt.logon_id != logon_id
+            or receipt.native_time != native_time
+        ):
+            return ["session_closure_identity_disagreement"]
+        source_login = receipt.source_login
+
+    object_id = session.get("object_id")
+    logins = (
+        [
+            index.time(record)
+            for record in index.ids.get(("ecar", host, "objectID", str(object_id)), ())
+            if record.fields.get("object") == "USER_SESSION"
+            and record.fields.get("action") == "LOGIN"
+            and record.fields.get("logon_id") == logon_id
+        ]
+        if object_id
+        else []
+    )
+    logins = [at for at in logins if at is not None and at < native_time]
+    collection_start, _ = resolve_time_window(scenario.time_window)
+    unobserved_login = False
+    if source_login is not None:
+        if source_login >= native_time:
+            return ["invalid_session_closure_order"]
+        if not (
+            any(abs((at - source_login).total_seconds()) < 0.001 for at in logins)
+            or _canonical_anchor_exists(
+                points,
+                (expectation.source_instance, "session:" + logon_id),
+                source_login,
+                row.occurrence_id,
+            )
+        ):
+            # Source filtering can leave a close without a separately visible
+            # login. The unobserved anchor cannot extend the ordinary clock bound.
+            source_login = None
+            unobserved_login = True
+    elif not recorded and len(logins) == 1:
+        source_login = logins[0]
+
+    planner = SourceTimingPlanner(
+        clock_profile_name=scenario.observation_profile,
+        timing_runtime=TimingRuntime(
+            reference_time=collection_start - generation_warmup_duration(scenario.time_window),
+            generation_seed=scenario.generation_seed,
+        ),
+    )
+    clock_end = row.time + planner.endpoint_clock_adjustment_for_host(
+        hostname=system.hostname,
+        os_category=platform_for_os(system.os),
+        timestamp=row.time,
+    )
+    floor = max(clock_end, source_login + duration) if source_login is not None else clock_end
+    tolerance = timedelta(milliseconds=1) if not recorded else timedelta(0)
+    if (
+        not floor - tolerance
+        <= native_time
+        <= floor + planner.session_closure_tail("ecar") + tolerance
+    ):
+        if unobserved_login and native_time > floor:
+            return ["unverifiable_session_login"]
+        return ["unjustified_source_time"]
+    return []

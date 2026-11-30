@@ -62,6 +62,7 @@ from evidenceforge.evaluation.storage import (
 )
 from evidenceforge.evaluation.storyline import resolve_storyline
 from evidenceforge.models.scenario import Scenario
+from evidenceforge.utils.time import resolve_time_window
 from evidenceforge.validation.schema import BUILTIN_ACCOUNTS
 
 logger = logging.getLogger(__name__)
@@ -125,7 +126,7 @@ class TimingScorer(DimensionScorer):
         progress("sub_score_done", {"name": "Volume Adequacy", "score": s5.score})
 
         progress("sub_score_start", {"name": "Rate Plausibility", "step": 6, "total": 6})
-        s6 = self._score_rate_plausibility(user_events, records)
+        s6 = self._score_rate_plausibility(records)
         progress("sub_score_done", {"name": "Rate Plausibility", "score": s6.score})
 
         sub_scores = [s1, s2, s3, s4, s5, s6]
@@ -323,89 +324,61 @@ class TimingScorer(DimensionScorer):
         except (KeyError, ValueError):
             scenario_tz = UTC
 
-        # Short-scenario guard: the reference distribution spans Mon-Fri × work hours,
-        # so observed data covering <2 weekdays or <24h cannot produce a meaningful
-        # JSD. Mark skipped and let the aggregator renormalize remaining sub-scores.
-        minimum = maximum = None
-        distinct_weekdays: set[int] = set()
-        for events in user_events.values():
-            for ts in events:
-                minimum = ts if minimum is None else min(minimum, ts)
-                maximum = ts if maximum is None else max(maximum, ts)
-                distinct_weekdays.add(ts.astimezone(scenario_tz).weekday())
-        if minimum is not None:
-            min_ts = minimum.astimezone(scenario_tz)
-            max_ts = maximum.astimezone(scenario_tz)
-            span_hours = (max_ts - min_ts).total_seconds() / 3600.0
-            if span_hours < 24.0 or len(distinct_weekdays) < 2:
-                return SubScore(
-                    name="Diurnal Pattern",
-                    key="diurnal_pattern",
-                    weight=0.20,
-                    score=None,
-                    skipped=True,
-                    details=(
-                        f"Scenario spans {span_hours:.1f}h across "
-                        f"{len(distinct_weekdays)} weekday(s) — too short to measure "
-                        "diurnal pattern (needs ≥24h and ≥2 weekdays)"
-                    ),
-                )
+        start, end = resolve_time_window(scenario.time_window)
+        exposure: dict[tuple[int, int], float] = defaultdict(float)
+        cursor = start
+        while cursor < end:
+            local = cursor.astimezone(scenario_tz)
+            boundary = min(end, cursor.replace(second=0, microsecond=0) + timedelta(minutes=1))
+            exposure[local.weekday(), local.hour] += (boundary - cursor).total_seconds()
+            cursor = boundary
+        weekdays = {day for day, _hour in exposure}
+        span_hours = (end - start).total_seconds() / 3600
+        if span_hours < 24 or len(weekdays) < 2:
+            return SubScore(
+                name="Diurnal Pattern",
+                key="diurnal_pattern",
+                weight=0.20,
+                score=None,
+                skipped=True,
+                details=f"Collection spans {span_hours:.1f}h across {len(weekdays)} weekday(s)",
+            )
 
         user_scores = bounded_list()
         for username, persona in user_to_persona.items():
-            events = user_events.get(username, [])
-            if len(events) < 30:
+            observed: dict[tuple[int, int], int] = defaultdict(int)
+            for ts in user_events.get(username, ()):
+                if start <= ts < end:
+                    local_ts = ts.astimezone(scenario_tz)
+                    observed[local_ts.weekday(), local_ts.hour] += 1
+            total = sum(observed.values())
+            if total < 30:
                 continue
 
-            observed: dict[tuple[int, int], int] = defaultdict(int)
-            for ts in events:
-                local_ts = ts.astimezone(scenario_tz)
-                observed[(local_ts.weekday(), local_ts.hour)] += 1
+            hours = (persona.work_hours_parsed or {}).get("hours") or range(8, 18)
+            work = {(day, hour) for day in range(5) for hour in hours}
+            if not (work & exposure.keys()) or not (exposure.keys() - work):
+                continue
+            work_rate = 0.85 / len(work)
+            off_rate = 0.15 / (168 - len(work))
+            weights = {
+                bucket: seconds * (work_rate if bucket in work else off_rate)
+                for bucket, seconds in exposure.items()
+            }
+            mass = sum(weights.values())
+            reference = {bucket: weight / mass for bucket, weight in weights.items()}
+            observed_probabilities = {bucket: count / total for bucket, count in observed.items()}
+            jsd = _jensen_shannon_2d(observed_probabilities, reference)
+            user_scores.append(max(0.0, 100 * (1 - jsd / 0.4)))
 
-            work_hours: list[int] = []
-            if persona.work_hours_parsed:
-                work_hours = persona.work_hours_parsed.get("hours", [])
-            if not work_hours:
-                work_hours = list(range(8, 18))
-
-            work_days = list(range(5))
-            reference: dict[tuple[int, int], float] = {}
-            work_buckets = [(d, h) for d in work_days for h in work_hours]
-            if work_buckets:
-                weight_per_bucket = 0.85 / len(work_buckets)
-                for bucket in work_buckets:
-                    reference[bucket] = weight_per_bucket
-                off_buckets = [
-                    (d, h) for d in range(7) for h in range(24) if (d, h) not in reference
-                ]
-                if off_buckets:
-                    off_weight = 0.15 / len(off_buckets)
-                    for bucket in off_buckets:
-                        reference[bucket] = off_weight
-            else:
-                uniform = 1.0 / (7 * 24)
-                reference = {(d, h): uniform for d in range(7) for h in range(24)}
-
-            total = sum(observed.values())
-            obs_prob = {k: v / total for k, v in observed.items()}
-            jsd = _jensen_shannon_2d(obs_prob, reference)
-
-            if jsd < 0.01:
-                user_score = max(0.0, 100.0 * (jsd / 0.01))
-            elif jsd >= 0.4:
-                user_score = 0.0
-            else:
-                user_score = 100.0 * (1.0 - jsd / 0.4)
-
-            user_scores.append(user_score)
-
-        score = statistics.mean(user_scores) if user_scores else 100.0
+        score = statistics.mean(user_scores) if user_scores else None
         return SubScore(
             name="Diurnal Pattern",
             key="diurnal_pattern",
             weight=0.20,
             score=score,
-            details=f"Scored {len(user_scores)} users (hour×weekday 2D JSD)",
+            skipped=not user_scores,
+            details=f"Scored {len(user_scores)} users (window-adjusted hour×weekday JSD)",
         )
 
     # --- Sub-score 5: Volume Adequacy ---
@@ -450,20 +423,14 @@ class TimingScorer(DimensionScorer):
 
     # --- Sub-score 6: Rate Plausibility ---
 
-    def _score_rate_plausibility(
-        self,
-        user_events: dict[str, list[datetime]],
-        records: RecordCorpus | None = None,
-    ) -> SubScore:
-        if records is not None:
-            user_events = _group_rate_plausibility_user_events(records)
-
+    def _score_rate_plausibility(self, records: RecordCorpus) -> SubScore:
+        user_events = _group_rate_plausibility_user_events(records)
         total_checks = 0
         plausible = 0
         failures: list[str] = []
         system_accounts_lower = {a.lower() for a in BUILTIN_ACCOUNTS}
 
-        for username, timestamps in user_events.items():
+        for (hostname, username), timestamps in user_events.items():
             if username in system_accounts_lower:
                 continue
             if len(timestamps) < 2:
@@ -474,11 +441,12 @@ class TimingScorer(DimensionScorer):
             max_per_window = 20
             window_start = None
             count = 0
+            principal = f"'{username}' on {hostname}" if hostname else f"'{username}'"
 
             def finish_window(
                 count: int,
                 window_start: datetime,
-                username: str = username,
+                principal: str = principal,
                 max_per_window: int = max_per_window,
             ) -> None:
                 nonlocal total_checks, plausible
@@ -487,7 +455,7 @@ class TimingScorer(DimensionScorer):
                     plausible += 1
                 elif len(failures) < 10:
                     failures.append(
-                        f"User '{username}': {count} events in 5s window at {window_start}"
+                        f"User {principal}: {count} events in 5s window at {window_start}"
                     )
 
             for timestamp in sorted_ts:
@@ -550,9 +518,15 @@ def _group_by_user(records: RecordCorpus) -> dict[str, list[datetime]]:
     return user_events
 
 
+def _rate_plausibility_principal(record: ParsedRecord, username: str) -> tuple[str | None, str]:
+    """Scope one endpoint's action budget to its observed principal."""
+    hostname = _extract_hostname(record)
+    return (hostname.casefold() if hostname else None, username)
+
+
 def _group_rate_plausibility_user_events(
     records: RecordCorpus,
-) -> dict[str, list[datetime]]:
+) -> dict[tuple[str | None, str], list[datetime]]:
     workspace = current_workspace()
     if workspace is not None and "statistics" in workspace.shared:
         return workspace.shared["statistics"].rate_users
@@ -566,7 +540,7 @@ def _group_rate_plausibility_user_events(
                 ts = record.timestamp
                 if ts.tzinfo is None:
                     ts = ts.replace(tzinfo=UTC)
-                append_group(user_events, user, ts, sort=ts)
+                append_group(user_events, _rate_plausibility_principal(record, user), ts, sort=ts)
     return user_events
 
 

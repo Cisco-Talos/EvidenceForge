@@ -1253,6 +1253,7 @@ def test_sysmon_multi_chunk_publication_is_bounded_and_releases_authority(
         emitter.emit_event(_file_event(BASE_TIME + timedelta(seconds=index), f"row-{index}"))
     authority = _authority()
     coordinator = SourceFinalizationCoordinator((emitter,), authority)
+    coordinator._publisher = ExactChunkPublisher(authority, row_capacity=512)
     coordinator.finalize()
     publisher_census = coordinator.publisher.census()
     authority_census = authority.census()

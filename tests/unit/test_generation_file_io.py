@@ -319,7 +319,10 @@ def test_windows_security_finalization_retries_existing_xml_without_duplicate_ro
 
     from evidenceforge.formats import load_format
     from evidenceforge.generation.emitters.windows import WindowsEventEmitter
-    from evidenceforge.generation.source_finalization import SourceFinalizationCoordinator
+    from evidenceforge.generation.source_finalization import (
+        ExactChunkPublisher,
+        SourceFinalizationCoordinator,
+    )
     from tests.unit.test_windows_source_finalization import _authority, _event
 
     emitter = WindowsEventEmitter(
@@ -327,7 +330,9 @@ def test_windows_security_finalization_retries_existing_xml_without_duplicate_ro
     )
     for minute, name in ((15, "first-user"), (16, "second-user")):
         emitter.emit_event(_event(datetime(2024, 1, 15, 10, minute, tzinfo=UTC), name))
-    coordinator = SourceFinalizationCoordinator((emitter,), _authority())
+    authority = _authority()
+    coordinator = SourceFinalizationCoordinator((emitter,), authority)
+    coordinator._publisher = ExactChunkPublisher(authority, row_capacity=1)
     release: Callable[[], None] | None = None
     waits: list[float] = []
     reopens = 0

@@ -50,7 +50,7 @@ from evidenceforge.generation.checkpoints.activity_head import ActivityGenerator
 from evidenceforge.generation.checkpoints.application_channel_head import (
     ApplicationChannelRegistryParticipant,
 )
-from evidenceforge.generation.checkpoints.errors import CheckpointError
+from evidenceforge.generation.checkpoints.errors import CheckpointCorruptionError, CheckpointError
 from evidenceforge.generation.checkpoints.packed import loads
 from evidenceforge.generation.checkpoints.rdp_head import RdpSessionManagerParticipant
 from evidenceforge.generation.checkpoints.state_manager_head import StateManagerParticipant
@@ -81,6 +81,7 @@ from evidenceforge.generation.source_finalization import SourceFinalizationCoord
 from evidenceforge.generation.source_timing import SourceTimingPlanner
 from evidenceforge.generation.state_manager import StateManager
 from evidenceforge.generation.timing import TimingRuntime
+from evidenceforge.generation.world_model import resolve_declared_service_actor
 from evidenceforge.models.exceptions import EventContractError, StateError
 from evidenceforge.models.scenario import Scenario, System, User
 from evidenceforge.utils.files import load_yaml
@@ -311,6 +312,7 @@ def _open_rdp_terminal_harness(
     expect_exact_initial: bool = True,
     source_process_lead_seconds: float = 3.0,
     privileged_user: bool = False,
+    service_account: str | None = None,
 ) -> _RdpTerminalHarness:
     """Open one exact initial RDP generation whose full terminal graph is still pending."""
 
@@ -381,12 +383,16 @@ def _open_rdp_terminal_harness(
         generation_window_start=_START - timedelta(days=1),
         generation_window_end=_END,
     )
-    user = User(
-        username="analyst",
-        full_name="Security Analyst",
-        email="analyst@example.test",
-        persona="sysadmin" if privileged_user else "",
-    )
+    if service_account is None:
+        user = User(
+            username="analyst",
+            full_name="Security Analyst",
+            email="analyst@example.test",
+            persona="sysadmin" if privileged_user else "",
+        )
+    else:
+        user = resolve_declared_service_actor(service_account, (service_account,))
+        assert user is not None
     generator._ip_to_system = (
         {source.ip: source, target.ip: target} if modeled_source else {target.ip: target}
     )
@@ -696,17 +702,27 @@ def test_rdp_checkpoint_rebinds_disconnected_generation_waiting_for_logout(
     _close_rdp_terminal_harness(harness)
 
 
-def test_rdp_checkpoint_rebinds_future_lifecycle_to_fresh_authorities(tmp_path: Path) -> None:
+@pytest.mark.parametrize("actor_declaration", ["user", "service-account", "missing"])
+def test_rdp_checkpoint_rebinds_future_lifecycle_to_fresh_authorities(
+    tmp_path: Path, actor_declaration: str
+) -> None:
     """Hydration rebuilds future RDP work against restored State and manager owners."""
 
-    harness = _open_rdp_terminal_harness(tmp_path / "original")
+    harness = _open_rdp_terminal_harness(
+        tmp_path / "original",
+        service_account=None if actor_declaration == "user" else "svc-rdp",
+    )
     with harness.generator._rdp_lifecycle_journal_lock:
         original_entry = next(iter(harness.generator._pending_rdp_lifecycle_continuations.values()))
     prepared = original_entry.continuation.prepared
     systems = [prepared.target_system]
     if prepared.source_system is not None:
         systems.append(prepared.source_system)
-    environment = SimpleNamespace(systems=systems, users=[prepared.user])
+    environment = SimpleNamespace(
+        systems=systems,
+        users=[prepared.user] if actor_declaration == "user" else [],
+        service_accounts=[prepared.user.username] if actor_declaration == "service-account" else [],
+    )
     harness.generator._scenario_environment = environment
 
     state_seal = StateManagerParticipant(harness.state).prepare_checkpoint(0)
@@ -747,6 +763,11 @@ def test_rdp_checkpoint_rebinds_future_lifecycle_to_fresh_authorities(tmp_path: 
     )
     RdpSessionManagerParticipant(fresh_rdp).restore_checkpoint(rdp_seal.head.payload, ())
     restored_activity = ActivityGeneratorStateParticipant(fresh_generator)
+    if actor_declaration == "missing":
+        with pytest.raises(CheckpointCorruptionError, match="actor is absent from the environment"):
+            restored_activity.restore_checkpoint(activity_seal.head.payload, ())
+        _close_rdp_terminal_harness(harness)
+        return
     restored_activity.restore_checkpoint(activity_seal.head.payload, ())
 
     restored_document = loads(restored_activity.prepare_checkpoint(1).head.payload)
@@ -757,6 +778,7 @@ def test_rdp_checkpoint_rebinds_future_lifecycle_to_fresh_authorities(tmp_path: 
     assert fresh_generator.rdp_lifecycle_journal_census().pending_generations == 1
     restored_entry = next(iter(fresh_generator._pending_rdp_lifecycle_continuations.values()))
     assert restored_entry.continuation.prepared.manager is fresh_rdp
+    assert restored_entry.continuation.prepared.user == prepared.user
     assert restored_entry.continuation.session == fresh_rdp.get(
         original_entry.continuation.session.identity.logical_session_id
     )

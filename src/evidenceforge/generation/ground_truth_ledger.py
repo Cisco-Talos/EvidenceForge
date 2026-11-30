@@ -288,6 +288,8 @@ def _facts(event: CanonicalOccurrence) -> dict[str, JsonValue]:
             "execution_id": actor.execution_id,
             "start_time": actor.started_at.isoformat(),
         }
+        if event.event_type == "process_access":
+            result["actor_process"]["logon_id"] = actor.logon_id
     endpoint = event.network_endpoint
     if endpoint is not None:
         result["network_endpoint"] = {

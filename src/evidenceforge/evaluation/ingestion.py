@@ -20,6 +20,7 @@ from evidenceforge.evaluation.pillars.plausibility import (
 from evidenceforge.evaluation.pillars.timing import (
     _extract_system_service,
     _is_rate_plausibility_user_event,
+    _rate_plausibility_principal,
 )
 from evidenceforge.evaluation.rules import load_rules_file
 from evidenceforge.evaluation.storage import (
@@ -121,7 +122,12 @@ class IngestionStatistics:
         if user:
             append_group(self.users, user, timestamp, sort=timestamp)
             if _is_rate_plausibility_user_event(record):
-                append_group(self.rate_users, user, timestamp, sort=timestamp)
+                append_group(
+                    self.rate_users,
+                    _rate_plausibility_principal(record, user),
+                    timestamp,
+                    sort=timestamp,
+                )
             if user in self.system_accounts:
                 hostname = _extract_hostname(record)
                 service = _extract_system_service(record)

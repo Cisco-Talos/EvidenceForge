@@ -1,7 +1,7 @@
 schema_version: '1.0'
-current_revision: 581
+current_revision: 586
 history_start_revision: 1
-behavior_surface_sha256: ad52a2821e5ccb5002c88e4b46e70c00c10a6e874ba847886585a06890749f05
+behavior_surface_sha256: 66d7d6b403889709e1426be021dbf14e0cf056e1d9b93e5644938cece6e3914f
 changes:
 - revision: 1
   id: initial-generation-behavior-contract
@@ -6724,3 +6724,49 @@ changes:
   - generation-failure-cleanup
   formats: []
   summary: Provision exact profiles for declared service accounts on authored process and session hosts. Report the original generation error before failure cleanup.
+- revision: 582
+  id: batch-windows-terminal-publication
+  impact: none
+  domains:
+  - source-finalization
+  - source-finalization-recovery
+  formats:
+  - windows_event_security
+  - windows_event_sysmon
+  summary: Stream sealed Windows Security and Sysmon rows in bounded ranges and sync one block per output file before advancing the source journal.
+- revision: 583
+  id: restore-rdp-service-account-actors
+  impact: none
+  domains:
+  - rdp-session-lifecycle
+  - checkpoint-recovery
+  formats: []
+  summary: Restore checkpointed RDP actors through the same declared service and built-in account resolver used by the engine. Verify the recovered actor against the authenticated session principal.
+- revision: 584
+  id: restore-staged-archive-actors
+  impact: none
+  domains:
+  - checkpoint-recovery
+  formats: []
+  summary: Resolve saved staged-archive actors through authored actor lookup so declared service accounts and built-ins survive checkpoint restoration.
+- revision: 585
+  id: verify-native-ground-truth-capture-and-timing
+  impact: localized
+  domains:
+  - ground-truth-source-contracts
+  - source-timing-provenance
+  formats:
+  - ecar
+  - windows_event_security
+  - zeek_conn
+  - zeek_ocsp
+  summary: Use sensor-visible TCP bounds and OCSP analyzer visibility in ground truth. Bind NTLM evidence to native timestamps and record eCAR opener and session closure timing dependencies.
+- revision: 586
+  id: ground-truth-zeek-dns-answer-projection
+  impact: localized
+  domains:
+  - ground-truth-source-contracts
+  formats:
+  - zeek_dns
+  summary: Compare canonical DNS answers using Zeek's native answer summaries,
+    preserving the full wire values and support for earlier ground-truth receipts.

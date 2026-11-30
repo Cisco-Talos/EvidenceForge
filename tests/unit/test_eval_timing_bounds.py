@@ -24,8 +24,11 @@
 
 from datetime import UTC, datetime, timedelta
 
+import pytest
+
 from evidenceforge.evaluation.parsers import ParsedRecord
 from evidenceforge.evaluation.pillars.timing import TimingScorer as TemporalRealismScorer
+from evidenceforge.utils.time import resolve_time_window
 
 # Monday 2024-01-15, 10:00 UTC — weekday() == 0 (Mon), hour == 10
 T0 = datetime(2024, 1, 15, 10, 0, 0, tzinfo=UTC)
@@ -148,88 +151,73 @@ class TestAttackChainTiming:
 
 
 class TestDiurnalPattern:
-    def _make_work_hour_events(self, count: int) -> list[datetime]:
-        """Return `count` events all during Mon-Fri work hours (9-16 UTC)."""
+    @pytest.mark.parametrize("duration", ["48h", "168h"])
+    @pytest.mark.parametrize(
+        ("work_count", "off_count", "minimum"), [(18, 1, 95), (1, 1, 0), (1, 18, 0)]
+    )
+    def test_uses_collection_exposure(
+        self, duration: str, work_count: int, off_count: int, minimum: int
+    ) -> None:
+        scenario = _make_scenario(personas=True, work_hours="9am-5pm")
+        scenario.time_window.start = T0.replace(hour=6) + timedelta(days=1)
+        scenario.time_window.duration = duration
+        start, end = resolve_time_window(scenario.time_window)
+        hours = set(scenario.personas[0].work_hours_parsed["hours"])
         events = []
-        # Each Monday of multiple weeks, spread across hours 9-16
-        week = 0
-        for i in range(count):
-            # Cycle through Mon(0)-Fri(4) and hours 9-16
-            day_offset = i % 5  # 0=Mon .. 4=Fri
-            hour = 9 + (i % 8)  # hours 9 through 16
-            if i % 5 == 0 and i > 0:
-                week += 1
-            dt = T0 + timedelta(weeks=week, days=day_offset, hours=(hour - 10))
-            events.append(dt)
-        return events
+        cursor = start
+        while cursor < end:
+            count = work_count if cursor.weekday() < 5 and cursor.hour in hours else off_count
+            events.extend(cursor + timedelta(minutes=minute) for minute in range(count))
+            cursor += timedelta(hours=1)
 
-    def _make_uniform_events(self, count: int) -> list[datetime]:
-        """Return `count` events spread uniformly across all 168 hour×weekday buckets."""
-        events = []
-        # Step through every hour of a week repeatedly
-        for i in range(count):
-            hour_in_week = i % 168
-            day = hour_in_week // 24
-            hour = hour_in_week % 24
-            dt = T0 + timedelta(days=day, hours=(hour - 10))
-            events.append(dt)
-        return events
-
-    def test_work_hour_events_score_high(self):
-        """30 events tightly in work hours should have low JSD vs reference → high score."""
-        scenario = _make_scenario(personas=True, work_hours="9am-5pm")
-        events = self._make_work_hour_events(30)
-        user_events = {"jsmith": events}
         scorer = TemporalRealismScorer()
-        result = scorer._score_diurnal_pattern(user_events, scenario)
-        # JSD close to 0 but not below the artificially-uniform threshold of 0.01
-        # Work-hour events are concentrated; score should be > 0.
-        # The scorer penalises jsd < 0.01 (too uniform), but genuine work-hour
-        # concentration will push JSD above that floor — so score should be > 0.
-        assert result.score > 0.0
+        score = scorer._score_diurnal_pattern({"jsmith": events}, scenario)
+        # Warmup or post-window records must not extend the exposure.
+        outside = [start - timedelta(hours=1)] * 100 + [end] * 100
+        assert scorer._score_diurnal_pattern({"jsmith": events + outside}, scenario) == score
+        assert score.score is not None
+        if minimum:
+            assert score.score > minimum
+        else:
+            assert score.score < 50
 
-    def test_uniform_events_score_low(self):
-        """Events spread uniformly over all 168 buckets look artificially uniform → low score."""
-        scenario = _make_scenario(personas=True, work_hours="9am-5pm")
-        events = self._make_uniform_events(168)  # exactly one per bucket
-        user_events = {"jsmith": events}
-        scorer = TemporalRealismScorer()
-        result = scorer._score_diurnal_pattern(user_events, scenario)
-        # Uniform distribution has JSD << 0.01 vs work-hours reference → near-zero score
-        assert result.score < 50.0
+    def test_partial_hours_and_dst_fold_weight_actual_exposure(self, monkeypatch) -> None:
+        scenario = _make_scenario()
+        from evidenceforge.models.scenario import Timezone
 
-    def test_short_scenario_span_is_skipped(self):
-        """Events spanning <24h on a single weekday → skipped (not measurable)."""
-        scenario = _make_scenario(personas=True, work_hours="9am-5pm")
-        events = [T0 + timedelta(hours=i) for i in range(10)]
-        user_events = {"jsmith": events}
-        scorer = TemporalRealismScorer()
-        result = scorer._score_diurnal_pattern(user_events, scenario)
+        scenario.environment.timezone = Timezone(default="America/New_York")
+        scenario.time_window.start = datetime(2024, 11, 3, 5, 30, tzinfo=UTC)
+        scenario.time_window.duration = "34h15m"
+        expected = {}
+
+        def divergence(_observed, reference):
+            expected.update(reference)
+            return 0.0
+
+        monkeypatch.setattr(
+            "evidenceforge.evaluation.pillars.timing._jensen_shannon_2d", divergence
+        )
+        events = [scenario.time_window.start + timedelta(minutes=i) for i in range(40)]
+        result = TemporalRealismScorer()._score_diurnal_pattern({"jsmith": events}, scenario)
+        assert result.score == 100
+        assert expected[6, 1] / expected[6, 2] == pytest.approx(1.5)
+        assert expected[0, 10] / expected[0, 9] == pytest.approx(0.75)
+
+    def test_short_collection_is_skipped(self) -> None:
+        scenario = _make_scenario()
+        events = [T0 + timedelta(hours=i) for i in range(36)]
+        result = TemporalRealismScorer()._score_diurnal_pattern({"jsmith": events}, scenario)
         assert result.skipped is True
         assert result.score is None
 
-    def test_no_personas_returns_100(self):
-        """Without personas, no user_to_persona entries → no scoring → 100.0."""
-        scenario = _make_scenario(personas=False)
-        events = [T0 + timedelta(hours=i) for i in range(40)]
-        user_events = {"jsmith": events}
-        scorer = TemporalRealismScorer()
-        result = scorer._score_diurnal_pattern(user_events, scenario)
-        assert result.score == 100.0
-
-    def test_empty_user_events_returns_100(self):
-        """No events at all → no users scored → 100.0."""
-        scenario = _make_scenario(personas=True)
-        scorer = TemporalRealismScorer()
-        result = scorer._score_diurnal_pattern({}, scenario)
-        assert result.score == 100.0
-
-    def test_score_key_and_name(self):
-        scenario = _make_scenario(personas=True)
-        scorer = TemporalRealismScorer()
-        result = scorer._score_diurnal_pattern({}, scenario)
+    @pytest.mark.parametrize("has_personas", [True, False])
+    def test_missing_population_is_unmeasured(self, has_personas: bool) -> None:
+        scenario = _make_scenario(personas=has_personas)
+        scenario.time_window.duration = "72h"
+        result = TemporalRealismScorer()._score_diurnal_pattern({}, scenario)
         assert result.key == "diurnal_pattern"
-        assert result.name == "Diurnal Pattern"
+        assert result.skipped
+        assert result.score is None
 
 
 def test_process_reference_timing_is_scoped_to_actor_and_system() -> None:

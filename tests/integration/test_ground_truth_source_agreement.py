@@ -843,3 +843,31 @@ def test_registry_consequences_reconcile_and_reject_factual_corruption(
     record.fields["registry_key"] = r"HKLM\Software\Incorrect"
     result, _ = evaluate_ground_truth(tmp_path, document, scenario, records)
     assert result.incorrect > 0
+
+
+def test_process_access_ground_truth_uses_opener_lifecycle(tmp_path: Path) -> None:
+    scenario = _scenario(
+        tmp_path,
+        [
+            {
+                "type": "process",
+                "process_name": r"C:\Windows\System32\cmd.exe",
+                "command_line": "cmd.exe /c echo diagnostic",
+            },
+            {"type": "process_access", "target_process": "lsass.exe"},
+        ],
+        formats=["ecar", "windows_event_sysmon"],
+    )
+    GenerationEngine(scenario, tmp_path).generate()
+    document, rows = _truth(tmp_path)
+    access = next(row for row in rows if row.kind == "process_access")
+    actor = access.facts["actor_process"]
+    target = access.facts["subject_identity"]
+    assert actor["object_id"] != target["object_id"]
+    source = next(item for item in access.source_expectations if item.format == "ecar")
+    timing = source.provenance["timing"]
+    assert timing["object_id"] == actor["object_id"]
+    assert timing["execution_id"] == actor["execution_id"]
+    records, _ = EvaluationEngine(tmp_path, scenario)._parse_all_logs()
+    result, _ = evaluate_ground_truth(tmp_path, document, scenario, records)
+    assert result.score == 100, result.findings

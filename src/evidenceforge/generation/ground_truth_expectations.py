@@ -10,6 +10,7 @@ from typing import TYPE_CHECKING
 from evidenceforge.events.collection_policy import canonical_source_hostname, sensor_source_hostname
 from evidenceforge.events.evidence_projection import (
     candidate_formats,
+    file_analyzer_visible,
     host_routes,
     native_requirements,
     projection_phase,
@@ -326,24 +327,16 @@ class GroundTruthExpectationPlanner:
                     )
 
                     condition("capability", capable, capability_reason)
-                    if fmt in {"zeek_pe", "zeek_x509"} and source_id in views:
-                        ids = {
-                            item.get("id") or item.get("fuid")
-                            for item in facts.get(
-                                "pe_analyses" if fmt == "zeek_pe" else "x509_chain", []
-                            )
-                        }
-                        visible = any(
-                            item["analyzers_visible"]
-                            for item in views[source_id].files
-                            if item["canonical_id"] in ids
+                    if (
+                        fmt in {"zeek_pe", "zeek_x509", "zeek_ocsp"}
+                        and source_id in views
+                        and not file_analyzer_visible(fmt, facts, views[source_id].files)
+                    ):
+                        conditions[-1] = GroundTruthCondition(
+                            stage="capability",
+                            state="excluded",
+                            reason="incomplete_payload_visibility",
                         )
-                        if not visible:
-                            conditions[-1] = GroundTruthCondition(
-                                stage="capability",
-                                state="excluded",
-                                reason="incomplete_payload_visibility",
-                            )
                     source_time = (
                         target.envelope.observed_time if target is not None else None
                     ) or event.timestamp

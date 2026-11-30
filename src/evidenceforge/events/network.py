@@ -280,6 +280,14 @@ class FileSensorObservation:
                 raise ValueError("File observations must account for the complete canonical file")
 
 
+def tcp_stream_boundaries(protocol: str, history: str) -> tuple[bool, bool]:
+    """Return whether each direction has source-visible TCP opening and ending flags."""
+    return (
+        protocol == "tcp" and ("S" in history or "H" in history) and "F" in history,
+        protocol == "tcp" and ("s" in history or "h" in history) and "f" in history,
+    )
+
+
 @dataclass(frozen=True, slots=True)
 class TcpStreamExtent:
     """Sequence-derived payload extent, separate from captured packet volume.

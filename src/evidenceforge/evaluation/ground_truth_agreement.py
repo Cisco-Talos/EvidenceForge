@@ -22,6 +22,7 @@ from evidenceforge.config.observation_profiles import get_observation_profile
 from evidenceforge.events.collection_policy import canonical_source_hostname, sensor_source_hostname
 from evidenceforge.events.evidence_projection import (
     candidate_formats,
+    file_analyzer_visible,
     host_routes,
     native_requirements,
     projection_phase,
@@ -298,24 +299,44 @@ class _RecordIndex:
         )
         if fmt in {"bash_history", "zsh_history", "web_access", "proxy_access"}:
             quantum = 1_000_000
-        if quantum and timing == "point":
-            start = (int(anchor.timestamp() * 1_000_000) // quantum) * quantum / 1_000_000
-            end = ((int(anchor.timestamp() * 1_000_000) // quantum) + 1) * quantum / 1_000_000
+        ntlm_point = (
+            fmt == "windows_event_security" and row.kind == "ntlm_validation" and timing == "point"
+        )
+        if ntlm_point:
+            # A legacy Snare row can identify only the second. Modern Snare and
+            # Windows XML retain the exact native time of the validation.
+            start = anchor.replace(microsecond=0).timestamp()
+            end = start + 1
+        elif quantum and timing == "point":
+            start = (round(anchor.timestamp() * 1_000_000) // quantum) * quantum / 1_000_000
+            end = ((round(anchor.timestamp() * 1_000_000) // quantum) + 1) * quantum / 1_000_000
         if timing == "interval":
             network = row.facts.get("network") or {}
             if network.get("closed_at"):
                 end = max(end, datetime.fromisoformat(network["closed_at"]).timestamp() + 2)
         key = (fmt, host)
         items = self.buckets.get(key, [])
+        exclusive = bool(quantum and timing == "point")
         if isinstance(items, SpillSequence):
-            return items.in_range(start, end, exclusive_upper=bool(quantum and timing == "point"))
-        if self.times is None:
+            candidates = items.in_range(start, end, exclusive_upper=exclusive)
+        elif self.times is not None:
+            times = self.times.get(key, [])
+            upper = bisect_left(times, end) if exclusive else bisect_right(times, end)
+            candidates = items[bisect_left(times, start) : upper]
+        else:
             return []
-        times = self.times.get(key, [])
-        upper = (
-            bisect_left(times, end) if quantum and timing == "point" else bisect_right(times, end)
-        )
-        return items[bisect_left(times, start) : upper]
+        if ntlm_point:
+            return [
+                record
+                for record in candidates
+                if self.time(record) == anchor
+                or (
+                    record.fields.get("SnareTimeCreated")
+                    and not record.fields.get("ProjectionVersion")
+                    and self.time(record) == anchor.replace(microsecond=0)
+                )
+            ]
+        return candidates
 
 
 def _normalize_ip(value: str) -> ipaddress.IPv4Address | ipaddress.IPv6Address | None:
@@ -889,15 +910,14 @@ def _expectation_errors(
             or view.sensor_identity != sensor_source_hostname(sensor.hostname, sensor.name)
         ):
             errors.append("capture_profile_identity_disagreement")
-        if expectation.format in {"zeek_pe", "zeek_x509"}:
-            ids = {
-                item.get("id") or item.get("fuid")
-                for item in row.facts.get(
-                    "pe_analyses" if expectation.format == "zeek_pe" else "x509_chain", []
-                )
-            }
-            known["capability"] = known["capability"] and any(
-                item["analyzers_visible"] for item in view.files if item["canonical_id"] in ids
+        # Earlier bundles recorded OCSP file-level absence under a present source envelope.
+        if expectation.format in {"zeek_pe", "zeek_x509"} or (
+            expectation.format == "zeek_ocsp"
+            and expectation.expected == "absent"
+            and expectation.reason == "incomplete_payload_visibility"
+        ):
+            known["capability"] = known["capability"] and file_analyzer_visible(
+                expectation.format, row.facts, view.files
             )
     for stage, allowed in known.items():
         if stage not in stages or (stages[stage].state == "eligible") != allowed:
@@ -1653,6 +1673,19 @@ def evaluate_ground_truth(
                 if not proof_errors and expectation.provenance.get("timing"):
                     errors = [code for code in errors if code != "unjustified_source_time"]
                 errors.extend(proof_errors)
+            if (
+                expectation.format == "ecar"
+                and row.kind == "logoff"
+                and expectation.expected == "present"
+                and ("unjustified_source_time" in errors or expectation.provenance.get("timing"))
+            ):
+                from evidenceforge.evaluation.source_timing_proof import verify_ecar_session_closure
+
+                closure_errors = verify_ecar_session_closure(
+                    row, expectation, index, timing_points, scenario
+                )
+                errors = [code for code in errors if code != "unjustified_source_time"]
+                errors.extend(closure_errors)
             if contract_invalid:
                 errors.append("unverifiable_projection_contract")
             if (
@@ -1738,6 +1771,19 @@ def evaluate_ground_truth(
                     limitations.add(
                         "Earlier feature bundle lacks process transition identities and before/after facts; regenerate for complete verification."
                     )
+                if expectation.requirements != expected_requirements and (
+                    expectation.format in {"zeek_conn", "zeek_dns"}
+                    or (
+                        expectation.format == "windows_event_security"
+                        and row.kind == "ntlm_validation"
+                    )
+                ):
+                    legacy_requirements = [
+                        item.model_dump(mode="json")
+                        for item in native_requirements(
+                            *args, source_view=source_view, legacy_source_values=True
+                        )
+                    ]
                 if expectation.requirements not in (expected_requirements, legacy_requirements):
                     errors.append("invalid_required_fact_contract")
             except (ValueError, KeyError) as exc:
@@ -1913,7 +1959,11 @@ def evaluate_ground_truth(
                         for record in matched
                     ):
                         time_ok = False
-            if expectation.expected == "absent":
+            if expectation.expected == "absent" or (
+                expectation.format == "zeek_ocsp"
+                and requirements
+                and all(requirement.expected == "absent" for requirement in requirements)
+            ):
                 action.expected_absences += 1
                 if found:
                     errors.append("unexpected_evidence")

@@ -1,7 +1,7 @@
 # Copyright (c) 2026 Cisco Systems, Inc. and its affiliates
 # SPDX-License-Identifier: MIT
 
-"""Shared DNS TXT wire-character-string partitioning."""
+"""Shared DNS wire-character strings and native answer projections."""
 
 
 def dns_txt_character_strings(answer: str) -> tuple[str, ...]:
@@ -23,3 +23,20 @@ def dns_txt_character_strings(answer: str) -> tuple[str, ...]:
         size += width
     strings.append("".join(current))
     return tuple(strings)
+
+
+def zeek_dns_answer(query_type: str, answer: str) -> str:
+    """Project canonical RDATA into Zeek's native per-type answer summary."""
+    parts = answer.split()
+    if query_type == "SRV" and len(parts) == 4 and all(p.isdecimal() for p in parts[:3]):
+        return parts[3]
+    if query_type == "MX" and len(parts) == 2 and parts[0].isdecimal():
+        return parts[1]
+    if query_type == "SOA" and len(parts) == 7:
+        return parts[0]
+    if query_type in {"TXT", "SPF"}:
+        return " ".join(
+            f"{query_type} {len(part.encode('utf-8'))} {part}"
+            for part in dns_txt_character_strings(answer)
+        )
+    return answer

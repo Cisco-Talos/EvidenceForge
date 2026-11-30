@@ -106,6 +106,7 @@ from evidenceforge.generation.emitters.windows_snare import (
     render_windows_security_snare_syslog,
 )
 from evidenceforge.generation.source_finalization import (
+    SOURCE_FINALIZATION_CHUNK_BYTES,
     ExactChunkPublisher,
     ExactSourceRow,
     SourceFinalizationEpoch,
@@ -129,9 +130,6 @@ _FROZEN_TIMING_MARKER = "windows-security-frozen-timing-v1"
 _DEFAULT_FINALIZATION_ROW_CAPACITY = 2_000_000
 _DEFAULT_FINALIZATION_BYTE_CAPACITY = 2 * 1024 * 1024 * 1024
 _DEFAULT_FINALIZATION_ROUTE_CAPACITY = 100_000
-_FINALIZATION_CHUNK_ROWS = 512
-_FINALIZATION_CHUNK_BYTES = 16 * 1024 * 1024
-_FINALIZATION_CHUNK_ROUTES = 128
 _NOFOLLOW = getattr(os, "O_NOFOLLOW", 0)
 _DIRECTORY = getattr(os, "O_DIRECTORY", 0)
 _SQLITE_COMPANION_SUFFIXES = ("-journal", "-wal", "-shm")
@@ -1110,15 +1108,6 @@ class _WindowsSourceFinalizationEpoch(SourceFinalizationEpoch):
         self._output_target = output_target
         self._header = header
         self._footer = footer
-
-
-@dataclass(frozen=True, slots=True)
-class _WindowsFinalChunk:
-    """One bounded page loaded from immutable Windows final-row storage."""
-
-    chunk_id: int
-    end_sequence: int
-    rows: tuple[ExactSourceRow, ...]
 
 
 @dataclass(slots=True)
@@ -2937,7 +2926,7 @@ class WindowsEventEmitter(LogEmitter):
                     "Legacy Windows candidate cannot retain finalization capacity"
                 )
             return
-        if payload_bytes > _FINALIZATION_CHUNK_BYTES:
+        if payload_bytes > SOURCE_FINALIZATION_CHUNK_BYTES:
             raise SourceFinalizationError(
                 "Windows candidate row exceeds the finalization chunk byte capacity"
             )
@@ -3831,7 +3820,7 @@ class WindowsEventEmitter(LogEmitter):
             payload_bytes = len(payload.encode("utf-8"))
             if (
                 _windows_source_finalization_bound(self)
-                and payload_bytes > _FINALIZATION_CHUNK_BYTES
+                and payload_bytes > SOURCE_FINALIZATION_CHUNK_BYTES
             ):
                 raise SourceFinalizationError(
                     "Windows candidate row exceeds the finalization chunk byte capacity"
@@ -5846,7 +5835,7 @@ class WindowsEventEmitter(LogEmitter):
                     route_kind, route_key, writer, rendered = final
                     self._route_id_unlocked(route_kind, route_key, writer)
                     rendered_bytes = len(rendered.encode("utf-8"))
-                    if rendered_bytes > _FINALIZATION_CHUNK_BYTES:
+                    if rendered_bytes > SOURCE_FINALIZATION_CHUNK_BYTES:
                         raise SourceFinalizationError(
                             "Windows final row exceeds the exact publication byte capacity"
                         )
@@ -5990,44 +5979,6 @@ class WindowsEventEmitter(LogEmitter):
 
         return source_journal.read_final_row_unlocked(self, ordinal, provider="Windows")
 
-    def _read_final_chunk_unlocked(self, cursor: int, final_rows: int) -> _WindowsFinalChunk | None:
-        """Load one bounded immutable chunk from the private journal."""
-
-        if cursor >= final_rows:
-            return None
-        connection = self._spool_conn
-        if connection is None:
-            raise SourceFinalizationError("Windows source journal is not open")
-        rows: list[ExactSourceRow] = []
-        retained_bytes = 0
-        route_ids: set[int] = set()
-        while len(rows) < _FINALIZATION_CHUNK_ROWS and cursor + len(rows) < final_rows:
-            ordinal = cursor + len(rows)
-            row = self._read_final_row_unlocked(ordinal)
-            encoded_size = len(row.content.encode("utf-8"))
-            writer = row.writer
-            next_bytes = retained_bytes + encoded_size
-            next_route_ids = route_ids | {id(writer)}
-            if rows and (
-                next_bytes > _FINALIZATION_CHUNK_BYTES
-                or len(next_route_ids) > _FINALIZATION_CHUNK_ROUTES
-            ):
-                break
-            if next_bytes > _FINALIZATION_CHUNK_BYTES:
-                raise SourceFinalizationError(
-                    "Windows immutable row exceeds exact chunk byte capacity"
-                )
-            retained_bytes = next_bytes
-            route_ids = next_route_ids
-            rows.append(row)
-        if not rows:
-            raise SourceFinalizationError("Windows source chunk could not make bounded progress")
-        return _WindowsFinalChunk(
-            chunk_id=cursor,
-            end_sequence=cursor + len(rows),
-            rows=tuple(rows),
-        )
-
     def _source_checkpoint_at_least_unlocked(self, cursor: int) -> bool:
         """Return whether the durable source cursor covers one exact child."""
 
@@ -6112,8 +6063,10 @@ class WindowsEventEmitter(LogEmitter):
                     raise SourceFinalizationError(
                         "Windows source journal left its exact publication phase"
                     )
-                chunk = self._read_final_chunk_unlocked(cursor, final_rows)
-            if chunk is None:
+                rows = source_journal.read_final_chunk_unlocked(
+                    self, cursor, final_rows, limits=publisher.chunk_limits, provider="Windows"
+                )
+            if not rows:
                 with self._file_lock:
                     if self._spool_conn is None:
                         raise SourceFinalizationError("Windows source journal is not open")
@@ -6138,16 +6091,13 @@ class WindowsEventEmitter(LogEmitter):
                 self._set_source_lifecycle_state("published")
                 return
 
+            end = cursor + len(rows)
             publisher.publish_chunk(
                 epoch,
-                chunk.chunk_id,
-                chunk.rows,
-                is_checkpointed=lambda end=chunk.end_sequence: self._source_checkpoint_at_least(
-                    end
-                ),
-                checkpoint=lambda start=chunk.chunk_id, end=chunk.end_sequence: (
-                    self._checkpoint_source_chunk(start, end)
-                ),
+                cursor,
+                rows,
+                is_checkpointed=lambda end=end: self._source_checkpoint_at_least(end),
+                checkpoint=lambda start=cursor, end=end: self._checkpoint_source_chunk(start, end),
             )
 
     def exact_candidate_census(self) -> WindowsExactCandidateCensus:

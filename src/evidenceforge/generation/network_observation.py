@@ -27,6 +27,7 @@ from evidenceforge.events.network import (
     NetworkTuple,
     TcpStreamExtent,
     tcp_history_packet_minima,
+    tcp_stream_boundaries,
     validate_tcp_history_packets,
 )
 from evidenceforge.generation.activity.timing_profiles import (
@@ -94,18 +95,9 @@ def plan_tcp_stream_extent(
     canonical: NetworkTrafficLedger, protocol: str, history: str
 ) -> TcpStreamExtent | None:
     """Retain full-wire sequence extent only for source-visible complete boundaries."""
-    if protocol != "tcp":
-        return None
-    orig = (
-        canonical.orig.payload_bytes
-        if ("S" in history or "H" in history) and "F" in history
-        else None
-    )
-    resp = (
-        canonical.resp.payload_bytes
-        if ("s" in history or "h" in history) and "f" in history
-        else None
-    )
+    orig_complete, resp_complete = tcp_stream_boundaries(protocol, history)
+    orig = canonical.orig.payload_bytes if orig_complete else None
+    resp = canonical.resp.payload_bytes if resp_complete else None
     return None if orig is None and resp is None else TcpStreamExtent(orig, resp)
 
 

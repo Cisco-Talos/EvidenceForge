@@ -15,7 +15,7 @@ import sqlite3
 import stat
 import tempfile
 from collections.abc import Iterator
-from contextlib import contextmanager
+from contextlib import closing, contextmanager
 from pathlib import Path
 from threading import get_ident
 from typing import TYPE_CHECKING, Any
@@ -540,6 +540,12 @@ def read_final_row_unlocked(self: SourceOwner, ordinal: int, *, provider: str) -
     ).fetchone()
     if row is None:
         raise SourceFinalizationError(f"{provider} immutable final row is missing")
+    return _decode_final_row(self, row, provider=provider)[0]
+
+
+def _decode_final_row(
+    self: SourceOwner, row: tuple[Any, ...], *, provider: str
+) -> tuple[ExactSourceRow, int]:
     route_kind, route_key, rendered, payload_bytes, payload_digest = row
     if (
         type(route_kind) is not str
@@ -553,10 +559,64 @@ def read_final_row_unlocked(self: SourceOwner, ordinal: int, *, provider: str) -
     encoded = rendered.encode("utf-8")
     if len(encoded) != payload_bytes or hashlib.sha256(encoded).hexdigest() != payload_digest:
         raise SourceFinalizationError(f"{provider} immutable final row failed validation")
-    return ExactSourceRow(
-        writer=self._resolve_sealed_writer_unlocked(route_kind, route_key),
-        content=rendered,
+    return (
+        ExactSourceRow(
+            writer=self._resolve_sealed_writer_unlocked(route_kind, route_key),
+            content=rendered,
+        ),
+        payload_bytes,
     )
+
+
+def read_final_chunk_unlocked(
+    self: SourceOwner,
+    cursor: int,
+    final_rows: int,
+    *,
+    limits: tuple[int, int, int],
+    provider: str,
+) -> tuple[ExactSourceRow, ...]:
+    """Stream one bounded, contiguous range of sealed rows through a single query."""
+
+    if cursor >= final_rows:
+        return ()
+    connection = self._spool_conn
+    if connection is None:
+        raise SourceFinalizationError(f"{provider} source journal is not open")
+    row_limit, byte_limit, route_limit = limits
+    end = min(cursor + row_limit, final_rows)
+    rows: list[ExactSourceRow] = []
+    retained_bytes = 0
+    routes: set[int] = set()
+    with closing(
+        connection.execute(
+            """SELECT ordinal, route_kind, route_key, payload, payload_bytes, payload_digest
+               FROM events WHERE phase = ? AND ordinal >= ? AND ordinal < ? ORDER BY ordinal""",
+            ("final", cursor, end),
+        )
+    ) as records:
+        for ordinal, *record in records:
+            if ordinal != cursor + len(rows):
+                raise SourceFinalizationError(f"{provider} immutable final row is missing")
+            row, payload_bytes = _decode_final_row(self, tuple(record), provider=provider)
+            writer_id = id(row.writer)
+            if rows and (
+                retained_bytes + payload_bytes > byte_limit
+                or writer_id not in routes
+                and len(routes) == route_limit
+            ):
+                break
+            if payload_bytes > byte_limit:
+                raise SourceFinalizationError(
+                    f"{provider} immutable row exceeds exact chunk byte capacity"
+                )
+            rows.append(row)
+            retained_bytes += payload_bytes
+            routes.add(writer_id)
+        else:
+            if cursor + len(rows) != end:
+                raise SourceFinalizationError(f"{provider} immutable final row is missing")
+    return tuple(rows)
 
 
 def finish_exact_candidate_terminal_cleanup(self: SourceOwner, *, provider: str) -> None:

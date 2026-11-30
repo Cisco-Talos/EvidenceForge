@@ -30,7 +30,6 @@ consistent synthetic security logs across multiple formats.
 from __future__ import annotations
 
 import logging
-import math
 import random
 import sqlite3
 from collections.abc import Callable
@@ -73,7 +72,11 @@ from evidenceforge.generation.state_manager import StateManager
 from evidenceforge.generation.suspension import GenerationSuspendedError
 from evidenceforge.generation.timing import TimingRuntime
 from evidenceforge.generation.workload import WorkloadLimits, estimate_workload
-from evidenceforge.generation.world_model import WorldModel, WorldPlanner
+from evidenceforge.generation.world_model import (
+    WorldModel,
+    WorldPlanner,
+    resolve_declared_service_actor,
+)
 from evidenceforge.models.exceptions import StateError
 from evidenceforge.models.scenario import Scenario, System, User
 from evidenceforge.output_targets import (
@@ -87,8 +90,7 @@ from evidenceforge.utils.rng import (
     generation_seed_scope,
     reset_thread_rng,
 )
-from evidenceforge.utils.time import parse_duration, resolve_time_window
-from evidenceforge.validation.schema import BUILTIN_ACCOUNTS
+from evidenceforge.utils.time import generation_warmup_duration, resolve_time_window
 
 logger = logging.getLogger(__name__)
 
@@ -1040,13 +1042,7 @@ class GenerationEngine(EmitterSetupMixin, BaselineMixin, StorylineMixin):
         # Compute warm-up period (snapped to whole hours so _generate_hour()
         # never produces events that overlap with the real baseline loop)
         warmup_str = self.scenario.time_window.warmup
-        if warmup_str:
-            raw_duration = parse_duration(warmup_str)
-            warmup_hours = max(1, math.ceil(raw_duration.total_seconds() / 3600))
-            self.warmup_duration = timedelta(hours=warmup_hours)
-        else:
-            # Default: 8 hours if not specified (warmup is always on)
-            self.warmup_duration = timedelta(hours=8)
+        self.warmup_duration = generation_warmup_duration(self.scenario.time_window)
         self.warmup_start_time = self.start_time - self.warmup_duration
         # Epoch for periodic schedules (DNS, SMB) — covers warm-up + real window
         self._generation_epoch = self.warmup_start_time
@@ -1470,20 +1466,9 @@ class GenerationEngine(EmitterSetupMixin, BaselineMixin, StorylineMixin):
         For service and built-in accounts, returns a synthetic User object
         with the account name as the username.
         """
-        user = self._find_user(actor_name)
-        if user:
-            return user
-
-        service_accounts = set(self.scenario.environment.service_accounts)
-        if actor_name in BUILTIN_ACCOUNTS or actor_name in service_accounts:
-            return User(
-                username=actor_name,
-                full_name=actor_name,
-                email=f"{actor_name.lower().replace(' ', '.')}@system.local",
-                enabled=True,
-            )
-
-        return None
+        return self._find_user(actor_name) or resolve_declared_service_actor(
+            actor_name, self.scenario.environment.service_accounts
+        )
 
     def _find_system(self, hostname: str) -> System | None:
         """Find system by hostname."""

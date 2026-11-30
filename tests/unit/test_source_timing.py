@@ -489,6 +489,13 @@ def test_ecar_logout_finalized_time_consumes_bundle_closure_plan() -> None:
     assert planned_logoff.timestamp == canonical_end
     assert logout_time > login_time
     assert logout_time - login_time >= canonical_end - login_event.timestamp
+    receipt = planned_logoff.source_timing.validation_receipts[
+        f"ecar:{login_event.dst_host.hostname.casefold()}"
+    ]
+    assert receipt["group_id"] == lifecycle.group_id
+    assert receipt["source_login"] == login_time.isoformat()
+    assert receipt["native_time"] == logout_time.isoformat()
+    assert receipt in planned_logoff.source_timing._clone().validation_receipts.values()
 
 
 def test_machine_logon_follows_visible_kerberos_service_ticket() -> None:

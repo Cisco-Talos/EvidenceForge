@@ -88,6 +88,7 @@ from evidenceforge.generation.emitters.windows_snare import (
     render_windows_sysmon_snare_syslog,
 )
 from evidenceforge.generation.source_finalization import (
+    SOURCE_FINALIZATION_CHUNK_BYTES,
     ExactChunkPublisher,
     ExactSourceRow,
     SourceFinalizationEpoch,
@@ -167,9 +168,6 @@ _EXACT_CANDIDATE_MARKER = "exact-candidate-v1"
 _DEFAULT_FINALIZATION_ROW_CAPACITY = 2_000_000
 _DEFAULT_FINALIZATION_BYTE_CAPACITY = 2 * 1024 * 1024 * 1024
 _DEFAULT_FINALIZATION_ROUTE_CAPACITY = 100_000
-_FINALIZATION_CHUNK_ROWS = 512
-_FINALIZATION_CHUNK_BYTES = 16 * 1024 * 1024
-_FINALIZATION_CHUNK_ROUTES = 128
 _NOFOLLOW = getattr(os, "O_NOFOLLOW", 0)
 _DIRECTORY = getattr(os, "O_DIRECTORY", 0)
 _SQLITE_COMPANION_SUFFIXES = ("-journal", "-wal", "-shm")
@@ -405,15 +403,6 @@ class _SysmonSourceFinalizationEpoch(SourceFinalizationEpoch):
         self._output_target = output_target
         self._header = header
         self._footer = footer
-
-
-@dataclass(frozen=True, slots=True)
-class _SysmonFinalChunk:
-    """One bounded page loaded from immutable final-row storage."""
-
-    chunk_id: int
-    end_sequence: int
-    rows: tuple[ExactSourceRow, ...]
 
 
 @dataclass(slots=True)
@@ -3052,7 +3041,7 @@ class SysmonEventEmitter(LogEmitter):
         for offset, event in enumerate(self._event_dicts):
             payload = _sysmon_spool_encode(event)
             payload_bytes = len(payload.encode("utf-8"))
-            if payload_bytes > _FINALIZATION_CHUNK_BYTES:
+            if payload_bytes > SOURCE_FINALIZATION_CHUNK_BYTES:
                 raise SourceFinalizationError(
                     "Sysmon candidate row exceeds the finalization chunk byte capacity"
                 )
@@ -3167,7 +3156,7 @@ class SysmonEventEmitter(LogEmitter):
         for sequence, event in candidate_rows:
             payload = _sysmon_spool_encode(event)
             payload_bytes = len(payload.encode("utf-8"))
-            if payload_bytes > _FINALIZATION_CHUNK_BYTES:
+            if payload_bytes > SOURCE_FINALIZATION_CHUNK_BYTES:
                 raise SourceFinalizationError(
                     f"Sysmon {phase_name} candidate exceeds the chunk byte capacity"
                 )
@@ -4054,7 +4043,7 @@ class SysmonEventEmitter(LogEmitter):
                     "Legacy Sysmon candidate cannot retain finalization capacity"
                 )
             return
-        if payload_bytes > _FINALIZATION_CHUNK_BYTES:
+        if payload_bytes > SOURCE_FINALIZATION_CHUNK_BYTES:
             raise SourceFinalizationError(
                 "Sysmon candidate row exceeds the finalization chunk byte capacity"
             )
@@ -5458,7 +5447,7 @@ class SysmonEventEmitter(LogEmitter):
                     self._route_id_unlocked(route_kind, route_key, writer)
                     encoded = rendered.encode("utf-8")
                     rendered_bytes = len(encoded)
-                    if rendered_bytes > _FINALIZATION_CHUNK_BYTES:
+                    if rendered_bytes > SOURCE_FINALIZATION_CHUNK_BYTES:
                         raise SourceFinalizationError(
                             "Sysmon final row exceeds exact publication byte capacity"
                         )
@@ -5585,44 +5574,6 @@ class SysmonEventEmitter(LogEmitter):
 
         return source_journal.read_final_row_unlocked(self, ordinal, provider="Sysmon")
 
-    def _read_final_chunk_unlocked(
-        self,
-        cursor: int,
-        final_rows: int,
-    ) -> _SysmonFinalChunk | None:
-        """Load one bounded immutable final-string chunk."""
-
-        if cursor >= final_rows:
-            return None
-        rows: list[ExactSourceRow] = []
-        retained_bytes = 0
-        route_ids: set[int] = set()
-        while len(rows) < _FINALIZATION_CHUNK_ROWS and cursor + len(rows) < final_rows:
-            ordinal = cursor + len(rows)
-            row = self._read_final_row_unlocked(ordinal)
-            encoded = row.content.encode("utf-8")
-            next_bytes = retained_bytes + len(encoded)
-            next_route_ids = route_ids | {id(row.writer)}
-            if rows and (
-                next_bytes > _FINALIZATION_CHUNK_BYTES
-                or len(next_route_ids) > _FINALIZATION_CHUNK_ROUTES
-            ):
-                break
-            if next_bytes > _FINALIZATION_CHUNK_BYTES:
-                raise SourceFinalizationError(
-                    "Sysmon immutable row exceeds exact chunk byte capacity"
-                )
-            retained_bytes = next_bytes
-            route_ids = next_route_ids
-            rows.append(row)
-        if not rows:
-            raise SourceFinalizationError("Sysmon source chunk could not make bounded progress")
-        return _SysmonFinalChunk(
-            chunk_id=cursor,
-            end_sequence=cursor + len(rows),
-            rows=tuple(rows),
-        )
-
     def _source_checkpoint_at_least_unlocked(self, cursor: int) -> bool:
         state = self._journal_state_unlocked()
         return int(state[6]) >= cursor
@@ -5699,8 +5650,10 @@ class SysmonEventEmitter(LogEmitter):
                     return
                 if phase != "sealed":
                     raise SourceFinalizationError("Sysmon journal left its exact publication phase")
-                chunk = self._read_final_chunk_unlocked(cursor, final_rows)
-            if chunk is None:
+                rows = source_journal.read_final_chunk_unlocked(
+                    self, cursor, final_rows, limits=publisher.chunk_limits, provider="Sysmon"
+                )
+            if not rows:
                 with self._file_lock:
                     if self._spool_conn is None:
                         raise SourceFinalizationError("Sysmon source journal is not open")
@@ -5725,16 +5678,13 @@ class SysmonEventEmitter(LogEmitter):
                 self._set_source_lifecycle_state("published")
                 return
 
+            end = cursor + len(rows)
             publisher.publish_chunk(
                 epoch,
-                chunk.chunk_id,
-                chunk.rows,
-                is_checkpointed=lambda end=chunk.end_sequence: self._source_checkpoint_at_least(
-                    end
-                ),
-                checkpoint=lambda start=chunk.chunk_id, end=chunk.end_sequence: (
-                    self._checkpoint_source_chunk(start, end)
-                ),
+                cursor,
+                rows,
+                is_checkpointed=lambda end=end: self._source_checkpoint_at_least(end),
+                checkpoint=lambda start=cursor, end=end: self._checkpoint_source_chunk(start, end),
             )
 
     def exact_candidate_census(self) -> SysmonExactCandidateCensus:

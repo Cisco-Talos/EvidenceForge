@@ -23,6 +23,7 @@
 """Time parsing and timezone utilities for EvidenceForge."""
 
 import fnmatch
+import math
 import re
 from datetime import UTC, datetime, timedelta
 
@@ -125,6 +126,14 @@ def resolve_time_window(time_window: TimeWindow) -> tuple[datetime, datetime]:
         raise ValueError("TimeWindow must have either end or duration")
 
     return start, end
+
+
+def generation_warmup_duration(time_window: TimeWindow) -> timedelta:
+    """Resolve the generation clock epoch's whole-hour warmup offset."""
+    if not time_window.warmup:
+        return timedelta(hours=8)
+    hours = math.ceil(parse_duration(time_window.warmup) / timedelta(hours=1))
+    return timedelta(hours=max(1, hours))
 
 
 def get_system_timezone(system_hostname: str, environment: Environment) -> str:

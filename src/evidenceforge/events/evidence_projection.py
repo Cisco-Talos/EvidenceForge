@@ -11,6 +11,7 @@ from evidenceforge.config.provider import _register_trusted_derived_cache
 from evidenceforge.events.collection_policy import CollectionCapability
 from evidenceforge.events.contracts import contract_for
 from evidenceforge.events.source_catalog import DEFAULT_SOURCE_CATALOG, SourceOwnerKind
+from evidenceforge.generation.dns_rdata import zeek_dns_answer
 
 
 class NativeEvidenceRequirement(BaseModel):
@@ -179,6 +180,20 @@ def projection_phase(format_name: str, kind: str, facts: dict) -> tuple[str | No
     return leg, phase
 
 
+def file_analyzer_visible(
+    format_name: str,
+    facts: dict,
+    files: list[dict],
+) -> bool:
+    """Check whether a projected file can drive the requested analyzer."""
+    if format_name == "zeek_ocsp":
+        entries = [facts.get("ocsp") or {}]
+    else:
+        entries = facts.get("pe_analyses" if format_name == "zeek_pe" else "x509_chain", [])
+    ids = {item.get("id") or item.get("fuid") for item in entries}
+    return any(item["analyzers_visible"] for item in files if item["canonical_id"] in ids)
+
+
 def native_requirements(
     format_name: str,
     kind: str,
@@ -191,6 +206,7 @@ def native_requirements(
     source_view: dict | None = None,
     *,
     legacy_web_and_samba: bool = False,
+    legacy_source_values: bool = False,
 ) -> list[NativeEvidenceRequirement]:
     """Describe native evidence, with optional historical web and Samba selectors."""
     from evidenceforge.events.evidence_source_rules import (
@@ -258,22 +274,26 @@ def native_requirements(
             }
             if source_view:
                 traffic = source_view["traffic"]
-                required.update(
-                    {
-                        native: traffic[direction][field]
-                        + (
-                            traffic["missed_" + direction + "_bytes"]
-                            if field == "payload_bytes"
-                            else 0
-                        )
-                        for direction in ("orig", "resp")
-                        for native, field in (
-                            (direction + "_bytes", "payload_bytes"),
-                            (direction + "_pkts", "packets"),
-                            (direction + "_ip_bytes", "ip_bytes"),
-                        )
-                    }
-                )
+                from evidenceforge.events.network import tcp_stream_boundaries
+
+                capture = facts.get("capture") or {}
+                history = capture.get("history", "")
+                path_role = source_view.get("path_role")
+                if path_role in {"forward_only", "return_only"}:
+                    history = "".join(
+                        flag for flag in history if flag.isupper() == (path_role == "forward_only")
+                    )
+                boundaries = tcp_stream_boundaries(capture.get("protocol", ""), history)
+                for direction, complete in zip(("orig", "resp"), boundaries, strict=True):
+                    captured = traffic[direction]
+                    payload = captured["payload_bytes"]
+                    if legacy_source_values or not capture:
+                        payload += traffic["missed_" + direction + "_bytes"]
+                    elif complete:
+                        payload = capture["traffic"][direction]["payload_bytes"]
+                    required[direction + "_bytes"] = payload
+                    required[direction + "_pkts"] = captured["packets"]
+                    required[direction + "_ip_bytes"] = captured["ip_bytes"]
         elif format_name == "zeek_http":
             selector["trans_depth"] = http.get("trans_depth", 1)
             required = {
@@ -284,7 +304,11 @@ def native_requirements(
             }
         elif format_name == "zeek_dns":
             selector["query"] = dns.get("query")
-            required = {"answers": dns.get("answers", []), "rcode_name|rcode": dns.get("rcode")}
+            answers = dns.get("answers", [])
+            if not legacy_source_values:
+                query_type = dns.get("query_type", "A")
+                answers = [zeek_dns_answer(query_type, answer) for answer in answers]
+            required = {"answers": answers, "rcode_name|rcode": dns.get("rcode")}
         elif format_name == "zeek_ssl":
             required = {"server_name": (facts.get("ssl") or {}).get("server_name")}
         elif format_name == "zeek_files":
@@ -424,6 +448,12 @@ def native_requirements(
                 "QueryStatus": source_event_contracts()["sysmon_dns_status"].get(
                     dns.get("rcode"), "0"
                 ),
+            }
+        elif event_id == 4776 and not legacy_source_values:
+            required = {
+                "TargetUserName": auth.get("username"),
+                "Workstation": auth.get("source_ip"),
+                "Status": auth.get("failure_status") or "0x0",
             }
         elif event_id == 7 and format_name == "windows_event_sysmon":
             required = {

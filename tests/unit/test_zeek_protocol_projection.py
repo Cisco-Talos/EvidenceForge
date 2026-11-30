@@ -10,10 +10,11 @@ from unittest.mock import Mock
 import pytest
 
 from evidenceforge.events.contexts import DnsContext, SmbContext
+from evidenceforge.events.evidence_projection import native_requirements
 from evidenceforge.formats import load_format
 from evidenceforge.generation.activity.network_dns import _dns_rr_rdata_size
-from evidenceforge.generation.dns_rdata import dns_txt_character_strings
-from evidenceforge.generation.emitters.zeek_dns import ZeekDnsEmitter, zeek_dns_answer
+from evidenceforge.generation.dns_rdata import dns_txt_character_strings, zeek_dns_answer
+from evidenceforge.generation.emitters.zeek_dns import ZeekDnsEmitter
 from evidenceforge.generation.emitters.zeek_smb import ZeekSmbMappingEmitter
 from tests.unit.test_network_observation import _network_event
 
@@ -35,6 +36,9 @@ from tests.unit.test_network_observation import _network_event
 )
 def test_dns_native_projection(qtype: str, answer: str, expected: str) -> None:
     assert zeek_dns_answer(qtype, answer) == expected
+    facts = {"dns": {"query": "name.example.test", "query_type": qtype, "answers": [answer]}}
+    requirements = native_requirements("zeek_dns", "connection", facts, {"uid": "C1"}, "sensor")
+    assert requirements[0].required["answers"] == [expected]
 
 
 @pytest.mark.parametrize("answer", ["", "a" * 255, "b" * 256, "c" * 600, "a" * 254 + "é" * 256])

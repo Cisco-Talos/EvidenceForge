@@ -565,3 +565,398 @@ def test_actual_process_transition_timing_receipt_passes_independent_verificatio
 
     assert receipt["policy"] == "source.ecar_process_create"
     assert verify_process_timing(row, expectation, index, {}) == []
+
+
+@pytest.mark.parametrize(
+    ("protocol", "history", "expected"),
+    [
+        ("tcp", "ShAFf", (100, 180)),
+        ("tcp", "ShAFfR", (100, 180)),
+        ("tcp", "ShADdR", (95, 170)),
+        ("udp", "Dd", (95, 170)),
+    ],
+)
+def test_zeek_payload_bytes_use_visible_stream_boundaries(
+    protocol: str, history: str, expected: tuple[int, int]
+) -> None:
+    facts = {
+        "network": {"protocol": protocol},
+        "capture": {
+            "protocol": protocol,
+            "history": history,
+            "traffic": {"orig": {"payload_bytes": 100}, "resp": {"payload_bytes": 180}},
+        },
+    }
+    view = {
+        "traffic": {
+            "orig": {"payload_bytes": 95, "packets": 5, "ip_bytes": 295},
+            "resp": {"payload_bytes": 170, "packets": 8, "ip_bytes": 490},
+            "missed_orig_bytes": 5,
+            "missed_resp_bytes": 10,
+        }
+    }
+    r = native_requirements("zeek_conn", "connection", facts, {}, "sensor", source_view=view)[0]
+    assert (r.required["orig_bytes"], r.required["resp_bytes"]) == expected
+
+
+def test_neighboring_ntlm_records_have_distinct_native_clock_identity(tmp_path: Path) -> None:
+    from evidenceforge.events.ground_truth_occurrence import (
+        GroundTruthOccurrence,
+        GroundTruthSourceExpectation,
+    )
+
+    scenario = _scenario(tmp_path, [])
+    at = scenario.time_window.start + timedelta(seconds=30, microseconds=198921)
+    facts = {"auth": {"username": "alice", "source_ip": "CLIENT", "failure_status": "0x0"}}
+    occurrence = GroundTruthOccurrence(
+        occurrence_id="ntlm",
+        action_id="action",
+        intent_id="intent",
+        storyline_id="story",
+        section="storyline",
+        kind="ntlm_validation",
+        time=at,
+        facts=facts,
+    )
+    expected = GroundTruthSourceExpectation(
+        expectation_id="ntlm",
+        source_instance="windows_security:ws01",
+        source_host="WS01",
+        family="windows_security",
+        format="windows_event_security",
+        role="host",
+        phase="ntlm_validation",
+        expected="present",
+        expected_time=at,
+    )
+    req = native_requirements(expected.format, occurrence.kind, facts, {}, "host")[0]
+    assert req.required == {"TargetUserName": "alice", "Workstation": "CLIENT", "Status": "0x0"}
+    records = [
+        ParsedRecord(
+            source_format=expected.format,
+            raw="",
+            source_host="WS01",
+            line_number=i,
+            timestamp=at + timedelta(microseconds=offset),
+            fields={**req.selector, **req.required},
+        )
+        for i, offset in enumerate((0, 1, 1_118_644), start=1)
+    ]
+    index = _RecordIndex({expected.format: records}, scenario)
+    assert index.candidates(occurrence, expected, req.selector, "point") == [records[0]]
+
+    duplicate = ParsedRecord(
+        source_format=expected.format,
+        raw="",
+        source_host="WS01",
+        line_number=4,
+        timestamp=at,
+        fields={**req.selector, **req.required},
+    )
+    index = _RecordIndex({expected.format: [*records, duplicate]}, scenario)
+    assert index.candidates(occurrence, expected, req.selector, "point") == [records[0], duplicate]
+
+    coarse = ParsedRecord(
+        source_format=expected.format,
+        raw="",
+        source_host="WS01",
+        timestamp=at.replace(microsecond=0),
+        fields={**req.selector, **req.required, "SnareTimeCreated": "legacy"},
+    )
+    legacy_index = _RecordIndex({expected.format: [coarse]}, scenario)
+    assert legacy_index.candidates(occurrence, expected, req.selector, "point") == [coarse]
+
+
+def test_ecar_open_timing_witness_uses_the_opener(tmp_path: Path) -> None:
+    from dataclasses import replace
+
+    from evidenceforge.evaluation.source_timing_proof import verify_process_timing
+    from evidenceforge.events.base import OccurrenceBuilder
+    from evidenceforge.events.contexts import HostContext
+    from evidenceforge.events.ground_truth_occurrence import (
+        GroundTruthOccurrence,
+        GroundTruthSourceExpectation,
+    )
+    from evidenceforge.events.identity import EventIdentityPlan
+    from evidenceforge.events.lifecycle import ActionLifecycleContext
+    from evidenceforge.generation.source_timing import (
+        SourceTimingPlanner,
+        endpoint_event_render_key,
+    )
+    from tests.unit.test_source_timing import _context_from_identity, _process_identity
+
+    scenario = _scenario(tmp_path, [])
+    at = scenario.time_window.start
+    host = HostContext(
+        hostname="WS01",
+        ip="10.0.10.10",
+        os="Windows 11",
+        os_category="windows",
+        system_type="workstation",
+    )
+    opener = replace(
+        _process_identity(
+            hostname=host.hostname, pid=42, parent_pid=4, started_at=at, image="opener.exe"
+        ),
+        logon_id="0x5",
+    )
+    target = _process_identity(
+        hostname=host.hostname,
+        pid=10,
+        parent_pid=4,
+        started_at=at - timedelta(days=1),
+        image="target.exe",
+    )
+    birth = OccurrenceBuilder(
+        timestamp=at,
+        event_type="process_create",
+        src_host=host,
+        process=_context_from_identity(opener),
+        identity_plan=EventIdentityPlan(subject=opener),
+    )
+    changed_at = at + timedelta(seconds=1)
+    opened = OccurrenceBuilder(
+        timestamp=changed_at,
+        event_type="process_access",
+        src_host=host,
+        process=_context_from_identity(opener),
+        identity_plan=EventIdentityPlan(subject=target, actor=opener, target=target),
+        lifecycle=ActionLifecycleContext(
+            group_id="process-open",
+            parent_group_id="session-group",
+            canonical_start=at,
+            phase="dependent",
+        ),
+    )
+    planner = SourceTimingPlanner()
+    planner.plan_event(birth, "ecar")
+    login = at - timedelta(milliseconds=500)
+    planner._latest_session_start_times["ecar", "session-group"] = login
+    planner.plan_event(opened, "ecar")
+    source_instance = "ecar:ws01"
+    receipt = opened.source_timing.validation_receipts[source_instance]
+    assert receipt["object_id"] == opener.object_id
+    assert receipt["execution_id"] == opener.execution_id
+    assert any(anchor.get("logon_id") == opener.logon_id for anchor in receipt["anchors"])
+    occurrence = GroundTruthOccurrence(
+        occurrence_id="open",
+        action_id="action",
+        intent_id="intent",
+        storyline_id="story",
+        section="storyline",
+        kind="process_access",
+        time=changed_at,
+        facts={
+            "process": {"object_id": target.object_id, "execution_id": target.execution_id},
+            "actor_process": {
+                "object_id": opener.object_id,
+                "execution_id": opener.execution_id,
+                "logon_id": opener.logon_id,
+            },
+            "lifecycle": {"parent_group_id": "session-group"},
+        },
+    )
+    expectation = GroundTruthSourceExpectation(
+        expectation_id="open",
+        source_instance=source_instance,
+        source_host=host.hostname,
+        family="ecar",
+        format="ecar",
+        role="host",
+        phase="process_access",
+        expected="present",
+        expected_time=datetime.fromisoformat(receipt["native_time"]),
+        provenance={"timing": receipt},
+    )
+    records = [
+        ParsedRecord(
+            source_format="ecar",
+            raw="",
+            timestamp=birth.source_timing.finalized_times[
+                endpoint_event_render_key("ecar", host.hostname, "process_create")
+            ],
+            source_host=host.hostname,
+            fields={"objectID": opener.object_id, "object": "PROCESS", "action": "CREATE"},
+        ),
+        ParsedRecord(
+            source_format="ecar",
+            raw="",
+            timestamp=login,
+            source_host=host.hostname,
+            line_number=2,
+            fields={"object": "USER_SESSION", "action": "LOGIN", "logon_id": "0x5"},
+        ),
+    ]
+    assert (
+        verify_process_timing(
+            occurrence, expectation, _RecordIndex({"ecar": records}, scenario), {}
+        )
+        == []
+    )
+
+
+@pytest.mark.parametrize("has_receipt", [False, True])
+def test_ecar_close_bound_accounts_for_observed_login_shift(
+    tmp_path: Path, has_receipt: bool
+) -> None:
+    from evidenceforge.evaluation.source_timing_proof import verify_ecar_session_closure
+    from evidenceforge.events.ground_truth_occurrence import (
+        GroundTruthOccurrence,
+        GroundTruthSourceExpectation,
+    )
+
+    scenario = _scenario(tmp_path, [])
+    start = scenario.time_window.start + timedelta(seconds=30)
+    end = start + timedelta(seconds=2)
+    login = start + timedelta(milliseconds=700)
+    within = end + timedelta(seconds=15.5)
+    occurrence = GroundTruthOccurrence(
+        occurrence_id="close",
+        action_id="action",
+        intent_id="intent",
+        storyline_id="story",
+        section="storyline",
+        kind="logoff",
+        time=end,
+        facts={
+            "lifecycle": {"group_id": "group", "canonical_start": start.isoformat()},
+            "auth": {"logon_id": "0x5"},
+            "subject_identity": {"object_id": "session"},
+        },
+    )
+    witness = ParsedRecord(
+        source_format="ecar",
+        raw="",
+        source_host="WS01",
+        timestamp=login,
+        fields={
+            "objectID": "session",
+            "object": "USER_SESSION",
+            "action": "LOGIN",
+            "logon_id": "0x5",
+        },
+    )
+    index = _RecordIndex({"ecar": [witness]}, scenario)
+
+    def verify(at: datetime, evidence: _RecordIndex = index) -> list[str]:
+        proof = {"window": {"source_delay_seconds": 0.156009}}
+        if has_receipt:
+            proof["timing"] = {
+                "version": 1,
+                "phase": "session_closure",
+                "group_id": "group",
+                "logon_id": "0x5",
+                "native_time": at.isoformat(),
+                "source_login": login.isoformat(),
+            }
+        expected = GroundTruthSourceExpectation(
+            expectation_id="close",
+            source_instance="ecar:ws01",
+            source_host="WS01",
+            family="ecar",
+            format="ecar",
+            role="host",
+            phase="logoff",
+            expected="present",
+            expected_time=at,
+            provenance=proof,
+        )
+        return verify_ecar_session_closure(occurrence, expected, evidence, {}, scenario)
+
+    assert verify(within) == []
+    assert verify(end + timedelta(seconds=18)) == ["unjustified_source_time"]
+    if has_receipt:
+        missing_login = _RecordIndex({}, scenario)
+        assert verify(end + timedelta(seconds=5), missing_login) == []
+        assert verify(end + timedelta(seconds=18), missing_login) == ["unverifiable_session_login"]
+
+
+@pytest.mark.parametrize("complete", [False, True])
+def test_ocsp_source_expectation_matches_sensor_file_completeness(
+    tmp_path: Path, complete: bool
+) -> None:
+    from types import SimpleNamespace
+
+    from evidenceforge.events.base import CanonicalOccurrence
+    from evidenceforge.events.contexts import OcspContext
+    from evidenceforge.events.contracts import (
+        EventKind,
+        OccurrenceRole,
+        SemanticOccurrenceKey,
+        ShadowSealResult,
+    )
+    from evidenceforge.events.dispatcher import _PreparedProjection
+    from evidenceforge.events.network import (
+        FileSensorObservation,
+        NetworkSensorObservation,
+        NetworkTuple,
+    )
+    from evidenceforge.events.observation import ObservationPolicy
+    from evidenceforge.events.protocol import ProtocolTransactionPlan
+    from evidenceforge.generation.ground_truth_expectations import GroundTruthExpectationPlanner
+    from evidenceforge.generation.ground_truth_ledger import _facts
+    from evidenceforge.generation.network_visibility import NetworkVisibilityEngine
+    from evidenceforge.generation.source_deployment_compiler import (
+        compile_scenario_source_deployment,
+    )
+
+    scenario = _scenario(tmp_path, [])
+    at = scenario.time_window.start + timedelta(seconds=30)
+    network = NetworkTransactionDraft(
+        src_ip="10.0.10.10",
+        dst_ip="192.0.2.1",
+        src_port=50001,
+        dst_port=80,
+        protocol="tcp",
+        source_visible_start_time=at,
+        zeek_uid="Cocsp",
+    ).finalize_transaction("ocsp-network")
+    view = NetworkSensorObservation(
+        sensor_identity="client-tap",
+        path_role="path",
+        capture_profile="default",
+        tuple_view=NetworkTuple(
+            network.src_ip, network.src_port, network.dst_ip, network.dst_port, "tcp"
+        ),
+        connection_uid=network.zeek_uid,
+        connection_ids=(),
+        file_ids=(),
+        local_orig=True,
+        local_resp=False,
+        observed_start_time=at,
+        observed_close_time=None,
+        traffic=network.traffic,
+        visible_formats=frozenset({"zeek_ocsp"}),
+        file_observations=(
+            FileSensorObservation(
+                "Focsp", 100 if complete else 99, 100, 0 if complete else 1, complete
+            ),
+        ),
+    )
+    event = CanonicalOccurrence(
+        timestamp=at,
+        event_type=EventKind.CONNECTION,
+        network=network,
+        protocol=ProtocolTransactionPlan.compose(ocsp=OcspContext(id="Focsp")),
+        occurrence_key=SemanticOccurrenceKey("ocsp-action", OccurrenceRole.PRIMARY, "response"),
+        contract_seal=ShadowSealResult(occurrence=None, violations=()),
+        network_observations=(view,),
+    )
+    policy = ObservationPolicy()
+    deployment = compile_scenario_source_deployment(
+        scenario, emitter_formats={"zeek_ocsp"}
+    ).deployment
+    planner = GroundTruthExpectationPlanner(scenario, deployment, policy)
+    dispatcher = SimpleNamespace(
+        visibility_engine=NetworkVisibilityEngine(
+            scenario.environment.network, scenario.environment.systems
+        ),
+        emitters={},
+    )
+    expectations, _, _ = planner.capture(
+        event, _PreparedProjection("compiled", event), _facts(event), dispatcher
+    )
+    source = next(item for item in expectations if item.format == "zeek_ocsp")
+    assert source.expected == ("present" if complete else "absent")
+    assert source.reason == (None if complete else "incomplete_payload_visibility")
+    assert source.requirements[0]["expected"] == source.expected

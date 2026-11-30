@@ -23,11 +23,14 @@
 """Tests for Timing and Causality scoring (merged from temporal)."""
 
 from datetime import UTC, datetime, timedelta
+from pathlib import Path
 
 from evidenceforge.evaluation._shared import _extract_username
+from evidenceforge.evaluation.ingestion import IngestionStatistics
 from evidenceforge.evaluation.parsers import ParsedRecord
 from evidenceforge.evaluation.pillars.causality import CausalityScorer
 from evidenceforge.evaluation.pillars.timing import TimingScorer, _group_by_user
+from evidenceforge.evaluation.storage import EvaluationWorkspace, evaluation_workspace
 
 # Alias for tests that use the old TemporalRealismScorer name
 TemporalRealismScorer = TimingScorer
@@ -630,8 +633,7 @@ class TestTimingPlausibility:
             ]
         }
         scorer = TemporalRealismScorer()
-        user_events = _group_by_user(records)
-        result = scorer._score_rate_plausibility(user_events, records)
+        result = scorer._score_rate_plausibility(records)
         assert result.score == 100.0
 
     def test_impossible_rate(self):
@@ -644,9 +646,42 @@ class TestTimingPlausibility:
             ]
         }
         scorer = TemporalRealismScorer()
-        user_events = _group_by_user(records)
-        result = scorer._score_rate_plausibility(user_events, records)
+        result = scorer._score_rate_plausibility(records)
         assert result.score < 100.0
+
+    def test_shared_account_name_has_an_independent_budget_per_endpoint(
+        self, tmp_path: Path
+    ) -> None:
+        records = {
+            "ecar": [
+                _record(
+                    "ecar",
+                    {
+                        "hostname": hostname,
+                        "principal": "scheduled-worker",
+                        "object": "PROCESS",
+                        "action": "CREATE",
+                    },
+                    ts=T0 + timedelta(milliseconds=i * 20),
+                )
+                for hostname in ("server-a.example.test", "server-b.example.test")
+                for i in range(15)
+            ]
+        }
+        scorer = TimingScorer()
+        expected = scorer._score_rate_plausibility(records)
+        assert expected.score == 100
+
+        workspace = EvaluationWorkspace(1, tmp_path)
+        try:
+            with evaluation_workspace(workspace):
+                statistics = IngestionStatistics(_make_scenario())
+                for record in records["ecar"]:
+                    statistics.consume("ecar", record)
+                workspace.shared["statistics"] = statistics
+                assert scorer._score_rate_plausibility(records) == expected
+        finally:
+            workspace.close()
 
     def test_lifecycle_teardown_fanout_not_user_action_rate(self):
         """Many teardown records in a small window should not count as user actions."""
@@ -680,8 +715,7 @@ class TestTimingPlausibility:
             ],
         }
         scorer = TemporalRealismScorer()
-        user_events = _group_by_user(records)
-        result = scorer._score_rate_plausibility(user_events, records)
+        result = scorer._score_rate_plausibility(records)
         assert result.score == 100.0
 
 

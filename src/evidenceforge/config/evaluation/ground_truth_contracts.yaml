@@ -204,6 +204,7 @@ authored_launch_item_consequences:
 
 # Native observation clock is part of identity for repeated same-process/key effects.
 native_identity_clock_microseconds:
+  ntlm_validation: {windows_event_security: 1}
   registry_modify: {ecar: 1000, windows_event_sysmon: 1000}
   process_exec: {ecar: 1000}
   process_audit_bind: {ecar: 1000}

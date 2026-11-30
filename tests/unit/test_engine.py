@@ -46,6 +46,7 @@ from evidenceforge.generation.checkpoints import (
     GenerationEngineParticipant,
     IncrementalCheckpointStore,
 )
+from evidenceforge.generation.checkpoints.errors import CheckpointCorruptionError
 from evidenceforge.generation.checkpoints.runtime import IncrementalCheckpointController
 from evidenceforge.generation.engine import GenerationEngine
 from evidenceforge.generation.engine.storyline import _estimate_process_lifetime
@@ -505,14 +506,24 @@ class TestGenerationEngine:
         with pytest.raises(ValueError, match="non-negative integer"):
             GenerationEngine(minimal_scenario, tmp_path, checkpoint_hours=-1)
 
+    @pytest.mark.parametrize("actor_kind", ["user", "service", "builtin", "undeclared"])
     def test_generation_engine_checkpoint_head_round_trips_bounded_progress(
         self,
-        minimal_scenario,
-        tmp_path,
-    ):
+        minimal_scenario: Scenario,
+        tmp_path: Path,
+        actor_kind: str,
+    ) -> None:
         """Engine progress and DHCP RNG state should restore without runtime identities."""
 
+        actor_name = minimal_scenario.environment.users[0].username
+        if actor_kind in {"service", "undeclared"}:
+            actor_name = "stage-service"
+            minimal_scenario.environment.service_accounts = [actor_name]
+        elif actor_kind == "builtin":
+            actor_name = "SYSTEM"
         engine = GenerationEngine(minimal_scenario, tmp_path / "source")
+        staged_actor = engine._find_actor(actor_name)
+        assert staged_actor is not None
         source_profiler = Mock()
         engine.profiler = source_profiler
         system = engine.scenario.environment.systems[0]
@@ -573,7 +584,7 @@ class TestGenerationEngine:
         }
         engine._storyline_staged_archives = [
             SimpleNamespace(
-                actor=engine.scenario.environment.users[0],
+                actor=staged_actor,
                 staging_host="TEST-01",
                 staging_ip="10.0.0.10",
                 source_ip="10.0.0.20",
@@ -613,12 +624,19 @@ class TestGenerationEngine:
         assert not seal.segments
 
         restored_scenario = Scenario.model_validate(minimal_scenario.model_dump(mode="python"))
+        if actor_kind == "undeclared":
+            restored_scenario.environment.service_accounts = []
         restored = GenerationEngine(restored_scenario, tmp_path / "restored")
         restored_profiler = Mock()
         restored.profiler = restored_profiler
         restored._system_pids = {"TEST-01": {"systemd": 1}}
         rebuilt_system_pids = restored._system_pids
-        GenerationEngineParticipant(restored).restore_checkpoint(seal.head.payload, ())
+        participant = GenerationEngineParticipant(restored)
+        if actor_kind == "undeclared":
+            with pytest.raises(CheckpointCorruptionError, match="staged archive actor is unknown"):
+                participant.restore_checkpoint(seal.head.payload, ())
+            return
+        participant.restore_checkpoint(seal.head.payload, ())
 
         assert restored._ambient_registry_state == engine._ambient_registry_state
         assert restored._linux_resolved_feature_states == engine._linux_resolved_feature_states
@@ -632,7 +650,9 @@ class TestGenerationEngine:
         assert restored.profiler is restored_profiler
         assert len(restored._storyline_staged_archives) == 1
         restored_archive = restored._storyline_staged_archives[0]
-        assert restored_archive.actor is restored.scenario.environment.users[0]
+        assert restored_archive.actor == staged_actor
+        if actor_kind == "user":
+            assert restored_archive.actor is restored.scenario.environment.users[0]
         assert restored_archive.archive_path == r"C:\Temp\evidence.zip"
         assert restored._pending_unlocks == engine._pending_unlocks
         assert (

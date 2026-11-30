@@ -14,6 +14,7 @@ from evidenceforge.events.rdp import RdpSessionSnapshot
 from evidenceforge.generation.activity.generator import ActivityGenerator
 from evidenceforge.generation.indexes import ExpiringIndex
 from evidenceforge.generation.process_runtime_cache import BoundedRuntimeCache
+from evidenceforge.generation.world_model import resolve_declared_service_actor
 from evidenceforge.models.exceptions import StateError
 from evidenceforge.models.scenario import System, User
 
@@ -492,6 +493,7 @@ def _restore_rdp_lifecycles(generator: ActivityGenerator, rows: object) -> None:
     environment = generator._scenario_environment
     systems = {system.hostname: system for system in environment.systems}
     users = {user.username: user for user in getattr(environment, "users", ())}
+    service_accounts = frozenset(getattr(environment, "service_accounts", ()))
     restored: dict[str, _RdpLifecycleJournalEntry] = {}
     for row in rows:
         if (
@@ -519,7 +521,9 @@ def _restore_rdp_lifecycles(generator: ActivityGenerator, rows: object) -> None:
         ):
             raise CheckpointCorruptionError("RDP checkpoint journal row is invalid")
         target_system = systems.get(row[2])
-        user = users.get(row[3])
+        user = users.get(row[3]) or resolve_declared_service_actor(row[3], service_accounts)
+        if not isinstance(user, User):
+            raise CheckpointCorruptionError("RDP checkpoint actor is absent from the environment")
         source_system = systems.get(row[4]) if row[4] is not None else None
         session_identity = _canonical_session_identity(generator, row[1])
         source_identity = _canonical_process_identity(generator, row[5])
@@ -533,7 +537,6 @@ def _restore_rdp_lifecycles(generator: ActivityGenerator, rows: object) -> None:
         userinit_terminate_at = decode_state_value(row[21])
         if (
             not isinstance(target_system, System)
-            or not isinstance(user, User)
             or (row[4] is not None and not isinstance(source_system, System))
             or session_identity is None
             or type(hard_deadline) is not datetime
@@ -569,6 +572,8 @@ def _restore_rdp_lifecycles(generator: ActivityGenerator, rows: object) -> None:
         )
         if manager_session != stored_session:
             raise CheckpointCorruptionError("RDP checkpoint journal lost manager authority")
+        if stored_session.identity.affinity.principal != user.username.casefold():
+            raise CheckpointCorruptionError("RDP checkpoint actor changed manager principal")
         identity_capture = NetworkConnectionIdentityCapture()
         identity_capture.publish(transaction, lifecycle_mode="deferred_session")
         prepared = _PreparedRdpLifecycleContinuation(

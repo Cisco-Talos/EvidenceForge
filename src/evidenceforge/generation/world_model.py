@@ -11,7 +11,7 @@ exists. This module adds the missing "why would this happen here?" layer:
 
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Collection
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from enum import StrEnum
@@ -31,9 +31,11 @@ from evidenceforge.generation.activity.ssh_identity import (
 from evidenceforge.generation.baseline_timing import BaselineTimingPlanner
 from evidenceforge.generation.timing import TimingRuntime
 from evidenceforge.models.exceptions import StateError
+from evidenceforge.models.scenario import User
 from evidenceforge.models.state import ActiveSession
 from evidenceforge.utils.rng import _stable_seed
 from evidenceforge.utils.time import ensure_utc
+from evidenceforge.validation.schema import BUILTIN_ACCOUNTS
 
 if TYPE_CHECKING:
     import random
@@ -41,7 +43,19 @@ if TYPE_CHECKING:
     from evidenceforge.events.contexts import IdsAlertPlan
     from evidenceforge.generation.activity.generator import ActivityGenerator
     from evidenceforge.generation.state_manager import StateManager
-    from evidenceforge.models.scenario import Scenario, System, User
+    from evidenceforge.models.scenario import Scenario, System
+
+
+def resolve_declared_service_actor(username: str, service_accounts: Collection[str]) -> User | None:
+    """Rebuild an authored actor from a declared service account or OS built-in."""
+    if username in BUILTIN_ACCOUNTS or username in service_accounts:
+        return User(
+            username=username,
+            full_name=username,
+            email=f"{username.lower().replace(' ', '.')}@system.local",
+            enabled=True,
+        )
+    return None
 
 
 _ROLE_ALIASES = {

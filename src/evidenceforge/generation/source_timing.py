@@ -218,7 +218,9 @@ class SourceTimingPlan:
             finalized_times=self.finalized_times.copy(),
             finalized_flags=self.finalized_flags.copy(),
             validation_receipts={
-                key: {**value, "anchors": [dict(anchor) for anchor in value.get("anchors", [])]}
+                key: {**value, "anchors": [dict(anchor) for anchor in value["anchors"]]}
+                if "anchors" in value
+                else value.copy()
                 for key, value in self.validation_receipts.items()
             },
         )
@@ -4664,6 +4666,8 @@ class SourceTimingPlanner:
         if family == "ecar" and event.process is not None and event.identity_plan is not None:
             subject = event.identity_plan.subject
             actor = event.identity_plan.actor
+            if event.event_type == "process_access" and isinstance(actor, ProcessIdentity):
+                subject = actor
             if isinstance(subject, ProcessIdentity):
                 anchors = []
                 host = next(
@@ -5801,6 +5805,15 @@ class SourceTimingPlanner:
                 ),
                 sample_key="admissible",
             )
+        if family == "ecar":
+            self._ensure_plan(event).validation_receipts[source_instance] = {
+                "version": 1,
+                "phase": "session_closure",
+                "group_id": lifecycle.group_id,
+                "logon_id": event.auth.logon_id if event.auth is not None else "",
+                "native_time": timestamp.isoformat(),
+                "source_login": visible_start.isoformat() if visible_start is not None else None,
+            }
         return timestamp
 
     def _runtime_process_create_time(
