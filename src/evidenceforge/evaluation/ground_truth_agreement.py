@@ -429,12 +429,12 @@ def _field_value(fields: dict, path: str) -> object:
     return result
 
 
-def _fields_match(record: ParsedRecord, fields: dict) -> bool:
+def _fields_match(record: ParsedRecord, fields: dict, *, native_dns_answers: bool = False) -> bool:
     return all(
         any(
             _equal(
                 dns_answer_values(record, _field_value(record.fields, alias))
-                if alias == "answers"
+                if alias == "answers" and not native_dns_answers
                 else _field_value(record.fields, alias),
                 expected,
                 alias,
@@ -1855,7 +1855,13 @@ def evaluate_ground_truth(
                 matched = bounded_list(
                     record
                     for record in selected
-                    if _fields_match(record, requirement.required)
+                    # The reconstructed Zeek requirement already carries the rendered
+                    # answer. Decoding only the observed side changes its representation.
+                    if _fields_match(
+                        record,
+                        requirement.required,
+                        native_dns_answers=expectation.format == "zeek_dns",
+                    )
                     and all(value in record.raw for value in requirement.contains)
                 )
                 requirement_diagnostics.append(

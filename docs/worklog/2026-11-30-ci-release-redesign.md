@@ -105,3 +105,12 @@ previous workflow, not measured results from the redesign.
   The release gate now copies the signed app from the DMG, detaches the image and
   rechecks the signature before launching the installed copy. The startup harness
   reports only bounded lifecycle phase names if helper discovery fails.
+- Release #140 also rejected the frozen Juniper Vale examples at the zero
+  factual disagreement gate (57 findings for 1.0.2 and 44 for 1.1.0).
+  A synthetic TXT row reproduced the issue: the evaluator decoded the
+  observed value while the independently reconstructed requirement expected
+  its rendered source value. Source agreement now compares the native value
+  directly. The existing 1.1.0 bundle passed re-evaluation with zero findings
+  and scores of 100 for source schema, canonical invariants, and scenario
+  completeness. This changes evaluation only. The generation behavior digest
+  remains at revision 586.
