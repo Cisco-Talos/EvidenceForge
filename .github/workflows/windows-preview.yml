@@ -29,7 +29,7 @@ permissions:
   contents: read
   actions: read
 concurrency:
-  group: windows-studio-preview-${{ github.ref }}
+  group: windows-studio-preview-${{ inputs.release && 'release' || 'preview' }}-${{ inputs.source-ref || github.ref }}
   cancel-in-progress: true
 jobs:
   native-tests:

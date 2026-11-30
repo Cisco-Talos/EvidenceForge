@@ -129,10 +129,14 @@ jobs:
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update
+          display_tools=()
+          if [[ "$BUILD_RELEASE" == true && -f scripts/release_qualification.py ]]; then
+            display_tools=(xvfb xauth)
+          fi
           sudo apt-get install -y libwebkit2gtk-4.1-dev build-essential pkg-config \
             libxdo-dev libssl-dev libayatana-appindicator3-dev librsvg2-dev \
             patchelf gstreamer1.0-plugins-base gstreamer1.0-plugins-good \
-            gstreamer1.0-tools libfuse2t64
+            gstreamer1.0-tools libfuse2t64 "${display_tools[@]}"
       - name: Install uv
         uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2
       - name: Set up Python
@@ -183,13 +187,23 @@ jobs:
       - name: Verify actual macOS app and disk image
         if: runner.os == 'macOS'
         run: |
+          release_checks=()
+          if [[ "$BUILD_RELEASE" == true && -f scripts/release_qualification.py ]]; then
+            release_checks=(--release-checks)
+          fi
           hdiutil verify dist/macos/*.dmg
           uv run --no-sync python scripts/verify_studio_macos.py \
             "build/studio-macos/target/aarch64-apple-darwin/release/bundle/macos/EvidenceForge Studio.app" \
-            --dmg dist/macos/*.dmg
+            --dmg dist/macos/*.dmg "${release_checks[@]}"
       - name: Verify actual AppImage runtime, resources and GStreamer
         if: runner.os == 'Linux'
-        run: uv run --no-sync python scripts/verify_studio_linux.py dist/linux/*.AppImage
+        run: |
+          if [[ "$BUILD_RELEASE" == true && -f scripts/release_qualification.py ]]; then
+            xvfb-run --auto-servernum uv run --no-sync python scripts/verify_studio_linux.py \
+              dist/linux/*.AppImage --release-checks
+          else
+            uv run --no-sync python scripts/verify_studio_linux.py dist/linux/*.AppImage
+          fi
       - name: Verify exact installer and checksum set
         run: |
           preview_flags=()

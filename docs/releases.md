@@ -45,32 +45,38 @@ release and native acceptance checks. A new prerelease starts with an explicit R
 
 ## Alpha, beta and release candidates
 
-After the version commit is on remote `dev` and publication is authorized, dispatch the
-**Release** workflow from `dev` with the candidate's full commit SHA in `source-sha`:
+After the version commit is on remote `dev`, dispatch **Release** from `dev` with
+the candidate's full commit SHA in `source-sha`:
 
 ```sh
 candidate_sha=$(git rev-parse HEAD)
 gh workflow run release.yml --ref dev -f source-sha="$candidate_sha"
 ```
 
-The workflow validates that the SHA is reachable from `origin/dev` and has a synchronized,
-unused prerelease version. It runs fresh release CI and extended tests, builds and verifies all
-four installers for that SHA, and verifies the downloaded artifacts before creating the
-annotated tag. It publishes those installers and their checksums from the same run with
-**Pre-release** enabled and **Latest** disabled. After a source fix, dispatch the new commit SHA.
-
-For installer review before publication approval, run the same workflow with `qualify-only=true`.
-It runs fresh release CI and extended tests before building all four installers. The run uploads
-the installers and checksums as Actions artifacts and skips tagging and release publication.
+Qualification checks that the SHA is reachable from `origin/dev` and has synchronized metadata
+and an unused prerelease version. It runs fresh release CI and extended tests alongside the
+four release-mode installer builds. After all gates pass, it records the qualified commit and
+the exact installer artifact identities. The run ends with the installers available for review.
+A `source-sha` dispatch always qualifies without creating a tag or release, including when
+called with the older `qualify-only=true` flag. After a source fix, qualify the new commit.
 
 ```sh
-candidate_sha=$(git rev-parse HEAD)
-gh workflow run release.yml --ref dev -f source-sha="$candidate_sha" -f qualify-only=true
 gh run download RUN_ID --name release-installer-macos-aarch64 --dir dist/macos/RUN_ID
 ```
 
-After approval, use the normal release dispatch on the reviewed SHA. That publishing run
-produces and verifies its own installer artifacts.
+After review and explicit publication approval, dispatch **Release** with the successful
+qualification run ID:
+
+```sh
+gh workflow run release.yml --ref dev -f qualification-run=RUN_ID
+```
+
+The publish dispatch verifies the successful run, release policy, exact commit, and all
+installer archives and checksums. It publishes the reviewed bytes with **Pre-release** enabled
+and **Latest** disabled. Both the installers and the qualification receipt have 14-day retention.
+If any required artifact expires or the release policy changes, qualify again and review the
+new run. A failed publication can be retried with the same qualification run ID while it is
+eligible. The publisher resumes only a matching draft.
 
 ## Stable releases
 
@@ -85,14 +91,14 @@ latest. Do not manually push a stable tag to initiate this path.
 1. Version/metadata consistency, a matching changelog entry and valid source/tag provenance.
 2. Routine CI, 70% Linux routine coverage, native macOS, both Linux architectures' and Windows
    Studio/state recovery, all six slow shards without coverage, and Python checkpoint portability.
-3. Native macOS Apple Silicon and Ubuntu 24.04 ARM64/x86_64 builds with locked Python/npm/Cargo
-   dependencies, isolated packaged CLI/resource and checkpoint-enabled generation verification,
-   a positive Mac-native CLI generation/evaluation smoke (ES/ULF/history and process census),
-   bundled GStreamer appsink/scanner checks for AppImages, DMG integrity and all checksums.
-   The native Windows x86_64 build installs the NSIS setup in both scopes on a disposable
-   runner, verifies the packaged runtime, authoring guard, maintenance pages and uninstall
-   cleanup inventory, and publishes only after its native service/recovery gate also passes.
-4. Downloading this run's installer artifacts, staging a draft release, uploading missing assets,
+3. All four native installers must pass the same core packaged checks using the release
+   artifact. The shared checks cover isolated CLI and bundled resources, validation, generation
+   and evaluation, app and helper startup, checkpoint suspension and exact resume, and asset
+   checksums. macOS additionally checks disk image integrity and the bundle signature.
+   Linux checks AppImage architecture and bundled GStreamer appsink/scanner behavior.
+   Windows checks the NSIS setup in both scopes, authoring guard, maintenance pages and
+   uninstall cleanup, alongside native service and recovery checks.
+4. Downloading the qualified installer artifacts, staging a draft release, uploading missing assets,
    downloading and verifying them against the build, then publishing.
 
 Mac reference-collector operation tests require POSIX paths, ownership, no-follow I/O

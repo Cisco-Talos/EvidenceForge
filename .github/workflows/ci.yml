@@ -34,7 +34,7 @@ permissions:
   contents: read
   actions: read
 concurrency:
-  group: ${{ github.workflow }}-ci-${{ github.event.pull_request.number || github.ref }}
+  group: ${{ github.workflow }}-ci-${{ inputs.source-ref || github.event.pull_request.number || github.ref }}
   cancel-in-progress: true
 jobs:
   inputs:
@@ -47,6 +47,7 @@ jobs:
       # the change touches only docs excluded from the CI identity (changelog, TODO, release notes,
       # worklogs). Release and forced runs never take this shortcut.
       docs_only: ${{ steps.identity.outputs.docs_only }}
+      studio_split: ${{ steps.identity.outputs.studio_split }}
     steps:
       - name: Checkout code
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
@@ -290,7 +291,7 @@ jobs:
         if: steps.evidence.outputs.reused != 'true'
       - name: Test local service and job lifecycle
         run: uv run --no-sync python -m scripts.ci_studio
-        if: steps.evidence.outputs.reused != 'true'
+        if: env.CI_CHECK_KIND == 'studio' && steps.evidence.outputs.reused != 'true'
       - name: Install Codex for model-free native permission checks
         run: npm install --global @openai/codex@${{ runner.os == 'Windows' && '0.167.0' || '0.162.1' }}
         if: steps.evidence.outputs.reused != 'true'
@@ -318,20 +319,20 @@ jobs:
         run: npm run tauri -- build --debug --no-bundle
         if: steps.evidence.outputs.reused != 'true'
       - name: Build standalone Apple Silicon test app
-        if: steps.evidence.outputs.reused != 'true' && (runner.os == 'macOS')
+        if: runner.os == 'macOS' && (env.CI_CHECK_KIND == 'studio-desktop' || steps.evidence.outputs.reused != 'true')
         run: |
           rustup target add aarch64-apple-darwin --toolchain stable
           uv run python scripts/package_studio_macos.py --build-app --skip-dmg
       - name: Verify isolated packaged CLI and resources
-        if: steps.evidence.outputs.reused != 'true' && (runner.os == 'macOS' && runner.arch == 'ARM64')
+        if: runner.os == 'macOS' && runner.arch == 'ARM64' && (env.CI_CHECK_KIND == 'studio-desktop' || steps.evidence.outputs.reused != 'true')
         run: uv run python scripts/verify_studio_macos.py "build/studio-macos/target/aarch64-apple-darwin/release/bundle/macos/EvidenceForge Studio.app"
       - name: Archive standalone test app
-        if: steps.evidence.outputs.reused != 'true' && (runner.os == 'macOS')
+        if: runner.os == 'macOS' && (env.CI_CHECK_KIND == 'studio-desktop' || steps.evidence.outputs.reused != 'true')
         run: |
           mkdir -p dist/macos
           ditto -c -k --sequesterRsrc --keepParent "build/studio-macos/target/aarch64-apple-darwin/release/bundle/macos/EvidenceForge Studio.app" "dist/macos/EvidenceForge-Studio-aarch64-test.zip"
       - name: Upload standalone test app
-        if: steps.evidence.outputs.reused != 'true' && (runner.os == 'macOS')
+        if: runner.os == 'macOS' && (env.CI_CHECK_KIND == 'studio-desktop' || steps.evidence.outputs.reused != 'true')
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: Studio-macOS-Apple-Silicon-test
@@ -353,14 +354,77 @@ jobs:
     env:
       GH_TOKEN: ${{ github.token }}
       PYTHONUTF8: '1'
-      CI_CHECK_ID: studio-${{ matrix.os }}
-      CI_CHECK_KIND: studio
+      CI_CHECK_ID: ${{ needs.inputs.outputs.studio_split == 'true' && (matrix.os == 'macos-latest' || matrix.os == 'windows-2025') && 'studio-desktop' || 'studio' }}-${{ matrix.os }}
+      CI_CHECK_KIND: ${{ needs.inputs.outputs.studio_split == 'true' && (matrix.os == 'macos-latest' || matrix.os == 'windows-2025') && 'studio-desktop' || 'studio' }}
       CI_JOB_NAME: Studio (${{ matrix.os }})
       CI_RUNNER: ${{ matrix.os }}
       CI_FORCE_RUN: ${{ inputs.force-tests || false }}
     concurrency:
       group: eforge-${{ needs.inputs.outputs.digest }}-studio-${{ matrix.os }}
       queue: max
+  studio-service:
+    name: Studio service and lifecycle (${{ matrix.os }})
+    needs: [inputs]
+    if: needs.inputs.outputs.docs_only != 'true' && needs.inputs.outputs.studio_split == 'true'
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, windows-2025]
+    env:
+      GH_TOKEN: ${{ github.token }}
+      PYTHONUTF8: '1'
+      CI_CHECK_ID: studio-service-${{ matrix.os }}
+      CI_CHECK_KIND: studio-service
+      CI_JOB_NAME: Studio service and lifecycle (${{ matrix.os }})
+      CI_RUNNER: ${{ matrix.os }}
+      CI_FORCE_RUN: ${{ inputs.force-tests || false }}
+    concurrency:
+      group: eforge-${{ needs.inputs.outputs.digest }}-studio-service-${{ matrix.os }}
+      queue: max
+    steps:
+      - name: Preserve Windows source bytes
+        if: runner.os == 'Windows'
+        run: git config --global core.autocrlf false
+      - name: Checkout code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ inputs.source-ref || github.sha }}
+          fetch-depth: 0
+      - name: Install uv
+        uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2
+      - name: Set up Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
+        with:
+          python-version: '3.12'
+      - name: Install Studio dependencies
+        run: uv sync --locked --extra studio --extra dev
+      - name: Resolve verified prior result
+        id: evidence
+        run: uv run --no-sync python -m scripts.ci_evidence resolve
+      - name: Test local service and job lifecycle
+        if: steps.evidence.outputs.reused != 'true'
+        run: uv run --no-sync python -m scripts.ci_studio --junitxml studio-service.xml
+      - name: Record verified execution
+        run: uv run --no-sync python -m scripts.ci_evidence record
+      - name: Upload CI evidence
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: ${{ steps.evidence.outputs.artifact }}
+          path: ci-results/${{ env.CI_CHECK_ID }}/
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 7
+      - name: Upload Studio service timings
+        if: always() && steps.evidence.outputs.reused == 'false'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: ci-timings-${{ env.CI_CHECK_ID }}
+          path: studio-service.xml
+          if-no-files-found: ignore
+          overwrite: true
+          retention-days: 7
   studio-state-recovery:
     name: Studio state recovery (${{ matrix.os }})
     needs:
@@ -444,6 +508,7 @@ jobs:
       - lint
       - tests
       - studio
+      - studio-service
       - studio-state-recovery
       - windows-checkpoint-durability
       - inputs
@@ -472,6 +537,10 @@ jobs:
           fi
           if [ "${{ needs.studio.result }}" != "success" ]; then
             echo "Studio finished with result: ${{ needs.studio.result }}"
+            exit 1
+          fi
+          if [ "${{ needs.inputs.outputs.studio_split }}" = "true" ] && [ "${{ needs.studio-service.result }}" != "success" ]; then
+            echo "Studio service and lifecycle finished with result: ${{ needs.studio-service.result }}"
             exit 1
           fi
 

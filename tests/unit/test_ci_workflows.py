@@ -30,6 +30,7 @@ def test_routine_matrix_has_eight_unique_shards_for_each_platform() -> None:
         "tests",
         "coverage",
         "studio",
+        "studio-service",
         "studio-state-recovery",
         "windows-checkpoint-durability",
     } <= set(jobs["ci-required"]["needs"])
@@ -110,7 +111,7 @@ def test_native_recovery_has_one_shared_owner_and_retains_platform_variants(
         selected.extend(Path(argument).as_posix() for argument in command)
 
     monkeypatch.setattr(ci_studio.subprocess, "run", record)
-    ci_studio.main()
+    ci_studio.main([])
     assert "tests/unit/test_studio_service.py" in selected
     assert "tests/unit/test_desktop_jobs.py" in selected
     for name in ("runtime", "ownership", "sessions", "state_contracts", "state_durability"):
@@ -120,6 +121,26 @@ def test_native_recovery_has_one_shared_owner_and_retains_platform_variants(
     command = next(step["run"] for step in slow["steps"] if step.get("name") == "Run slow shard")
     assert "--ignore" not in command
     assert "-m slow --no-cov" in command
+
+
+def test_parallel_studio_service_preserves_full_platform_coverage() -> None:
+    from scripts.ci_evidence import requirements
+
+    jobs = workflow("ci.yml")["jobs"]
+    service = jobs["studio-service"]
+    assert service["needs"] == jobs["studio"]["needs"] == ["inputs"]
+    assert service["strategy"]["matrix"]["os"] == ["macos-latest", "windows-2025"]
+    assert service["env"]["CI_CHECK_KIND"] == "studio-service"
+    assert "studio_split == 'true'" in service["if"]
+    assert "studio-service" in jobs["ci-required"]["needs"]
+    checks = "\n".join(step.get("run", "") for step in jobs["ci-required"]["steps"])
+    assert 'needs.studio-service.result }}" != "success"' in checks
+    for runner in ("macos-latest", "windows-2025"):
+        complete = set(requirements("studio", f"studio-{runner}"))
+        service_steps = set(requirements("studio-service", f"studio-service-{runner}"))
+        desktop = set(requirements("studio-desktop", f"studio-desktop-{runner}"))
+        assert service_steps.isdisjoint(desktop)
+        assert complete == service_steps | desktop
 
 
 def test_embedded_installer_matrix_selector_is_valid_python() -> None:
@@ -375,14 +396,15 @@ def test_release_publisher_ignores_unused_branch_skips_but_requires_successful_g
         name
         for name, job in release["jobs"].items()
         if job.get("permissions", {}).get("contents") == "write"
-    ] == ["publish-release"]
+    ] == ["publish-release", "publish-qualified-prerelease"]
     # The unused modern/legacy branch is skipped even on a successful release.
     # A status function must override GitHub's implicit ancestor success() check.
     terms = {term.strip() for term in publisher["if"].split("&&")}
     assert {
         "always()",
         "!cancelled()",
-        "github.event_name != 'pull_request'",
+        "inputs.qualification-run == ''",
+        "(github.event_name == 'push' || inputs.tag != '')",
         "needs.release-scope.outputs.cleanup != 'true'",
         "needs.validate-release-version.result == 'success'",
         "needs.release-gates.result == 'success'",

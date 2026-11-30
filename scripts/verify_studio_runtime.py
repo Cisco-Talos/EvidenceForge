@@ -6,10 +6,18 @@ import hashlib
 import json
 import os
 import shutil
+import signal
 import subprocess
+import sys
 import tarfile
 import tempfile
+import time
+import urllib.error
+import urllib.request
 from pathlib import Path
+from typing import Any
+
+import psutil
 
 from evidenceforge.examples import collection_digest, discover_examples
 
@@ -38,7 +46,9 @@ def run_cli(
     return result.stdout
 
 
-def verify_runtime(resources: Path, architecture: str) -> dict[str, str]:
+def verify_runtime(
+    resources: Path, architecture: str, *, app_command: list[str] | None = None
+) -> dict[str, str]:
     """Exercise the artifact's checksum-verified runtime and resources in isolation."""
     manifest = json.loads((resources / "manifest.json").read_text())
     selected = manifest["runtimes"][architecture]
@@ -411,6 +421,9 @@ def verify_runtime(resources: Path, architecture: str) -> dict[str, str]:
             == manifest["evidenceforge_version"]
         )
         verify_macos_native(cli, workspace, environment)
+        if app_command is not None:
+            retained_python = helper_smoke(app_command, root / "launch")
+            verify_packaged_checkpoint(retained_python)
         print("Packaged runtime: remove verification workspace", flush=True)
     print("Packaged runtime: verification passed", flush=True)
     return {
@@ -429,6 +442,11 @@ def verify_runtime(resources: Path, architecture: str) -> dict[str, str]:
         "checkpoint_enabled_generation": "passed",
         "macos_native_generation_and_evaluation": "passed",
         **({"nested_windows_workspace": "passed"} if os.name == "nt" else {}),
+        **(
+            {"packaged_startup": "passed", "packaged_checkpoint_resume_equivalence": "passed"}
+            if app_command is not None
+            else {}
+        ),
     }
 
 
@@ -473,3 +491,130 @@ def verify_macos_native(cli: Path, workspace: Path, environment: dict[str, str])
                 if row["event_type"] == 9:
                     executions.add(row["event"]["exec"]["target"]["executable"]["path"])
     assert {"/usr/bin/id", "/usr/bin/sw_vers"} <= executions
+
+
+def helper_smoke(command: list[str], directory: Path) -> Path:
+    """Launch the installed shell and authenticate to its retained-runtime helper."""
+    environment = {
+        **{key: value for key, value in os.environ.items() if not key.startswith("EFORGE_")},
+        "EFORGE_STUDIO_HOME": str(directory / "private"),
+        "EFORGE_STUDIO_DEFAULT_WORKSPACE": str(directory / "workspace"),
+        "PATH": str(Path(os.environ["SystemRoot"]) / "System32")
+        if os.name == "nt"
+        else "/usr/bin:/bin:/usr/sbin:/sbin",
+    }
+    working = directory / "launch-directory"
+    poison = working / "evidenceforge"
+    poison.mkdir(parents=True)
+    if os.name != "nt":
+        home = directory / "home"
+        home.mkdir()
+        environment.update(
+            HOME=str(home),
+            XDG_CONFIG_HOME=str(home / "config"),
+            XDG_DATA_HOME=str(home / "data"),
+            XDG_CACHE_HOME=str(home / "cache"),
+            XDG_STATE_HOME=str(home / "state"),
+        )
+    (poison / "__init__.py").write_text(
+        "raise RuntimeError('Studio imported the launch directory instead of its runtime')\n",
+        encoding="utf-8",
+    )
+    environment["PYTHONPATH"] = str(working)
+    environment["PYTHONHOME"] = str(working / "unavailable-python")
+    environment["PYTHONUTF8"] = "0"
+    environment["PYTHONIOENCODING"] = "ascii"
+    process = subprocess.Popen(
+        command, env=environment, cwd=working, start_new_session=os.name != "nt"
+    )
+    helper: psutil.Process | None = None
+    try:
+        discovery = directory / "private/state/service.json"
+        deadline = time.monotonic() + 180
+        descriptor: dict[str, Any] | None = None
+        while time.monotonic() < deadline:
+            if process.poll() is not None:
+                raise RuntimeError("Installed Studio window exited before helper startup")
+            try:
+                descriptor = json.loads(discovery.read_bytes())
+            except (FileNotFoundError, ValueError):
+                time.sleep(0.1)
+                continue
+            break
+        if descriptor is None:
+            raise RuntimeError("Installed Studio did not publish helper discovery")
+        candidate = psutil.Process(descriptor["pid"])
+        assert abs(candidate.create_time() - descriptor["created_at"]) < 0.01
+        installed_python = Path(candidate.exe()).resolve()
+        assert installed_python.is_relative_to((directory / "private/data/runtimes").resolve())
+        assert "evidenceforge.studio.bootstrap" in candidate.cmdline()
+        helper = candidate
+        request = urllib.request.Request(
+            f"http://127.0.0.1:{descriptor['port']}/v1/health",
+            headers={"X-EForge-Token": descriptor["token"]},
+        )
+        # Discovery is published before Uvicorn has finished starting. Retain
+        # the exact process identity while waiting for its authenticated health.
+        while time.monotonic() < deadline:
+            if process.poll() is not None or not helper.is_running():
+                raise RuntimeError("Installed Studio exited before authenticated readiness")
+            try:
+                with urllib.request.urlopen(request, timeout=5) as response:
+                    assert response.status == 200
+                break
+            except urllib.error.HTTPError:
+                raise  # Authentication failures must never become readiness retries.
+            except (urllib.error.URLError, TimeoutError):
+                time.sleep(0.1)
+        else:
+            raise RuntimeError("Installed Studio helper did not reach authenticated readiness")
+        return installed_python
+    finally:
+        # Clean only this harness's unreaped window and verified helper child.
+        try:
+            if os.name == "nt":
+                if process.poll() is None:
+                    process.terminate()
+            else:
+                try:
+                    os.killpg(process.pid, signal.SIGTERM)
+                except ProcessLookupError:
+                    pass
+            try:
+                process.wait(timeout=15)
+            except subprocess.TimeoutExpired:
+                process.kill()
+                process.wait(timeout=15)
+        finally:
+            if helper is not None:
+                try:
+                    helper.terminate()
+                    helper.wait(timeout=15)
+                except psutil.NoSuchProcess:
+                    pass
+
+
+def verify_packaged_checkpoint(python: Path) -> None:
+    """Run the same bounded suspension/resume and byte comparison with the packaged CLI."""
+    if not python.is_file():
+        raise ValueError(f"Missing packaged Python for checkpoint verification: {python}")
+    subprocess.run(
+        [
+            sys.executable,
+            "-m",
+            "pytest",
+            "--no-cov",
+            "-q",
+            "tests/integration/test_checkpoint_smoke.py",
+            "-k",
+            "default and not 2026",
+        ],
+        cwd=Path(__file__).resolve().parents[1],
+        check=True,
+        timeout=600,
+        env={
+            **{key: value for key, value in os.environ.items() if not key.startswith("EFORGE_")},
+            "EFORGE_CHECKPOINT_TEST_PYTHON": str(python),
+            "PYTHONUTF8": "1",
+        },
+    )

@@ -28,7 +28,16 @@ ROOT = Path(__file__).resolve().parents[1]
 IGNORED_DOCS = {"CHANGELOG.md", "TODO.md", "docs/releases.md"}
 MAX_ARCHIVE_BYTES = 32 * 1024 * 1024
 FRESHNESS = timedelta(days=7)
-KINDS = Literal["routine", "slow", "studio", "recovery", "durability", "portability"]
+KINDS = Literal[
+    "routine",
+    "slow",
+    "studio",
+    "studio-service",
+    "studio-desktop",
+    "recovery",
+    "durability",
+    "portability",
+]
 
 
 class Evidence(BaseModel):
@@ -156,8 +165,9 @@ def requirements(kind: KINDS, check_id: str) -> list[str]:
         return ["Test simulated power-loss recovery"]
     if kind == "portability":
         return ["Verify Python 3.12 to 3.13 checkpoint portability"]
+    if kind == "studio-service":
+        return ["Test local service and job lifecycle"]
     names = [
-        "Test local service and job lifecycle",
         "Verify native chat sandbox restrictions",
         "Check generated API types",
         "Test frontend interactions",
@@ -165,6 +175,8 @@ def requirements(kind: KINDS, check_id: str) -> list[str]:
         "Test Tauri shell contracts",
         "Build native Studio window",
     ]
+    if kind == "studio":
+        names.insert(0, "Test local service and job lifecycle")
     if "macos" in check_id:
         names.extend(
             [
@@ -199,7 +211,7 @@ def fingerprint(check_id: str, kind: KINDS) -> str:
             text=True,
             timeout=180,
         ).strip()
-    if kind == "studio":
+    if kind in {"studio", "studio-desktop"}:
         for name, command in {
             "node": ["node", "--version"],
             "npm": ["npm", "--version"],
@@ -518,6 +530,7 @@ def main() -> None:
     if args.command == "identity":
         digest = source_digest()
         output("digest", digest)
+        output("studio_split", "true")
         output(
             "docs_only",
             "true" if args.compare and unchanged_source(args.compare, digest) else "false",
