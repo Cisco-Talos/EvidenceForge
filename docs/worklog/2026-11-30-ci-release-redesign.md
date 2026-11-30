@@ -97,3 +97,11 @@ previous workflow, not measured results from the redesign.
   the Windows installer keeps its packaged verification. The Linux installer
   source recovery jobs likewise defer to release CI in the same release run.
   Standalone installer workflows retain their source checks.
+- The corrected Linux release-mode installers passed on
+  [x86_64](https://github.com/Cisco-Talos/EvidenceForge/actions/runs/46503084296)
+  and [ARM64](https://github.com/Cisco-Talos/EvidenceForge/actions/runs/46503089370).
+  The macOS smoke passed locally from an earlier RC4 DMG and in a
+  [hosted probe using the extracted PR app](https://github.com/Cisco-Talos/EvidenceForge/actions/runs/46508173797).
+  The release gate now copies the signed app from the DMG, detaches the image and
+  rechecks the signature before launching the installed copy. The startup harness
+  reports only bounded lifecycle phase names if helper discovery fails.
