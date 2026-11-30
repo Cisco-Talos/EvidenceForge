@@ -114,3 +114,23 @@ previous workflow, not measured results from the redesign.
   and scores of 100 for source schema, canonical invariants, and scenario
   completeness. This changes evaluation only. The generation behavior digest
   remains at revision 586.
+
+## Second qualification follow-up
+
+- In [RC4 qualification](https://github.com/Cisco-Talos/EvidenceForge/actions/runs/46519764578),
+  the Linux x86_64 installer passed. The ARM64 packaged CLI passed, but the
+  GUI launcher contained XML in `AppRun.wrapped` and could not execute. The
+  Linux packaging script stages the upstream AppRun binary in a build-local
+  cache only after verifying the pinned SHA-256 for the target architecture.
+- Windows frontend CI exposed an ordering race in the pack-review test. An
+  environment refresh could consume its queued review response. The mock now
+  serves review and environment requests by endpoint and method.
+- Slow shard 1 of the first qualification exhausted the 120-minute runner limit
+  during the Talus Acceptance Files demo. The shard also schedules a second full
+  generation of that demo. A prior capture produced 2.24 million records. Both
+  full demo runs are now in the on-demand soak tier. Routine import and validation
+  remain, and all other examples retain both extended generation checks.
+- Qualification uses the existing verified-result checks for every eligible job.
+  Linux release coverage still requires instrumented results, and each native
+  release installer must pass its packaged checks. Annotated-tag recovery still
+  forces the extended gate after workflow corrections.

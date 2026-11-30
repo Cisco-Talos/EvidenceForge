@@ -6,7 +6,7 @@ import { Tooltip } from "radix-ui";
 import { afterEach, expect, test, vi } from "vitest";
 import { EnvironmentView as EnvironmentContent } from "../src/EnvironmentView";
 import { useEnvironmentInspection } from "../src/useEnvironmentInspection";
-import type { AssetPage, CatalogItem, DependencyRow, EnvironmentReport, StudioApi } from "../src/api";
+import type { AssetPage, CatalogItem, DependencyRow, EnvironmentReport, ScenarioPackReview, StudioApi } from "../src/api";
 
 const item = { id: "scenario", kind: "scenario", source_sha256: "source", name: "Example" } as CatalogItem;
 function EnvironmentView({ dependencyFingerprint, refreshVersion, ...props }: Omit<ComponentProps<typeof EnvironmentContent>, "inspection"> & {
@@ -29,9 +29,10 @@ const packs = [
   { kind: "organization_pack", name: "office", version: "3.0.0", publisher: "team", publisher_display_name: "Training Team", pack_source: "workspace" },
   { kind: "industry_pack", name: "healthcare", version: "1.0.0", publisher: "evidenceforge", publisher_display_name: "EvidenceForge", pack_source: "bundled" },
 ] as CatalogItem[];
-function setup(request = vi.fn(async () => report), onPrepare = vi.fn(async (_prompt: string) => undefined)) {
+function setup(request = vi.fn(async () => report), onPrepare = vi.fn(async (_prompt: string) => undefined), packReview?: Partial<ScenarioPackReview>) {
   const assets: AssetPage = { revision: "compiled", category: "users", categories: [{ key: "users", label: "Users", total: 0, editable: true }], total: 0, matching: 0, page: 0, page_size: 50, entries: [] };
-  const api = { request: vi.fn(async (path: string, ..._args: unknown[]) => {
+  const api = { request: vi.fn(async (path: string, method = "GET") => {
+    if (packReview && method === "POST" && path === `/v1/scenario-pack-targets/${item.id}/review`) return packReview;
     if (/^\/v1\/items\/[^/]+\/assets\?/.test(path)) return assets;
     if (/^\/v1\/scenarios\/[^/]+\/configuration$/.test(path)) return {};
     if (/^\/v1\/scenarios\/[^/]+\/environment$/.test(path)) return request();
@@ -333,7 +334,6 @@ test("resolved dependency locations stay navigable when composition fails and di
 });
 
 test("pack review shows effective changes and applies only the reviewed revision", async () => {
-  const { api, environmentRequest, props, rerender } = setup();
   const onChanged = vi.fn(async () => undefined);
   const user = userEvent.setup();
   const selection = { references: ["project:team:organization:office@3.0.0"] };
@@ -344,12 +344,12 @@ test("pack review shows effective changes and applies only the reviewed revision
     proposed_packs: [{ ...report.selected_packs[0], version: "3.0.0" }, report.selected_packs[1]],
     changes: ["Added 1 systems · NEW-SERVER"], overrides: ["environment.description"],
   };
+  const { api, environmentRequest, props, rerender } = setup(undefined, undefined, review);
   rerender(<Tooltip.Provider><EnvironmentView {...props} onChanged={onChanged} /></Tooltip.Provider>);
   await user.click(await screen.findByRole("button", { name: "Choose packs…" }));
   const dialog = screen.getByRole("dialog");
   await user.click(within(dialog).getByRole("radio", { name: /office 3.0.0/ }));
   const request = vi.mocked(api.request);
-  request.mockResolvedValueOnce(review);
   await user.click(within(dialog).getByRole("button", { name: "Review change" }));
   expect(await within(dialog).findByText("Added 1 systems · NEW-SERVER")).toBeVisible();
   expect(within(dialog).getByText("environment.description")).toBeVisible();
@@ -357,7 +357,6 @@ test("pack review shows effective changes and applies only the reviewed revision
   expect(request).toHaveBeenCalledWith(endpoint, "POST", selection, 120000);
   expect(onChanged).not.toHaveBeenCalled();
 
-  request.mockResolvedValueOnce(review);
   await user.click(within(dialog).getByRole("button", { name: "Apply to draft" }));
   expect(request).toHaveBeenCalledWith(endpoint, "POST", { ...selection, revision: review.revision }, 120000);
   await waitFor(() => expect(onChanged).toHaveBeenCalledOnce());
@@ -366,16 +365,15 @@ test("pack review shows effective changes and applies only the reviewed revision
 });
 
 test("validation errors keep a pack change available for review in chat", async () => {
-  const { api, onPrepare } = setup();
-  const user = userEvent.setup();
-  await user.click(await screen.findByRole("button", { name: "Choose packs…" }));
-  const dialog = screen.getByRole("dialog");
-  await user.click(within(dialog).getByRole("radio", { name: "Custom (inline)" }));
-  vi.mocked(api.request).mockResolvedValueOnce({
+  const { onPrepare } = setup(undefined, undefined, {
     revision: "a".repeat(64), changed: true, can_apply: false, error_count: 1,
     current_references: ["project:team:organization:office@2.0.0"],
     findings: ["[error] storyline[0].actor · Unknown actor"],
   });
+  const user = userEvent.setup();
+  await user.click(await screen.findByRole("button", { name: "Choose packs…" }));
+  const dialog = screen.getByRole("dialog");
+  await user.click(within(dialog).getByRole("radio", { name: "Custom (inline)" }));
   await user.click(within(dialog).getByRole("button", { name: "Review change" }));
   expect(await within(dialog).findByText(/Unknown actor/)).toBeVisible();
   expect(within(dialog).queryByRole("button", { name: "Apply to draft" })).toBeNull();

@@ -140,6 +140,4 @@ def test_sharded_evidence_binds_the_same_layout_it_runs_and_validates() -> None:
 def test_release_recovery_executes_slow_cases_instead_of_reusing_evidence() -> None:
     """A recovery dispatch runs a corrected workflow; earlier evidence must not stand in."""
     release = _workflow_jobs("release.yml")
-    assert release["release-slow"]["with"]["force-tests"] == (
-        "${{ github.event_name == 'workflow_dispatch' }}"
-    )
+    assert release["release-slow"]["with"]["force-tests"] == "${{ inputs.tag != '' }}"

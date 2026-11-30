@@ -513,9 +513,7 @@ def test_workflow_joins_all_gates_and_pins_the_build_commit() -> None:
             " || github.sha }}"
         )
     for job in ("release-ci", "build-installers"):
-        assert jobs[job]["with"]["force-tests"] == (
-            "${{ inputs.source-sha != '' && github.event_name == 'workflow_dispatch' }}"
-        )
+        assert "force-tests" not in jobs[job]["with"]
     for path in ("ci.yml", "release-slow.yml", "ci-recovery.yml"):
         called = yaml.safe_load((root / ".github/workflows" / path).read_text())
         for job in called["jobs"].values():

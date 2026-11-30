@@ -147,7 +147,6 @@ jobs:
     with:
       release-coverage: true
       source-ref: ${{ needs.validate-release-version.outputs.sha }}
-      force-tests: ${{ inputs.source-sha != '' && github.event_name == 'workflow_dispatch' }}
 
   release-slow:
     if: github.event_name != 'pull_request' && needs.release-scope.outputs.cleanup != 'true' && needs.validate-release-version.outputs.ci-modern == 'true'
@@ -156,8 +155,8 @@ jobs:
     with:
       source-ref: ${{ needs.validate-release-version.outputs.sha }}
       legacy-memory-policy: ${{ needs.validate-release-version.outputs.ci-memory != 'true' }}
-      # Run fresh for new prereleases and for recovery after workflow corrections.
-      force-tests: ${{ github.event_name == 'workflow_dispatch' }}
+      # Recovery can use corrected workflow policy against an immutable snapshot.
+      force-tests: ${{ inputs.tag != '' }}
 
   build-installers:
     if: github.event_name != 'pull_request' && needs.release-scope.outputs.cleanup != 'true' && needs.validate-release-version.outputs.ci-modern == 'true'
@@ -166,7 +165,6 @@ jobs:
     with:
       source-ref: ${{ needs.validate-release-version.outputs.sha }}
       release: true
-      force-tests: ${{ inputs.source-sha != '' && github.event_name == 'workflow_dispatch' }}
       # The release aggregate joins these installers with release-ci on the same SHA.
       source-gates-in-release-ci: true
 
