@@ -11,7 +11,7 @@
     "windows_event_security": 3,
     "zeek_conn": 3
   },
-  "overall_score": 58.42697942986818,
+  "overall_score": 56.1412651441539,
   "pillars": [
     {
       "number": 1,
@@ -391,7 +391,7 @@
       "number": 4,
       "name": "Timing",
       "weight": 0.2,
-      "score": 71.42857142857142,
+      "score": 60.0,
       "sub_scores": [
         {
           "name": "Attack Chain Timing",
@@ -442,16 +442,16 @@
           "name": "Diurnal Pattern",
           "key": "diurnal_pattern",
           "weight": 0.2,
-          "score": 100.0,
+          "score": null,
           "raw_score": null,
           "adjusted": false,
-          "details": "Scored 0 users (hour\u00d7weekday 2D JSD)",
+          "details": "Scored 0 users (window-adjusted hour\u00d7weekday JSD)",
           "sample_findings": [],
           "unavailable_check_count": 0,
           "sample_unavailable_findings": [],
           "sample_failures": [],
           "failure_summary": {},
-          "skipped": false
+          "skipped": true
         },
         {
           "name": "Volume Adequacy",
@@ -526,16 +526,15 @@
     {
       "key": "distribution_realism",
       "name": "Distribution & Realism Diagnostics",
-      "score": 62.77255721124806,
+      "score": 55.327068653497676,
       "sub_score_keys": [
         "distribution_fit",
         "user_diversity",
         "anomaly_rate",
         "burstiness",
-        "diurnal_pattern",
         "volume_adequacy"
       ],
-      "details": "6/8 configured measures scored"
+      "details": "5/8 configured measures scored"
     },
     {
       "key": "expert_comparison",
@@ -704,8 +703,8 @@
       "level": "hard"
     }
   ],
-  "aspirational_met": 6,
-  "aspirational_total": 17,
+  "aspirational_met": 5,
+  "aspirational_total": 16,
   "flags": [
     "Value & OS Plausibility: 0/100 (0/9 records pass OS/value plausibility checks)",
     "Anomaly Rate: 0/100 (4/12 eligible observations anomalous (33.3%), target 1-5%; sampled from 12 eligible records; 0 authored observations excluded)",
