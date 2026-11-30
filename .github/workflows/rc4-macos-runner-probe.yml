@@ -1,0 +1,83 @@
+name: RC4 macOS startup probe
+on:
+  push:
+    branches: [codex/rc4-macos-probe]
+    paths: [.github/workflows/rc4-macos-runner-probe.yml]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  smoke:
+    runs-on: macos-26
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
+        with:
+          python-version: '3.12'
+      - run: uv sync --locked --extra studio --extra dev
+      - name: Probe the already built macOS app
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          test "$(uname -m)" = arm64
+          /bin/launchctl managername
+          if /bin/launchctl print "gui/$(id -u)" >/dev/null 2>&1; then
+            echo "GUI launchd domain exists"
+          else
+            echo "GUI launchd domain unavailable"
+          fi
+          gh run download 46489400830 --name Studio-macOS-Apple-Silicon-test --dir "$RUNNER_TEMP/rc4-pr-app"
+          /usr/bin/ditto -x -k "$RUNNER_TEMP/rc4-pr-app/EvidenceForge-Studio-aarch64-test.zip" "$RUNNER_TEMP/rc4-pr-app/extracted"
+          uv run --no-sync python -u - <<'PY'
+          import hashlib
+          import os
+          import plistlib
+          import re
+          import subprocess
+          from pathlib import Path
+          from tempfile import TemporaryDirectory
+          import psutil
+          from scripts.verify_studio_runtime import helper_smoke
+
+          app = Path(os.environ["RUNNER_TEMP"]) / "rc4-pr-app/extracted/EvidenceForge Studio.app"
+          subprocess.run(["/usr/bin/codesign", "--verify", "--deep", "--strict", str(app)], check=True)
+          executable = app / "Contents/MacOS" / plistlib.loads((app / "Contents/Info.plist").read_bytes())["CFBundleExecutable"]
+          original = subprocess.Popen
+          keys = ("EFORGE_STUDIO_HOME", "EFORGE_STUDIO_DEFAULT_WORKSPACE", "HOME", "PATH",
+                  "PYTHONHOME", "PYTHONPATH", "PYTHONIOENCODING", "PYTHONUTF8",
+                  "XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_STATE_HOME", "XDG_CACHE_HOME")
+          for direct in (True, False):
+              with TemporaryDirectory(prefix="eforge standalone 汉 ü ") as scratch:
+                  root = Path(scratch).resolve()
+                  def launch(command, *, env, cwd, start_new_session):
+                      if not direct:
+                          flags = [opt for key in keys for opt in ("--env", f"{key}={env[key]}")]
+                          command = ["/usr/bin/open", "-n", "-W", "-g", *flags, str(app)]
+                      return original(command, env=env, cwd=cwd, start_new_session=start_new_session)
+                  subprocess.Popen = launch
+                  attempt = "direct" if direct else "LaunchServices"
+                  try:
+                      helper_smoke([str(executable)], root)
+                      print(f"{attempt}: authenticated startup passed")
+                      break
+                  except (AssertionError, OSError, RuntimeError) as error:
+                      print(f"{attempt}: {type(error).__name__}: {error}")
+                      for name in ("private/data/runtimes", "private/state/service-agent.plist", "private/state/service.json"):
+                          print(name, (root / name).exists())
+                      log = root / "private/logs/service.log"
+                      if log.is_file():
+                          print("phases", re.findall(r"role=([A-Za-z_]+) phase=([A-Za-z_]+)", log.read_text(errors="replace")))
+                  finally:
+                      subprocess.Popen = original
+                      for proc in psutil.process_iter(["exe"]):
+                          if proc.info["exe"] == str(executable):
+                              proc.terminate()
+                      state = root / "private/state"
+                      if (state / "service-agent.plist").is_file():
+                          label = hashlib.sha256(os.fsencode(state.resolve())).hexdigest()[:24]
+                          subprocess.run(["/bin/launchctl", "bootout", f"gui/{os.getuid()}/org.evidenceforge.studio.service.{label}"], capture_output=True, check=False)
+          else:
+              raise SystemExit("Neither native launch reached authenticated startup")
+          PY
