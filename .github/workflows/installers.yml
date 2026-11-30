@@ -14,6 +14,10 @@ on:
       force-tests:
         type: boolean
         default: false
+      source-gates-in-release-ci:
+        description: The release aggregate requires native source gates for this same snapshot
+        type: boolean
+        default: false
   workflow_dispatch:
     inputs:
       platform:
@@ -218,12 +222,17 @@ jobs:
           if-no-files-found: error
           overwrite: true
           retention-days: 14
-    if: always() && needs.plan.result == 'success' && needs.plan.outputs.has-posix == 'true' && (needs.native-recovery.result == 'success' || needs.native-recovery.result == 'skipped')
+    if: >-
+      always() && !cancelled() && needs.plan.result == 'success' &&
+      needs.plan.outputs.has-posix == 'true' &&
+      (needs.native-recovery.result == 'success' ||
+        (needs.native-recovery.result == 'skipped' &&
+          (inputs.source-gates-in-release-ci || needs.plan.outputs.has-linux != 'true')))
   native-recovery:
     name: Installer source recovery (${{ matrix.platform }})
     needs:
       - plan
-    if: needs.plan.outputs.has-linux == 'true'
+    if: needs.plan.outputs.has-linux == 'true' && !inputs.source-gates-in-release-ci
     strategy:
       fail-fast: false
       matrix: ${{ fromJSON(needs.plan.outputs.linux) }}
@@ -235,8 +244,9 @@ jobs:
 
   windows-preview:
     name: Installer (windows-x86_64)
-    if: ${{ inputs.release || inputs.platform == 'windows-x86_64' || inputs.platform == 'all' || inputs.platform == '' }}
+    if: ${{ inputs.platform == 'windows-x86_64' || inputs.platform == 'all' || inputs.platform == '' }}
     uses: ./.github/workflows/windows-preview.yml
     with:
       source-ref: ${{ inputs.source-ref || github.sha }}
       release: ${{ inputs.release || false }}
+      source-gates-in-release-ci: ${{ inputs.source-gates-in-release-ci || false }}

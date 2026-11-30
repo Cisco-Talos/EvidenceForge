@@ -167,6 +167,8 @@ jobs:
       source-ref: ${{ needs.validate-release-version.outputs.sha }}
       release: true
       force-tests: ${{ inputs.source-sha != '' && github.event_name == 'workflow_dispatch' }}
+      # The release aggregate joins these installers with release-ci on the same SHA.
+      source-gates-in-release-ci: true
 
   # Immutable snapshots such as a5 predate the shard/evidence helpers. Preserve
   # manual recovery using their known CI policy, without overlaying source files.

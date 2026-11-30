@@ -20,6 +20,7 @@ from typing import Any
 import psutil
 
 from evidenceforge.examples import collection_digest, discover_examples
+from evidenceforge.studio.state_io import private_directory
 
 
 def run_cli(
@@ -507,6 +508,9 @@ def helper_smoke(command: list[str], directory: Path) -> Path:
     poison = working / "evidenceforge"
     poison.mkdir(parents=True)
     if os.name != "nt":
+        # The native shell installs the runtime before Python starts. Prepare the
+        # caller-owned override so its umask cannot create a public Studio root.
+        private_directory(directory / "private/data")
         home = directory / "home"
         home.mkdir()
         environment.update(

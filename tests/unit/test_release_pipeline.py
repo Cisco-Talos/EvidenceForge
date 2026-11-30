@@ -2,6 +2,7 @@
 
 import hashlib
 import json
+import os
 import shutil
 import subprocess
 from pathlib import Path
@@ -12,8 +13,34 @@ import yaml
 from scripts import release_pipeline as release
 from scripts.package_studio_windows import built_nsis_installer
 from scripts.sync_studio_version import synchronize
+from scripts.verify_studio_runtime import helper_smoke
 
+from evidenceforge.studio.ownership import validate_private_paths
+from evidenceforge.studio.paths import studio_paths
 from tests.unit.test_studio_version import release_tree
+
+
+@pytest.mark.skipif(os.name == "nt", reason="POSIX Studio requires mode 700 for custom roots")
+def test_packaged_startup_prepares_private_custom_root(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    directory = tmp_path / "launch"
+
+    def stop_before_launch(
+        command: list[str], *, env: dict[str, str], cwd: Path, start_new_session: bool
+    ) -> None:
+        assert command == ["packaged-app"] and cwd.is_dir() and start_new_session
+        root = Path(env["EFORGE_STUDIO_HOME"])
+        assert root == directory / "private"
+        assert root.stat().st_mode & 0o777 == 0o700
+        assert (root / "data").stat().st_mode & 0o777 == 0o700
+        monkeypatch.setenv("EFORGE_STUDIO_HOME", str(root))
+        validate_private_paths(studio_paths())
+        raise OSError("stop after checking the launch environment")
+
+    monkeypatch.setattr(subprocess, "Popen", stop_before_launch)
+    with pytest.raises(OSError, match="stop after checking the launch environment"):
+        helper_smoke(["packaged-app"], directory)
 
 
 def test_windows_packager_selects_the_synchronized_installer_from_a_warm_cache(

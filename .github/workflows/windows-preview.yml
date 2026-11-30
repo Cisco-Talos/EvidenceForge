@@ -25,6 +25,10 @@ on:
         description: Build release filenames and upload the release installer artifact
         type: boolean
         default: false
+      source-gates-in-release-ci:
+        description: The release aggregate requires native source gates for this same snapshot
+        type: boolean
+        default: false
 permissions:
   contents: read
   actions: read
@@ -33,7 +37,7 @@ concurrency:
   cancel-in-progress: true
 jobs:
   native-tests:
-    if: ${{ !inputs.build-only }}
+    if: ${{ !inputs.build-only && !inputs.source-gates-in-release-ci }}
     name: Studio service and recovery (Windows)
     runs-on: windows-2025
     timeout-minutes: 60
@@ -327,7 +331,10 @@ jobs:
           if-no-files-found: warn
           retention-days: 14
   qualify:
-    if: ${{ !inputs.build-only }}
+    if: >-
+      always() && !cancelled() && !inputs.build-only && needs.preview.result == 'success' &&
+      (needs.native-tests.result == 'success' ||
+        (inputs.source-gates-in-release-ci && needs.native-tests.result == 'skipped'))
     name: Qualify Windows preview
     needs: [preview, native-tests]
     runs-on: windows-2025
@@ -342,10 +349,16 @@ jobs:
         env:
           PACKAGE_SOURCE: ${{ needs.preview.outputs.source-sha }}
           NATIVE_SOURCE: ${{ needs.native-tests.outputs.source-sha }}
+          EXPECTED_SOURCE: ${{ inputs.source-ref || github.sha }}
+          RELEASE_SOURCE_GATES: ${{ inputs.source-gates-in-release-ci || false }}
         run: |
           $ErrorActionPreference = 'Stop'
           if ($env:PACKAGE_SOURCE -notmatch '^[0-9a-f]{40}$') { throw 'Missing source snapshot' }
-          if ($env:PACKAGE_SOURCE -ne $env:NATIVE_SOURCE) { throw 'Native/package source mismatch' }
+          if ($env:RELEASE_SOURCE_GATES -eq 'true') {
+            if ($env:PACKAGE_SOURCE -ne $env:EXPECTED_SOURCE) { throw 'Package source mismatch' }
+          } elseif ($env:PACKAGE_SOURCE -ne $env:NATIVE_SOURCE) {
+            throw 'Native/package source mismatch'
+          }
           $installer = Get-ChildItem dist/windows/*-setup.exe
           if ($installer.Count -ne 1) { throw 'Expected one verified installer' }
           $reportPath = [IO.Path]::ChangeExtension($installer.FullName, 'verification.json')
@@ -366,7 +379,9 @@ jobs:
           $report | Add-Member -NotePropertyName ci_gates -NotePropertyValue @{
             run_id = $env:GITHUB_RUN_ID
             package = 'passed'
-            native_service_recovery = 'passed'
+            native_service_recovery = $(if ($env:RELEASE_SOURCE_GATES -eq 'true') {
+              'required-by-release-ci'
+            } else { 'passed' })
           }
           $report | ConvertTo-Json -Depth 20 | Set-Content -Encoding utf8 $reportPath
       - name: Upload verified Windows preview

@@ -70,3 +70,30 @@ using that run ID when publication is explicitly authorized. Starter timing
 budgets are 2–2½ hours for successful qualification and 5–10 minutes for
 the later dispatch, excluding installer review. These are estimates from the
 previous workflow, not measured results from the redesign.
+
+## First hosted run and RC4 follow-up
+
+- [PR #519](https://github.com/Cisco-Talos/EvidenceForge/pull/519) passed
+  [full CI](https://github.com/Cisco-Talos/EvidenceForge/actions/runs/46489400830)
+  in about 36 minutes. Both halves of macOS Studio passed in about 18 minutes.
+  Windows Studio service was last at 35m35s. The two platforms collected 688
+  cases each. JUnit recorded 34.3 minutes of case time on Windows and 17.3 on
+  macOS. Windows asset, service, and pack lifecycle modules took about
+  18½ minutes together. The next PR performance pass should balance the
+  Windows suite across runners using the exact case timings.
+- The [post-merge CI run](https://github.com/Cisco-Talos/EvidenceForge/actions/runs/46496164212)
+  reused all 16 routine shards and all four native recovery jobs.
+- [RC4 Release #140](https://github.com/Cisco-Talos/EvidenceForge/actions/runs/46496191645)
+  passed required release CI and coverage. All three POSIX installer jobs
+  timed out waiting for helper discovery. A local reproduction confirmed that
+  the native runtime install can create the custom scratch root and data
+  directory with mode 755, which Python refuses for explicit storage overrides.
+  The packaged smoke now creates those directories with the production private
+  directory helper before starting the shell. The installer artifact checks
+  continue to use the actual native GUI and authenticated helper.
+- Windows release CI passed the Studio service suite in 26m31s, but the
+  installer workflow's duplicate copy hit its 30-minute timeout. The release
+  aggregate now requires that same source gate only through release CI, while
+  the Windows installer keeps its packaged verification. The Linux installer
+  source recovery jobs likewise defer to release CI in the same release run.
+  Standalone installer workflows retain their source checks.

@@ -399,12 +399,14 @@ exact instances and independent restrictions. Validation and comparison evidence
   enforced. See the [CI investigation](docs/worklog/2026-11-09-ci-streamlining.md)
   and [a6 release handoff](docs/worklog/2026-11-09-release-2.2.0a6.md).
 
-- [ ] **P2 — Redesign CI and release workflows for reuse and speed:** Review the full
-  path from PR checks through candidate qualification and publication. Reuse verified
-  successful tests and installer artifacts wherever their inputs and provenance satisfy
-  the applicable gate, including qualification and publication of the same commit.
-  Measure and shorten the test and installer build critical paths while preserving
-  coverage, native platform checks and release verification.
+- [ ] **P2 — Redesign CI and release workflows for reuse and speed:** Reuse verified
+  successful tests and installer artifacts across PR checks, post-merge CI, stable and
+  prerelease qualification, and publication whenever the evidence satisfies the next
+  gate. Apply the same rule to repeated checks within a single workflow. Show the
+  producer when reusing a result and the reason when running a check fresh, such as
+  changed inputs, different coverage or native platform requirements, missing or
+  expired evidence, or an explicit fresh run. Preserve every release gate. Measure
+  the critical path and use the Windows Studio case timings to balance that suite.
 
 - [x] **P1 — Alpha-5 source-launched Studio acceptance:** On November 9 the user
   reported Studio testing is fine after chat-engine alignment, request feedback,

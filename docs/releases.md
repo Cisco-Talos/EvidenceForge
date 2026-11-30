@@ -60,6 +60,10 @@ the exact installer artifact identities. The run ends with the installers availa
 A `source-sha` dispatch always qualifies without creating a tag or release, including when
 called with the older `qualify-only=true` flag. After a source fix, qualify the new commit.
 
+Release CI owns the native Studio service and state recovery checks for the candidate.
+Installer jobs exercise the packaged binaries for that same commit. Standalone installer
+workflows still run the source checks they need because they have no release aggregate.
+
 ```sh
 gh run download RUN_ID --name release-installer-macos-aarch64 --dir dist/macos/RUN_ID
 ```
