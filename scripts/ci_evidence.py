@@ -370,6 +370,7 @@ def resolve(check_id: str, kind: KINDS, destination: Path) -> bool:
     output("artifact", artifact)
     output("fingerprint", expected)
     if os.environ.get("CI_FORCE_RUN", "false").lower() == "true":
+        print(f"Running {check_id} fresh because this workflow requested a fresh check.")
         output("reused", "false")
         return False
     try:
@@ -430,7 +431,8 @@ def resolve(check_id: str, kind: KINDS, destination: Path) -> bool:
             ):
                 continue
     except (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError):
-        print("No eligible CI evidence could be verified; running the check fresh.")
+        print(f"Could not read prior CI evidence for {check_id}.")
+    print(f"Running {check_id} fresh because no matching result could be verified.")
     output("reused", "false")
     return False
 

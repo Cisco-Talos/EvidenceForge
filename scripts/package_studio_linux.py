@@ -7,8 +7,10 @@ import os
 import platform
 import shutil
 import sys
+import tempfile
 import tomllib
 from pathlib import Path
+from urllib.request import Request, urlopen
 
 if __package__:
     from .package_studio_macos import assemble, digest, run
@@ -16,13 +18,45 @@ else:
     from package_studio_macos import assemble, digest, run
 
 
+_APP_RUN_ASSETS: dict[str, tuple[int, str]] = {
+    "aarch64": (274691716, "072f17c0895a85c490282fe5395c5007e5fc75da727e553b3b8fb680feb11578"),
+    "x86_64": (274691722, "f30140a43a0a59e46db21bdefdf749b9e9f2c6946e92afabbacf98b8ae73fb4f"),
+}
+
+
+def stage_app_run(cache_root: Path, architecture: str) -> None:
+    """Cache a verified Tauri AppRun binary for the native AppImage build."""
+    asset_id, expected = _APP_RUN_ASSETS[architecture]
+    launcher = cache_root / "tauri" / f"AppRun-{architecture}"
+    if launcher.is_file() and digest(launcher) == expected:
+        return
+
+    # Tauri uses any existing AppRun file without checking its contents.
+    request = Request(
+        f"https://api.github.com/repos/tauri-apps/binary-releases/releases/assets/{asset_id}",
+        headers={"Accept": "application/octet-stream", "User-Agent": "EvidenceForge-Studio"},
+    )
+    launcher.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=launcher.parent) as temporary:
+        staged = Path(temporary) / launcher.name
+        with urlopen(request, timeout=60) as response:
+            staged.write_bytes(response.read(64 * 1024))
+        if digest(staged) != expected:
+            raise RuntimeError(f"Tauri AppRun-{architecture} download failed SHA-256 verification")
+        staged.chmod(0o755)
+        staged.replace(launcher)
+
+
 def build_appimage(
     root: Path, build: Path, configuration: Path, architecture: str, *, release: bool = False
 ) -> Path:
     """Bundle on the native architecture, keeping installer outputs out of the checkout."""
     target = f"{architecture}-unknown-linux-gnu"
+    cache_root = build / "appimage-cache"
+    stage_app_run(cache_root, architecture)
     environment = {
         **os.environ,
+        "XDG_CACHE_HOME": str(cache_root),
         "CARGO_TARGET_DIR": str(build / "target"),
         "CARGO_BUILD_JOBS": os.environ.get("CARGO_BUILD_JOBS", "2"),
         # AppImage build tools also offer extraction when the builder has no FUSE mount.

@@ -185,8 +185,9 @@ never overwrite a published tag or replace its build. Synchronize all Python and
 and commit the changelog with the version bump on `dev` (for example,
 `chore: bump version to 2.2.0a1`). Push the versioned source to `dev`. Dispatch Release from
 `dev` with `source-sha` set to the full candidate commit to qualify it. The workflow validates
-the version and remote `dev` ancestry, runs fresh release gates alongside native installer
-builds, and records the qualified installer artifacts. After explicit publication authorization,
+the version and remote `dev` ancestry, runs release gates alongside native installer
+builds, and records the qualified installer artifacts. Release checks reuse verified results
+for matching source and execution profiles. After explicit publication authorization,
 dispatch Release from `dev` with `qualification-run` set to the successful run ID. The publisher
 verifies the receipt and publishes those installers as a **pre-release** with **latest** disabled.
 Document supported platforms, external requirements, signing/notarization status, known

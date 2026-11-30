@@ -100,12 +100,23 @@ def test_shipping_examples_import_and_fork_in_an_unrelated_workspace(
                 )
 
 
-@pytest.mark.slow
-@pytest.mark.parametrize(
-    "example_root",
-    [example.root for example in discover_examples()],
-    ids=[example.identity for example in discover_examples()],
-)
+# The full Talus demo produces millions of records per generation. Keep import and
+# validation in routine CI and exercise full-size generation on demand.
+_GENERATION_EXAMPLES = [
+    pytest.param(
+        example.root,
+        id=example.identity,
+        marks=(
+            pytest.mark.soak
+            if example.receipt.name == "talus-enterprises-acceptance-files"
+            else pytest.mark.slow
+        ),
+    )
+    for example in discover_examples()
+]
+
+
+@pytest.mark.parametrize("example_root", _GENERATION_EXAMPLES)
 def test_shipping_example_generates_after_import(tmp_path: Path, example_root: Path) -> None:
     from typer.testing import CliRunner
 
@@ -134,12 +145,7 @@ def test_shipping_example_generates_after_import(tmp_path: Path, example_root: P
         assert categories[category] == 100, (category, categories[category])
 
 
-@pytest.mark.slow
-@pytest.mark.parametrize(
-    "example_root",
-    [example.root for example in discover_examples()],
-    ids=[example.identity for example in discover_examples()],
-)
+@pytest.mark.parametrize("example_root", _GENERATION_EXAMPLES)
 def test_shipping_example_draft_generates_with_current_defaults(
     tmp_path: Path, example_root: Path
 ) -> None:

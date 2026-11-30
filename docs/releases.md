@@ -54,9 +54,12 @@ gh workflow run release.yml --ref dev -f source-sha="$candidate_sha"
 ```
 
 Qualification checks that the SHA is reachable from `origin/dev` and has synchronized metadata
-and an unused prerelease version. It runs fresh release CI and extended tests alongside the
-four release-mode installer builds. After all gates pass, it records the qualified commit and
-the exact installer artifact identities. The run ends with the installers available for review.
+and an unused prerelease version. Release CI and extended tests run alongside the four
+release-mode installer builds. Jobs reuse verified results only when the tested source and
+execution profile match. PR checks run without coverage, so qualification needs a fresh Linux
+coverage result if equivalent release coverage evidence is unavailable. After all gates pass,
+qualification records the qualified commit and the exact installer artifact identities. The run
+ends with the installers available for review.
 A `source-sha` dispatch always qualifies without creating a tag or release, including when
 called with the older `qualify-only=true` flag. After a source fix, qualify the new commit.
 
