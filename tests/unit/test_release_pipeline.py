@@ -3,6 +3,7 @@
 import hashlib
 import json
 import os
+import plistlib
 import shutil
 import subprocess
 from pathlib import Path
@@ -11,6 +12,7 @@ from typing import Any
 import pytest
 import yaml
 from scripts import release_pipeline as release
+from scripts import verify_studio_macos
 from scripts.package_studio_windows import built_nsis_installer
 from scripts.sync_studio_version import synchronize
 from scripts.verify_studio_runtime import helper_smoke
@@ -41,6 +43,49 @@ def test_packaged_startup_prepares_private_custom_root(
     monkeypatch.setattr(subprocess, "Popen", stop_before_launch)
     with pytest.raises(OSError, match="stop after checking the launch environment"):
         helper_smoke(["packaged-app"], directory)
+
+
+def test_macos_release_smoke_uses_signed_installed_copy(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    steps: list[str] = []
+    verified: list[Path] = []
+
+    def command(arguments: list[str], *, check: bool, capture_output: bool) -> None:
+        assert check and capture_output
+        if arguments[0] == "/usr/bin/ditto":
+            steps.append("copy")
+            shutil.copytree(arguments[1], arguments[2])
+        elif arguments[1] == "attach":
+            steps.append("attach")
+            mount = Path(arguments[arguments.index("-mountpoint") + 1])
+            contents = mount / "EvidenceForge Studio.app/Contents"
+            contents.mkdir(parents=True)
+            (contents / "Info.plist").write_bytes(
+                plistlib.dumps({"CFBundleExecutable": "evidenceforge-studio"})
+            )
+        else:
+            assert arguments[1] == "detach"
+            steps.append("detach")
+
+    def verify_runtime(
+        resources: Path, architecture: str, *, app_command: list[str]
+    ) -> dict[str, str]:
+        assert steps == ["attach", "copy", "detach"]
+        assert architecture == "aarch64"
+        assert resources == verified[1] / "Contents/Resources/runtime"
+        assert app_command == [str(verified[1] / "Contents/MacOS/evidenceforge-studio")]
+        assert verified[0] != verified[1]
+        assert not verified[0].exists()
+        return {"packaged_startup": "passed"}
+
+    monkeypatch.setattr(subprocess, "run", command)
+    monkeypatch.setattr(verify_studio_macos, "verify_signature", verified.append)
+    monkeypatch.setattr(verify_studio_macos, "verify_runtime", verify_runtime)
+    result = verify_studio_macos.verify_disk_image_app(
+        tmp_path / "studio.dmg", "aarch64", release_checks=True
+    )
+    assert result == {"packaged_startup": "passed"}
 
 
 def test_windows_packager_selects_the_synchronized_installer_from_a_warm_cache(
