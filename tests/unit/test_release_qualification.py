@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import hashlib
 import io
+import subprocess
+import sys
 import zipfile
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -32,6 +34,18 @@ def archive(files: dict[str, bytes]) -> bytes:
 
 def digest(contents: bytes) -> str:
     return f"sha256:{hashlib.sha256(contents).hexdigest()}"
+
+
+def test_release_qualification_imports_without_pytest() -> None:
+    subprocess.run(
+        [
+            sys.executable,
+            "-c",
+            "import sys\nsys.modules['pytest'] = None\nimport scripts.release_qualification",
+        ],
+        check=True,
+        timeout=15,
+    )
 
 
 @pytest.fixture

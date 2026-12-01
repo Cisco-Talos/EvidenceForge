@@ -154,3 +154,10 @@ GitHub returned HTTP 502 to the workflow-wide job-list request after pytest both
 reusable result was recorded for that shard. CI evidence now uses the current job's native ID
 from the runner. The qualification receipt likewise names its gate job so the publisher can
 retrieve and validate that single job directly.
+
+[Qualification for `d832d2b`](https://github.com/Cisco-Talos/EvidenceForge/actions/runs/46595831840)
+passed all release tests and installer checks after a shard 4 retry. Both slow-test recording
+and the receipt gate reached execution. The receipt import failed because the shard recorder's
+type annotation imported pytest in a runtime-only environment. That import now runs only for
+type checking. Keep `d832d2b` as the RC4 source and use the corrected release-workflow revision
+so the successful test evidence remains eligible.
