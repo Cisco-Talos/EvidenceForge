@@ -88,17 +88,17 @@ def qualification_run(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> dict[s
         f"{RUN_API}/jobs?filter=latest&per_page=100": {
             "jobs": [
                 {
-                    "name": name,
+                    "name": "Release gates",
                     "conclusion": "success",
-                    "steps": [{"name": step, "conclusion": "success"} for step in steps],
+                    "steps": [
+                        {"name": step, "conclusion": "success"}
+                        for step in (
+                            "Require every gate for the selected snapshot policy",
+                            "Record qualification receipt",
+                            "Upload qualification receipt",
+                        )
+                    ],
                 }
-                for name, steps in [
-                    ("Release gates", ["Require every gate for the selected snapshot policy"]),
-                    (
-                        "Record prerelease qualification",
-                        ["Record qualification receipt", "Upload qualification receipt"],
-                    ),
-                ]
             ]
         },
         f"{RUN_API}/artifacts?per_page=100&page=1": {"artifacts": metadata},
@@ -154,6 +154,7 @@ def test_rejects_untrusted_run(
         ("swapped-bytes", "digest does not match"),
         ("swapped-installer", "does not match its run"),
         ("skipped-gate", "missing required execution steps"),
+        ("skipped-receipt", "missing required execution steps"),
     ],
 )
 def test_rejects_missing_or_mismatched_qualification(
@@ -172,7 +173,12 @@ def test_rejects_missing_or_mismatched_qualification(
         items[0]["id"] = 30
     else:
         steps = qualification_run[f"{RUN_API}/jobs?filter=latest&per_page=100"]["jobs"][0]["steps"]
-        steps[0]["conclusion"] = "skipped"
+        skipped: str = (
+            "Upload qualification receipt"
+            if damage == "skipped-receipt"
+            else "Require every gate for the selected snapshot policy"
+        )
+        next(step for step in steps if step["name"] == skipped)["conclusion"] = "skipped"
     with pytest.raises(ValueError, match=message):
         qualification.resolve(tmp_path, RUN_ID)
 

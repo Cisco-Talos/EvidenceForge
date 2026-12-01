@@ -457,24 +457,33 @@ def test_release_publisher_ignores_unused_branch_skips_but_requires_successful_g
     ],
 )
 def test_release_dispatch_checks_inputs_before_checkout(
-    ref: str, sha: str, tag: str, allowed: bool
+    ref: str, sha: str, tag: str, allowed: bool, tmp_path: Path
 ) -> None:
     validation, checkout, *_ = workflow("release.yml")["jobs"]["release-scope"]["steps"]
     assert checkout["uses"].startswith("actions/checkout@")
+    output = tmp_path / "outputs"
+    output.touch()
     result = subprocess.run(
         ["bash", "-ec", validation["run"]],
-        env={**os.environ, "GITHUB_REF": ref, "RELEASE_SOURCE_SHA": sha, "RECOVERY_TAG": tag},
+        env={
+            **os.environ,
+            "GITHUB_REF": ref,
+            "RELEASE_SOURCE_SHA": sha,
+            "RECOVERY_TAG": tag,
+            "GITHUB_OUTPUT": str(output),
+        },
         capture_output=True,
         timeout=10,
         check=False,
     )
     assert (result.returncode == 0) is allowed
+    assert ("qualify-prerelease=true" in output.read_text()) is bool(allowed and sha)
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="Release gates execute on native Ubuntu bash")
 @pytest.mark.parametrize("modern", [True, False])
 @pytest.mark.parametrize(
-    "damage", [None, "failed", "cancelled", "skipped", "missing-policy", "version"]
+    "damage", [None, "failed", "cancelled", "skipped", "missing-policy", "version", "scope"]
 )
 def test_actual_release_gate_command_rejects_missing_or_unsuccessful_checks(
     modern: bool,
@@ -484,6 +493,8 @@ def test_actual_release_gate_command_rejects_missing_or_unsuccessful_checks(
     environment = {
         **os.environ,
         "VERSION_RESULT": "success",
+        "RELEASE_SOURCE_SHA": "a" * 40 if modern or damage == "scope" else "",
+        "QUALIFY_PRERELEASE": "true" if modern and damage != "scope" else "",
         "MODERN": str(modern).lower(),
         "CI_RESULT": "success" if modern else "skipped",
         "SLOW_RESULT": "success" if modern else "skipped",
@@ -496,7 +507,7 @@ def test_actual_release_gate_command_rejects_missing_or_unsuccessful_checks(
         environment["MODERN"] = ""
     elif damage == "version":
         environment["VERSION_RESULT"] = "failure"
-    elif damage:
+    elif damage and damage != "scope":
         environment["SLOW_RESULT" if modern else "LEGACY_SLOW_RESULT"] = damage
     result = subprocess.run(
         ["bash", "-ec", command],

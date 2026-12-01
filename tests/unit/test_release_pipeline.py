@@ -531,11 +531,21 @@ def test_workflow_joins_all_gates_and_pins_the_build_commit() -> None:
         "release-scope",
         "validate-release-version",
     ]
-    assert jobs["record-qualification"]["needs"] == ["validate-release-version", "release-gates"]
-    assert jobs["record-qualification"]["steps"][-1]["with"]["retention-days"] == 14
+    gates = jobs["release-gates"]
+    assert gates["env"]["QUALIFY_PRERELEASE"] == (
+        "${{ needs.release-scope.outputs.qualify-prerelease }}"
+    )
+    check, *qualification = gates["steps"]
+    assert check["name"] == "Require every gate for the selected snapshot policy"
+    assert all(step["if"] == "env.QUALIFY_PRERELEASE == 'true'" for step in qualification)
+    record, upload = qualification[-2:]
+    assert "release_qualification record" in record["run"]
+    assert record["env"]["RELEASE_SOURCE_SHA"] == source
+    assert upload["with"]["name"] == "release-qualification-${{ github.run_attempt }}"
+    assert upload["with"]["retention-days"] == 14
+    assert upload["with"]["if-no-files-found"] == "error"
     assert jobs["publish-qualified-prerelease"]["needs"] == ["verify-qualification"]
     assert "inputs.qualification-run != ''" in jobs["verify-qualification"]["if"]
-    assert "inputs.source-sha != ''" in jobs["record-qualification"]["if"]
     assert "(github.event_name == 'push' || inputs.tag != '')" in jobs["publish-release"]["if"]
     assert jobs["release-gates"]["env"]["INSTALLER_RESULT"] == (
         "${{ needs.build-installers.result }}"

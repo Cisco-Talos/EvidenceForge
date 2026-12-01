@@ -79,6 +79,15 @@ candidate histories. The previous benchmark is preserved at
 
 ### Active and Near-Term
 
+- [ ] **P0 — Hash CI inputs per job (3.0.0 stable release blocker):** Replace the
+  shared whole-repository hash with a fingerprint for each reusable check. Include
+  the source, dependencies, fixtures, configuration, workflow policy, runner,
+  toolchain, and coverage mode that affect the check. Verify that README and
+  workflow-test edits preserve eligible results for unrelated suites, and that
+  shared engine, dependency, and policy changes invalidate affected results.
+  Report the evidence source or the reason for a fresh run. Keep publication bound
+  to the exact qualified commit and verified installer checksums.
+
 - [ ] **P1 — HTTP/1.1 response-phase ordering across persistent transactions:**
   The new-epoch realism panel found one physical connection whose second response
   body precedes its first response body in both sensor views. Model response/body
