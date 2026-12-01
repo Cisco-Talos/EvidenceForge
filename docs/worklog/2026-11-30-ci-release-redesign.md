@@ -144,3 +144,6 @@ The separate receipt job skipped on both the retry and a receipt-only attempt. Q
 records and uploads the receipt in the successful release gate using the validated dispatch scope.
 The publication verifier requires those steps to have succeeded in that gate. The final RC4
 snapshot also includes the README highlights and the stable-release blocker for per-job hashing.
+PR CI caught an unauthenticated GitHub API rate limit in the AppImage packaging unit tests.
+Those tests now use offline fixtures, and native builds can fetch the checksum-pinned launcher
+from either upstream download route.

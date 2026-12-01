@@ -31,20 +31,33 @@ def stage_app_run(cache_root: Path, architecture: str) -> None:
     if launcher.is_file() and digest(launcher) == expected:
         return
 
-    # Tauri uses any existing AppRun file without checking its contents.
-    request = Request(
+    # Tauri uses any existing AppRun file without checking its contents. Try both
+    # upstream routes so a malformed CDN response or an API rate limit can be recovered.
+    urls = (
+        f"https://github.com/tauri-apps/binary-releases/releases/download/apprun-old/{launcher.name}",
         f"https://api.github.com/repos/tauri-apps/binary-releases/releases/assets/{asset_id}",
-        headers={"Accept": "application/octet-stream", "User-Agent": "EvidenceForge-Studio"},
     )
+    headers = {"Accept": "application/octet-stream", "User-Agent": "EvidenceForge-Studio"}
+    errors: list[str] = []
     launcher.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=launcher.parent) as temporary:
         staged = Path(temporary) / launcher.name
-        with urlopen(request, timeout=60) as response:
-            staged.write_bytes(response.read(64 * 1024))
-        if digest(staged) != expected:
-            raise RuntimeError(f"Tauri AppRun-{architecture} download failed SHA-256 verification")
-        staged.chmod(0o755)
-        staged.replace(launcher)
+        for url in urls:
+            try:
+                with urlopen(Request(url, headers=headers), timeout=60) as response:
+                    data = response.read(64 * 1024)
+            except OSError as error:
+                errors.append(str(error))
+                continue
+            staged.write_bytes(data)
+            if digest(staged) == expected:
+                staged.chmod(0o755)
+                staged.replace(launcher)
+                return
+            errors.append("SHA-256 mismatch")
+    raise RuntimeError(
+        f"Unable to download the verified Tauri {launcher.name}: {', '.join(errors)}"
+    )
 
 
 def build_appimage(
