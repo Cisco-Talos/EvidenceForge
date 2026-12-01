@@ -44,8 +44,10 @@ jobs:
       contents: read
     outputs:
       cleanup: ${{ steps.scope.outputs.cleanup }}
+      qualify-prerelease: ${{ steps.manual.outputs.qualify-prerelease }}
     steps:
       - name: Validate manual release input
+        id: manual
         if: github.event_name == 'workflow_dispatch'
         shell: bash
         env:
@@ -57,6 +59,7 @@ jobs:
             exit 1
           fi
           if [[ -n "$RELEASE_SOURCE_SHA" && -z "$RECOVERY_TAG" && "$RELEASE_SOURCE_SHA" =~ ^[0-9a-f]{40}$ ]]; then
+            echo 'qualify-prerelease=true' >> "$GITHUB_OUTPUT"
             exit 0
           fi
           if [ "$QUALIFY_ONLY" = true ]; then
@@ -198,8 +201,9 @@ jobs:
     if: always() && !cancelled() && inputs.qualification-run == '' && github.event_name != 'pull_request' && needs.release-scope.outputs.cleanup != 'true'
     needs: [release-scope, validate-release-version, release-ci, release-slow, build-installers, release-ci-legacy, release-slow-legacy, build-installers-legacy]
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 10
     env:
+      QUALIFY_PRERELEASE: ${{ needs.release-scope.outputs.qualify-prerelease }}
       VERSION_RESULT: ${{ needs.validate-release-version.result }}
       MODERN: ${{ needs.validate-release-version.outputs.ci-modern }}
       CI_RESULT: ${{ needs.release-ci.result }}
@@ -212,6 +216,10 @@ jobs:
       - name: Require every gate for the selected snapshot policy
         run: |
           test "$VERSION_RESULT" = success
+          if [ -n "$RELEASE_SOURCE_SHA" ] && [ "$QUALIFY_PRERELEASE" != true ]; then
+            echo 'Missing validated prerelease qualification scope.'
+            exit 1
+          fi
           if [ "$MODERN" = true ]; then
             results=("$CI_RESULT" "$SLOW_RESULT" "$INSTALLER_RESULT")
           elif [ "$MODERN" = false ]; then
@@ -226,33 +234,32 @@ jobs:
               exit 1
             fi
           done
-
-  record-qualification:
-    name: Record prerelease qualification
-    if: github.event_name == 'workflow_dispatch' && inputs.source-sha != ''
-    needs: [validate-release-version, release-gates]
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    env:
-      GH_TOKEN: ${{ github.token }}
-      RELEASE_VERSION: ${{ needs.validate-release-version.outputs.version }}
-      RELEASE_SOURCE_SHA: ${{ needs.validate-release-version.outputs.sha }}
-    steps:
+      # Keep the receipt in this gate so a failed upload fails qualification and is retried.
       - name: Checkout qualification policy
+        if: env.QUALIFY_PRERELEASE == 'true'
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           ref: ${{ github.workflow_sha }}
       - name: Install uv
+        if: env.QUALIFY_PRERELEASE == 'true'
         uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2
       - name: Set up Python
+        if: env.QUALIFY_PRERELEASE == 'true'
         uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
         with:
           python-version: '3.12'
       - name: Install locked runtime dependencies
+        if: env.QUALIFY_PRERELEASE == 'true'
         run: uv sync --frozen
       - name: Record qualification receipt
+        if: env.QUALIFY_PRERELEASE == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_VERSION: ${{ needs.validate-release-version.outputs.version }}
+          RELEASE_SOURCE_SHA: ${{ needs.validate-release-version.outputs.sha }}
         run: uv run --no-sync python -m scripts.release_qualification record
       - name: Upload qualification receipt
+        if: env.QUALIFY_PRERELEASE == 'true'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: release-qualification-${{ github.run_attempt }}

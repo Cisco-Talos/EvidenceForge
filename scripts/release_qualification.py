@@ -157,22 +157,17 @@ def resolve(root: Path, run_id: int) -> Qualification:
         raise ValueError("Run is not a successful prerelease qualification from this repository.")
     attempt: int = producer["run_attempt"]
     jobs = api(f"{run_api}/jobs?filter=latest&per_page=100")["jobs"]
+    gates = [job for job in jobs if job["name"] == "Release gates"]
+    if len(gates) != 1 or gates[0]["conclusion"] != "success":
+        raise ValueError("Qualification is missing a successful Release gates job.")
+    successful = {step["name"] for step in gates[0]["steps"] if step["conclusion"] == "success"}
     required = {
-        "Release gates": {"Require every gate for the selected snapshot policy"},
-        "Record prerelease qualification": {
-            "Record qualification receipt",
-            "Upload qualification receipt",
-        },
+        "Require every gate for the selected snapshot policy",
+        "Record qualification receipt",
+        "Upload qualification receipt",
     }
-    for name, steps in required.items():
-        matches = [job for job in jobs if job["name"] == name]
-        if len(matches) != 1 or matches[0]["conclusion"] != "success":
-            raise ValueError(f"Qualification is missing successful job {name}.")
-        successful = {
-            step["name"] for step in matches[0]["steps"] if step["conclusion"] == "success"
-        }
-        if not steps <= successful:
-            raise ValueError(f"Qualification is missing required execution steps in {name}.")
+    if not required <= successful:
+        raise ValueError("Qualification is missing required execution steps in Release gates.")
     artifacts = run_artifacts(repo, run_id)
     receipt_artifact = artifacts.get(f"release-qualification-{attempt}")
     if receipt_artifact is None:

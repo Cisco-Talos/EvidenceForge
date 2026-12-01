@@ -134,3 +134,13 @@ previous workflow, not measured results from the redesign.
   Linux release coverage still requires instrumented results, and each native
   release installer must pass its packaged checks. Annotated-tag recovery still
   forces the extended gate after workflow corrections.
+
+## RC4 release candidate with final documentation
+
+[The third qualification](https://github.com/Cisco-Talos/EvidenceForge/actions/runs/46531150297)
+passed all extended shards, 76% Linux coverage, and all four installer checks after a targeted
+Windows retry. The three other installers kept their original artifact IDs and archive digests.
+The separate receipt job skipped on both the retry and a receipt-only attempt. Qualification now
+records and uploads the receipt in the successful release gate using the validated dispatch scope.
+The publication verifier requires those steps to have succeeded in that gate. The final RC4
+snapshot also includes the README highlights and the stable-release blocker for per-job hashing.
