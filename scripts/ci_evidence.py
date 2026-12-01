@@ -445,18 +445,6 @@ def record(check_id: str, kind: KINDS, destination: Path) -> None:
         raise ValueError("CI execution environment changed after result resolution")
     if (destination / "evidence.json").exists():
         return
-    jobs = api(f"repos/{repository()}/actions/runs/{os.environ['GITHUB_RUN_ID']}/jobs?per_page=100")
-    expected_name = os.environ["CI_JOB_NAME"]
-    matches = [
-        job
-        for job in jobs["jobs"]
-        if (job["name"] == expected_name or job["name"].endswith(" / " + expected_name))
-        and job["status"] == "in_progress"
-        and job["runner_name"] == os.environ["RUNNER_NAME"]
-        and os.environ["CI_RUNNER"] in job["labels"]
-    ]
-    if len(matches) != 1:
-        raise ValueError("Cannot identify the exact CI producer job")
     report = destination / "shard.json"
     coverage = destination / "coverage.data"
     evidence = Evidence(
@@ -469,7 +457,7 @@ def record(check_id: str, kind: KINDS, destination: Path) -> None:
         run_id=int(os.environ["GITHUB_RUN_ID"]),
         runner_label=os.environ["CI_RUNNER"],
         attempt=int(os.environ["GITHUB_RUN_ATTEMPT"]),
-        job_id=matches[0]["id"],
+        job_id=int(os.environ["CI_JOB_ID"]),
         requirements=requirements(kind, check_id),
         shard=json_report(report) if report.exists() else None,
         coverage_sha256=hashlib.sha256(coverage.read_bytes()).hexdigest()

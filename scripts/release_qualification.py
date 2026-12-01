@@ -51,6 +51,7 @@ class Qualification(BaseModel):
     repository: str
     run_id: int = Field(gt=0)
     attempt: int = Field(gt=0)
+    gate_job_id: int = Field(gt=0)
     workflow_sha: str = Field(pattern=r"^[0-9a-f]{40}$")
     source_sha: str = Field(pattern=r"^[0-9a-f]{40}$")
     version: str = Field(pattern=r"^\d+\.\d+\.\d+(?:a|b|rc)\d+$")
@@ -90,13 +91,14 @@ def installer_set(artifacts: dict[str, InstallerArtifact]) -> dict[str, Installe
 
 
 def record(destination: Path) -> None:
-    """Write a receipt from the trusted job downstream of the aggregate release gate."""
+    """Write a receipt from the aggregate release gate after its checks pass."""
     repo = repository()
     run_id = int(os.environ["GITHUB_RUN_ID"])
     receipt = Qualification(
         repository=repo,
         run_id=run_id,
         attempt=int(os.environ["GITHUB_RUN_ATTEMPT"]),
+        gate_job_id=int(os.environ["CI_JOB_ID"]),
         workflow_sha=os.environ["GITHUB_WORKFLOW_SHA"],
         source_sha=os.environ["RELEASE_SOURCE_SHA"],
         version=os.environ["RELEASE_VERSION"],
@@ -156,18 +158,6 @@ def resolve(root: Path, run_id: int) -> Qualification:
     ):
         raise ValueError("Run is not a successful prerelease qualification from this repository.")
     attempt: int = producer["run_attempt"]
-    jobs = api(f"{run_api}/jobs?filter=latest&per_page=100")["jobs"]
-    gates = [job for job in jobs if job["name"] == "Release gates"]
-    if len(gates) != 1 or gates[0]["conclusion"] != "success":
-        raise ValueError("Qualification is missing a successful Release gates job.")
-    successful = {step["name"] for step in gates[0]["steps"] if step["conclusion"] == "success"}
-    required = {
-        "Require every gate for the selected snapshot policy",
-        "Record qualification receipt",
-        "Upload qualification receipt",
-    }
-    if not required <= successful:
-        raise ValueError("Qualification is missing required execution steps in Release gates.")
     artifacts = run_artifacts(repo, run_id)
     receipt_artifact = artifacts.get(f"release-qualification-{attempt}")
     if receipt_artifact is None:
@@ -185,6 +175,23 @@ def resolve(root: Path, run_id: int) -> Qualification:
     ):
         raise ValueError("Qualification receipt does not match its run or installer artifacts.")
     verify_workflow(root, receipt)
+    gate = api(f"repos/{repo}/actions/jobs/{receipt.gate_job_id}")
+    if (
+        gate["id"] != receipt.gate_job_id
+        or gate["run_id"] != run_id
+        or gate["run_attempt"] != attempt
+        or gate["name"] != "Release gates"
+        or gate["conclusion"] != "success"
+    ):
+        raise ValueError("Qualification is missing a successful Release gates job for its attempt.")
+    successful = {step["name"] for step in gate["steps"] if step["conclusion"] == "success"}
+    required = {
+        "Require every gate for the selected snapshot policy",
+        "Record qualification receipt",
+        "Upload qualification receipt",
+    }
+    if not required <= successful:
+        raise ValueError("Qualification is missing required execution steps in Release gates.")
     return receipt
 
 

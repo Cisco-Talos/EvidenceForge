@@ -66,6 +66,8 @@ jobs:
         if: steps.evidence.outputs.reused != 'true'
         run: uv run --no-sync python -m scripts.ci_native_recovery
       - name: Record verified execution
+        env:
+          CI_JOB_ID: ${{ job.check_run_id }}
         run: uv run --no-sync python -m scripts.ci_evidence record
       - name: Upload CI evidence
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9

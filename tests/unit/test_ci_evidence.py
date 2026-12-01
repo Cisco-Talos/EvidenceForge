@@ -267,28 +267,20 @@ def test_missing_permissions_fall_back_to_execution(
     assert "reused=false" in (tmp_path / "outputs").read_text()
 
 
-def test_record_identifies_active_native_job_when_multiple_callers_share_a_run(
+def test_record_uses_job_id_from_runner_without_api(
     evidence: ci.Evidence, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
     for key, value in {
-        "CI_JOB_NAME": "Native recovery (ubuntu-latest)",
-        "RUNNER_NAME": "active-runner",
+        "CI_JOB_ID": "3",
         "GITHUB_RUN_ID": "10",
         "GITHUB_RUN_ATTEMPT": "1",
     }.items():
         monkeypatch.setenv(key, value)
-    common = {
-        "name": "release-ci / Native recovery (ubuntu-latest)",
-        "status": "in_progress",
-        "runner_name": "active-runner",
-        "labels": ["ubuntu-latest"],
-    }
-    jobs = [
-        {**common, "id": 1, "status": "completed"},
-        {**common, "id": 2, "status": "queued"},
-        {**common, "id": 3},
-    ]
-    monkeypatch.setattr(ci, "api", lambda path: {"jobs": jobs})
+
+    def offline(*args: Any, **kwargs: Any) -> Any:
+        pytest.fail("Recording CI evidence must work without the GitHub API")
+
+    monkeypatch.setattr(ci, "api", offline)
     monkeypatch.setattr(ci, "fingerprint", lambda *args: evidence.fingerprint)
     monkeypatch.setattr(ci, "git", lambda *args: evidence.source_sha)
     monkeypatch.setattr(ci.subprocess, "run", lambda *args, **kwargs: SimpleNamespace(returncode=0))

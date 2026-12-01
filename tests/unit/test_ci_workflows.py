@@ -82,6 +82,7 @@ def test_every_reusable_job_records_only_after_its_execution_and_uploads_proof()
                 if step.get("name") == "Upload CI evidence"
             )
             assert resolve < record < upload
+            assert steps[record]["env"]["CI_JOB_ID"] == "${{ job.check_run_id }}"
             executed = steps[resolve + 1 : record]
             assert any("steps.evidence.outputs.reused" in step.get("if", "") for step in executed)
             assert steps[upload]["with"]["if-no-files-found"] == "error"

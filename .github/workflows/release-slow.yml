@@ -104,6 +104,8 @@ jobs:
         run: uv run --no-sync pytest -m slow --no-cov --durations=20 --ci-tier slow --ci-shard-count 6 --ci-shard-index "${{ matrix.shard_index }}" --ci-report "ci-results/$CI_CHECK_ID/shard.json" --junitxml "ci-timings/$CI_CHECK_ID.xml"
         if: steps.evidence.outputs.reused != 'true'
       - name: Record verified execution
+        env:
+          CI_JOB_ID: ${{ job.check_run_id }}
         run: uv run --no-sync python -m scripts.ci_evidence record
       - name: Upload CI evidence
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
@@ -163,6 +165,8 @@ jobs:
         run: uv run python scripts/check_checkpoint_python_portability.py
         if: steps.evidence.outputs.reused != 'true'
       - name: Record verified execution
+        env:
+          CI_JOB_ID: ${{ job.check_run_id }}
         run: uv run --no-sync python -m scripts.ci_evidence record
       - name: Upload CI evidence
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9

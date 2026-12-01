@@ -15,9 +15,11 @@ from scripts.release_pipeline import INSTALLER_TARGETS, ReleasePlan
 
 REPO = "testing/project"
 RUN_ID = 123
+GATE_JOB_ID = 456
 WORKFLOW_SHA = "a" * 40
 SOURCE_SHA = "b" * 40
 RUN_API = f"repos/{REPO}/actions/runs/{RUN_ID}"
+GATE_API = f"repos/{REPO}/actions/jobs/{GATE_JOB_ID}"
 
 
 def archive(files: dict[str, bytes]) -> bytes:
@@ -47,6 +49,7 @@ def qualification_run(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> dict[s
         repository=REPO,
         run_id=RUN_ID,
         attempt=2,
+        gate_job_id=GATE_JOB_ID,
         workflow_sha=WORKFLOW_SHA,
         source_sha=SOURCE_SHA,
         version="3.0.0rc4",
@@ -85,21 +88,20 @@ def qualification_run(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> dict[s
             "head_sha": WORKFLOW_SHA,
             "updated_at": end.isoformat(),
         },
-        f"{RUN_API}/jobs?filter=latest&per_page=100": {
-            "jobs": [
-                {
-                    "name": "Release gates",
-                    "conclusion": "success",
-                    "steps": [
-                        {"name": step, "conclusion": "success"}
-                        for step in (
-                            "Require every gate for the selected snapshot policy",
-                            "Record qualification receipt",
-                            "Upload qualification receipt",
-                        )
-                    ],
-                }
-            ]
+        GATE_API: {
+            "id": GATE_JOB_ID,
+            "run_id": RUN_ID,
+            "run_attempt": 2,
+            "name": "Release gates",
+            "conclusion": "success",
+            "steps": [
+                {"name": step, "conclusion": "success"}
+                for step in (
+                    "Require every gate for the selected snapshot policy",
+                    "Record qualification receipt",
+                    "Upload qualification receipt",
+                )
+            ],
         },
         f"{RUN_API}/artifacts?per_page=100&page=1": {"artifacts": metadata},
         f"repos/{REPO}/actions/artifacts/10/zip": packed,
@@ -153,6 +155,8 @@ def test_rejects_untrusted_run(
         ("wrong-attempt", "did not retain"),
         ("swapped-bytes", "digest does not match"),
         ("swapped-installer", "does not match its run"),
+        ("gate-from-another-run", "missing a successful Release gates job"),
+        ("gate-from-another-attempt", "missing a successful Release gates job"),
         ("skipped-gate", "missing required execution steps"),
         ("skipped-receipt", "missing required execution steps"),
     ],
@@ -171,8 +175,12 @@ def test_rejects_missing_or_mismatched_qualification(
         qualification_run[f"repos/{REPO}/actions/artifacts/10/zip"] = b"replacement"
     elif damage == "swapped-installer":
         items[0]["id"] = 30
+    elif damage == "gate-from-another-run":
+        qualification_run[GATE_API]["run_id"] += 1
+    elif damage == "gate-from-another-attempt":
+        qualification_run[GATE_API]["run_attempt"] -= 1
     else:
-        steps = qualification_run[f"{RUN_API}/jobs?filter=latest&per_page=100"]["jobs"][0]["steps"]
+        steps = qualification_run[GATE_API]["steps"]
         skipped: str = (
             "Upload qualification receipt"
             if damage == "skipped-receipt"
@@ -210,6 +218,7 @@ def test_only_verified_payload_files_are_extracted(
         repository=REPO,
         run_id=RUN_ID,
         attempt=2,
+        gate_job_id=GATE_JOB_ID,
         workflow_sha=WORKFLOW_SHA,
         source_sha=SOURCE_SHA,
         version=plan.version,

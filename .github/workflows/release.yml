@@ -255,6 +255,7 @@ jobs:
         if: env.QUALIFY_PRERELEASE == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
+          CI_JOB_ID: ${{ job.check_run_id }}
           RELEASE_VERSION: ${{ needs.validate-release-version.outputs.version }}
           RELEASE_SOURCE_SHA: ${{ needs.validate-release-version.outputs.sha }}
         run: uv run --no-sync python -m scripts.release_qualification record
