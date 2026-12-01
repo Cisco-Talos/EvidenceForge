@@ -541,6 +541,7 @@ def test_workflow_joins_all_gates_and_pins_the_build_commit() -> None:
     record, upload = qualification[-2:]
     assert "release_qualification record" in record["run"]
     assert record["env"]["RELEASE_SOURCE_SHA"] == source
+    assert record["env"]["CI_JOB_ID"] == "${{ job.check_run_id }}"
     assert upload["with"]["name"] == "release-qualification-${{ github.run_attempt }}"
     assert upload["with"]["retention-days"] == 14
     assert upload["with"]["if-no-files-found"] == "error"

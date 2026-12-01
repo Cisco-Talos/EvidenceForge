@@ -147,3 +147,10 @@ snapshot also includes the README highlights and the stable-release blocker for 
 PR CI caught an unauthenticated GitHub API rate limit in the AppImage packaging unit tests.
 Those tests now use offline fixtures, and native builds can fetch the checksum-pinned launcher
 from either upstream download route.
+
+The [next qualification](https://github.com/Cisco-Talos/EvidenceForge/actions/runs/46564454643)
+verified all four installers and completed slow shard 6 twice with 392 passed and one skipped.
+GitHub returned HTTP 502 to the workflow-wide job-list request after pytest both times, so no
+reusable result was recorded for that shard. CI evidence now uses the current job's native ID
+from the runner. The qualification receipt likewise names its gate job so the publisher can
+retrieve and validate that single job directly.
