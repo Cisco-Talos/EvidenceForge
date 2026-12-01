@@ -75,7 +75,7 @@ systems and sensors.
   while the generation engine makes no LLM calls. The same scenario, seed, formats, and version
   reproduce the same dataset without API costs or model variability.
 
-## What's New in 3.0.0rc3 (Release Candidate)
+## What's New in 3.0.0rc4 (Release Candidate)
 
 EvidenceForge 3.0 adds **macOS workstations as simulated hosts** and introduces
 **EvidenceForge Studio**, a desktop application for creating and reviewing synthetic security datasets.
@@ -89,6 +89,10 @@ EvidenceForge 3.0 adds **macOS workstations as simulated hosts** and introduces
   environment packs, generate logs, and review evaluation results in one desktop application.
   Studio ships with five example scenarios you can run or duplicate into your own project.
   The CLI and agent-skill workflows remain supported.
+- **Visualize scenario and organization pack networks in Studio.** Use the interactive diagram
+  to inspect network topology, routes, sensor coverage, firewall rules, and NAT. We used the
+  visualizer to find and fix network configuration issues in the bundled organization packs and
+  example scenarios.
 - **Check generated evidence against ground truth.** New bundles record authored occurrences,
   their consequences, and what each log source is expected to show. The new Ground Truth
   Agreement score checks those expectations, and `eforge eval` can process complete datasets
@@ -97,10 +101,6 @@ EvidenceForge 3.0 adds **macOS workstations as simulated hosts** and introduces
 Studio installers are available for Apple Silicon macOS, Ubuntu 24.04 Linux on ARM64 and x86_64,
 and Windows 11 x86_64. Each bundles Python and the EvidenceForge engine. Install Codex
 separately for assisted authoring.
-
-[Download 3.0.0rc3](https://github.com/Cisco-Talos/EvidenceForge/releases/tag/v3.0.0rc3) ·
-[Installation guide](docs/studio.md#install-and-open-studio) ·
-[Full release notes](CHANGELOG.md#v300rc3-2026-11-21)
 
 ## What's New in 2.0
 

@@ -6,6 +6,9 @@ Detailed development history for the EvidenceForge project. Transferred from TOD
 
 ## v3.0.0rc4 (2026-11-26)
 
+Studio can now visualize networks in scenarios and organization packs. The bundled packs and
+example scenarios include network configuration fixes found while using the visualizer.
+
 **Studio**
 
 - Inspect authored routing, network coverage, firewall policy and NAT in interactive network
@@ -26,6 +29,7 @@ Detailed development history for the EvidenceForge project. Transferred from TOD
 - Ship routed 1.1.0 editions of all five bundled scenarios. Add Northstar Health 1.2.0,
   MetroLink Specialty Care 1.1.0 and Talus Enterprises 1.0.0 as official organization packs
   (`05f28a36`, `087bc7c1`, `8c33c3e4`).
+- Add the Talus Enterprises Acceptance Files example and its companion case materials (`a0bcc7ca`).
 - Promote official packs with their dependency identities and ancestry intact. Keep them
   draftable and remap their storage presets when copied (`74a39457`, `c3f11599`).
 
@@ -41,9 +45,9 @@ Detailed development history for the EvidenceForge project. Transferred from TOD
 
 **Qualification and installers**
 
-- Qualify prospective prerelease commits before tagging. A qualification-only run completes
-  fresh release CI and extended tests before producing installers for review
-  (`3ef654e9`, `874b4f89`).
+- Qualify the exact prerelease commit before tagging. Qualification reuses eligible CI results and
+  records the verified installers for a separate publication dispatch after review
+  (`9e03b0ef`, `ea99b23d`).
 - Balance slow release tests across six runners using observed costs for the routed examples.
   Give the checkpoint test harness time to reach its existing interruption point on shared runners.
 - The Apple Silicon macOS installer is ad-hoc signed and ships without Developer ID signing or
