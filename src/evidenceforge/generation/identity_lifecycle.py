@@ -33,6 +33,7 @@ from evidenceforge.events.identity import (
     ProcessIdentity,
     SessionIdentity,
     ThreadIdentity,
+    local_file_identity,
 )
 from evidenceforge.events.lifecycle import ActionLifecycleContext
 from evidenceforge.generation.state_manager import StateManager
@@ -191,19 +192,12 @@ class IdentityLifecyclePlanner:
                 semantic_key=semantic_key,
             )
         if event.file is not None:
-            path = event.file.path
-            if host is None or host.os_category != "linux":
-                path = path.casefold()
-            semantic_key = f"{hostname}:{path}"
-            return EntityIdentity(
-                object_id=(
-                    event.file.artifact_identity.artifact_id
-                    if event.file.artifact_identity is not None
-                    else stable_uuid("file-identity", semantic_key)
-                ),
-                kind="file",
-                hostname=hostname,
-                semantic_key=semantic_key,
+            artifact = event.file.artifact_identity
+            return local_file_identity(
+                hostname,
+                host.os_category if host is not None else "",
+                event.file.path,
+                canonical_id=artifact.artifact_id if artifact is not None else None,
             )
         if event.registry is not None:
             semantic_key = f"{hostname}:{event.registry.key.casefold()}:{event.registry.value}"

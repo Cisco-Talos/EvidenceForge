@@ -9,12 +9,14 @@ import copy
 import json
 from datetime import datetime, timedelta
 from pathlib import Path
+from uuid import UUID
 
 import pytest
 
 from evidenceforge.composition import compile_scenario
 from evidenceforge.composition.packs import PackRepository
 from evidenceforge.evaluation.parsers.syslog import SyslogParser
+from evidenceforge.events.evidence_source_rules import ecar_file_object_id
 from evidenceforge.generation.engine import GenerationEngine
 from evidenceforge.generation.resource_forecast import (
     ForecastRange,
@@ -890,7 +892,7 @@ def test_samba_to_windows_cross_server_copy_preserves_native_paths_and_direction
         if record.get("hostname") == "SAMBA-01"
         and record.get("object") == "FILE"
         and record.get("action") == "READ"
-        and record.get("objectID") == operations[0]["file_id"]
+        and record.get("objectID") == ecar_file_object_id(operations[0]["file_id"])
     )
     destination_write = next(
         record
@@ -898,7 +900,7 @@ def test_samba_to_windows_cross_server_copy_preserves_native_paths_and_direction
         if record.get("hostname") == "FS-WIN-01"
         and record.get("object") == "FILE"
         and record.get("action") == "WRITE"
-        and record.get("objectID") == operations[1]["file_id"]
+        and record.get("objectID") == ecar_file_object_id(operations[1]["file_id"])
     )
     assert source_read["properties"]["file_path"].startswith("/srv/samba/data/")
     assert destination_write["properties"]["file_path"].startswith("D:\\")
@@ -967,7 +969,7 @@ def test_successful_cross_server_move_writes_destination_before_source_delete(
         if record.get("hostname") == "SAMBA-01"
         and record.get("object") == "FILE"
         and record.get("action") == "READ"
-        and record.get("objectID") == operations[0]["file_id"]
+        and record.get("objectID") == ecar_file_object_id(operations[0]["file_id"])
         and str(record.get("properties", {}).get("file_path", "")).endswith(
             "/Reports/FY26/linux-plan.xlsx"
         )
@@ -978,7 +980,7 @@ def test_successful_cross_server_move_writes_destination_before_source_delete(
         if record.get("hostname") == "FS-WIN-01"
         and record.get("object") == "FILE"
         and record.get("action") == "WRITE"
-        and record.get("objectID") == operations[1]["file_id"]
+        and record.get("objectID") == ecar_file_object_id(operations[1]["file_id"])
         and str(record.get("properties", {}).get("file_path", "")).endswith(
             r"Archive\linux-plan-moved.xlsx"
         )
@@ -989,7 +991,7 @@ def test_successful_cross_server_move_writes_destination_before_source_delete(
         if record.get("hostname") == "SAMBA-01"
         and record.get("object") == "FILE"
         and record.get("action") == "DELETE"
-        and record.get("objectID") == operations[2]["file_id"]
+        and record.get("objectID") == ecar_file_object_id(operations[2]["file_id"])
         and str(record.get("properties", {}).get("file_path", "")).endswith(
             "/Reports/FY26/linux-plan.xlsx"
         )
@@ -1292,6 +1294,10 @@ def test_linux_client_copy_uses_posix_local_path_and_distinct_process_identity(
     assert client_create.get("actorID")
     assert client_create.get("actorID") != server_read.get("actorID")
     assert client_create["objectID"] != server_read["objectID"]
+    assert all(
+        str(UUID(record["objectID"])) == record["objectID"]
+        for record in (client_create, server_read)
+    )
 
 
 @pytest.mark.soak

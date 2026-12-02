@@ -2414,7 +2414,7 @@ class SmbActivityActionBundle:
                 share_local_path=self.world.server_local_path(share, ""),
                 file_id=state.file_id,
                 content_version=state.version,
-                local_file_id=self._local_file_identity(state).file_id,
+                local_file_id=self._client_file_object_id(state),
                 local_content_version=self._local_file_identity(state).version,
                 handle_id=handle.handle_id if handle is not None else "",
                 size_bytes=state.size_bytes,
@@ -5079,6 +5079,17 @@ class SmbActivityActionBundle:
             self._client_source_by_destination_path.get(remote_file.path.casefold(), remote_file),
         )
 
+    def _client_file_object_id(self, remote_file: CompiledStorageFile | SmbFileState) -> str:
+        """Reserve a separate file object for a local copy of a share file."""
+        spec = self.request.spec
+        if spec.operation in {"copy", "move"} and isinstance(spec.destination, SmbClientLocation):
+            return stable_uuid(
+                "smb-client-copy-destination",
+                self.anchor.stable_id,
+                self._local_path(remote_file.path),
+            )
+        return self._local_file_identity(remote_file).file_id
+
     def _file_content_identity(self, remote_file: Any) -> FileContentIdentity:
         """Return path-independent content identity, preserving client-copy lineage."""
 
@@ -5290,7 +5301,7 @@ class SmbActivityActionBundle:
                 share_local_path=self.world.server_local_path(share, ""),
                 file_id=state.file_id,
                 content_version=state.version,
-                local_file_id=self._local_file_identity(state).file_id,
+                local_file_id=self._client_file_object_id(state),
                 local_content_version=self._local_file_identity(state).version,
                 handle_id=handle.handle_id if handle is not None else "",
                 size_bytes=state.size_bytes,

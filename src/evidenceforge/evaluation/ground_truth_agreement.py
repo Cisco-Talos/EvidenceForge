@@ -30,6 +30,7 @@ from evidenceforge.events.evidence_projection import (
     source_event_contracts,
 )
 from evidenceforge.events.evidence_source_rules import (
+    ecar_file_object_id,
     endpoint_local_destination_ip,
     semantic_source_admission,
 )
@@ -430,17 +431,23 @@ def _field_value(fields: dict, path: str) -> object:
 
 
 def _fields_match(record: ParsedRecord, fields: dict, *, native_dns_answers: bool = False) -> bool:
+    def matches(alias: str, expected: object) -> bool:
+        actual = _field_value(record.fields, alias)
+        if alias == "answers" and not native_dns_answers:
+            actual = dns_answer_values(record, actual)
+        if (
+            alias == "objectID"
+            and record.source_format == "ecar"
+            and record.fields.get("object") == "FILE"
+            and isinstance(actual, str)
+            and isinstance(expected, str)
+        ):
+            # Earlier bundles published canonical file keys directly.
+            return ecar_file_object_id(actual) == ecar_file_object_id(expected)
+        return _equal(actual, expected, alias)
+
     return all(
-        any(
-            _equal(
-                dns_answer_values(record, _field_value(record.fields, alias))
-                if alias == "answers" and not native_dns_answers
-                else _field_value(record.fields, alias),
-                expected,
-                alias,
-            )
-            for alias in key.split("|")
-        )
+        any(matches(alias, expected) for alias in key.split("|"))
         for key, expected in fields.items()
     )
 

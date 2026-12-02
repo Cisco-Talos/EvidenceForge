@@ -9,6 +9,7 @@ import subprocess
 import sys
 import time
 from pathlib import Path
+from uuid import UUID
 
 import pytest
 import yaml
@@ -145,6 +146,8 @@ def test_macos_filesystem_exact_resume_and_native_source_filtering(tmp_path: Pat
     ]
     opens = [row for row in ecar if row["action"] == "OPEN"]
     assert opens
+    assert all(str(UUID(row["objectID"])) == row["objectID"] for row in ecar)
+    assert len({row["objectID"] for row in opens}) == len(opens)
     for opened in opens:
         assert opened["properties"]["file_access_mode"] == "write_only"
         same_file_and_actor = [

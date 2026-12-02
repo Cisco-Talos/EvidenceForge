@@ -47,6 +47,7 @@ from evidenceforge.events.responsibility import (
     ProcessResponsibility,
     validate_process_responsibility,
 )
+from evidenceforge.utils.rng import stable_uuid
 
 type PosixIdentifier = Annotated[int, Field(strict=True, ge=0, lt=2**32)]
 type PosixProcessArguments = Annotated[
@@ -86,6 +87,15 @@ class EntityIdentity:
 
         if not self.object_id:
             raise ValueError("Entity identity requires a non-empty object_id")
+
+
+def local_file_identity(
+    hostname: str, os_category: str, path: str, *, canonical_id: str | None = None
+) -> EntityIdentity:
+    """Use a known file object or derive its scoped path identity."""
+    scope = path if os_category == "linux" else path.casefold()
+    key = f"{hostname}:{scope}"
+    return EntityIdentity(canonical_id or stable_uuid("file-identity", key), "file", hostname, key)
 
 
 @dataclass(frozen=True, slots=True)

@@ -6,9 +6,18 @@ import hashlib
 from collections.abc import Sequence
 from datetime import datetime
 from typing import TYPE_CHECKING
+from uuid import NAMESPACE_URL, UUID, uuid5
 
 if TYPE_CHECKING:
     from evidenceforge.events.base import CanonicalOccurrence
+
+
+def ecar_file_object_id(canonical_id: str) -> str:
+    """Project one canonical file object to its stable eCAR UUID."""
+    try:
+        return str(UUID(canonical_id))
+    except ValueError:
+        return str(uuid5(NAMESPACE_URL, f"urn:evidenceforge:ecar:file:{canonical_id}"))
 
 
 def source_admission_facts(event: CanonicalOccurrence) -> dict:

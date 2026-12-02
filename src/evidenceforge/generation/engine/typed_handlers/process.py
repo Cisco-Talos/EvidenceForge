@@ -12,6 +12,7 @@ from typing import TYPE_CHECKING, Any
 
 from evidenceforge.events.command_derivation import CommandDerivation
 from evidenceforge.events.content_identity import FileContentIdentity
+from evidenceforge.events.identity import local_file_identity
 from evidenceforge.generation.activity.direct_exec import catalog_direct_exec_arguments
 from evidenceforge.generation.activity.helpers import _get_os_category
 from evidenceforge.generation.activity.http_content import (
@@ -1268,10 +1269,9 @@ def _emit_process_scp_companion(
                     )
                 )
                 source_content = FileContentIdentity(
-                    file_object_id=stable_uuid(
-                        "file-identity",
-                        f"{system.hostname}:{source_path.casefold()}",
-                    ),
+                    file_object_id=local_file_identity(
+                        system.hostname, os_category, source_path
+                    ).object_id,
                     version=1,
                     size_bytes=content_rng.randint(600_000, 1_800_000),
                     mime_type=(

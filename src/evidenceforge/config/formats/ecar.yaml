@@ -567,6 +567,18 @@ validators:
   - op: presence
     field: objectID
     present: true
+- id: ecar.file-object-uuid
+  message: FILE objectID is a UUID
+  severity: error
+  when:
+  - op: compare
+    field: object
+    relation: eq
+    value: FILE
+  checks:
+  - op: pattern
+    field: objectID
+    pattern: '(?i)^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$'
 - id: ecar.legacy-5
   message: PROCESS/CREATE has image_path
   severity: error

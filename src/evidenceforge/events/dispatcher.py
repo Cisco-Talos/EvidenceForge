@@ -4099,6 +4099,8 @@ class EventDispatcher:
             if self.storyline_cluster_id and event.storyline_cluster_id is None:
                 event.storyline_cluster_id = self.storyline_cluster_id
             self._finalize_network_routing(event)
+            if event.file is not None and event.smb is None:
+                self._bind_artifact_publications(event, ())
             binary_identity_kind = self._attach_process_binary_identity(event)
             self._attach_image_load_binary_identity(event)
             self.identity_lifecycle_planner.plan(event)
@@ -5524,11 +5526,16 @@ class EventDispatcher:
             raise EventContractError("One process occurrence cannot publish multiple binaries")
 
         file_record = file_records[0] if file_records else None
-        if event.file is not None and file_record is None and registry is not None:
+        if (
+            event.file is not None
+            and event.smb is None
+            and file_record is None
+            and registry is not None
+        ):
             file_record = registry.resolve_record_for_execution_path(
                 host.hostname,
                 principal,
-                event.file.path,
+                event.file.previous_path or event.file.path,
                 platform,
             )
         if event.file is not None and file_record is not None:

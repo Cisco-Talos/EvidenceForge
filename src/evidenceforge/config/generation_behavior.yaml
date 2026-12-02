@@ -1,7 +1,7 @@
 schema_version: '1.0'
-current_revision: 589
+current_revision: 590
 history_start_revision: 1
-behavior_surface_sha256: e655656da1fe95a508a35270c3af976942a0bc76bebaf84feee10031637f7010
+behavior_surface_sha256: 4a5e6d8439c1b4456f98cf518eec81d3d414d7ea5ee089ef188d725889c40338
 changes:
 - revision: 1
   id: initial-generation-behavior-contract
@@ -6799,3 +6799,14 @@ changes:
   summary: Resolve Mac document writers through pack application origins and
     installed main executables. Bind runtime file placement and support eCAR-only
     collection.
+- revision: 590
+  id: ecar-file-object-uuid
+  impact: localized
+  domains:
+  - endpoint-file-activity
+  - smb
+  formats:
+  - ecar
+  summary: Project stable canonical file identities to eCAR UUIDs. Give local SMB
+    copy destinations their own identity and retain compatibility with older
+    ground-truth file keys.

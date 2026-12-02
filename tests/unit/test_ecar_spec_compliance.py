@@ -33,9 +33,12 @@ import json
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from unittest.mock import Mock
+from uuid import UUID
 
 import pytest
 
+from evidenceforge.evaluation.ground_truth_agreement import _fields_match
+from evidenceforge.evaluation.parsers.ecar import EcarParser
 from evidenceforge.events.authentication import (
     RemoteAuthenticationPlan,
     RemoteAuthenticationTransportPlan,
@@ -1130,6 +1133,45 @@ class TestPidEmission:
             for log_record in caplog.records
             if "Unknown field in ecar (USER_SESSION/LOGIN): logon_type" in log_record.getMessage()
         ]
+
+    @pytest.mark.parametrize(
+        "canonical_id",
+        ["artifact-3c945fd29e748bbbddc924d6074c40ff", "file-a23dcab14ca00b58"],
+    )
+    def test_file_object_uuid_survives_rename_and_matches_legacy_truth(
+        self, emitter: EcarEmitter, ts: datetime, canonical_id: str
+    ) -> None:
+        event = {
+            "timestamp": ts,
+            "hostname": "WS-01",
+            "object": "FILE",
+            "action": "CREATE",
+            "objectID": canonical_id,
+            "file_path": r"C:\Notes\temp.txt",
+        }
+        created = EcarParser()._parse_line(emitter._render_event(event), 1)
+        rename = {
+            **event,
+            "timestamp": ts + timedelta(seconds=1),
+            "action": "RENAME",
+            "source_file_path": event["file_path"],
+            "file_path": r"C:\Notes\final.txt",
+        }
+        renamed = EcarParser()._parse_line(emitter._render_event(rename), 2)
+        replacement = EcarParser()._parse_line(
+            emitter._render_event({**rename, "action": "CREATE", "objectID": "new-file"}), 3
+        )
+
+        object_id = created.fields["objectID"]
+        assert str(UUID(object_id)) == object_id
+        assert renamed.fields["objectID"] == object_id
+        assert replacement.fields["objectID"] != object_id
+        assert _fields_match(renamed, {"objectID": canonical_id})
+        assert not _fields_match(replacement, {"objectID": canonical_id})
+        definition = load_format("ecar")
+        assert validate_event(definition, renamed.fields, event_context="FILE/RENAME").valid
+        legacy_record = {**renamed.fields, "objectID": canonical_id}
+        assert not validate_event(definition, legacy_record, event_context="FILE/RENAME").valid
 
     def test_pid_none_is_omitted(self, emitter, ts):
         """Explicit pid=None should be omitted."""

@@ -30,6 +30,7 @@ from evidenceforge.events.base import CanonicalOccurrence
 from evidenceforge.events.collection_policy import CollectionCapability, ProjectionRole
 from evidenceforge.events.contexts import HostContext
 from evidenceforge.events.evidence_source_rules import (
+    ecar_file_object_id,
     ecar_flow_endpoint_fields,
     ecar_samba_session,
     ecar_samba_session_reference,
@@ -1613,7 +1614,9 @@ class EcarEmitter(HostMultiplexEmitter):
             "hostname": event_data.get("hostname", ""),
             "object": event_data["object"],
             "action": event_data["action"],
-            "objectID": object_id,
+            "objectID": (
+                ecar_file_object_id(object_id) if event_data["object"] == "FILE" else object_id
+            ),
         }
         if event_data.get("actorID"):
             record["actorID"] = event_data["actorID"]
