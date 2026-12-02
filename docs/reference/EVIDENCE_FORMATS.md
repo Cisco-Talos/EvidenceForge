@@ -349,7 +349,7 @@ Simulated EDR telemetry rendered in MITRE CAR-based eCAR format. Represents what
 |-------------|---------|-------|
 | PROCESS | CREATE, TERMINATE, OPEN | CREATE/TERMINATE include pid, ppid, image_path, parent_image_path, command_line, user. Correlated with syslog for CRON jobs and systemd service start/stop on Linux. OPEN maps to Sysmon Event 10 (ProcessAccess) — includes granted_access, target_pid, target_image_path, and target_process_uuid in properties. |
 | THREAD | REMOTE_CREATE | Maps to Sysmon Event 8 (CreateRemoteThread). Properties include src_pid, target_pid, target_process_uuid, start_address, and stack addresses matching OpTC eCAR format. Thread ID, target PID, and start address are generated once in `RemoteThreadContext` and rendered consistently across Sysmon and eCAR. |
-| FILE | READ, CREATE, WRITE, CLOSE, RENAME, DELETE | Generated alongside process activity, canonical SMB server operations and required client-local copy/move effects, and modeled transfer receiver evidence such as SCP target-side file creation. Windows server objects use Windows paths; Samba server objects use POSIX backing paths and live `smbd` worker provenance. Linux client-local effects use POSIX paths and the initiating client process when attributable. Remote share objects never fabricate a client Sysmon Event 11. |
+| FILE | READ, CREATE, OPEN, WRITE, CLOSE, RENAME, DELETE | Generated alongside process activity, canonical SMB server operations and required client-local copy/move effects, and modeled transfer receiver evidence such as SCP target-side file creation. Windows server objects use Windows paths; Samba server objects use POSIX backing paths and live `smbd` worker provenance. Linux client-local effects use POSIX paths and the initiating client process when attributable. Remote share objects never fabricate a client Sysmon Event 11. |
 | FLOW | CONNECT | Network connections from host perspective. Includes src/dst IP, port, protocol. |
 | REGISTRY | MODIFY | Windows registry operations. |
 | MODULE | LOAD | DLL loads for Windows processes using the same process-aware DLL profile data as Sysmon ImageLoaded events. |
@@ -365,9 +365,15 @@ that the particular endpoint actually renders.
 
 For bounded Linux and macOS foreground commands, PROCESS/TERMINATE reflects the modeled command lifetime from the shared table. Exact numeric `sleep <duration>` commands use the requested seconds up to 86,400, while unsupported sleep syntax keeps the short fallback. When a session has an owning close deadline, foreground termination plus shell-release jitter remains before that owner closes.
 
-The bounded Mac filesystem bundle uses FILE/CLOSE for its explicit close occurrence, an
-EvidenceForge extension. It preserves the resulting canonical content/file version; it does
-not claim that every close is a separate write operation or an upstream eCAR standard action.
+`FILE/OPEN` reports a successful open of a modeled local file and identifies the
+file and acting process. `properties.file_access_mode` records requested data access
+as `read_only`, `write_only`, or `read_write`. A subsequent read, write or modified
+close carries separate evidence of the outcome. The Mac document-save workload
+uses `write_only`. Windows and Linux baseline file churn includes standalone opens
+for selected executable/path pairs in `activity/endpoint_noise.yaml`. The configured
+probability is a nominal modeling choice within the existing event budget.
+`FILE/CLOSE` is an EvidenceForge extension used by the Mac document workload to
+observe the resulting canonical content version.
 
 **Known Limitations:**
 - eCAR format represents an optional EDR layer — not all systems may have it enabled
@@ -792,8 +798,8 @@ reports the target's pre-removal link count and parent-directory stat. The contr
 macOS 27 references qualify these pre-operation stat views.
 
 Canonical file/content versions, volume/device/inode, caller execution and mutable directory
-state belong to the shared State/artifact/action owners. eCAR FILE CREATE/CLOSE/RENAME/DELETE
-uses the same facts; the native emitter derives none of them independently. Placements and
+state belong to the shared State/artifact/action owners. eCAR FILE CREATE/OPEN/CLOSE/RENAME/DELETE
+uses the same facts. Native ES covers the create, close, rename and unlink phases. Placements and
 current-version leases survive checkpoint recovery, and failed publication rolls back or
 resumes the authenticated exact phase without replaying a committed operation.
 

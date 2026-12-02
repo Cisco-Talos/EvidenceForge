@@ -29,6 +29,7 @@ from evidenceforge.events.content_identity import (
     MachOImageIdentity,
     PeVersionInfo,
     Platform,
+    SoftwareInstallationIdentity,
     UserProfileIdentity,
     canonical_native_path,
 )
@@ -421,26 +422,11 @@ class RuntimeContentIdentityManager:
         application_id = (
             installation.application_id if installation is not None else "runtime-filesystem"
         )
-        application_profile = (
-            deployment_registry.application_profile_for(
-                user_profile.profile_id,
-                installation.installation_id,
-                installation.application_id,
-            )
-            if deployment_registry is not None and installation is not None
-            else None
-        )
-        application_profile_id = (
-            application_profile.application_profile_id
-            if application_profile is not None
-            else "runtime-application-profile-"
-            + stable_uuid(
-                "runtime-artifact-application-profile",
-                user_profile.profile_id,
-                application_id,
-                installation.installation_id if installation is not None else "runtime",
-                owner_kind,
-            ).replace("-", "")[:32]
+        application_profile_id = runtime_artifact_application_profile_id(
+            user_profile.profile_id,
+            deployment_registry=deployment_registry,
+            installation=installation,
+            owner_kind=owner_kind,
         )
 
         if macos_file is not None:
@@ -545,6 +531,32 @@ class RuntimeContentIdentityManager:
         """Return the one engine-owned registry census."""
 
         return self._registry.census(estimate_bytes=estimate_bytes)
+
+
+def runtime_artifact_application_profile_id(
+    user_profile_id: str,
+    *,
+    deployment_registry: DeploymentContentRegistry | None,
+    installation: SoftwareInstallationIdentity | None,
+    owner_kind: RuntimeArtifactOwnerKind,
+) -> str:
+    """Bind runtime placement to a compiled profile or to its exact runtime owner."""
+    if deployment_registry is not None and installation is not None:
+        profile = deployment_registry.application_profile_for(
+            user_profile_id, installation.installation_id, installation.application_id
+        )
+        if profile is not None:
+            return profile.application_profile_id
+    return (
+        "runtime-application-profile-"
+        + stable_uuid(
+            "runtime-artifact-application-profile",
+            user_profile_id,
+            installation.application_id if installation is not None else "runtime-filesystem",
+            installation.installation_id if installation is not None else "runtime",
+            owner_kind,
+        ).replace("-", "")[:32]
+    )
 
 
 def _artifact_name(path: str, platform: Platform) -> str:

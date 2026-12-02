@@ -37,6 +37,7 @@ class EventKind(StrEnum):
     FILE_READ = "file_read"
     FILE_RENAME = "file_rename"
     FILE_CLOSE = "file_close"
+    FILE_OPEN = "file_open"
     GROUP_MEMBER_ADDED_GLOBAL = "group_member_added_global"
     GROUP_MEMBER_ADDED_LOCAL = "group_member_added_local"
     GROUP_MEMBER_ADDED_UNIVERSAL = "group_member_added_universal"
@@ -777,7 +778,7 @@ EVENT_KIND_CONTRACTS: dict[EventKind, EventKindContract] = {
             src=HostSemantic.LOCAL_ACTOR,
             identity=IdentityRequirement.OPTIONAL,
             lifecycle=LifecycleRole.DEPENDENT,
-            state=StateEffect.READ if kind is EventKind.FILE_READ else StateEffect.WRITE,
+            state=(StateEffect.READ if kind is EventKind.FILE_READ else StateEffect.WRITE),
             emitters=(
                 _formats(FormatKind.ECAR, FormatKind.WINDOWS_EVENT_SYSMON)
                 if kind in {EventKind.FILE_CREATE, EventKind.FILE_MODIFY}
@@ -793,6 +794,16 @@ EVENT_KIND_CONTRACTS: dict[EventKind, EventKindContract] = {
             EventKind.FILE_CLOSE,
         )
     },
+    EventKind.FILE_OPEN: _contract(
+        EventKind.FILE_OPEN,
+        required=_contexts(ContextKind.FILE, ContextKind.SRC_HOST, ContextKind.PROCESS),
+        optional=_contexts(ContextKind.AUTH),
+        src=HostSemantic.LOCAL_ACTOR,
+        identity=IdentityRequirement.REQUIRED,
+        lifecycle=LifecycleRole.DEPENDENT,
+        state=StateEffect.READ,
+        emitters=_formats(FormatKind.ECAR),
+    ),
     **{
         kind: _contract(
             kind,
@@ -1238,6 +1249,46 @@ def shadow_seal(event: _EventLike) -> ShadowSealResult:
         )
 
     process = getattr(event, "process", None)
+    if contract.kind is EventKind.FILE_OPEN:
+        from evidenceforge.events.content_identity import is_local_file_open_path
+        from evidenceforge.events.identity import ProcessIdentity
+
+        host = getattr(event, "src_host", None)
+        file = getattr(event, "file", None)
+        platform = getattr(host, "os_category", None)
+        actor = event.identity_plan.actor if event.identity_plan is not None else None
+        if (
+            file is None
+            or file.action != "open"
+            or file.open_access_mode not in {"read_only", "write_only", "read_write"}
+            or host is None
+            or process is None
+            or not isinstance(actor, ProcessIdentity)
+            or actor.hostname != host.hostname
+            or actor.pid != process.pid
+            or file.pid != actor.pid
+            or event.timestamp < actor.execution_started_at
+            or (
+                platform == "macos"
+                and (file.macos_operation is None or file.access_mode is not None)
+            )
+            or (
+                platform != "macos"
+                and (
+                    file.macos_operation is not None
+                    or not is_local_file_open_path(file.path, platform)
+                )
+            )
+        ):
+            violations.append(
+                ContractViolation(
+                    code=ContractViolationCode.INVALID_IDENTITY,
+                    event_type=event.event_type,
+                    message="File open requires a local path, explicit access mode, and process actor",
+                    context=ContextKind.FILE,
+                )
+            )
+
     outcome = getattr(process, "exit_outcome", None)
     if outcome is not None:
         from evidenceforge.events.process_outcome import PosixProcessExit

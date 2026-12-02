@@ -24,6 +24,7 @@ from evidenceforge.generation.actions.macos_filesystem import (
     MacosFilesystemActionBundle,
     MacosFilesystemRequest,
 )
+from evidenceforge.generation.runtime_content import runtime_artifact_application_profile_id
 from evidenceforge.models.exceptions import StateError
 from evidenceforge.utils.rng import stable_uuid
 
@@ -148,11 +149,14 @@ def document_requests(
         installation = engine.deployment_registry.installation_for_image(
             host.hostname, actor.image, "macos", principal=actor.principal
         )
-        profile = engine.deployment_registry.application_profile_for(
-            user.profile_id, installation.installation_id, installation.application_id
+        if user is None or installation is None:
+            raise StateError("Mac document save requires its exact user and installed application")
+        application_profile_id = runtime_artifact_application_profile_id(
+            user.profile_id,
+            deployment_registry=engine.deployment_registry,
+            installation=installation,
+            owner_kind="user",
         )
-        if profile is None:
-            raise StateError("Mac document save requires its exact installed application profile")
         stamp = file_time(at)
         metadata = MacosFileMetadata(
             volume_id=directory.metadata.volume_id,
@@ -185,7 +189,7 @@ def document_requests(
             actor.principal,
             "macos",
             user.profile_id,
-            profile.application_profile_id,
+            application_profile_id,
             installation.application_id,
             "modeled-document",
             object_id,
@@ -214,6 +218,15 @@ def document_requests(
         )
     else:
         empty = existing
+    opened_at = at + timedelta(seconds=delay / 4)
+    requests.append(
+        MacosFilesystemRequest(
+            action_id + ":open",
+            host,
+            actor,
+            MacosFileOperationObservation("open", empty, opened_at, access_mode="write_only"),
+        )
+    )
     closed_at = at + timedelta(seconds=delay)
     # Write completes before close; the native close observes its resulting stat.
     written = file_time(at + timedelta(seconds=delay / 2))
@@ -438,7 +451,9 @@ def emit_macos_document_workload(
             installation = engine.deployment_registry.installation_for_image(
                 system.hostname, actor.image, "macos", principal=actor.principal
             )
-            if installation is not None and installation.application_id in policy.applications:
+            if installation is not None and provider.allows_document_writer(
+                installation, actor.image
+            ):
                 eligible.append(actor)
         if not eligible:
             continue

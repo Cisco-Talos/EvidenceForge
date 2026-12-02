@@ -5433,6 +5433,12 @@ class EventDispatcher:
             else (event.auth.username if event.auth is not None else "")
         )
         operation = event.file.macos_operation if event.file is not None else None
+        if (
+            event.event_type is EventKind.FILE_OPEN
+            and platform == "macos"
+            and (operation is None or not publications)
+        ):
+            raise EventContractError("File open requires an exact Mac file publication")
         rename_removals = (
             (operation.source,)
             + ((operation.replacement,) if operation.replacement is not None else ())
@@ -5533,6 +5539,7 @@ class EventDispatcher:
                 )
                 expected_kind, expected_action = {
                     "create": ("file_create", "create"),
+                    "open": ("file_open", "open"),
                     "close": ("file_close", "close"),
                     "rename": ("file_rename", "rename"),
                     "unlink": ("file_delete", "delete"),
@@ -19130,6 +19137,11 @@ class EventDispatcher:
             getattr(syslog, "app_name", ""),
             getattr(syslog, "pid", ""),
             getattr(syslog, "message", ""),
+            *(
+                (file_context.access_mode,)
+                if file_context is not None and file_context.access_mode is not None
+                else ()
+            ),
         )
         return SemanticOccurrenceKey(
             action_id=action_id,

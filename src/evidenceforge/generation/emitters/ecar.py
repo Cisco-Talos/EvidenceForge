@@ -251,6 +251,7 @@ class EcarEmitter(HostMultiplexEmitter):
         "file_delete",
         "file_rename",
         "file_close",
+        "file_open",
         "registry_modify",
         "image_load",
         "create_remote_thread",
@@ -302,6 +303,7 @@ class EcarEmitter(HostMultiplexEmitter):
             "file_delete": self._render_file_event,
             "file_rename": self._render_file_event,
             "file_close": self._render_file_event,
+            "file_open": self._render_file_event,
             "registry_modify": self._render_registry_event,
             "image_load": self._render_module_event,
             "create_remote_thread": self._render_create_remote_thread,
@@ -849,6 +851,7 @@ class EcarEmitter(HostMultiplexEmitter):
             "file_delete": "DELETE",
             "file_rename": "RENAME",
             "file_close": "CLOSE",
+            "file_open": "OPEN",
         }
         event_data = {
             "timestamp": self._after_process_create_timestamp(event, process_identity),
@@ -863,6 +866,8 @@ class EcarEmitter(HostMultiplexEmitter):
         self._apply_process_provenance(event_data, proc)
         if event.file is not None and event.file.previous_path is not None:
             event_data["source_file_path"] = event.file.previous_path
+        if event.event_type == "file_open" and event.file is not None:
+            event_data["file_access_mode"] = event.file.open_access_mode
         self._apply_session_properties(event_data, event)
         self._apply_edr_context(event_data, event)
         self._emit_canonical_event(event_data, event)
@@ -1521,6 +1526,7 @@ class EcarEmitter(HostMultiplexEmitter):
         "image_path",
         "parent_image_path",
         "file_path",
+        "file_access_mode",
         "source_file_path",
         "src_ip",
         "src_port",

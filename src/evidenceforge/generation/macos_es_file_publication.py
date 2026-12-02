@@ -69,7 +69,12 @@ def prepared_macos_es_file_publication(
         return
     ingress = dispatcher.macos_es_ingress
     if ingress is None or not ingress.enabled:
-        raise StateError("Native filesystem publication requires chronological occurrence ingress")
+        if "macos_endpoint_security" in dispatcher.emitters:
+            raise StateError(
+                "Native filesystem publication requires chronological occurrence ingress"
+            )
+        yield None
+        return
     dispatcher.state_manager.validate_action_cohort_materialization(cohort)
     connection = source.connection()
     if connection.closed_at is not None or any(

@@ -1,7 +1,7 @@
 schema_version: '1.0'
-current_revision: 586
+current_revision: 589
 history_start_revision: 1
-behavior_surface_sha256: 66d7d6b403889709e1426be021dbf14e0cf056e1d9b93e5644938cece6e3914f
+behavior_surface_sha256: e655656da1fe95a508a35270c3af976942a0bc76bebaf84feee10031637f7010
 changes:
 - revision: 1
   id: initial-generation-behavior-contract
@@ -6770,3 +6770,32 @@ changes:
   - zeek_dns
   summary: Compare canonical DNS answers using Zeek's native answer summaries,
     preserving the full wire values and support for earlier ground-truth receipts.
+- revision: 587
+  id: macos-document-file-open
+  impact: localized
+  domains:
+  - macos-filesystem
+  formats:
+  - ecar
+  summary: Project explicit macOS document file opens with normalized access mode,
+    retaining the canonical file object and process identity across the save.
+- revision: 588
+  id: windows-linux-local-file-open
+  impact: localized
+  domains:
+  - endpoint-file-activity
+  formats:
+  - ecar
+  summary: Model selective Windows and Linux opens for known process and file
+    pairs. Preserve case-sensitive Linux file object identity.
+- revision: 589
+  id: macos-document-workload-pack-application-identity
+  impact: localized
+  domains:
+  - macos-filesystem
+  formats:
+  - ecar
+  - macos_endpoint_security
+  summary: Resolve Mac document writers through pack application origins and
+    installed main executables. Bind runtime file placement and support eCAR-only
+    collection.

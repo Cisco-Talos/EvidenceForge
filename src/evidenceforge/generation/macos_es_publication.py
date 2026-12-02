@@ -181,7 +181,10 @@ def prepared_macos_es_process_publication(
     from evidenceforge.generation.state_manager import MaterializationBatchPlan
 
     if events and all(
-        event.file is not None and event.file.macos_operation is not None for event in events
+        event.file is not None
+        and event.file.macos_operation is not None
+        and event.event_type != "file_open"
+        for event in events
     ):
         from evidenceforge.generation.macos_es_file_publication import (
             prepared_macos_es_file_publication,

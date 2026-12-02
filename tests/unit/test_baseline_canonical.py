@@ -27,19 +27,23 @@ multiple emitters, producing correlated cross-source records.
 """
 
 import inspect
+import json
 import random
 import re
 from datetime import UTC, datetime, timedelta
 from itertools import permutations
+from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
 import pytest
 
 from evidenceforge.events.base import OccurrenceBuilder
+from evidenceforge.events.content_identity import FileAccessMode
 from evidenceforge.events.contexts import HostContext, HttpContext, IdsAlertPlan
 from evidenceforge.events.lifecycle import SessionEndPlan
 from evidenceforge.events.observation import ObservationPolicy
+from evidenceforge.formats.loader import load_format
 from evidenceforge.generation.actions import DhcpLeaseActionBundle, DhcpLeaseRequest
 from evidenceforge.generation.actions import (
     network_transaction_planner as network_planner_module,
@@ -54,6 +58,7 @@ from evidenceforge.generation.activity.generator import (
     _ntp_payload_accounting,
 )
 from evidenceforge.generation.activity.linux_interfaces import linux_primary_interface
+from evidenceforge.generation.emitters.ecar import EcarEmitter
 from evidenceforge.generation.engine.baseline import (
     _LINUX_REMOTE_ADMIN_HOURLY_BASE_PROBABILITY,
     _LINUX_REMOTE_ADMIN_SECOND_SESSION_PROBABILITY,
@@ -170,6 +175,99 @@ def test_file_churn_is_invariant_to_weight_mapping_order(
         rng_states.append(rng.getstate())
     assert all(events == sequences[0] for events in sequences)
     assert all(state == rng_states[0] for state in rng_states)
+
+
+@pytest.mark.parametrize(
+    ("platform", "mode", "prior_action", "expected_action"),
+    [
+        (platform, mode, "read", "OPEN")
+        for platform in ("windows", "linux")
+        for mode in ("read_only", "write_only", "read_write")
+    ]
+    + [
+        ("windows", "read_write", "create", "CREATE"),
+        ("windows", "read_write", "modify", "WRITE"),
+    ],
+)
+def test_file_open_baseline_keeps_explicit_access_and_windows_mutations(
+    state_manager: StateManager,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    platform: str,
+    mode: FileAccessMode,
+    prior_action: str,
+    expected_action: str,
+) -> None:
+    started = state_manager.get_current_time()
+    assert started is not None
+    system = System(
+        hostname="CLIENT",
+        ip="192.0.2.10",
+        os="Windows 11" if platform == "windows" else "Ubuntu 24.04",
+        type="workstation",
+        assigned_user="other-user",
+    )
+    image = r"C:\Tools\editor.exe" if platform == "windows" else "/usr/bin/editor"
+    path = (
+        r"C:\Users\{user}\Documents\Notes.txt"
+        if platform == "windows"
+        else "/home/{user}/documents/Notes.txt"
+    )
+    actor = state_manager.register_process(
+        system.hostname,
+        4000,
+        0,
+        image,
+        image,
+        "analyst",
+        "Medium",
+        os_category=platform,
+        start_time=started - timedelta(seconds=1),
+    )
+    assert actor is not None
+    policy = {
+        platform: {
+            "count_min": 1,
+            "count_max": 1,
+            "action_weights": {prior_action: 1},
+            "open_probability": 1,
+            "open_targets": {
+                "editor.exe" if platform == "windows" else "editor": [
+                    {"path": path, "access_mode": mode}
+                ]
+            },
+        }
+    }
+    monkeypatch.setattr(endpoint_noise, "ecar_file_churn_config", lambda: policy)
+    emitter = EcarEmitter(load_format("ecar"), tmp_path, threaded=False)
+    baseline = SimpleNamespace(
+        state_manager=state_manager,
+        activity_generator=ActivityGenerator(state_manager, {"ecar": emitter}),
+        _machine_ids={},
+        _scaled_randint=lambda *_: 1,
+        _baseline_pass_admits=lambda *_args, **_kwargs: True,
+    )
+    try:
+        BaselineMixin._emit_ecar_file_churn(
+            baseline, system, started, random.Random(31), platform, {"editor": 4000}
+        )
+    finally:
+        emitter.close()
+
+    rows = [
+        json.loads(line)
+        for file in tmp_path.rglob("ecar.json")
+        for line in file.read_text().splitlines()
+    ]
+    assert [(row["object"], row["action"]) for row in rows] == [("FILE", expected_action)]
+    identity = state_manager.get_process_identity(system.hostname, 4000)
+    assert identity is not None
+    assert rows[0]["actorID"] == identity.object_id
+    properties = rows[0]["properties"]
+    assert properties.get("file_access_mode") == (mode if expected_action == "OPEN" else None)
+    if expected_action == "OPEN":
+        assert rows[0]["principal"] == "analyst"
+        assert properties["file_path"] == path.format(user="analyst")
 
 
 def test_lock_duration_sampler_avoids_exact_minute_fingerprints():

@@ -405,3 +405,21 @@ def test_file_lifecycle_preserves_canonical_artifact_identity(
     planner.plan(event)
     assert event.identity_plan.object_id == artifact.artifact_id
     assert event.identity_plan.actor.pid == child_pid
+
+
+def test_linux_file_id_distinguishes_path_case_across_open_and_read() -> None:
+    planner = IdentityLifecyclePlanner(StateManager())
+    host = HostContext("LNX-01", "192.0.2.10", "Ubuntu 24.04", "linux", "workstation")
+    object_ids: list[str] = []
+    for action, path in (("open", "/tmp/Notes"), ("read", "/tmp/Notes"), ("read", "/tmp/notes")):
+        event = OccurrenceBuilder(
+            timestamp=datetime(2024, 3, 18, 12, 0, tzinfo=UTC),
+            event_type=f"file_{action}",
+            src_host=host,
+            file=FileContext(path=path, action=action),
+        )
+        planner.plan(event)
+        assert event.identity_plan is not None
+        object_ids.append(event.identity_plan.object_id)
+    assert object_ids[0] == object_ids[1]
+    assert object_ids[1] != object_ids[2]

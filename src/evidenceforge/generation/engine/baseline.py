@@ -10169,6 +10169,7 @@ class BaselineMixin:
             return
         from evidenceforge.config.schemas import MAX_ECAR_FILE_CHURN_EVENTS_PER_HOST_HOUR
         from evidenceforge.events.base import OccurrenceBuilder
+        from evidenceforge.events.content_identity import FileAccessMode
         from evidenceforge.events.contexts import (
             AuthContext,
             FileContext,
@@ -10177,6 +10178,7 @@ class BaselineMixin:
         from evidenceforge.generation.activity.edr_pools import (
             get_file_paths,
             is_service_account,
+            materialize_edr_template,
             select_ambient_file_churn_effect,
         )
         from evidenceforge.generation.activity.endpoint_noise import ecar_file_churn_config
@@ -10222,6 +10224,12 @@ class BaselineMixin:
         )
         host_ctx = self.activity_generator._build_host_context(system)
         assigned_user = getattr(system, "assigned_user", None) or ""
+        open_targets = os_cfg.get("open_targets", {})
+        open_probability = os_cfg.get("open_probability", 0)
+        open_rng = random.Random(
+            _stable_seed(f"file-open:{system.hostname}:{current_hour.isoformat()}")
+        )
+        machine_id = self._machine_ids.get(system.hostname, "")
         for _idx in range(count):
             ts = current_hour + timedelta(seconds=rng.uniform(0, 3599))
             eligible_processes = [
@@ -10268,8 +10276,27 @@ class BaselineMixin:
                 host_ip=system.ip,
                 host_key=system.hostname,
                 host_os=system.os,
-                machine_id=self._machine_ids.get(system.hostname, ""),
+                machine_id=machine_id,
             )
+            access_mode: FileAccessMode | None = None
+            executable = process.image.replace("\\", "/").rsplit("/", 1)[-1].casefold()
+            targets = open_targets.get(executable)
+            # Windows mutations also project to Sysmon. Reserve those slots for the mutation.
+            windows_mutation = (
+                os_cat == "windows" and file_effect is not None and file_effect[0] != "read"
+            )
+            if targets and not windows_mutation and open_rng.random() < open_probability:
+                target = open_rng.choice(targets)
+                template = target["path"]
+                if "{machine_id}" not in template or machine_id:
+                    access_mode = target["access_mode"]
+                    username = process_username
+                    file_effect = (
+                        "open",
+                        materialize_edr_template(
+                            template, open_rng, user=username, machine_id=machine_id
+                        ),
+                    )
             if file_effect is None:
                 continue
             file_action, file_path = file_effect
@@ -10277,6 +10304,10 @@ class BaselineMixin:
             if process.start_time and ts <= process.start_time:
                 ts = process.start_time + timedelta(milliseconds=rng.randint(5, 750))
             if not self._baseline_pass_admits(current_hour, start=ts):
+                continue
+            if access_mode is not None and not self.state_manager.get_process_identity_at(
+                system.hostname, process.pid, ts
+            ):
                 continue
 
             event_type = f"file_{file_action}"
@@ -10300,7 +10331,9 @@ class BaselineMixin:
                         logon_id=process.logon_id,
                         start_time=process.start_time,
                     ),
-                    file=FileContext(path=file_path, action=file_action, pid=process.pid),
+                    file=FileContext(
+                        path=file_path, action=file_action, pid=process.pid, access_mode=access_mode
+                    ),
                 )
             )
 

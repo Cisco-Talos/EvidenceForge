@@ -6,6 +6,7 @@
 from dataclasses import replace
 from datetime import datetime, timedelta
 from pathlib import Path
+from typing import Literal
 
 import pytest
 
@@ -217,14 +218,18 @@ def test_file_placement_race_rejects_before_state_and_source_commit(tmp_path: Pa
     output.close()
 
 
-def test_ecar_file_identity_matches_the_same_canonical_operation() -> None:
+@pytest.mark.parametrize("access_mode", ["read_only", "write_only", "read_write"])
+def test_ecar_file_identity_matches_the_same_canonical_operation(
+    access_mode: Literal["read_only", "write_only", "read_write"],
+) -> None:
     from tests.unit.test_macos_persistence_workflow import _workflow
 
     persistence, plan, host, _, _, emitter = _workflow()
     dispatcher, actor = persistence.dispatcher, plan.identity
     time = actor.execution_started_at + timedelta(seconds=3)
     record = _file(dispatcher, actor, time)
-    result = MacosFilesystemActionBundle(dispatcher).execute(
+    bundle = MacosFilesystemActionBundle(dispatcher)
+    result = bundle.execute(
         MacosFilesystemRequest(
             "invented-ecar-create",
             host,
@@ -233,12 +238,26 @@ def test_ecar_file_identity_matches_the_same_canonical_operation() -> None:
         )
     )
     assert result.projection_errors == (None,)
+    created = emitter.emit.call_args.args[0]
+    opened_at = time + timedelta(seconds=1)
+    result = bundle.execute(
+        MacosFilesystemRequest(
+            "invented-ecar-open",
+            host,
+            actor,
+            MacosFileOperationObservation("open", record, opened_at, access_mode=access_mode),
+        )
+    )
+    assert result.projection_errors == (None,)
     event = emitter.emit.call_args.args[0]
+    assert event.event_type == "file_open"
+    assert event.file.macos_operation.access_mode == access_mode
     assert event.file.artifact_identity == record.artifact
     assert event.file.content_identity == record.content
     assert event.file.macos_metadata == record.macos_file
     assert event.identity_plan.actor == actor
     assert event.identity_plan.object_id == record.artifact.artifact_id
+    assert event.identity_plan.object_id == created.identity_plan.object_id
     assert event.file.pid == actor.pid
 
 

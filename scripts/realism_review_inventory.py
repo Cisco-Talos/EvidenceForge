@@ -599,11 +599,13 @@ def _dynamic_constructor_types(
     if constructor["scope"].endswith("emit_macos_shell_history"):
         return {"bash_command", "zsh_command"}
     if constructor["scope"] == "MacosFilesystemActionBundle.prepare":
-        return {"file_create", "file_close", "file_rename", "file_delete"}
+        return {"file_create", "file_open", "file_close", "file_rename", "file_delete"}
     expression = constructor["event_type_expression"]
     scope = constructor["scope"]
+    if scope.endswith("_emit_ecar_file_churn"):
+        return {"file_create", "file_modify", "file_open", "file_read"}
     if "_FILE_ACTION_EVENT_TYPES" in expression or scope.endswith(
-        ("_execute_process_create_bundle", "_emit_smb_file_operations", "_emit_ecar_file_churn")
+        ("_execute_process_create_bundle", "_emit_smb_file_operations")
     ):
         return {"file_create", "file_delete", "file_modify", "file_read"}
     if scope.endswith("_execute_scheduled_task_bundle"):

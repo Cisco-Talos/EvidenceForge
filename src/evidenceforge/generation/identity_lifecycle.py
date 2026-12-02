@@ -191,7 +191,10 @@ class IdentityLifecyclePlanner:
                 semantic_key=semantic_key,
             )
         if event.file is not None:
-            semantic_key = f"{hostname}:{event.file.path.casefold()}"
+            path = event.file.path
+            if host is None or host.os_category != "linux":
+                path = path.casefold()
+            semantic_key = f"{hostname}:{path}"
             return EntityIdentity(
                 object_id=(
                     event.file.artifact_identity.artifact_id

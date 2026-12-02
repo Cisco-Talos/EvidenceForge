@@ -5,6 +5,7 @@
 
 from __future__ import annotations
 
+import json
 import random
 import shlex
 from datetime import timedelta
@@ -12,24 +13,26 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Literal
 
 import pytest
+import yaml
 
+from evidenceforge.composition.compiler import compile_scenario
 from evidenceforge.config.provider import effective_config_scope
 from evidenceforge.formats.macos_endpoint_security import decode_endpoint_security_record
 from evidenceforge.generation.actions.macos_filesystem import MacosFilesystemActionBundle
 from evidenceforge.generation.checkpoints.errors import CheckpointError
+from evidenceforge.generation.engine import GenerationEngine
 from evidenceforge.generation.macos_filesystem_workload import (
     MacosFilesystemWorkflow,
     document_requests,
     emit_macos_document_workload,
 )
 from tests.unit.test_macos_finder_generation import _finder_engine
-from tests.unit.test_macos_vscode_generation import MAIN
+from tests.unit.test_macos_vscode_generation import HELPER, MAIN
 
 if TYPE_CHECKING:
     from evidenceforge.events.dispatcher import PreparedActionCohortCapability
     from evidenceforge.events.identity import ProcessIdentity
     from evidenceforge.generation.deployment_registry import LocalArtifactPreparedGroupCommit
-    from evidenceforge.generation.engine import GenerationEngine
     from evidenceforge.generation.state_manager import (
         PreparedActionCohortMaterialization,
         StateManager,
@@ -43,6 +46,85 @@ class _OneSave(random.Random):
 
     def random(self) -> float:
         return 0.9
+
+
+def test_pack_qualified_code_main_is_a_document_writer(tmp_path: Path) -> None:
+    document = yaml.safe_load(
+        Path("tests/fixtures/scenarios/macos-filesystem-smoke.yaml").read_text()
+    )
+    document.pop("version")
+    document["scenario_version"] = "2.0"
+    document["composition"] = {
+        "industries": [
+            {
+                "source": "package",
+                "publisher": "evidenceforge",
+                "name": "technology",
+                "version": "1.0.0",
+            }
+        ]
+    }
+    application_id = "evidenceforge/technology:engineering-toolchain::vscode"
+    environment = document["environment"]
+    environment["users"][0]["persona"] = "evidenceforge/technology:platform_engineer"
+    document["output"]["logs"] = [{"format": "ecar"}]
+    document.pop("macos_process_coverage")
+    path = tmp_path / "packed.yaml"
+    path.write_text(yaml.safe_dump(document))
+    compiled = compile_scenario(path, project_root=tmp_path)
+    engine = GenerationEngine(compiled.scenario, tmp_path / "run", compiled_scenario=compiled)
+    try:
+        with effective_config_scope(compiled.effective_config):
+            engine._initialize()
+            generator = engine.activity_generator
+            user, system = (
+                engine.scenario.environment.users[0],
+                engine.scenario.environment.systems[0],
+            )
+            logon = generator.generate_logon(
+                user,
+                system,
+                engine.start_time - timedelta(minutes=5),
+                allow_local_session_reuse=False,
+            )
+            at = engine.start_time + timedelta(minutes=2)
+            pid = generator.generate_process(
+                user, system, at, logon, MAIN, shlex.join((MAIN,)), arguments=(MAIN,)
+            )
+            installation = engine.deployment_registry.installation_for_image(
+                system.hostname, MAIN, "macos", principal=user.username
+            )
+            assert installation is not None and installation.application_id == application_id
+            helper = engine.deployment_registry.installation_for_image(
+                system.hostname, HELPER, "macos", principal=user.username
+            )
+            assert helper == installation
+            provider = engine.macos_execution_metadata
+            assert provider is not None and provider.allows_document_writer(installation, MAIN)
+            assert not provider.allows_document_writer(installation, HELPER)
+            terminal = engine.deployment_registry.installation_for_image(
+                system.hostname,
+                "/System/Applications/Utilities/Terminal.app/Contents/MacOS/Terminal",
+                "macos",
+                principal=user.username,
+            )
+            assert terminal is not None
+            assert not provider.allows_document_writer(terminal, terminal.image_paths[0])
+            emit_macos_document_workload(engine, system, engine.start_time, _OneSave(17))
+    finally:
+        engine._close_emitters()
+    files = [
+        row
+        for emitted in (tmp_path / "run").rglob("ecar.json")
+        for line in emitted.read_text().splitlines()
+        if (row := json.loads(line))["object"] == "FILE"
+    ]
+    assert [row["action"] for row in files] == ["CREATE", "OPEN", "CLOSE"]
+    assert {row["pid"] for row in files} == {pid}
+    assert len({row["objectID"] for row in files}) == 1
+    assert len({row["actorID"] for row in files}) == 1
+    assert files[1]["properties"]["image_path"] == MAIN
+    assert files[1]["properties"]["file_access_mode"] == "write_only"
 
 
 def _engine(
@@ -141,7 +223,9 @@ def test_document_rewrite_preserves_inode_and_retires_only_old_placement_lease(
                 0.01,
                 f"save-{index}",
             )
-            assert len(requests) == (2 if index == 0 else 1)
+            assert [request.observation.operation for request in requests] == (
+                ["create", "open", "close"] if index == 0 else ["open", "close"]
+            )
             MacosFilesystemWorkflow(MacosFilesystemActionBundle(engine.dispatcher), requests).run()
         registry = engine.dispatcher.local_artifact_registry
         current = registry.resolve_record_for_execution_path(
@@ -238,19 +322,21 @@ def test_filesystem_state_and_inode_reservation_roll_back_with_the_file(
 @pytest.mark.parametrize(
     "mode,phase",
     [
-        ("write_close", 0),
-        ("write_close", 1),
-        ("atomic_replace", 0),
-        ("atomic_replace", 1),
-        ("atomic_replace", 2),
-        ("atomic_replace", 3),
+        ("write_close", "create"),
+        ("write_close", "open"),
+        ("write_close", "close"),
+        ("atomic_replace", "create"),
+        ("atomic_replace", "open"),
+        ("atomic_replace", "close"),
+        ("atomic_replace", "rename"),
+        ("atomic_replace", "unlink"),
     ],
 )
 def test_save_retry_does_not_repeat_committed_operations_or_directory_changes(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
     mode: Literal["write_close", "atomic_replace"],
-    phase: int,
+    phase: str,
 ) -> None:
     from evidenceforge.events.dispatcher import PreparedActionCohortCapability
 
@@ -270,6 +356,11 @@ def test_save_retry_does_not_repeat_committed_operations_or_directory_changes(
         )
         workflow = MacosFilesystemWorkflow(MacosFilesystemActionBundle(engine.dispatcher), requests)
         original = PreparedActionCohortCapability.commit_no_fail
+        phase_index = next(
+            index
+            for index, request in enumerate(requests)
+            if request.observation.operation == phase
+        )
         calls = 0
         failed = False
 
@@ -278,7 +369,7 @@ def test_save_retry_does_not_repeat_committed_operations_or_directory_changes(
             current = calls
             calls += 1
             original(capability)
-            if current == phase and not failed:
+            if current == phase_index and not failed:
                 failed = True
                 raise OSError("invented filesystem lost return")
 
@@ -288,7 +379,8 @@ def test_save_retry_does_not_repeat_committed_operations_or_directory_changes(
             with pytest.raises(OSError, match="invented filesystem lost return"):
                 workflow.run()
         workflow.run()
-        assert engine.dispatcher.macos_es_ingress.event_count == count + len(requests)
+        native_count = sum(request.observation.operation != "open" for request in requests)
+        assert engine.dispatcher.macos_es_ingress.event_count == count + native_count
         assert workflow.index == len(requests)
         assert len(engine.state_manager._macos_filesystem_directories) == 1
         assert (
@@ -391,9 +483,14 @@ def test_atomic_save_replaces_the_destination_and_cleanup_withdraws_its_placemen
                 cleanup=cleanup and index == 1,
             )
             MacosFilesystemWorkflow(MacosFilesystemActionBundle(engine.dispatcher), requests).run()
-            records.append(requests[2].observation.target)
+            rename = next(
+                request.observation
+                for request in requests
+                if request.observation.operation == "rename"
+            )
+            records.append(rename.target)
             if index:
-                assert requests[2].observation.replacement == records[0]
+                assert rename.replacement == records[0]
                 assert records[1].macos_file.inode != records[0].macos_file.inode
         final = registry.resolve_record_for_execution_path(
             system.hostname, actor.principal, directory_path + "/work-notes.md", "macos"

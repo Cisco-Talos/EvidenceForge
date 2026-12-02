@@ -112,7 +112,7 @@ class MacosFilesystemActionBundle:
                         observation.source,
                         time,
                         withdraw_placement=observation.operation == "unlink",
-                        require_existing=observation.operation == "unlink"
+                        require_existing=observation.operation in {"open", "unlink"}
                         or (observation.operation == "close" and observation.previous is None),
                         lease_owner=request.placement_lease_owner,
                         lease_until=request.placement_lease_until,
@@ -135,6 +135,7 @@ class MacosFilesystemActionBundle:
             assert record is not None
             kind, action = {
                 "create": ("file_create", "create"),
+                "open": ("file_open", "open"),
                 "close": ("file_close", "close"),
                 "rename": ("file_rename", "rename"),
                 "unlink": ("file_delete", "delete"),

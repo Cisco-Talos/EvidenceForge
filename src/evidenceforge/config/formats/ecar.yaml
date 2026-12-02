@@ -100,6 +100,11 @@ fields:
     required: false
     description: "Prior path for FILE rename events"
 
+  - name: file_access_mode
+    type: string
+    required: false
+    description: "Normalized FILE/OPEN access mode (read_only, write_only, or read_write)"
+
   - name: file_object_id
     type: string
     required: false

@@ -35,6 +35,7 @@ from typing import Any, Literal
 
 from evidenceforge.events.command_derivation import CommandDerivation
 from evidenceforge.events.content_identity import (
+    FileAccessMode,
     FileContentIdentity,
     LocalArtifactIdentity,
     ProcessBinaryIdentity,
@@ -431,13 +432,21 @@ class FileContext:
     """File operation details."""
 
     path: str
-    action: str  # "create" | "modify" | "delete" | "read"
+    action: str
     pid: int = 0
     artifact_identity: LocalArtifactIdentity | None = None
     content_identity: FileContentIdentity | None = None
     macos_metadata: MacosFileMetadata | None = None
     macos_operation: MacosFileOperationObservation | None = None
     previous_path: str | None = None
+    access_mode: FileAccessMode | None = None
+
+    @property
+    def open_access_mode(self) -> FileAccessMode | None:
+        """Return the access requested by an explicit open occurrence."""
+        if self.macos_operation is not None:
+            return self.macos_operation.access_mode
+        return self.access_mode
 
 
 @dataclass(slots=True)

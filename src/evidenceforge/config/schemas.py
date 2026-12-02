@@ -33,6 +33,7 @@ from pydantic import (
 
 from evidenceforge.config.compatibility import stable_config_id, warn_legacy_config
 from evidenceforge.config.public_dns_templates import validate_public_dns_answer_template
+from evidenceforge.events.content_identity import FileAccessMode, is_local_file_open_path
 from evidenceforge.events.macos_entitlements import NativeEntitlementValue
 from evidenceforge.events.process_outcome import PosixProcessExit
 from evidenceforge.models.http import HttpMultipartEntitySpec
@@ -4027,12 +4028,21 @@ class EcarFlowIdentityConfig(BaseModel, extra="forbid"):
 MAX_ECAR_FILE_CHURN_EVENTS_PER_HOST_HOUR = 100
 
 
+class EcarFileOpenTarget(BaseModel, extra="forbid"):
+    """One established file routinely opened by a named process."""
+
+    path: str
+    access_mode: FileAccessMode
+
+
 class EcarFileChurnOsConfig(BaseModel, extra="forbid"):
     """Per-OS ambient eCAR FILE event count and action policy."""
 
     count_min: int = Field(ge=0, le=MAX_ECAR_FILE_CHURN_EVENTS_PER_HOST_HOUR)
     count_max: int = Field(ge=0, le=MAX_ECAR_FILE_CHURN_EVENTS_PER_HOST_HOUR)
     action_weights: dict[Literal["read", "modify", "create"], int]
+    open_probability: float = Field(default=0, ge=0, le=1)
+    open_targets: dict[str, list[EcarFileOpenTarget]] = Field(default_factory=dict)
 
     @model_validator(mode="after")
     def bounds_and_weights_are_valid(self) -> Self:
@@ -4054,6 +4064,20 @@ class EcarFileChurnConfig(BaseModel, extra="forbid"):
     enabled: bool
     windows: EcarFileChurnOsConfig
     linux: EcarFileChurnOsConfig
+
+    @model_validator(mode="after")
+    def validate_open_targets(self) -> Self:
+        """Keep each configured open on its platform's local filesystem."""
+        for platform, config in (("windows", self.windows), ("linux", self.linux)):
+            for executable, targets in config.open_targets.items():
+                if not executable or executable != executable.casefold() or not targets:
+                    raise ValueError("open_targets require lower-case executable names and files")
+                for target in targets:
+                    if not is_local_file_open_path(target.path, platform):
+                        raise ValueError(
+                            f"{platform} file-open target must be an absolute local path"
+                        )
+        return self
 
 
 class EndpointNoiseConfig(BaseModel, extra="forbid"):

@@ -107,9 +107,10 @@ older native source capabilities retain their narrower admission rules.
 ## Bounded filesystem telemetry
 
 Ordinary baseline activity can select an actually live qualified Code main for a
-small modeled `Documents` workload. It produces empty-file create, write followed
-by modified close, optional same-directory atomic rename/replacement, and optional
-unlink. eCAR and ES share the actor, file/content versions, path and inode truth.
+small modeled `Documents` workload. It produces empty-file create when needed,
+a write-only open in eCAR, a write followed by modified close, optional
+same-directory atomic rename/replacement, and optional unlink. eCAR and ES share
+the actor, file/content versions, path and inode truth.
 In-place writes retain the inode; atomic replacement has a new file object and
 reports the old destination. Rename/unlink expose the qualified pre-operation
 stat view. Directory changes and file placements survive exact checkpoint resume.

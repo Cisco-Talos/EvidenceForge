@@ -183,6 +183,14 @@
         "file_rename"
       ],
       "owner": "MacosFilesystemActionBundle and the existing canonical State/artifact/source journal"
+    },
+    {
+      "assessment": "Document saves on macOS and selected ambient Windows and Linux file opens converge on one file-open contract and eCAR projection. Each open carries explicit data access and a live process actor.",
+      "classification": "single_canonical_path",
+      "names": [
+        "file_open"
+      ],
+      "owner": "MacosFilesystemActionBundle and Windows/Linux endpoint baseline generation"
     }
   ],
   "contexts": [

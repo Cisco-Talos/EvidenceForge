@@ -10,7 +10,7 @@ import functools
 import importlib
 import sys
 import threading
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterable, Iterator
 from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass
@@ -599,6 +599,7 @@ def _application_graph(effective: Any) -> tuple[list[dict[str, Any]], dict[str, 
             for value in application_data.get("personas", [])
         ]
         runtime_ids: list[str] = []
+        builtin_origins: dict[str, str] = {}
         for raw_process_reference in application_data.get("processes", []):
             process_reference = _qualified_reference(application_name, raw_process_reference)
             process_entry = processes.get(process_reference)
@@ -614,6 +615,7 @@ def _application_graph(effective: Any) -> tuple[list[dict[str, Any]], dict[str, 
                 # Otherwise two profiles that reuse (for example) Chrome would
                 # union their document-term pools on one global built-in entry.
                 runtime_id = f"{process_reference}::{builtin_id}"
+                builtin_origins[runtime_id] = builtin_id
                 builtin_entry = copy.deepcopy(builtin)
                 builtin_entry["id"] = runtime_id
                 for platform in builtin_entry.get("platforms", {}).values():
@@ -660,9 +662,25 @@ def _application_graph(effective: Any) -> tuple[list[dict[str, Any]], dict[str, 
                 runtime_ids.append(runtime_id)
         application_runtime[application_name] = {
             "application_ids": _ordered_unique(runtime_ids),
+            "builtin_origins": builtin_origins,
             "connections": copy.deepcopy(application_data.get("connections", {})),
         }
     return list(overlays.values()), application_runtime
+
+
+def resolve_application_policy_ids(application_ids: Iterable[str]) -> frozenset[str]:
+    """Resolve policy IDs to exact runtime IDs, including known clones of built-ins."""
+    configured = frozenset(application_id.strip().casefold() for application_id in application_ids)
+    effective = current_effective_config()
+    if effective is None or not effective.catalogs.get("application_catalog"):
+        return configured
+    _, runtime = _application_graph(effective)
+    return configured.union(
+        runtime_id.casefold()
+        for application in runtime.values()
+        for runtime_id, builtin_id in application["builtin_origins"].items()
+        if builtin_id.casefold() in configured
+    )
 
 
 def _destination_overlay(effective: Any) -> dict[str, Any] | None:

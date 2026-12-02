@@ -56,6 +56,7 @@ from evidenceforge.events.macos_file import MacosFileMetadata
 from evidenceforge.events.macos_launchd_spec import LaunchdSystemJobSpec
 
 type Platform = Literal["windows", "linux", "macos"]
+type FileAccessMode = Literal["read_only", "write_only", "read_write"]
 type Architecture = Literal["x86", "x64", "arm64", "neutral"]
 type InstallationScope = Literal["machine", "user"]
 
@@ -117,6 +118,24 @@ def canonical_native_path(path: str, platform: Platform) -> str:
     if platform == "macos":
         return posixpath.normpath(normalized)
     return posixpath.normpath(normalized.replace("\\", "/"))
+
+
+def is_local_file_open_path(path: str, platform: str | None) -> bool:
+    """Recognize absolute local file paths for the bounded ambient open model."""
+    if not path or "\0" in path or path.endswith(("/", "\\")):
+        return False
+    if platform == "windows":
+        normalized = path.replace("/", "\\")
+        return (
+            re.fullmatch(r"[a-zA-Z]:\\[^:]+", normalized) is not None
+            and ntpath.normpath(normalized) == normalized
+        )
+    return (
+        platform == "linux"
+        and path.startswith("/")
+        and not path.startswith("//")
+        and posixpath.normpath(path) == path
+    )
 
 
 def _semantic_material(namespace: str, key: tuple[object, ...]) -> bytes:

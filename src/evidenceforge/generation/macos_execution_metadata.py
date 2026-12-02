@@ -15,8 +15,14 @@ from string import Formatter
 from types import MappingProxyType
 from typing import TYPE_CHECKING, Literal
 
+from evidenceforge.config.provider import resolve_application_policy_ids
 from evidenceforge.config.schemas import MacosExecutionMetadataProfile
-from evidenceforge.events.content_identity import BinaryReleaseIdentity, LocalArtifactBinaryIdentity
+from evidenceforge.events.content_identity import (
+    BinaryReleaseIdentity,
+    LocalArtifactBinaryIdentity,
+    SoftwareInstallationIdentity,
+    canonical_native_path,
+)
 from evidenceforge.events.identity import (
     PosixProcessCredentials,
     ProcessIdentity,
@@ -104,6 +110,12 @@ class MacosExecutionMetadataProducer:
         self.complete_launches = complete_launches
         self._state = state
         self.profile = MacosExecutionMetadataProfile.model_validate_json(profile.model_dump_json())
+        filesystem_workload = self.profile.filesystem_workload
+        self._filesystem_application_ids = (
+            resolve_application_policy_ids(filesystem_workload.applications)
+            if filesystem_workload is not None
+            else frozenset()
+        )
         hosts = frozenset(filesystem.provisioned_hosts())
         accounts = {
             (account.host.casefold(), account.logical_name.casefold()): account
@@ -351,6 +363,17 @@ class MacosExecutionMetadataProducer:
                 }
             )
             == right.metadata
+        )
+
+    def allows_document_writer(
+        self, installation: SoftwareInstallationIdentity, image: str
+    ) -> bool:
+        """Admit the main executable of an eligible installed document application."""
+        return (
+            installation.platform == "macos"
+            and installation.application_id in self._filesystem_application_ids
+            and canonical_native_path(image, "macos")
+            == canonical_native_path(installation.image_paths[0], "macos")
         )
 
     def directory(self, hostname: str, path: str, at: datetime) -> MacosExecutionDirectory:

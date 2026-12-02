@@ -8,7 +8,7 @@ from dataclasses import dataclass, replace
 from datetime import datetime
 from typing import Literal
 
-from evidenceforge.events.content_identity import LocalArtifactVersionRecord
+from evidenceforge.events.content_identity import FileAccessMode, LocalArtifactVersionRecord
 from evidenceforge.events.macos_execution_directory import (
     MacosExecutionDirectory,
     validate_macos_execution_directory,
@@ -24,7 +24,7 @@ class MacosFileOperationObservation:
     the old destination object. This value grants no registry or source authority.
     """
 
-    operation: Literal["create", "close", "rename", "unlink"]
+    operation: Literal["create", "open", "close", "rename", "unlink"]
     source: LocalArtifactVersionRecord
     observed_at: datetime
     parent: MacosExecutionDirectory | None = None
@@ -33,9 +33,10 @@ class MacosFileOperationObservation:
     previous: LocalArtifactVersionRecord | None = None
     modified: bool | None = None
     was_mapped_writable: bool | None = None
+    access_mode: FileAccessMode | None = None
 
     def __post_init__(self) -> None:
-        if self.operation not in {"create", "close", "rename", "unlink"} or (
+        if self.operation not in {"create", "open", "close", "rename", "unlink"} or (
             type(self.observed_at) is not datetime or self.observed_at.utcoffset() is None
         ):
             raise ValueError("Mac file operation requires its bounded kind and an aware time")
@@ -51,6 +52,11 @@ class MacosFileOperationObservation:
             or record.artifact.native_path != record.artifact.normalized_native_path
         ):
             raise ValueError("Mac file operation requires a known single-link regular file")
+        if self.operation == "open":
+            if self.access_mode not in ("read_only", "write_only", "read_write"):
+                raise ValueError("Mac file open requires an explicit access mode")
+        elif self.access_mode is not None:
+            raise ValueError("Only file open carries an access mode")
         if self.operation == "close":
             if type(self.modified) is not bool or self.was_mapped_writable is not False:
                 raise ValueError("Bounded Mac close requires explicit modified and unmapped facts")
@@ -113,7 +119,7 @@ class MacosFileOperationObservation:
                     "Mac file parent must be the exact same-volume containing directory"
                 )
         elif self.parent is not None:
-            raise ValueError("This bounded create/close observation does not include a directory")
+            raise ValueError("Only rename and unlink include a directory observation")
 
 
 @dataclass(frozen=True, slots=True)

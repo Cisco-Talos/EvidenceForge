@@ -137,5 +137,30 @@ def test_macos_filesystem_exact_resume_and_native_source_filtering(tmp_path: Pat
     assert native(output) and native(output) == native(filtered)
     rows = [json.loads(line) for data in native(output).values() for line in data.splitlines()]
     assert {12, 13, 25, 32} <= {row["event_type"] for row in rows}
+    ecar = [
+        row
+        for path in (output / "data").rglob("ecar.json")
+        for line in path.read_text().splitlines()
+        if (row := json.loads(line))["object"] == "FILE"
+    ]
+    opens = [row for row in ecar if row["action"] == "OPEN"]
+    assert opens
+    for opened in opens:
+        assert opened["properties"]["file_access_mode"] == "write_only"
+        same_file_and_actor = [
+            row
+            for row in ecar
+            if row["objectID"] == opened["objectID"] and row["actorID"] == opened["actorID"]
+        ]
+        assert [row["action"] for row in same_file_and_actor] == [
+            "CREATE",
+            "OPEN",
+            "CLOSE",
+            "RENAME",
+            "DELETE",
+        ]
+        assert [row["timestamp_ms"] for row in same_file_and_actor] == sorted(
+            row["timestamp_ms"] for row in same_file_and_actor
+        )
     report = json.loads(run("evaluation", "eval", output, "--format", "json"))
     assert report["acceptance_passed"] is True

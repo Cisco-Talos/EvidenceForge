@@ -5089,6 +5089,7 @@ class SourceTimingPlanner:
             return "source.ecar_process_create"
         if family == "ecar" and event.event_type in {
             "file_read",
+            "file_open",
             "file_create",
             "file_modify",
             "file_delete",

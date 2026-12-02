@@ -13829,6 +13829,94 @@
           "event_type_expression": "kind",
           "event_type_literals": [],
           "file": "src/evidenceforge/generation/actions/macos_filesystem.py",
+          "line": 143,
+          "resolved_dynamically": true,
+          "scope": "MacosFilesystemActionBundle.prepare"
+        },
+        {
+          "call": "OccurrenceBuilder",
+          "contexts_attached_at_construction": [
+            "auth",
+            "file",
+            "process",
+            "src_host"
+          ],
+          "event_type_expression": "event_type",
+          "event_type_literals": [],
+          "file": "src/evidenceforge/generation/engine/baseline.py",
+          "line": 10315,
+          "resolved_dynamically": true,
+          "scope": "BaselineMixin._emit_ecar_file_churn"
+        }
+      ],
+      "contexts_attached_at_literal_constructors": [
+        "auth",
+        "effect_provenance",
+        "file",
+        "identity_plan",
+        "lifecycle",
+        "process",
+        "src_host"
+      ],
+      "emitter_consumers": [
+        "ecar"
+      ],
+      "event_type": "file_open",
+      "kind": "internal_occurrence",
+      "path_classification": "single_canonical_path",
+      "path_review": {
+        "assessment": "Document saves on macOS and selected ambient Windows and Linux file opens converge on one file-open contract and eCAR projection. Each open carries explicit data access and a live process actor.",
+        "classification": "single_canonical_path",
+        "owner": "MacosFilesystemActionBundle and Windows/Linux endpoint baseline generation"
+      },
+      "review_status": "path_review_complete",
+      "static_references": [
+        {
+          "file": "src/evidenceforge/events/dispatcher.py",
+          "kind": "comparison",
+          "line": 5437,
+          "scope": "EventDispatcher._bind_artifact_publications"
+        },
+        {
+          "file": "src/evidenceforge/generation/emitters/ecar.py",
+          "kind": "comparison",
+          "line": 869,
+          "scope": "EcarEmitter._render_file_event"
+        },
+        {
+          "file": "src/evidenceforge/generation/macos_es_publication.py",
+          "kind": "comparison",
+          "line": 186,
+          "scope": "prepared_macos_es_process_publication"
+        },
+        {
+          "file": "src/evidenceforge/generation/source_timing.py",
+          "kind": "comparison",
+          "line": 5090,
+          "scope": "SourceTimingPlanner._endpoint_event_source_key"
+        }
+      ],
+      "storyline_dispatch": null,
+      "test_files": [
+        "tests/unit/test_macos_filesystem_action.py"
+      ]
+    },
+    {
+      "authored_spec": null,
+      "constructors": [
+        {
+          "call": "OccurrenceBuilder",
+          "contexts_attached_at_construction": [
+            "effect_provenance",
+            "file",
+            "identity_plan",
+            "lifecycle",
+            "process",
+            "src_host"
+          ],
+          "event_type_expression": "kind",
+          "event_type_literals": [],
+          "file": "src/evidenceforge/generation/actions/macos_filesystem.py",
           "line": 130,
           "resolved_dynamically": true,
           "scope": "MacosFilesystemActionBundle.prepare"
@@ -14049,6 +14137,7 @@
         "file_create",
         "file_delete",
         "file_modify",
+        "file_open",
         "file_read",
         "image_load",
         "logoff",
