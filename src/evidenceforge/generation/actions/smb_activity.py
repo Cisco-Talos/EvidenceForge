@@ -47,6 +47,7 @@ from evidenceforge.events.identity import (
     PosixProcessCredentials,
     ProcessIdentity,
     SessionIdentity,
+    local_file_identity,
 )
 from evidenceforge.events.lifecycle import ActionLifecycleContext
 from evidenceforge.events.network import (
@@ -5080,7 +5081,7 @@ class SmbActivityActionBundle:
         )
 
     def _client_file_object_id(self, remote_file: CompiledStorageFile | SmbFileState) -> str:
-        """Reserve a separate file object for a local copy of a share file."""
+        """Resolve the file object observed on the SMB client."""
         spec = self.request.spec
         if spec.operation in {"copy", "move"} and isinstance(spec.destination, SmbClientLocation):
             return stable_uuid(
@@ -5088,7 +5089,19 @@ class SmbActivityActionBundle:
                 self.anchor.stable_id,
                 self._local_path(remote_file.path),
             )
-        return self._local_file_identity(remote_file).file_id
+        source_file = self._local_file_identity(remote_file)
+        client = self.client_system
+        if (
+            source_file is remote_file
+            and client is not None
+            and spec.operation in {"copy", "move"}
+            and isinstance(spec.source, SmbClientLocation)
+            and (source_path := self._local_path(remote_file.path))
+        ):
+            return local_file_identity(
+                client.hostname, self._endpoint_platform(client), source_path
+            ).object_id
+        return source_file.file_id
 
     def _file_content_identity(self, remote_file: Any) -> FileContentIdentity:
         """Return path-independent content identity, preserving client-copy lineage."""

@@ -17,6 +17,7 @@ from evidenceforge.composition import compile_scenario
 from evidenceforge.composition.packs import PackRepository
 from evidenceforge.evaluation.parsers.syslog import SyslogParser
 from evidenceforge.events.evidence_source_rules import ecar_file_object_id
+from evidenceforge.events.identity import local_file_identity
 from evidenceforge.generation.engine import GenerationEngine
 from evidenceforge.generation.resource_forecast import (
     ForecastRange,
@@ -1106,22 +1107,23 @@ def test_share_to_client_move_can_fail_only_on_server_delete(tmp_path: Path) -> 
 
 
 @pytest.mark.soak
-def test_client_to_samba_move_is_upload_then_local_delete_not_server_rename(
+@pytest.mark.parametrize("operation", ["copy", "move"])
+def test_client_to_samba_upload_preserves_distinct_source_and_destination_identity(
     tmp_path: Path,
+    operation: str,
 ) -> None:
-    """Moving a client file onto a share must not rename the new server object."""
-
     data = _scenario_data("linux-to-linux-read")
     storyline = data["storyline"][0]
-    storyline["id"] = "linux-client-to-samba-move"
+    storyline["id"] = "linux-client-to-samba-upload"
+    source_path = "/home/linux_user/Documents/upload-plan.xlsx"
     storyline["events"] = [
         {
             "type": "smb_activity",
-            "operation": "move",
+            "operation": operation,
             "purpose": "collection",
             "source": {
                 "type": "client",
-                "path": "/home/linux_user/Documents/upload-plan.xlsx",
+                "path": source_path,
             },
             "destination": {
                 "type": "share",
@@ -1136,9 +1138,10 @@ def test_client_to_samba_move_is_upload_then_local_delete_not_server_rename(
 
     _generate(data, tmp_path)
 
+    ecar = _json_records(tmp_path, "ecar.json")
     server_write = next(
         record
-        for record in _json_records(tmp_path, "ecar.json")
+        for record in ecar
         if record.get("hostname") == "SAMBA-01"
         and record.get("object") == "FILE"
         and record.get("action") == "WRITE"
@@ -1148,15 +1151,18 @@ def test_client_to_samba_move_is_upload_then_local_delete_not_server_rename(
     )
     assert "source_file_path" not in server_write["properties"]
 
-    client_actions = {
-        record.get("action")
-        for record in _json_records(tmp_path, "ecar.json")
+    client_events = [
+        record
+        for record in ecar
         if record.get("hostname") == "LNX-CLIENT-01"
         and record.get("object") == "FILE"
-        and record.get("properties", {}).get("file_path")
-        == "/home/linux_user/Documents/upload-plan.xlsx"
-    }
-    assert client_actions == {"READ", "DELETE"}
+        and record.get("properties", {}).get("file_path") == source_path
+    ]
+    expected_actions = {"READ", "DELETE"} if operation == "move" else {"READ"}
+    assert {record["action"] for record in client_events} == expected_actions
+    client_id = local_file_identity("LNX-CLIENT-01", "linux", source_path).object_id
+    assert {record["objectID"] for record in client_events} == {client_id}
+    assert server_write["objectID"] != client_id
 
     zeek_writes = [
         record

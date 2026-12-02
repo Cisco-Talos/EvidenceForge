@@ -1,7 +1,7 @@
 schema_version: '1.0'
-current_revision: 590
+current_revision: 591
 history_start_revision: 1
-behavior_surface_sha256: 4a5e6d8439c1b4456f98cf518eec81d3d414d7ea5ee089ef188d725889c40338
+behavior_surface_sha256: 8399bf4fb811a439ae0b123d9c473c07455f5ef5d5696b886634ff908fcaada6
 changes:
 - revision: 1
   id: initial-generation-behavior-contract
@@ -6810,3 +6810,12 @@ changes:
   summary: Project stable canonical file identities to eCAR UUIDs. Give local SMB
     copy destinations their own identity and retain compatibility with older
     ground-truth file keys.
+- revision: 591
+  id: smb-explicit-upload-source-identity
+  impact: localized
+  domains:
+  - smb
+  formats:
+  - ecar
+  summary: Assign an explicit local SMB upload source its host-scoped file
+    identity when the upload has no registered source object.
