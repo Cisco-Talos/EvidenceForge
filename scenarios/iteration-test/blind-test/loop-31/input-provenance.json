@@ -1,0 +1,18 @@
+{
+  "loop": 31,
+  "epoch": "2026-11-20-realism",
+  "purpose": "Continuation baseline on current engine after intervening engine changes",
+  "started_utc": "2026-12-02T20:52:08.004436+00:00",
+  "git_head": "25353f955f9742361c3088c59d23c2f1575710fd",
+  "git_status": [
+    " M TODO.md"
+  ],
+  "authored_sha256": {
+    "scenario.yaml": "ccd1b117736c9a8e6a4c2a94bfd860113e115d5b414f710ee2f730ccccd5ea5b",
+    "environment.yaml": "05f421a6bca7557c4f86230dfdd40a71cdfda0afbc4d626209a42eed149e59f6",
+    "baseline_activity.yaml": "26349715dfc21e990af889c2af2eadc609b0b7619d356c75f575fe7aa4b60861",
+    "email_corpus.yaml": "0d7429209923c521556e93f84c6e028745e027849b54ac5c820837a562cf3002"
+  },
+  "behavior_revision": 591,
+  "behavior_surface_sha256": "8399bf4fb811a439ae0b123d9c473c07455f5ef5d5696b886634ff908fcaada6"
+}

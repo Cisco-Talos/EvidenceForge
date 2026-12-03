@@ -1,0 +1,16 @@
+{
+  "counts": {
+    "visible_removal_and_delivery": 51,
+    "visible_active_and_delivery": 51
+  },
+  "visible_removal_before_delivery": [
+    {
+      "host": "MAIL-EDGE-01.meridianhcs.local",
+      "qid": "6CCE75CDD7C",
+      "earliest_removal": "2026-11-02T13:23:44.300336Z",
+      "last_delivery": "2026-11-02T13:23:44.427579Z",
+      "inversion_ms": 127.243,
+      "visible_deliveries": 3
+    }
+  ]
+}

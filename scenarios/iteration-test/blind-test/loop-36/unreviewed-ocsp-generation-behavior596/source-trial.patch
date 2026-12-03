@@ -1,0 +1,75 @@
+diff --git a/src/evidenceforge/generation/actions/ocsp_transaction.py b/src/evidenceforge/generation/actions/ocsp_transaction.py
+index 8a06b3ef..9f9ffd8e 100644
+--- a/src/evidenceforge/generation/actions/ocsp_transaction.py
++++ b/src/evidenceforge/generation/actions/ocsp_transaction.py
+@@ -292,7 +292,13 @@ class OcspTransactionPlanner:
+         response_config = config.get("response", {})
+         size_min = max(1, int(response_config.get("size_bytes_min", 900)))
+         size_max = max(size_min, int(response_config.get("size_bytes_max", 2500)))
+-        response_size = phase_rng.randint(size_min, size_max)
++        request_identity = request_der.hex()
++        response_rng = random.Random(
++            _stable_seed(
++                f"ocsp_response_size:{responder}:{request_identity}:{this_update}:{next_update}:{status}"
++            )
++        )
++        response_size = response_rng.randint(size_min, size_max)
+         throughput_min = max(
+             1.0,
+             float(response_config.get("throughput_bytes_per_second_min", 40_000)),
+@@ -364,7 +370,7 @@ class OcspTransactionPlanner:
+         responded_at = requested_at + timedelta(seconds=response_latency + response_file_duration)
+         file_id = generate_stable_zeek_uid(
+             "F",
+-            f"ocsp_response:{request.stable_id}:{bucket_start}:{request_der.hex()}",
++            f"ocsp_response:{request.stable_id}:{bucket_start}:{request_identity}",
+         )
+         return OcspTransactionPlan(
+             stable_id=request.stable_id,
+diff --git a/tests/unit/test_ocsp_transaction_contract.py b/tests/unit/test_ocsp_transaction_contract.py
+index 19da61cc..93672bfe 100644
+--- a/tests/unit/test_ocsp_transaction_contract.py
++++ b/tests/unit/test_ocsp_transaction_contract.py
+@@ -51,7 +51,9 @@ def _presentation(
+     )
+ 
+ 
+-def _tls_event(presentation, *, timestamp: datetime = _EVENT_TIME) -> OccurrenceBuilder:
++def _tls_event(
++    presentation, *, timestamp: datetime = _EVENT_TIME, uid: str = "CTestTlsOne"
++) -> OccurrenceBuilder:
+     return OccurrenceBuilder(
+         timestamp=timestamp,
+         event_type="connection",
+@@ -62,7 +64,7 @@ def _tls_event(presentation, *, timestamp: datetime = _EVENT_TIME) -> Occurrence
+             dst_port=443,
+             protocol="tcp",
+             service="ssl",
+-            zeek_uid="CTestTlsOne",
++            zeek_uid=uid,
+         ),
+         tls_presentation=presentation,
+     )
+@@ -105,7 +107,11 @@ def test_ocsp_cache_bucket_is_stable_and_certificate_identity_changes_request()
+     )
+     second = planner.plan(
+         OcspTransactionRequest(
+-            _tls_event(presentation, timestamp=_EVENT_TIME + timedelta(minutes=5)),
++            _tls_event(
++                presentation,
++                timestamp=_EVENT_TIME + timedelta(minutes=5),
++                uid="CTestTlsTwo",
++            ),
+             presentation.leaf,
+             issuer,
+             "www.example.com",
+@@ -120,6 +126,9 @@ def test_ocsp_cache_bucket_is_stable_and_certificate_identity_changes_request()
+ 
+     assert first.request_der == second.request_der
+     assert (first.this_update, first.next_update) == (second.this_update, second.next_update)
++    assert first.response_size == second.response_size
++    assert first.requested_at < second.requested_at
++    assert first.file_id != second.file_id
+     assert other.request_der != first.request_der
+ 
+ 

@@ -1,0 +1,20 @@
+{
+  "zeek-core": {
+    "joined_groups": 7,
+    "repeat_groups": 5,
+    "varying_size_groups": 0,
+    "max_range_bytes": 0
+  },
+  "zeek-db": {
+    "joined_groups": 1,
+    "repeat_groups": 0,
+    "varying_size_groups": 0,
+    "max_range_bytes": 0
+  },
+  "zeek-dmz": {
+    "joined_groups": 73,
+    "repeat_groups": 15,
+    "varying_size_groups": 0,
+    "max_range_bytes": 0
+  }
+}

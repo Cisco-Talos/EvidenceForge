@@ -1,0 +1,25 @@
+{
+  "windows_4776": [
+    {
+      "status": "0x0",
+      "keyword": "0x8020000000000000",
+      "count": 160
+    },
+    {
+      "status": "0xc000006a",
+      "keyword": "0x8010000000000000",
+      "count": 4
+    }
+  ],
+  "data_changes": {
+    "DC-01.meridianhcs.local/windows_event_security.xml": {
+      "before_sha256": "de82a273f6f2e3b5a7fb93a68e184dde120ecd38f2834ac28b789e9bf2a845e8",
+      "after_sha256": "66487f1829a7d3dc6b2ce7592f66ff47d00abd4f1dcdfddcafa4ff66f953fab9"
+    },
+    "DC-02.meridianhcs.local/windows_event_security.xml": {
+      "before_sha256": "f9a670d551978402287e2d49363cd3d82e023217571d32ae6b9b28bb4f9e2858",
+      "after_sha256": "a31438eebcf78709657681535c2864afc30c3d6bc53fef94cbd2e5b687a4e6c4"
+    }
+  },
+  "byte_identical_files": 113
+}

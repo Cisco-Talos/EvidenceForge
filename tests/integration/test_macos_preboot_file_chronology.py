@@ -3,7 +3,7 @@
 
 """Installed OS objects consume the same boot facts as their canonical processes."""
 
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import pytest
@@ -35,6 +35,7 @@ def test_public_boot_inventory_uses_preboot_installed_os_objects(
             engine._initialize()
         boot = engine.state_manager.get_boot_time("MAC-01")
         assert boot is not None
+        assert timedelta(days=30) < engine.start_time - boot < timedelta(days=31)
         launchd = engine.state_manager.get_process_identity("MAC-01", 1)
         assert launchd is not None and launchd.started_at == boot
         provider = engine.macos_installed_provisioning.filesystem

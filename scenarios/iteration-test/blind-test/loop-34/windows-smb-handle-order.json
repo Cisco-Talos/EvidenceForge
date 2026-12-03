@@ -1,0 +1,53 @@
+{
+  "canonical": [
+    {
+      "kind": "smb_tree_connect",
+      "time": "2026-11-02T16:33:33.092037Z",
+      "occurrence_id": "177de56f-5c69-4522-8577-35b77dbe91e0",
+      "action_id": "5fae6afa-5188-4a46-922d-ea770f91b448"
+    },
+    {
+      "kind": "smb_file_open",
+      "time": "2026-11-02T16:33:33.473212Z",
+      "occurrence_id": "30f603b6-fe4b-4af8-9f16-a72ebcacbce0",
+      "action_id": "5fae6afa-5188-4a46-922d-ea770f91b448"
+    },
+    {
+      "kind": "smb_file_read",
+      "time": "2026-11-02T16:33:33.512682Z",
+      "occurrence_id": "fe2dd7ff-5cd2-48c1-b868-ea60dfd95206",
+      "action_id": "5fae6afa-5188-4a46-922d-ea770f91b448"
+    },
+    {
+      "kind": "smb_file_close",
+      "time": "2026-11-02T16:33:33.690973Z",
+      "occurrence_id": "f2e3f4cb-e1fb-42ad-84d5-d6b9bc5799ef",
+      "action_id": "5fae6afa-5188-4a46-922d-ea770f91b448"
+    },
+    {
+      "kind": "logoff",
+      "time": "2026-11-02T16:33:34.662256Z",
+      "occurrence_id": "0a1cb800-9692-4035-a3c3-78b894276ec7",
+      "action_id": "5fae6afa-5188-4a46-922d-ea770f91b448"
+    }
+  ],
+  "windows_security": [
+    {
+      "event_id": "4663",
+      "time": "2026-11-02T16:33:33.2950230Z",
+      "record_id": "273018"
+    },
+    {
+      "event_id": "4656",
+      "time": "2026-11-02T16:33:33.3033368Z",
+      "record_id": "273019"
+    },
+    {
+      "event_id": "4658",
+      "time": "2026-11-02T16:33:33.4733198Z",
+      "record_id": "273020"
+    }
+  ],
+  "canonical_open_to_use_ms": 39.47,
+  "windows_security_request_to_use_ms": -8.3138
+}

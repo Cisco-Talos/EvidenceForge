@@ -1,0 +1,12 @@
+{
+  "zeek_udp_packet_direction": {
+    "total": 6303,
+    "expected_SF": 6030,
+    "expected_S0": 273
+  },
+  "windows_ntlm_validation_outcome": {
+    "total": 207,
+    "success": 203,
+    "failure": 4
+  }
+}

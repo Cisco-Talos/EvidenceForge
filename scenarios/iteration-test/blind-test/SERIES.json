@@ -1,6 +1,6 @@
 {
   "epoch": "2026-11-20-realism",
-  "requested_loops": 30,
+  "requested_loops": 40,
   "completed_loops": [
     1,
     2,
@@ -31,18 +31,28 @@
     27,
     28,
     29,
-    30
+    30,
+    31,
+    32,
+    33,
+    34,
+    35,
+    36,
+    37,
+    38,
+    39,
+    40
   ],
-  "current_loop": 30,
+  "current_loop": 40,
   "phase": "complete",
   "scenario": "scenarios/iteration-test/scenario.yaml",
   "mode": "standalone blind realism assessment and family-level fix iterations",
   "reviewer_instructions": "unchanged",
   "compare_to_prior_epochs": false,
   "scenario_sha256": "ccd1b117736c9a8e6a4c2a94bfd860113e115d5b414f710ee2f730ccccd5ea5b",
-  "generation_complete_through_loop": 30,
-  "last_initial_blind_average": 34.75,
-  "last_deliberation_average": 37.5,
+  "generation_complete_through_loop": 40,
+  "last_initial_blind_average": 77.5,
+  "last_deliberation_average": null,
   "pending_panel_loops": [],
   "unreviewed_diagnostic_generations": [
     {
@@ -52,6 +62,18 @@
       "reason": "Late29Dovecot counter finding selected for final30; successful diagnostic not scored",
       "data_byte_identical_to_loop": 29,
       "data_file_count": 115
+    },
+    {
+      "loop": 36,
+      "behavior_revision": 596,
+      "path": "loop-36/unreviewed-ocsp-generation-behavior596",
+      "reason": "A provisional OCSP run began during the loop 35 panel. The completed panel informed selection of the WFP identity defect for scored loop 36.",
+      "records": 143731,
+      "automated_evaluation": 98.38120418821475
     }
-  ]
+  ],
+  "continuation_requested_loops": 10,
+  "continuation_first_loop": 31,
+  "continuation_last_loop": 40,
+  "serial_panel_gate_from_loop": 36
 }

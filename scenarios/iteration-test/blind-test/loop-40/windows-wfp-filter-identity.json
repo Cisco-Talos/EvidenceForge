@@ -1,0 +1,49 @@
+{
+  "totals": {
+    "events": 11643,
+    "distinct_runtime_filter_ids": 106
+  },
+  "by_host": {
+    "DC-01.meridianhcs.local": {
+      "events": 4446,
+      "distinct_runtime_filter_ids": 13
+    },
+    "DC-02.meridianhcs.local": {
+      "events": 3435,
+      "distinct_runtime_filter_ids": 14
+    },
+    "FILE-SRV-01.meridianhcs.local": {
+      "events": 652,
+      "distinct_runtime_filter_ids": 10
+    },
+    "MAIL-FIN-01.meridianhcs.local": {
+      "events": 517,
+      "distinct_runtime_filter_ids": 12
+    },
+    "WS-AJOHNSON-01.meridianhcs.local": {
+      "events": 457,
+      "distinct_runtime_filter_ids": 12
+    },
+    "WS-DRAMIREZ-01.meridianhcs.local": {
+      "events": 361,
+      "distinct_runtime_filter_ids": 8
+    },
+    "WS-EBROOKS-01.meridianhcs.local": {
+      "events": 402,
+      "distinct_runtime_filter_ids": 10
+    },
+    "WS-MCHEN-01.meridianhcs.local": {
+      "events": 476,
+      "distinct_runtime_filter_ids": 9
+    },
+    "WS-PPATEL-01.meridianhcs.local": {
+      "events": 449,
+      "distinct_runtime_filter_ids": 9
+    },
+    "WS-SMARTINEZ-01.meridianhcs.local": {
+      "events": 448,
+      "distinct_runtime_filter_ids": 9
+    }
+  },
+  "cross_layer_collisions": []
+}

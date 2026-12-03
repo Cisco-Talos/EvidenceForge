@@ -780,7 +780,10 @@ class SensorMultiplexEmitter(LogEmitter):
                     "resp_ip_bytes": ledger.resp.ip_bytes,
                     "missed_bytes": ledger.missed_bytes,
                     "conn_state": native_zeek_connection_state(
-                        str(render_data.get("proto", "")), canonical_state
+                        str(render_data.get("proto", "")),
+                        canonical_state,
+                        orig_packets=ledger.orig.packets,
+                        resp_packets=ledger.resp.packets,
                     ),
                     "history": native_zeek_connection_history(
                         str(render_data.get("proto", "")), observation.history

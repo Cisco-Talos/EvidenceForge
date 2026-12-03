@@ -1,0 +1,11 @@
+{
+  "files_before": 115,
+  "files_after": 115,
+  "added": [],
+  "removed": [],
+  "changed": [
+    "MAIL-CLIN-01.meridianhcs.local/syslog.log",
+    "MAIL-EDGE-01.meridianhcs.local/syslog.log"
+  ],
+  "identical_count": 113
+}

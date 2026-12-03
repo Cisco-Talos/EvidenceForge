@@ -1,0 +1,26 @@
+[
+  {
+    "host": "MAC-MROSS-01.meridianhcs.local",
+    "pid": 44182,
+    "pid_version": 2501201,
+    "es_global_sequence": 96,
+    "native_exec_at": "2026-11-02T16:02:07.278044+00:00",
+    "native_auth_at": "2026-11-02T16:02:08.243284+00:00",
+    "ecar_exec_at": "2026-11-02T16:02:10.024000+00:00",
+    "ecar_login_at": "2026-11-02T16:02:10.018000+00:00",
+    "native_exec_to_auth_ms": 965.24,
+    "ecar_exec_to_login_ms": -6.0
+  },
+  {
+    "host": "MAC-MROSS-02.meridianhcs.local",
+    "pid": 99697,
+    "pid_version": 6472847,
+    "es_global_sequence": 54,
+    "native_exec_at": "2026-11-02T14:24:31.208068+00:00",
+    "native_auth_at": "2026-11-02T14:24:35.206464+00:00",
+    "ecar_exec_at": "2026-11-02T14:24:36.027000+00:00",
+    "ecar_login_at": "2026-11-02T14:24:36.023000+00:00",
+    "native_exec_to_auth_ms": 3998.396,
+    "ecar_exec_to_login_ms": -4.0
+  }
+]

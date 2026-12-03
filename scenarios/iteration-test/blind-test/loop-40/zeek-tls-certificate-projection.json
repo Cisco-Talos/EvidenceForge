@@ -1,0 +1,49 @@
+{
+  "totals_across_sensor_rows": {
+    "established_full_tls12_ecdhe": 961,
+    "clean_sf": 822,
+    "complete_certificate_files_sf": 822,
+    "complete_ssl_files_x509_join_sf": 822,
+    "clean_other_state": 49,
+    "complete_certificate_files_other_state": 49,
+    "complete_ssl_files_x509_join_other_state": 49
+  },
+  "by_sensor": {
+    "zeek-core": {
+      "counts": {
+        "established_full_tls12_ecdhe": 135,
+        "clean_sf": 104,
+        "complete_certificate_files_sf": 104,
+        "complete_ssl_files_x509_join_sf": 104,
+        "clean_other_state": 15,
+        "complete_certificate_files_other_state": 15,
+        "complete_ssl_files_x509_join_other_state": 15
+      },
+      "incomplete_clean_flows": []
+    },
+    "zeek-db": {
+      "counts": {
+        "established_full_tls12_ecdhe": 15,
+        "clean_sf": 12,
+        "complete_certificate_files_sf": 12,
+        "complete_ssl_files_x509_join_sf": 12,
+        "clean_other_state": 2,
+        "complete_certificate_files_other_state": 2,
+        "complete_ssl_files_x509_join_other_state": 2
+      },
+      "incomplete_clean_flows": []
+    },
+    "zeek-dmz": {
+      "counts": {
+        "established_full_tls12_ecdhe": 811,
+        "clean_sf": 706,
+        "complete_certificate_files_sf": 706,
+        "complete_ssl_files_x509_join_sf": 706,
+        "clean_other_state": 32,
+        "complete_certificate_files_other_state": 32,
+        "complete_ssl_files_x509_join_other_state": 32
+      },
+      "incomplete_clean_flows": []
+    }
+  }
+}

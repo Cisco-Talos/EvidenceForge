@@ -162,6 +162,7 @@ class GroundTruthSensorView(BaseModel):
     profile: str
     path_role: str
     traffic: dict[str, JsonValue]
+    zeek_udp_conn_state: str | None = Field(default=None, exclude_if=lambda value: value is None)
     files: list[dict[str, JsonValue]] = Field(default_factory=list)
     source_times: dict[str, datetime] = Field(default_factory=dict)
     visible_formats: list[str] = Field(default_factory=list)

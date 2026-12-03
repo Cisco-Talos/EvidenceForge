@@ -181,7 +181,7 @@ _CONTEXT_FIELDS: dict[str, tuple[str, ...]] = {
         "proxy_fqdn",
         "tunnel_status_code",
     ),
-    "ssl": ("server_name", "version"),
+    "ssl": ("server_name", "version", "established"),
 }
 
 

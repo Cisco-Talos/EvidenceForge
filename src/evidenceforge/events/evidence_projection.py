@@ -268,7 +268,8 @@ def native_requirements(
                 "id.resp_h": network.get("dst_ip"),
                 "id.orig_p": source_port,
                 "id.resp_p": destination_port,
-                "conn_state": native_zeek_connection_state(
+                "conn_state": (source_view or {}).get("zeek_udp_conn_state")
+                or native_zeek_connection_state(
                     network.get("protocol", ""), network.get("conn_state")
                 ),
             }

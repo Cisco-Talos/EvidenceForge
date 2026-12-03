@@ -142,6 +142,25 @@ def test_macos_receiver_implicit_client_real_engine(
         if row.get("hostname") == target.hostname and row.get("object") == "USER_SESSION"
     ]
     assert [row["action"] for row in sessions] == ["LOGIN", "LOGOUT"]
+    target_execs = [
+        row
+        for row in rows
+        if row.get("hostname") == target.hostname
+        and row.get("object") == "PROCESS"
+        and row["action"] == "MODIFY"
+        and row["properties"].get("operation") == "exec"
+    ]
+    receiver = next(
+        row
+        for row in target_execs
+        if row["properties"].get("image_path") == "/usr/libexec/sshd-session"
+    )
+    shell = next(
+        row
+        for row in target_execs
+        if row["properties"].get("image_path") in {"/bin/zsh", "/bin/bash"}
+    )
+    assert receiver["timestamp_ms"] < sessions[0]["timestamp_ms"] < shell["timestamp_ms"]
     flow = [
         row
         for row in rows

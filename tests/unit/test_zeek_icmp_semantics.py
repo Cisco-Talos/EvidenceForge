@@ -131,3 +131,47 @@ def test_icmp_native_state_and_history_with_optional_sensor_projection(
 def test_tcp_udp_native_fields_are_preserved(protocol: str, state: str, history: str) -> None:
     assert native_zeek_connection_state(protocol, state) == state
     assert native_zeek_connection_history(protocol, history) == history
+
+
+@pytest.mark.parametrize(
+    ("orig_packets", "resp_packets", "state_hint", "expected"),
+    [(1, 1, "OTH", "SF"), (1, 0, "SF", "S0"), (0, 1, "SF", "OTH")],
+)
+def test_udp_state_uses_observed_datagrams(
+    tmp_path: Path,
+    orig_packets: int,
+    resp_packets: int,
+    state_hint: str,
+    expected: str,
+) -> None:
+    started = datetime(2026, 11, 2, 13, tzinfo=UTC)
+    network = network_plan(
+        src_ip="192.0.2.1",
+        src_port=54879,
+        dst_ip="192.0.2.2",
+        dst_port=9999,
+        protocol="udp",
+        ip_proto=17,
+        service="",
+        duration=0.1,
+        zeek_uid="CUdpNative",
+        conn_state=state_hint,
+        history="D" * orig_packets + "d" * resp_packets,
+        orig_bytes=0,
+        resp_bytes=0,
+        orig_pkts=orig_packets,
+        resp_pkts=resp_packets,
+        orig_ip_bytes=28 * orig_packets,
+        resp_ip_bytes=28 * resp_packets,
+        source_visible_start_time=started,
+        source_visible_close_time=started + timedelta(seconds=0.1),
+    )
+    event = OccurrenceBuilder(timestamp=started, event_type="connection", network=network)
+    output = tmp_path / "conn.json"
+    emitter = ZeekEmitter(load_format("zeek_conn"), output, threaded=False)
+    emitter.emit(event)
+    emitter.close()
+    row = json.loads(output.read_text())
+    assert row["conn_state"] == expected
+    assert (row["orig_pkts"], row["resp_pkts"]) == (orig_packets, resp_packets)
+    assert event.network.conn_state == state_hint

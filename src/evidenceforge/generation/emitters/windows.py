@@ -1947,6 +1947,7 @@ class WindowsEventEmitter(LogEmitter):
             "Computer": host.fqdn,
             "Channel": "Security",
             "Level": 0,
+            "Keywords": "0x8010000000000000" if auth.result == "failure" else "0x8020000000000000",
             "ExecutionProcessID": self._security_provider_pid(host, auth.reporting_pid),
             "ExecutionThreadID": rng.randint(100, 500),
             "PackageName": "MICROSOFT_AUTHENTICATION_PACKAGE_V1_0",
@@ -2201,16 +2202,18 @@ class WindowsEventEmitter(LogEmitter):
         image: str,
         is_outbound: bool,
     ) -> int:
-        """Return a stable WFP runtime filter ID for a host policy bucket."""
+        """Return a stable WFP runtime filter ID bound to one layer on the host."""
         bucket = cls._wfp_filter_bucket(net, image, is_outbound)
         direction = "out" if is_outbound else "in"
         proto = (net.protocol or "").lower() or str(net.ip_proto)
         base = 20000 + (_stable_seed(f"wfp_filter_base:{host.hostname}") % 30000)
         bucket_offset = _WFP_FILTER_BUCKET_OFFSETS.get(bucket, 99)
+        # Each bucket reserves separate slots for the receive/accept and connect layers.
+        layer_offset = 8 if is_outbound else 0
         variant = (
             _stable_seed(f"wfp_filter_policy:{host.hostname}:{direction}:{proto}:{bucket}") % 5
         )
-        return base + (bucket_offset * 16) + variant
+        return base + (bucket_offset * 16) + layer_offset + variant
 
     @staticmethod
     def _wfp_filter_bucket(net: Any, image: str, is_outbound: bool) -> str:

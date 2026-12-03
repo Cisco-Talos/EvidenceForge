@@ -875,6 +875,7 @@ class FirewallObservationTiming:
     policy_name: str
     tcp_embryonic_timeout_seconds: int
     tcp_idle_timeout_seconds: int
+    udp_idle_timeout_seconds: int
 
 
 @dataclass(frozen=True, slots=True)
@@ -3408,6 +3409,12 @@ def firewall_observation_timing(sensor_identity: str = "") -> FirewallObservatio
         tcp_idle_timeout_seconds=_safe_int(
             policy.get("tcp_idle_timeout_seconds", 3600),
             3600,
+            minimum=1,
+            maximum=604_800,
+        ),
+        udp_idle_timeout_seconds=_safe_int(
+            policy.get("udp_idle_timeout_seconds", 120),
+            120,
             minimum=1,
             maximum=604_800,
         ),

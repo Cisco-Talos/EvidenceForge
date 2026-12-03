@@ -20,10 +20,17 @@ from evidenceforge.generation.state_manager import StateManager
 from evidenceforge.utils.rng import generation_seed_scope
 
 
-@pytest.mark.parametrize("state", ["RSTO", "RSTR", "S2", "S3"])
-@pytest.mark.parametrize("service", ["ssl", "http"])
+@pytest.mark.parametrize("state", ["SF", "RSTO", "RSTR", "S2", "S3"])
+@pytest.mark.parametrize(
+    ("service", "hostname", "tls_version"),
+    [
+        ("http", "app.example.test", None),
+        ("ssl", "app.example.test", "TLSv13"),
+        ("ssl", "legacy.example.test", "TLSv12"),
+    ],
+)
 def test_application_row_remains_inside_preserved_tcp_teardown(
-    tmp_path: Path, state: str, service: str
+    tmp_path: Path, state: str, service: str, hostname: str, tls_version: str | None
 ) -> None:
     emitters = {
         key: cls(load_format(key), tmp_path / name, threaded=False)
@@ -53,7 +60,7 @@ def test_application_row_remains_inside_preserved_tcp_teardown(
                 duration=0.0001,
                 orig_bytes=2436,
                 resp_bytes=20416,
-                hostname="app.example.test",
+                hostname=hostname,
             )
         finally:
             for emitter in emitters.values():
@@ -70,7 +77,21 @@ def test_application_row_remains_inside_preserved_tcp_teardown(
     assert "D" in conn["history"] and "d" in conn["history"]
     for field in ["id.orig_h", "id.orig_p", "id.resp_h", "id.resp_p"]:
         assert companions[0][field] == conn[field]
-    if service == "ssl":
-        assert companions[0]["established"]
-        if companions[0]["version"] == "TLSv13":
-            assert not companions[0].get("cert_chain_fuids")
+    if tls_version is None:
+        return
+    ssl = companions[0]
+    assert ssl["established"] and ssl["version"] == tls_version
+    if tls_version == "TLSv13":
+        assert not ssl.get("cert_chain_fuids")
+        return
+    files = [json.loads(line) for line in (tmp_path / "files.json").read_text().splitlines()]
+    certificate_ids = {
+        row["fuid"]
+        for row in files
+        if uid in row["conn_uids"] and row.get("mime_type") == "application/pkix-cert"
+    }
+    assert certificate_ids
+    assert set(ssl.get("cert_chain_fuids", [])) == certificate_ids
+    analyzed = [json.loads(line) for line in (tmp_path / "x509.json").read_text().splitlines()]
+    assert {row["id"] for row in analyzed} == certificate_ids
+    assert all(ssl["ts"] <= row["ts"] <= conn["ts"] + conn["duration"] for row in analyzed)

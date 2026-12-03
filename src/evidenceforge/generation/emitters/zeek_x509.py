@@ -26,6 +26,7 @@ from datetime import datetime
 from typing import Any
 
 from evidenceforge.events.base import CanonicalOccurrence
+from evidenceforge.events.evidence_source_rules import zeek_certificate_transport_eligible
 from evidenceforge.generation.emitters.zeek_base import SensorMultiplexEmitter
 from evidenceforge.generation.emitters.zeek_files import (
     _tls_certificate_file_timestamp,
@@ -46,10 +47,13 @@ class ZeekX509Emitter(SensorMultiplexEmitter):
     _supported_types: set[str] = {"connection"}
 
     def can_handle(self, event: CanonicalOccurrence) -> bool:
+        ssl = event.protocol.ssl
         return (
             event.event_type in self._supported_types
             and event.network is not None
-            and event.network.conn_state == "SF"
+            and zeek_certificate_transport_eligible(
+                event.network.conn_state, tls_established=ssl is not None and ssl.established
+            )
             and (event.protocol.leaf_certificate is not None or bool(event.protocol.x509_chain))
         )
 

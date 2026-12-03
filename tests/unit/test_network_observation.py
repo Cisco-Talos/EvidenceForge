@@ -1394,8 +1394,26 @@ def test_subsecond_midstream_fragment_is_not_labeled_connection_timeout() -> Non
     )
 
 
-def test_datagram_firewall_state_expiry_is_distinct_from_transport_close() -> None:
-    """Datagram state expires after idle time, using ASA's second-scale precision."""
+@pytest.mark.parametrize("idle_timeout", [120, 90])
+def test_datagram_firewall_state_expiry_is_distinct_from_transport_close(
+    idle_timeout: int,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """ASA's idle policy starts at the final observed UDP activity."""
+
+    if idle_timeout != 120:
+        from evidenceforge.generation.activity import timing_profiles
+
+        monkeypatch.setattr(
+            timing_profiles,
+            "load_timing_profiles",
+            lambda: {
+                "firewall_observation": {
+                    "policies": {"asa_custom": {"udp_idle_timeout_seconds": idle_timeout}},
+                    "sensor_policies": {"FW-PERIMETER": "asa_custom"},
+                },
+            },
+        )
 
     event = _network_event(protocol="udp")
     event._sensor_hostnames_by_format = {"cisco_asa": ["fw-perimeter"]}
@@ -1405,7 +1423,45 @@ def test_datagram_firewall_state_expiry_is_distinct_from_transport_close() -> No
     assert observation.observed_close_time is not None
     assert observation.firewall_teardown_time is not None
     teardown_delay = observation.firewall_teardown_time - observation.observed_close_time
-    assert timedelta(seconds=1) <= teardown_delay <= timedelta(minutes=2)
+    assert (
+        timedelta(seconds=idle_timeout)
+        < teardown_delay
+        <= timedelta(seconds=idle_timeout, milliseconds=8.5)
+    )
+
+
+def test_udp_deadline_accounts_for_idle_timer_only_on_asa_routes() -> None:
+    """Admission reserves the native timer only when an ASA can observe the tuple."""
+
+    config = NetworkConfig(
+        segments=[
+            NetworkSegment(name="inside", cidr="10.0.1.0/24", exposure="internal"),
+            NetworkSegment(name="outside", cidr="198.51.100.0/24", exposure="external"),
+        ],
+        sensors=[
+            NetworkSensor(
+                type="firewall",
+                name="fw-perimeter",
+                monitoring_segments=["outside"],
+                log_formats=["cisco_asa"],
+            ),
+            NetworkSensor(
+                type="network",
+                name="inside-tap",
+                monitoring_segments=["inside"],
+                log_formats=["zeek"],
+            ),
+        ],
+    )
+    planner = NetworkObservationPlanner(NetworkVisibilityEngine(config, systems=[]))
+    local = planner.network_sensor_close_positive_headroom(
+        T0, src_ip="10.0.1.20", dst_ip="10.0.1.30", protocol="udp"
+    )
+    routed = planner.network_sensor_close_positive_headroom(
+        T0, src_ip="10.0.1.20", dst_ip="198.51.100.40", protocol="udp"
+    )
+    assert local < timedelta(seconds=1)
+    assert routed >= timedelta(minutes=2)
 
 
 def test_firewall_teardown_after_export_window_is_marked_unobserved() -> None:

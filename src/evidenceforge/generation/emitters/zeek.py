@@ -102,7 +102,12 @@ class ZeekEmitter(SensorMultiplexEmitter):
         dst_ip = net.dst_ip
         src_port = net.src_port
         dst_port = net.dst_port
-        conn_state = native_zeek_connection_state(net.protocol, net.conn_state)
+        conn_state = native_zeek_connection_state(
+            net.protocol,
+            net.conn_state,
+            orig_packets=net.orig_pkts,
+            resp_packets=net.resp_pkts,
+        )
         history = native_zeek_connection_history(
             net.protocol, self._normalize_history_for_state(conn_state, net.history)
         )
@@ -123,6 +128,7 @@ class ZeekEmitter(SensorMultiplexEmitter):
             duration = planned_duration
         if net.protocol == "icmp" and (net.orig_pkts or 0) + (net.resp_pkts or 0) <= 1:
             duration = None
+        ssl = event.protocol.ssl
         event_data = {
             "ts": event_ts,
             "uid": net.zeek_uid,
@@ -132,6 +138,9 @@ class ZeekEmitter(SensorMultiplexEmitter):
             "id.resp_p": dst_port,
             "proto": net.protocol,
             "service": (None if net.protocol == "icmp" else self._render_service_name(net.service)),
+            "_smtp_starttls_established": bool(
+                event.smtp and event.smtp.tls and ssl and ssl.established
+            ),
             "duration": duration,
             "_min_duration": event.dns.rtt if event.dns is not None else None,
             "_lock_duration": event.dns is not None
@@ -172,6 +181,16 @@ class ZeekEmitter(SensorMultiplexEmitter):
 
     def _render_event(self, event_data: dict[str, Any]) -> str:
         """Render Zeek connection to JSON format."""
+        # The default conn.log service lists confirmed analyzers. STARTTLS
+        # confirms both on one stream, independently of sibling log selection.
+        if (
+            event_data.pop("_smtp_starttls_established", False)
+            and event_data.get("service") == "smtp"
+            and (event_data.get("_captured_orig_bytes", event_data.get("orig_bytes")) or 0) > 0
+            and (event_data.get("_captured_resp_bytes", event_data.get("resp_bytes")) or 0) > 0
+        ):
+            event_data["service"] = "ssl,smtp"
+
         # Ensure all optional fields exist with None to prevent Jinja2 Undefined errors
         optional_fields = [
             "service",

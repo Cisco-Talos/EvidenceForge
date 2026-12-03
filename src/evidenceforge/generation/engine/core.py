@@ -1304,8 +1304,11 @@ class GenerationEngine(EmitterSetupMixin, BaselineMixin, StorylineMixin):
         self._kernel_boot_uptimes: dict[str, float] = {}
         self._audit_serials: dict[str, int] = {}  # per-host monotonic audit serial
         for system in self.scenario.environment.systems:
-            boot_days = (_stable_seed(f"boot_days_{system.hostname}") % 28) + 3  # 3-30 days
-            self._kernel_boot_uptimes[system.hostname] = boot_days * 86400.0
+            boot_days = (_stable_seed(f"boot_days_{system.hostname}") % 28) + 3
+            subday_microseconds = _stable_seed(f"boot_phase_{system.hostname}") % 86_400_000_000
+            self._kernel_boot_uptimes[system.hostname] = (
+                boot_days * 86400.0 + subday_microseconds / 1_000_000
+            )
             self._audit_serials[system.hostname] = (
                 _stable_seed(f"audit_serial_{system.hostname}") % 5000
             ) + 1000

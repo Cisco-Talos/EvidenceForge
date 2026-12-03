@@ -1,7 +1,7 @@
 schema_version: '1.0'
-current_revision: 591
+current_revision: 601
 history_start_revision: 1
-behavior_surface_sha256: 8399bf4fb811a439ae0b123d9c473c07455f5ef5d5696b886634ff908fcaada6
+behavior_surface_sha256: daff3fc531664d3116bc879002f44b2504799396a6291f057caa38c12240315a
 changes:
 - revision: 1
   id: initial-generation-behavior-contract
@@ -6819,3 +6819,108 @@ changes:
   - ecar
   summary: Assign an explicit local SMB upload source its host-scoped file
     identity when the upload has no registered source object.
+- revision: 592
+  id: zeek-smtp-starttls-service
+  impact: localized
+  domains:
+  - zeek-service-projection
+  formats:
+  - zeek_conn
+  summary: Render both SMTP and TLS analyzer labels for bidirectionally
+    captured SMTP connections with a completed STARTTLS handshake.
+- revision: 593
+  id: windows-ntlm-audit-keyword
+  impact: localized
+  domains:
+  - ntlm-validation
+  formats:
+  - windows_event_security
+  summary: Carry the validated NTLM status into the canonical authentication outcome and render
+    the corresponding Windows Security audit keyword.
+- revision: 594
+  id: zeek-udp-capture-state
+  impact: localized
+  domains:
+  - zeek-conn-projection
+  formats:
+  - zeek_conn
+  summary: Project native Zeek UDP state from the sensor packet directions and retain the projected
+    state in new ground-truth evidence.
+- revision: 595
+  id: postfix-queue-observation-group
+  impact: localized
+  domains:
+  - postfix-queue
+  - source-observation
+  formats:
+  - syslog
+  summary: Preserve one source-local collection decision for each Postfix queue across activation,
+    local or relay delivery, and removal.
+- revision: 596
+  id: ocsp-cached-response-size
+  impact: localized
+  domains:
+  - network-accounting
+  - ocsp
+  formats:
+  - zeek_conn
+  - zeek_files
+  - zeek_http
+  - zeek_ocsp
+  summary: Derive the modeled OCSP response size from the responder, request, validity window
+    and status so repeated cached responses share body size.
+- revision: 597
+  id: windows-wfp-layer-filter-identity
+  impact: localized
+  domains:
+  - ocsp
+  - windows-wfp
+  formats:
+  - windows_event_security
+  - zeek_ocsp
+  summary: Bind runtime filter IDs to the native WFP layer within each host policy bucket. Restore
+    the previous OCSP projection after its unscored diagnostic.
+- revision: 598
+  id: per-host-kernel-boot-phase
+  impact: material
+  domains:
+  - boot-chronology
+  - host-bootstrap
+  formats:
+  - macos_endpoint_security
+  - macos_unified_log
+  - syslog
+  - windows_event_sysmon
+  summary: Keep seeded uptime days and use an independent seeded sub-day phase for each canonical
+    host boot.
+- revision: 599
+  id: macos-ecar-preauthentication-process-timing
+  impact: localized
+  domains:
+  - endpoint-source-timing
+  - macos-ssh
+  formats:
+  - ecar
+  summary: Use the Mac preauthentication process lifecycle for eCAR birth and exit timing until
+    canonical credentials adopt an authenticated audit origin.
+- revision: 600
+  id: zeek-tls-certificate-teardown-independence
+  impact: localized
+  domains:
+  - ground-truth
+  - zeek-certificate-admission
+  formats:
+  - zeek_ssl
+  - zeek_x509
+  summary: Permit established TLS certificate analysis across TCP teardown states and record
+    the same handshake fact for source admission.
+- revision: 601
+  id: asa-udp-idle-expiry-policy
+  impact: localized
+  domains:
+  - firewall-timing
+  - network-observation
+  formats:
+  - cisco_asa
+  summary: Use the ASA device UDP idle timer after the last observed packet and reserve matching
+    route-aware terminal headroom.

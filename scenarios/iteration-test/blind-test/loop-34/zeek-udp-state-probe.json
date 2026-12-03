@@ -1,0 +1,33 @@
+{
+  "udp_rows": 6256,
+  "rows_by_native_state": {
+    "SF": 5941,
+    "S0": 315
+  },
+  "mismatches": 0,
+  "changed_rows": [
+    {
+      "source": "zeek-core",
+      "uid": "CRffOpbnU7o7unSJ3f",
+      "old_state": "OTH",
+      "new_state": "SF"
+    },
+    {
+      "source": "zeek-dmz",
+      "uid": "CG92wTt2VPy0eaRkGW",
+      "old_state": "OTH",
+      "new_state": "SF"
+    },
+    {
+      "source": "zeek-dmz",
+      "uid": "CcxCAngBI7WfmNNfEm",
+      "old_state": "OTH",
+      "new_state": "SF"
+    }
+  ],
+  "changed_files": [
+    "zeek-core/conn.json",
+    "zeek-dmz/conn.json"
+  ],
+  "unchanged_files": 113
+}

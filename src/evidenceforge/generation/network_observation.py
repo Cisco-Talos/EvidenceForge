@@ -113,6 +113,7 @@ _PERSISTENT_SMB_TCP_HISTORY_MARKERS = frozenset("SsHhAaDdFfRrCcGgTtWwIiQq^")
 _CANONICAL_ZEEK_CONN_STATES = frozenset(
     {"S0", "S1", "SF", "REJ", "S2", "S3", "RSTO", "RSTR", "RSTOS0", "RSTRH", "SH", "SHR", "OTH"}
 )
+_ASA_UDP_IDLE_PROCESSING_MAX_US = 8_500
 
 _DIRECTIONAL_TRAFFIC_FIELDS = ("payload_bytes", "packets", "ip_bytes")
 _NETWORK_TRAFFIC_FIELDS = ("orig", "resp", "missed_orig_bytes", "missed_resp_bytes")
@@ -2351,8 +2352,8 @@ class NetworkObservationPlanner:
         support. When both endpoint addresses are present it covers the configured
         observing sensors; callers planning before endpoint selection receive a
         conservative bound across every configured capture profile. Supplying transport
-        facts selects the exact firewall branch; omitted facts conservatively include the
-        active embryonic-TCP timeout.
+        facts selects the exact firewall branch; omitted facts include the relevant
+        embryonic TCP and ASA UDP idle timeouts.
         """
 
         if any(type(value) is not str for value in (src_ip, dst_ip, protocol, conn_state)):
@@ -2368,7 +2369,7 @@ class NetworkObservationPlanner:
         reference_time = ensure_utc(runtime.clocks.reference_time)
         elapsed_seconds = (canonical_time - reference_time).total_seconds()
         candidates: list[timedelta] = []
-        for sensor_identity, profile_name in self._deadline_sensor_profiles(
+        for sensor_identity, profile_name, observes_asa in self._deadline_sensor_profiles(
             src_ip=src_ip,
             dst_ip=dst_ip,
         ):
@@ -2388,6 +2389,7 @@ class NetworkObservationPlanner:
                     protocol=protocol,
                     conn_state=conn_state,
                     payload_bytes=payload_bytes,
+                    observes_asa=observes_asa,
                 )
             )
             candidates.append(
@@ -2402,12 +2404,12 @@ class NetworkObservationPlanner:
         *,
         src_ip: str,
         dst_ip: str,
-    ) -> tuple[tuple[str, str], ...]:
+    ) -> tuple[tuple[str, str, bool], ...]:
         """Return sensor identities/profiles relevant to a deadline check."""
 
         visibility = self.visibility_engine
         if visibility is None:
-            return (("", ""),)
+            return (("", "", True),)
         if src_ip and dst_ip:
             sensors = visibility.get_observing_sensors(src_ip, dst_ip)
         else:
@@ -2416,10 +2418,11 @@ class NetworkObservationPlanner:
             (
                 str(getattr(sensor, "hostname", "") or getattr(sensor, "name", "") or ""),
                 str(getattr(sensor, "capture_profile", "") or ""),
+                "cisco_asa" in (getattr(sensor, "log_formats", None) or ()),
             )
             for sensor in sensors
         }
-        return tuple(sorted(profiles)) or (("", ""),)
+        return tuple(sorted(profiles)) or (("", "", False),)
 
     @staticmethod
     def _firewall_close_positive_headroom_microseconds(
@@ -2428,9 +2431,15 @@ class NetworkObservationPlanner:
         protocol: str,
         conn_state: str,
         payload_bytes: int | None,
+        observes_asa: bool,
     ) -> int:
         """Return the maximum native firewall timestamp after sensor projection."""
 
+        if protocol == "udp" and observes_asa:
+            return (
+                firewall_observation_timing(sensor_identity).udp_idle_timeout_seconds * 1_000_000
+                + _ASA_UDP_IDLE_PROCESSING_MAX_US
+            )
         if protocol and protocol != "tcp":
             return 8_500
         if protocol == "tcp":
@@ -2448,6 +2457,11 @@ class NetworkObservationPlanner:
             8_500,
             12_500,
             timing.tcp_embryonic_timeout_seconds * 1_000_000 + 18_500,
+            (
+                timing.udp_idle_timeout_seconds * 1_000_000 + _ASA_UDP_IDLE_PROCESSING_MAX_US
+                if observes_asa
+                else 0
+            ),
         )
 
     def plan(
@@ -2960,6 +2974,20 @@ class NetworkObservationPlanner:
         network = event.network
         if network is None:
             return "", None
+        timing: FirewallObservationTiming = firewall_observation_timing(sensor_identity)
+        if network.protocol == "udp":
+            activity_end = observed_close or observed_start
+            expiry = activity_end + timedelta(seconds=timing.udp_idle_timeout_seconds)
+            return (
+                "",
+                runtime.sampler.after(
+                    expiry,
+                    cls._right_skew_distribution(137, _ASA_UDP_IDLE_PROCESSING_MAX_US),
+                    relationship_key="source.firewall.udp_idle_processing",
+                    scope=scope,
+                    sample_key="udp-idle",
+                ),
+            )
         if network.protocol != "tcp":
             anchor = observed_close or observed_start
             window = get_timing_window(
@@ -2982,7 +3010,6 @@ class NetworkObservationPlanner:
                     sample_key="datagram",
                 ),
             )
-        timing: FirewallObservationTiming = firewall_observation_timing(sensor_identity)
         state = network.conn_state
         traffic = network.traffic
         payload_bytes = traffic.orig.payload_bytes + traffic.resp.payload_bytes

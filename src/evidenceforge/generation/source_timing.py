@@ -5622,9 +5622,29 @@ class SourceTimingPlanner:
             return preferred
         if event.event_type in {"logon", "machine_logon", "ssh_session"}:
             return preferred
+        process_lifecycle = (
+            event.event_type in _PROCESS_START_EVENT_TYPES | _PROCESS_END_EVENT_TYPES
+        )
+        if (
+            process_lifecycle
+            and family == "ecar"
+            and event.src_host is not None
+            and event.src_host.os_category == "macos"
+        ):
+            process = self._subject_process_identity(event)
+            credentials = process.credentials if process is not None else None
+            # A Mac SSH service process can reserve a session before adopting
+            # its authenticated audit origin. Until then its own lifecycle
+            # supplies the time constraints for preauthentication evidence.
+            if (
+                credentials is not None
+                and credentials.audit_session_id is not None
+                and credentials.has_no_authenticated_audit_origin
+            ):
+                return preferred
         session_group = (
             lifecycle.parent_group_id
-            if event.event_type in _PROCESS_START_EVENT_TYPES | _PROCESS_END_EVENT_TYPES
+            if process_lifecycle
             else lifecycle.group_id
             if lifecycle.phase == "dependent"
             else None

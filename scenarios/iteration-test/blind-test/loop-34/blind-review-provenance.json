@@ -1,0 +1,19 @@
+{
+  "data_directory": "/private/tmp/record-study.1iahgc0u/logs",
+  "report_staging_directory": "/private/tmp/study-reports.z9h4uzlu",
+  "data_file_count": 115,
+  "data_inventory_sha256": "d1b34619c1f5e0a42dfcddce989a77e284458613f016eb921e2fd48fa820f209",
+  "copy_verified_against_bundle_data": true,
+  "fork_turns": "none",
+  "targeted_review_instructions_added": false,
+  "source_instruction_sha256": {
+    "expert-briefing.md": "0ba7858b79562384792cedf81f2bcfe9102570ac945b8dc06d2553e4c54d3e27",
+    "expert-personas.md": "26ff3c883d57f9e1a6ec6535293f06692339042051586d58342aeda9a3cf7ea4"
+  },
+  "prompts": {
+    "threat-hunter": "/private/tmp/record-study.1iahgc0u/threat-hunter.md",
+    "detection-engineer": "/private/tmp/record-study.1iahgc0u/detection-engineer.md",
+    "network-forensics": "/private/tmp/record-study.1iahgc0u/network-forensics.md",
+    "host-forensics": "/private/tmp/record-study.1iahgc0u/host-forensics.md"
+  }
+}

@@ -22,7 +22,7 @@ from evidenceforge.evaluation.context import EvaluationContext
 from evidenceforge.evaluation.parsers import ParsedRecord, discover_log_files, get_parser
 from evidenceforge.evaluation.pillars.causality import CausalityScorer
 from evidenceforge.events.artifacts_manifest import ARTIFACTS_MANIFEST_FILENAME
-from evidenceforge.events.contexts import DnsContext, EmailContext, SslContext
+from evidenceforge.events.contexts import DnsContext, EmailContext, SmtpContext, SslContext
 from evidenceforge.events.dispatcher import FORMAT_GROUPS, expand_formats
 from evidenceforge.events.ground_truth import load_ground_truth_document
 from evidenceforge.generation.activity.generator import ActivityGenerator
@@ -432,6 +432,8 @@ def test_email_generation_writes_smtp_artifacts_and_ground_truth(tmp_path: Path)
     assert any(record["qtype_name"] == "A" for record in dns_records)
     assert {record["uid"] for record in smtp_records} <= {record["uid"] for record in conn_records}
     assert {record["uid"] for record in smtp_records} <= {record["uid"] for record in ssl_records}
+    conn_by_uid = {record["uid"]: record for record in conn_records}
+    assert {conn_by_uid[record["uid"]]["service"] for record in smtp_records} == {"ssl,smtp"}
     assert all("TLS" in record["last_reply"].upper() for record in smtp_records if record["tls"])
 
     assert manifest_path.exists()
@@ -900,6 +902,79 @@ def test_postfix_terminal_removal_releases_transient_queue_state(monkeypatch) ->
     assert generator._postfix_queue_states == {}
 
 
+def test_postfix_queue_observation_groups_local_delivery_relay_and_removal(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    generator = object.__new__(ActivityGenerator)
+    system = System(hostname="MAIL-01", ip="10.10.2.25", os="Ubuntu 22.04", type="server")
+    peer = system.model_copy(update={"hostname": "MAIL-02", "ip": "10.10.2.26"})
+    local_recipient = "alice@corp.example"
+    remote_recipient = "bob@corp.example"
+    actor = _email_scenario().environment.users[0]
+    started = datetime(2024, 1, 1, tzinfo=UTC)
+    message_id = "<message@corp.example>"
+    smtp = SmtpContext(
+        helo="mail.corp.example",
+        mailfrom=local_recipient,
+        rcptto=[remote_recipient],
+        date="",
+        from_header=local_recipient,
+        to_header=[remote_recipient],
+        msg_id=message_id,
+        subject="Queue observation",
+        last_reply="250 2.0.0 Ok",
+    )
+    emitted: list[tuple[datetime, str, dict[str, object]]] = []
+
+    def capture(_system: System, at: datetime, _app: str, message: str, **options: object) -> None:
+        emitted.append((at, message, options))
+
+    monkeypatch.setattr(generator, "generate_syslog_event", capture)
+    monkeypatch.setattr(generator, "_postfix_component_pid", lambda *_args: 3000)
+    monkeypatch.setattr(generator, "_email_responding_process_pid", lambda *_a, **_k: 3001)
+    monkeypatch.setattr(generator, "_postfix_peer_name", lambda device: device.hostname)
+    monkeypatch.setattr(generator, "_email_server_fqdn", lambda hostname: hostname)
+
+    generator._emit_postfix_receive_syslog(
+        system=system,
+        peer_system=peer,
+        time=started,
+        duration=1.0,
+        message_id=message_id,
+        sender=local_recipient,
+        actor=actor,
+        smtp=smtp,
+        size=1000,
+        submission=True,
+        queue_recipients=[local_recipient, remote_recipient],
+        local_recipients=[local_recipient],
+        remove_after_local=False,
+    )
+    generator._emit_postfix_delivery_syslog(
+        system=system,
+        peer_system=peer,
+        time=started + timedelta(seconds=2),
+        duration=1.0,
+        message_id=message_id,
+        smtp=smtp,
+        delivery_reply=smtp.last_reply,
+        port=25,
+    )
+
+    queue_id = generator._postfix_queue_id(message_id, system)
+    queue_rows = [row for row in emitted if row[1].startswith(f"{queue_id}: ")]
+    assert len(queue_rows) == 6
+    group = queue_rows[0][2].get("lifecycle_group_id")
+    assert group
+    assert {row[2].get("lifecycle_group_id") for row in queue_rows} == {group}
+    assert {row[2].get("lifecycle_canonical_start") for row in queue_rows} == {queue_rows[0][0]}
+    assert queue_rows[-1][1] == f"{queue_id}: removed"
+    assert queue_rows[-1][0] > max(row[0] for row in queue_rows[:-1])
+    assert emitted[0][1].startswith("connect from ")
+    assert emitted[0][2].get("lifecycle_group_id") is None
+    assert generator._postfix_queue_states == {}
+
+
 @pytest.mark.soak
 def test_plaintext_smtp_reply_uses_postfix_receive_queue_id(tmp_path: Path, monkeypatch) -> None:
     scenario = _email_scenario()
@@ -1107,6 +1182,10 @@ def test_outbound_route_group_override_and_global_isp_relay(tmp_path: Path, monk
     assert x509_ids
     assert set(cert_fuids) <= x509_ids
     conn_by_uid = {row["uid"]: row for row in conn_records}
+    assert all(conn_by_uid[uid]["service"] == "ssl,smtp" for uid in starttls_uids)
+    assert all(
+        conn_by_uid[row["uid"]]["service"] == "smtp" for row in smtp_records if not row["tls"]
+    )
     assert all(conn_by_uid[uid]["orig_bytes"] > 1000 for uid in starttls_uids)
     safe_isp_relay = public_safe_mail_hostname("smtp.isp.example")
     assert safe_isp_relay != "smtp.isp.example.net"
@@ -1195,7 +1274,7 @@ def test_smtp_starttls_certificate_files_fit_connection_response_budget(
             continue
         cert_bytes = sum(int(ssl_file_by_fuid[fuid]["seen_bytes"]) for fuid in cert_fuids)
         conn_row = conn_by_uid[ssl_row["uid"]]
-        assert conn_row["service"] == "smtp"
+        assert conn_row["service"] == "ssl,smtp"
         assert int(conn_row["resp_bytes"]) >= cert_bytes
         assert int(conn_row["resp_ip_bytes"]) >= cert_bytes
         assert float(conn_row["duration"]) >= 1.05 + (0.075 * len(cert_fuids))

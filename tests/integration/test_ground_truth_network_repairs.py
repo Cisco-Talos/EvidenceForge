@@ -107,7 +107,7 @@ def test_scan_failure_is_separate_from_path_policy_prevention(tmp_path: Path, mo
         net = row.facts["network"]
         denies = [
             record
-            for record in records["cisco_asa"]
+            for record in records.get("cisco_asa", ())
             if record.fields.get("msg_id") == 106023
             and record.fields.get("src_port") == net["src_port"]
             and record.fields.get("dst_ip") == target_ip

@@ -1,0 +1,20 @@
+{
+  "zeek-db": {
+    "joined_groups": 1,
+    "repeated_groups": 1,
+    "groups_with_varying_size": 1,
+    "largest_size_range": 214
+  },
+  "zeek-core": {
+    "joined_groups": 9,
+    "repeated_groups": 5,
+    "groups_with_varying_size": 5,
+    "largest_size_range": 1343
+  },
+  "zeek-dmz": {
+    "joined_groups": 70,
+    "repeated_groups": 17,
+    "groups_with_varying_size": 17,
+    "largest_size_range": 1407
+  }
+}

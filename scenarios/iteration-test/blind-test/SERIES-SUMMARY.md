@@ -1,10 +1,97 @@
-# New-epoch realism assessment — 30 completed loops
+# Realism assessment series through loop 40
+
+Ten continuation assessments, loops 31–40, are complete in the
+`2026-11-20-realism` epoch. Each had a fresh generation, an accepted automated
+evaluation, and four standalone reviews of a verified data-only copy. The
+authored scenario, environment, baseline, and mail corpus stayed byte-identical.
+
+Loop 40 passed automated evaluation at **98.46/100**
+across **156,952** records. Its initial blind mean was
+**77.50/100** with a five-loop rolling mean of
+**77.90**. Lower blind synthetic confidence
+indicates greater perceived realism. The initial blind mean across the ten
+continuation loops was **78.17**, with individual loop means
+ranging from **73.25 to 81.75**. Reviewer variation limits
+attribution of score changes to a generator revision.
+
+[Final loop report](loop-40/REPORT.md) ·
+[Dashboard, loops 21–40](assessment-effectiveness-dashboard-loops-21-40.svg) ·
+[Verification audit](series-audit-through-40.json) ·
+[Series status](SERIES.json) · [History](HISTORY.json)
+
+## Continuation scores
+
+| Loop | Eval | Threat Hunter | Detection Engineer | Network Forensics | Host/EDR | Blind mean | Interpretation | Deliberation mean | Rolling five |
+|---|---:|---:|---:|---:|---:|---:|---|---:|---:|
+| [31](loop-31/REPORT.md) | 98.38 | 76 | 83 | 85 | 76 | 80.00 | likely synthetic | — | 50.25 |
+| [32](loop-32/REPORT.md) | 98.38 | 79 | 76 | 64 | 89 | 77.00 | likely synthetic | — | 57.10 |
+| [33](loop-33/REPORT.md) | 98.38 | 67 | 75 | 84 | 84 | 77.50 | likely synthetic | — | 63.50 |
+| [34](loop-34/REPORT.md) | 98.38 | 82 | 64 | 72 | 86 | 76.00 | likely synthetic | — | 69.05 |
+| [35](loop-35/REPORT.md) | 98.38 | 84 | 86 | 82 | 75 | 81.75 | confidently synthetic | — | 78.45 |
+| [36](loop-36/REPORT.md) | 98.38 | 70 | 63 | 73 | 87 | 73.25 | likely synthetic | — | 77.10 |
+| [37](loop-37/REPORT.md) | 98.45 | 75 | 87 | 83 | 76 | 80.25 | confidently synthetic | — | 77.75 |
+| [38](loop-38/REPORT.md) | 98.46 | 78 | 79 | 88 | 63 | 77.00 | likely synthetic | — | 77.65 |
+| [39](loop-39/REPORT.md) | 98.46 | 76 | 78 | 84 | 88 | 81.50 | confidently synthetic | — | 78.75 |
+| [40](loop-40/REPORT.md) | 98.46 | 76 | 69 | 87 | 78 | 77.50 | likely synthetic | — | 77.90 |
+
+## Repairs and outcomes
+
+| Loop | Selected family | Verified result |
+|---|---|---|
+| 31 | Continuation baseline | Re-established generation and blind scores on revision 591 after the intervening engine changes. |
+| 32 | Zeek STARTTLS service labels | All 56 captured upgrade flows show both SMTP and TLS analyzer labels. The 23 plaintext controls retain SMTP. |
+| 33 | Windows NTLM audit outcome | All four failed validations and 160 successful validations carry their corresponding audit keyword in the initial repair bundle. |
+| 34 | Zeek UDP connection state | All 6,256 observations agree with their packet directions. Three bidirectional states were corrected. |
+| 35 | Postfix queue collection order | All 51 queues with matching delivery and removal have coherent order, up from 50. |
+| 36 | Windows Filtering Platform identity | Zero cross-layer filter IDs in all 11,773 Event 5156 rows, down from four IDs affecting 700 rows. |
+| 37 | Host boot phase | The two Macs have distinct times of day for boot and their native sources agree. The Linux sibling confirms the shared change. |
+| 38 | Mac SSH preauthentication order in eCAR | Both joined receiver executables appear before the corresponding login. The two Mac eCAR files hold all native data differences. |
+| 39 | Zeek TLS certificate admission | All 49 missing clean non-SF TLS 1.2 ECDHE joins are present. All 822 clean SF controls still join. |
+| 40 | ASA UDP idle timer policy | All 1,026 joined teardowns age within one second of the two-minute idle interval. Two further builds expire after collection closes. |
+
+Loops 32–35 began generation while the immediately preceding independent
+review was still in progress, using earlier verified findings. The
+preliminary revision 596 OCSP run was explicitly archived as unscored
+after the sequencing correction. Scored loops 36–40 each started after
+the preceding blind reports and score were complete. The authoritative
+bundle, previous-panel timestamp and score audit verifies the serial
+sequence for those five runs.
+[Unscored OCSP trial](loop-36/unreviewed-ocsp-generation-behavior596/README.md).
+
+## Remaining realism gaps
+
+- Opaque CONNECT flows can still carry inconsistent byte budgets between
+  the client and origin legs. Exact pairs in multiple panels include
+  complete TLS certificates larger than the recorded downstream tunnel.
+  A shared budget must precede both transport publications.
+- Shared HTTP request and response phases need work where proxies forward
+  upload bodies. An earlier pipelined-response inversion remained absent
+  in the final bounded probe, which covered 24 multi-transaction
+  conversations per applicable sensor.
+- Native Mac source clocks still quantize to the same wall-clock
+  microsecond grid after the per-host boot phase fix. Distinct high-resolution
+  timestamps and consistent native export conversions require a deeper clock model.
+- Source-timing discrepancies remain in Windows SMB handle visibility
+  and some SSH connections, with related short-flow and capture alternatives
+  documented in the individual reviews.
+
+## Verification
+
+Each loop retains its source-specific regression evidence, automated
+evaluation, and original reviewer reports. The final selected gates passed
+all 252 focused tests and one slow firewall timing control. All 105
+configuration files passed validation. Whole-tree Ruff and format checks
+passed. The additional whole-unit suite was stopped after the assessment
+finished, with 9,055 passing tests and 11 skips at the point of interruption.
+[Partial unit test log](loop-40/whole-unit-partial.txt).
+
+## Summary at loop 30
 
 Epoch: `2026-11-20-realism`. All 30 requested assessments are complete on the approved expanded canonical scenario. Four authored file hashes and reviewer briefing/persona hashes stayed fixed. Earlier scenarios and exploratory candidate scores are excluded.
 
 Each scored loop has an actual successful generation, one JSON evaluation with text derived from it, a fresh SHA-verified data-only copy, four independent reviewers, and actual deliberation/facilitation when triggered. The successful unreviewed behavior 567 diagnostic under loop 30 is separate and contributes no score.
 
-## Final result
+### Final result
 
 Loop 30: initial scores **27 / 46 / 28 / 38**, mean **34.75/100 — mostly realistic**. Actual deliberation: **38 / 38 / 38 / 36**, mean **37.50**, all final verdicts **Inconclusive**. Five-loop rolling initial mean: **42.60**. Automated evaluation: **98.2503008207/100**, accepted, **143,704 records**.
 
@@ -12,7 +99,7 @@ Lower initial synthetic-confidence is more production-like; higher deterministic
 
 The final Dovecot repair removed the observed positive-body-byte/zero-mail-count defect: **8 violations among 19 visible summaries → 0 among 20**. Only two mail-server syslog files changed; **113 of 115 files are byte-identical to loop 29**. The additional visible logout belongs to an already visible login/worker; no new canonical access is claimed.
 
-## Scores for every loop
+### Scores for every loop
 
 Reviewer order is Threat Hunter, Detection Engineer, Network Forensics, Host/EDR. Scores are original and unadjusted; verdict confidence is a separate measure retained in each loop report.
 
@@ -49,7 +136,7 @@ Reviewer order is Threat Hunter, Detection Engineer, Network Forensics, Host/EDR
 | [29](loop-29/REPORT.md) | 28 | 44 | 57 | 64 | 48.25 | mixed/inconclusive | 98.25 | 63.5 | 46.55 |
 | [30](loop-30/REPORT.md) | 27 | 46 | 28 | 38 | 34.75 | mostly realistic | 98.25 | 37.5 | 42.60 |
 
-## Repairs in the ten added loops
+### Repairs in the ten added loops
 
 | Loop | Selected repair |
 |---|---|
@@ -64,7 +151,7 @@ Reviewer order is Threat Hunter, Detection Engineer, Network Forensics, Host/EDR
 | 29 | Optional generic unknown-client browser defaults preserve explicit/absent headers and known-host/frozen policies. |
 | 30 | Bounded native Dovecot fetch counter coherence; explicit source_native_single_schema fallback. |
 
-## Remaining priorities
+### Remaining priorities
 
 These are synthesis priorities. Reviewers did not assign P0–P4 severity labels.
 
@@ -77,7 +164,7 @@ These are synthesis priorities. Reviewers did not assign P0–P4 severity labels
 
 The final panel did not rediscover every known defect. Earlier verified findings remain open in unchanged source bytes. Shared daemon vocabulary, agent/version mixtures and user-aggregated exit history have credible ordinary alternatives and do not justify arbitrary noise or source rewriting. Loop 29's Event 4658 Version 0 ProcessName-presence allegation was rejected against official Microsoft XML; reports/scores remain original and unadjusted, and the valid field was preserved.
 
-## Validation and provenance
+### Validation and provenance
 
 The final change passed 121 focused tests, four actual public-engine cases (Linux IMAPS, OWA bypass, filtered network visibility and NAT), the three slow timing RNG policy tests, 105-file configuration validation and whole-tree Ruff checks. No full routine, full slow, packaging or release gate is claimed. All 30 report/score/manifest links, original score means, fixed authored hashes and unchanged reviewer source hashes passed [the final audit](series-audit-through-30.json).
 

@@ -112,8 +112,7 @@ relationships:
     # apparent schedule when process completion is otherwise well modeled.
     max_ms: 180000
   source.firewall.datagram_teardown:
-    # A firewall state entry expires after datagram activity; it is not the
-    # transport's application close timestamp. ASA renders the expiry in seconds.
+    # Compatibility timing for datagrams without a dedicated device timer.
     class: teardown
     position: after
     min_ms: 1000
@@ -661,6 +660,7 @@ firewall_observation:
     asa_default:
       tcp_embryonic_timeout_seconds: 30
       tcp_idle_timeout_seconds: 3600
+      udp_idle_timeout_seconds: 120
 
 windows_startup_modules:
   # Source-visible loader telemetry commonly arrives in a tight burst, but

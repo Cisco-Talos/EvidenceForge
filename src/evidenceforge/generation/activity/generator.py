@@ -23361,29 +23361,35 @@ class ActivityGenerator:
             pid=smtpd_pid,
         )
         client_suffix = f", sasl_method=LOGIN, sasl_username={actor.username}" if submission else ""
-        self.generate_syslog_event(
+        self._emit_postfix_queue_record(
             system,
             client_time,
             "postfix/smtpd",
-            f"{queue_id}: client={peer_name}[{peer_system.ip}]{client_suffix}",
+            f"client={peer_name}[{peer_system.ip}]{client_suffix}",
             pid=smtpd_pid,
+            queue_id=queue_id,
+            queued_at=client_time,
         )
-        self.generate_syslog_event(
+        self._emit_postfix_queue_record(
             system,
             cleanup_time,
             "postfix/cleanup",
-            f"{queue_id}: message-id={message_id}",
+            f"message-id={message_id}",
             pid=cleanup_pid,
+            queue_id=queue_id,
+            queued_at=client_time,
         )
-        self.generate_syslog_event(
+        self._emit_postfix_queue_record(
             system,
             active_time,
             "postfix/qmgr",
             (
-                f"{queue_id}: from=<{sender}>, size={max(size, smtp.trans_depth)}, "
+                f"from=<{sender}>, size={max(size, smtp.trans_depth)}, "
                 f"nrcpt={len(recipients)} (queue active)"
             ),
             pid=qmgr_pid,
+            queue_id=queue_id,
+            queued_at=client_time,
         )
         if local_recipients:
             local_pid = self._postfix_component_pid(system, "local", time)
@@ -23394,17 +23400,19 @@ class ActivityGenerator:
                     active_time + timedelta(milliseconds=180 + (offset * 110)),
                 )
                 delay = self._postfix_delay_between(client_time, delivery_time)
-                self.generate_syslog_event(
+                self._emit_postfix_queue_record(
                     system,
                     delivery_time,
                     "postfix/local",
                     (
-                        f"{queue_id}: to=<{recipient}>, relay=local, delay={delay}, "
+                        f"to=<{recipient}>, relay=local, delay={delay}, "
                         f"delays={self._postfix_delays(delay, queue_id=queue_id, recipient=recipient, component='local')}, "
                         "dsn=2.0.0, "
                         "status=sent (delivered to maildir)"
                     ),
                     pid=local_pid,
+                    queue_id=queue_id,
+                    queued_at=client_time,
                 )
                 self._postfix_mark_queue_recipient_delivered(queue_state, recipient)
                 latest_delivery_time = delivery_time
@@ -23420,14 +23428,16 @@ class ActivityGenerator:
                     queue_state=queue_state,
                 )
         elif remove_after_local:
-            self.generate_syslog_event(
-                system,
-                self._smtp_lifecycle_time(time, duration, 0.88),
-                "postfix/qmgr",
-                f"{queue_id}: removed",
-                pid=qmgr_pid,
+            self._emit_postfix_removed(
+                system=system,
+                queue_id=queue_id,
+                qmgr_pid=qmgr_pid,
+                time=max(
+                    self._smtp_lifecycle_time(time, duration, 0.88),
+                    active_time + timedelta(milliseconds=12),
+                ),
+                queue_state=queue_state,
             )
-            queue_state["removed"] = True
 
     def _emit_postfix_delivery_syslog(
         self,
@@ -23455,6 +23465,7 @@ class ActivityGenerator:
         start_time = queue_state.get("client_time")
         if not isinstance(start_time, datetime):
             start_time = time
+            queue_state["client_time"] = start_time
         active_time = queue_state.get("active_time")
         if not isinstance(active_time, datetime):
             active_time = time
@@ -23465,18 +23476,20 @@ class ActivityGenerator:
                 active_time + timedelta(milliseconds=240 + (offset * 140)),
             )
             delay = self._postfix_delay_between(start_time, delivery_time)
-            self.generate_syslog_event(
+            self._emit_postfix_queue_record(
                 system,
                 delivery_time,
                 "postfix/smtp",
                 (
-                    f"{queue_id}: to=<{recipient}>, relay={peer_name}[{peer_system.ip}]:{port}, "
+                    f"to=<{recipient}>, relay={peer_name}[{peer_system.ip}]:{port}, "
                     f"delay={delay}, "
                     f"delays={self._postfix_delays(delay, queue_id=queue_id, recipient=recipient, component='smtp')}, "
                     "dsn=2.0.0, "
                     f"status=sent ({remote_reply})"
                 ),
                 pid=smtp_pid,
+                queue_id=queue_id,
+                queued_at=start_time,
             )
             self._postfix_mark_queue_recipient_delivered(queue_state, recipient)
             latest_delivery_time = delivery_time
@@ -23556,17 +23569,42 @@ class ActivityGenerator:
         """Emit a queue removal once all visible recipient deliveries have landed."""
         if queue_state.get("removed"):
             return
-        self.generate_syslog_event(
+        queued_at = queue_state.get("client_time")
+        self._emit_postfix_queue_record(
             system,
             time,
             "postfix/qmgr",
-            f"{queue_id}: removed",
+            "removed",
             pid=qmgr_pid,
+            queue_id=queue_id,
+            queued_at=queued_at if isinstance(queued_at, datetime) else time,
         )
         queue_state["removed"] = True
         states = getattr(self, "_postfix_queue_states", None)
         if isinstance(states, dict):
             states.pop((system.hostname, queue_id), None)
+
+    def _emit_postfix_queue_record(
+        self,
+        system: "System",
+        time: datetime,
+        app_name: str,
+        message: str,
+        *,
+        pid: int,
+        queue_id: str,
+        queued_at: datetime,
+    ) -> None:
+        """Route queue records through one host-local syslog observation group."""
+        self.generate_syslog_event(
+            system,
+            time,
+            app_name,
+            f"{queue_id}: {message}",
+            pid=pid,
+            lifecycle_group_id=stable_uuid("postfix-queue", system.hostname, queue_id),
+            lifecycle_canonical_start=queued_at,
+        )
 
     @staticmethod
     def _is_linux_mail_server(system: "System") -> bool:
@@ -31064,6 +31102,7 @@ class ActivityGenerator:
     ) -> OccurrenceBuilder:
         """Build canonical validation using the actual modeled authority facts."""
         authority = self._system_for_hostname(request.dc_hostname)
+        status = request.status.strip().lower().removeprefix("0x")
         return OccurrenceBuilder(
             timestamp=request.time,
             event_type="ntlm_validation",
@@ -31075,6 +31114,7 @@ class ActivityGenerator:
             auth=AuthContext(
                 username=request.username,
                 source_ip=request.workstation,  # Existing source-native Workstation contract.
+                result="failure" if status.lstrip("0") else "success",
                 failure_status=request.status,
             ),
         )

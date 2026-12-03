@@ -1,0 +1,9 @@
+{
+  "files": 115,
+  "byte_identical": 114,
+  "changed_files": [
+    "zeek-core/conn.json"
+  ],
+  "changed_rows": 56,
+  "changed_field": "service"
+}

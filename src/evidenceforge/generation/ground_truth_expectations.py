@@ -16,6 +16,7 @@ from evidenceforge.events.evidence_projection import (
     projection_phase,
     required_capabilities,
 )
+from evidenceforge.events.evidence_source_rules import native_zeek_connection_state
 from evidenceforge.events.ground_truth_occurrence import (
     GroundTruthCondition,
     GroundTruthCoverageGap,
@@ -144,6 +145,7 @@ class GroundTruthExpectationPlanner:
         """Capture expectations for every relevant source, including excluded candidates."""
         actual = {}
         views: dict[str, GroundTruthSensorView] = {}
+        network = event.network
         for source_id, source in self.sources.items():
             for view in event.network_observations:
                 if source.identity.hostname.casefold() == view.sensor_identity.casefold():
@@ -151,6 +153,16 @@ class GroundTruthExpectationPlanner:
                         sensor_identity=view.sensor_identity,
                         profile=view.capture_profile,
                         path_role=view.path_role,
+                        zeek_udp_conn_state=native_zeek_connection_state(
+                            network.protocol,
+                            network.conn_state,
+                            orig_packets=view.traffic.orig.packets,
+                            resp_packets=view.traffic.resp.packets,
+                        )
+                        if network is not None
+                        and network.protocol == "udp"
+                        and "zeek_conn" in view.visible_formats
+                        else None,
                         traffic={
                             **{
                                 direction: {
@@ -200,7 +212,6 @@ class GroundTruthExpectationPlanner:
         expectations: list[GroundTruthSourceExpectation] = []
         gaps: list[GroundTruthCoverageGap] = []
         visibility = dispatcher.visibility_engine
-        network = event.network
         ordinary = set()
         observed_path = set()
         if network is not None and visibility is not None:

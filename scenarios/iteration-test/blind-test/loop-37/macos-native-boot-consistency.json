@@ -1,0 +1,30 @@
+{
+  "MAC-MROSS-01.meridianhcs.local": {
+    "macos_endpoint_security.ndjson": {
+      "counts_by_origin": {
+        "2026-10-21T12:16:08.599319+00:00": 164
+      },
+      "boot_uuid_count": 0
+    },
+    "macos_unified_log.ndjson": {
+      "counts_by_origin": {
+        "2026-10-21T12:16:08.599319+00:00": 3
+      },
+      "boot_uuid_count": 1
+    }
+  },
+  "MAC-MROSS-02.meridianhcs.local": {
+    "macos_endpoint_security.ndjson": {
+      "counts_by_origin": {
+        "2026-10-06T12:58:21.625101+00:00": 185
+      },
+      "boot_uuid_count": 0
+    },
+    "macos_unified_log.ndjson": {
+      "counts_by_origin": {
+        "2026-10-06T12:58:21.625101+00:00": 2
+      },
+      "boot_uuid_count": 1
+    }
+  }
+}

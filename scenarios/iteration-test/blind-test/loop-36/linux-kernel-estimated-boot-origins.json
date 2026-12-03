@@ -1,0 +1,8 @@
+{
+  "WEB-EXT-01.meridianhcs.local": {
+    "records": 787,
+    "estimated_boot_min": "2026-10-06T13:00:00.002304+00:00",
+    "estimated_boot_median": "2026-10-06T13:00:00.103886+00:00",
+    "estimated_boot_max": "2026-10-06T13:00:00.238078+00:00"
+  }
+}

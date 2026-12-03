@@ -51,11 +51,23 @@ def source_admission_facts(event: CanonicalOccurrence) -> dict:
     return facts
 
 
+def zeek_certificate_transport_eligible(conn_state: str | None, *, tls_established: bool) -> bool:
+    """Admit a completed TLS exchange independently of its later TCP teardown."""
+    return conn_state == "SF" or tls_established
+
+
 def semantic_source_admission(format_name: str, kind: str, facts: dict, hostname: str = "") -> bool:
     """Qualify a source's semantic projection before collection policy is applied."""
     network = facts.get("network") or {}
     if format_name == "zeek_x509":
-        return kind == "connection" and network.get("conn_state") == "SF"
+        return (
+            kind == "connection"
+            and bool(network)
+            and zeek_certificate_transport_eligible(
+                network.get("conn_state"),
+                tls_established=(facts.get("ssl") or {}).get("established") is True,
+            )
+        )
     if format_name == "cisco_asa":
         return kind == "connection" and bool(network) and not network.get("application_layer_only")
     if format_name == "ecar":
@@ -219,9 +231,21 @@ def ecar_flow_endpoint_fields(
     return fields
 
 
-def native_zeek_connection_state(protocol: str, state: str | None) -> str | None:
+def native_zeek_connection_state(
+    protocol: str,
+    state: str | None,
+    *,
+    orig_packets: int | None = None,
+    resp_packets: int | None = None,
+) -> str | None:
     """Project transport outcome into native Conn::conn_state semantics."""
-    return "OTH" if protocol == "icmp" else state
+    if protocol == "icmp":
+        return "OTH"
+    if protocol != "udp" or orig_packets is None or resp_packets is None:
+        return state
+    if orig_packets == 0:
+        return "OTH"
+    return "SF" if resp_packets else "S0"
 
 
 def native_zeek_connection_history(protocol: str, history: str) -> str:
