@@ -33,7 +33,8 @@ Sub-scores (weights sum to 1.0):
 
 import logging
 import statistics
-from collections import defaultdict
+from collections import defaultdict, deque
+from collections.abc import Iterable, Iterator
 from datetime import UTC, datetime, timedelta
 from itertools import pairwise
 from typing import Any
@@ -430,13 +431,13 @@ class TimingScorer(DimensionScorer):
         failures: list[str] = []
         system_accounts_lower = {a.lower() for a in BUILTIN_ACCOUNTS}
 
-        for (hostname, username), timestamps in user_events.items():
+        for (hostname, username), observations in user_events.items():
             if username in system_accounts_lower:
                 continue
-            if len(timestamps) < 2:
+            if len(observations) < 2:
                 continue
 
-            sorted_ts = bounded_sorted(timestamps)
+            sorted_ts = _rate_action_timestamps(bounded_sorted(observations))
             window_sec = 5.0
             max_per_window = 20
             window_start = None
@@ -524,9 +525,83 @@ def _rate_plausibility_principal(record: ParsedRecord, username: str) -> tuple[s
     return (hostname.casefold() if hostname else None, username)
 
 
+_RateIdentity = tuple[str, ...]
+_RateObservation = tuple[datetime, str, _RateIdentity]
+_RATE_CORRELATION_WINDOW = timedelta(milliseconds=500)
+
+
+def _rate_record_identity(record: ParsedRecord) -> _RateIdentity:
+    """Extract only identities that can pair a Windows Security and eCAR observation."""
+    fields = record.fields
+    fmt = record.source_format
+    event_id = fields.get("EventID")
+    obj = str(fields.get("object", "")).upper()
+    action = str(fields.get("action", "")).upper()
+    if (fmt == "windows_event_security" and event_id == 4688) or (
+        fmt == "ecar" and (obj, action) == ("PROCESS", "CREATE")
+    ):
+        pid = fields.get("NewProcessId") if fmt == "windows_event_security" else fields.get("pid")
+        try:
+            text = str(pid).lower()
+            number = int(text, 16 if text.startswith("0x") else 10)
+        except ValueError:
+            return ()
+        return ("create", str(number)) if number > 0 else ()
+    if (fmt == "windows_event_security" and event_id == 4625) or (
+        fmt == "ecar"
+        and obj == "USER_SESSION"
+        and (action == "FAILED_LOGIN" or fields.get("outcome") == "failure")
+    ):
+        keys = (
+            ("IpAddress", "Status", "SubStatus")
+            if fmt == "windows_event_security"
+            else ("src_ip", "status_code", "sub_status")
+        )
+        address, status, substatus = (str(fields.get(key) or "").lower() for key in keys)
+        # Endpoint parsing omits the wire placeholder for a host-local attempt.
+        return ("failed_login", address or "-", status, substatus) if status and substatus else ()
+    if (fmt == "windows_event_security" and event_id == 4624) or (
+        fmt == "ecar" and (obj, action) == ("USER_SESSION", "LOGIN")
+    ):
+        key = "TargetLogonId" if fmt == "windows_event_security" else "logon_id"
+        logon_id = str(fields.get(key) or "").lower()
+        return ("login", logon_id) if logon_id.startswith("0x") and logon_id != "0x0" else ()
+    return ()
+
+
+def _rate_observation(record: ParsedRecord, timestamp: datetime) -> _RateObservation:
+    return timestamp, record.source_format, _rate_record_identity(record)
+
+
+def _rate_action_timestamps(observations: Iterable[_RateObservation]) -> Iterator[datetime]:
+    """Keep one timestamp per one-to-one cross-source match and all unpaired records."""
+    pending: dict[tuple[str, _RateIdentity], deque[int]] = defaultdict(deque)
+    expires: deque[tuple[datetime, tuple[str, _RateIdentity], int]] = deque()
+    for index, (timestamp, source, identity) in enumerate(observations):
+        while expires and expires[0][0] < timestamp:
+            _, key, previous = expires.popleft()
+            bucket = pending.get(key)
+            if bucket and bucket[0] == previous:
+                bucket.popleft()
+                if not bucket:
+                    del pending[key]
+        if identity:
+            other = "ecar" if source == "windows_event_security" else "windows_event_security"
+            match = other, identity
+            if match in pending:
+                pending[match].popleft()
+                if not pending[match]:
+                    del pending[match]
+                continue
+            key = source, identity
+            pending[key].append(index)
+            expires.append((timestamp + _RATE_CORRELATION_WINDOW, key, index))
+        yield timestamp
+
+
 def _group_rate_plausibility_user_events(
     records: RecordCorpus,
-) -> dict[tuple[str | None, str], list[datetime]]:
+) -> dict[tuple[str | None, str], list[_RateObservation]]:
     workspace = current_workspace()
     if workspace is not None and "statistics" in workspace.shared:
         return workspace.shared["statistics"].rate_users
@@ -540,7 +615,12 @@ def _group_rate_plausibility_user_events(
                 ts = record.timestamp
                 if ts.tzinfo is None:
                     ts = ts.replace(tzinfo=UTC)
-                append_group(user_events, _rate_plausibility_principal(record, user), ts, sort=ts)
+                append_group(
+                    user_events,
+                    _rate_plausibility_principal(record, user),
+                    _rate_observation(record, ts),
+                    sort=ts,
+                )
     return user_events
 
 

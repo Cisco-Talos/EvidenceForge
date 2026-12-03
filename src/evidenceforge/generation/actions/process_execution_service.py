@@ -2389,15 +2389,23 @@ class ProcessExecutionService:
                     builder.identity_plan = replace(
                         builder.identity_plan, session=root.session_identity
                     )
-            carriers = tuple(
-                self.dispatcher.prepare_action_cohort_projection(
-                    event, source_timing_preparation=timing
+            birth = self.dispatcher.prepare_action_cohort_projection(
+                root.birth_event, source_timing_preparation=timing
+            )
+            execution = self.dispatcher.prepare_action_cohort_projection(
+                evidence.event, source_timing_preparation=timing
+            )
+            file_members = tuple(
+                (
+                    self.dispatcher.prepare_action_cohort_projection(
+                        builder,
+                        source_timing_preparation=timing,
+                        artifact_publications=publications,
+                    ),
+                    publications,
                 )
-                for event in (
-                    root.birth_event,
-                    evidence.event,
-                    *(builder for builder, _ in endpoint_builders),
-                )
+                for builder, token in endpoint_builders
+                for publications in ((token,) if token is not None else (),)
             )
         artifacts = (
             request.prepared_effects.artifact_publications
@@ -2414,15 +2422,13 @@ class ProcessExecutionService:
             self.dispatcher.bind_action_cohort_projection(
                 carrier,
                 state_plan=root.cohort,
-                artifact_publications=(
-                    retained_artifacts
-                    if index == 1
-                    else (endpoint_builders[index - 2][1],)
-                    if index >= 2 and endpoint_builders[index - 2][1] is not None
-                    else ()
-                ),
+                artifact_publications=publications,
             )
-            for index, carrier in enumerate(carriers)
+            for carrier, publications in (
+                (birth, ()),
+                (execution, retained_artifacts),
+                *file_members,
+            )
         )
         effects = request.effect_plan
         root_action_id = f"macos-process-cohort:{root.cohort.semantic_id}"

@@ -15,6 +15,9 @@ on:
       source-ref:
         type: string
         default: ''
+      force-tests:
+        type: boolean
+        default: false
       build-only:
         type: boolean
         default: false
@@ -39,44 +42,12 @@ jobs:
   native-tests:
     if: ${{ !inputs.build-only && !inputs.source-gates-in-release-ci }}
     name: Studio service and recovery (Windows)
-    runs-on: windows-2025
-    timeout-minutes: 60
-    env:
-      PYTHONUTF8: '1'
-    outputs:
-      source-sha: ${{ steps.source.outputs.sha }}
-    steps:
-      - name: Preserve repository bytes
-        run: git config --global core.autocrlf false
-      - name: Checkout exact source snapshot
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with:
-          ref: ${{ inputs.source-ref || github.sha }}
-      - name: Record native source snapshot
-        id: source
-        run: '"sha=$(git rev-parse HEAD)" >> $env:GITHUB_OUTPUT'
-      - name: Install uv
-        uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2
-        with:
-          enable-cache: true
-      - name: Set up Python
-        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
-        with:
-          python-version: '3.12'
-      - name: Install locked native tools
-        id: native-tools
-        run: |
-          $PSNativeCommandUseErrorActionPreference = $true
-          uv sync --locked --extra studio --extra dev
-          Get-ComputerInfo | Select-Object WindowsProductName, WindowsVersion, OsBuildNumber
-          uv run --no-sync python --version
-          uv --version
-      - name: Test native Studio service and authoring transport
-        timeout-minutes: 30
-        run: uv run --no-sync python -m scripts.ci_studio
-      - name: Test native state and helper recovery
-        if: ${{ !cancelled() && steps.native-tools.outcome == 'success' }}
-        run: uv run --no-sync python -m scripts.ci_native_recovery
+    uses: ./.github/workflows/ci-studio-service.yml
+    with:
+      runner: windows-2025
+      source-ref: ${{ inputs.source-ref || github.sha }}
+      force-tests: ${{ inputs.force-tests || false }}
+      run-recovery: true
   preview:
     name: Installer (windows-x86_64 preview)
     env:

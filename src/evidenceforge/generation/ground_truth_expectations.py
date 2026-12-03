@@ -27,6 +27,7 @@ from evidenceforge.events.ground_truth_occurrence import (
 )
 from evidenceforge.events.source_catalog import DEFAULT_SOURCE_CATALOG, SourceOwnerKind
 from evidenceforge.generation.source_deployment_compiler import compile_scenario_source_deployment
+from evidenceforge.generation.source_timing import endpoint_event_render_key
 from evidenceforge.utils.rng import _stable_seed, current_generation_seed, stable_uuid
 from evidenceforge.utils.time import resolve_time_window
 
@@ -548,6 +549,19 @@ class GroundTruthExpectationPlanner:
                                 identifiers["sysmon_dns_render_time"] = timing.finalized_times[
                                     native_key
                                 ].isoformat()
+                    if (
+                        fmt == "ecar"
+                        and role == "source_endpoint"
+                        and event.smb is not None
+                        and event.src_host is not None
+                        and timing_plan is not None
+                    ):
+                        native_key = endpoint_event_render_key(
+                            fmt, event.src_host.hostname, "client_file"
+                        )
+                        render_time = timing_plan.finalized_times.get(native_key)
+                        if render_time is not None:
+                            identifiers["ecar_smb_client_file_time"] = render_time.isoformat()
                     expected_time = (
                         target.envelope.observed_time if target is not None else event.timestamp
                     )

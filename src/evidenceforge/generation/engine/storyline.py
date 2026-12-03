@@ -93,6 +93,7 @@ from evidenceforge.models.scenario import (
     EventSpacingConfig,
     SmbClientLocation,
     SmbShareLocation,
+    StorylineEvent,
     System,
     User,
 )
@@ -2393,6 +2394,72 @@ class StorylineMixin:
                 future_logoffs.append(event_time)
         return min(future_logoffs) if future_logoffs else None
 
+    def _storyline_ssh_required_until(
+        self,
+        group: StorylineEvent,
+        event_time: datetime,
+        cadence_offsets: Sequence[float],
+        event_index: int,
+    ) -> datetime | None:
+        """Reserve the SSH transport through explicitly referenced later children."""
+        following = group.events[event_index + 1 :]
+        required = _storyline_session_required_until(
+            event_time, cadence_offsets, event_index, following
+        )
+        refs = {
+            spec.process_ref
+            for spec in following
+            if spec.type == "process" and spec.process_ref is not None
+        }
+        if not refs:
+            return required
+        nominal = ensure_utc(self._parse_storyline_time(group.time))
+        planner = StorylineTimingPlanner(self.activity_generator.timing_runtime)
+        later_groups = sorted(
+            (
+                (ensure_utc(self._parse_storyline_time(candidate.time)), candidate)
+                for candidate in self.scenario.storyline
+                if candidate.id != group.id
+                and candidate.actor.casefold() == group.actor.casefold()
+                and candidate.system.casefold() == group.system.casefold()
+            ),
+            key=lambda item: item[0],
+        )
+        for group_time, candidate in later_groups:
+            if group_time <= nominal:
+                continue
+            placed = planner.place_event(
+                group_time, event_id=candidate.id, host=candidate.system, section="storyline"
+            )
+            for index, spec in enumerate(candidate.events):
+                if spec.type in {"ssh_session", "rdp_session", "logon"}:
+                    return required
+                if spec.type != "process" or spec.parent_ref not in refs:
+                    continue
+                spacing = candidate.event_spacing
+                if spacing is not None and spacing.mode == "explicit_offsets":
+                    child_offset = parse_duration(spacing.offsets[index])
+                elif spacing is not None and spacing.mode == "automated":
+                    child_offset = index * parse_duration(spacing.max_delay or "2s")
+                elif spacing is not None and spacing.mode == "interval":
+                    child_offset = (index + spacing.jitter) * parse_duration(
+                        spacing.interval or "1s"
+                    )
+                else:
+                    child_offset = timedelta(seconds=15 * index)
+                lifetime = process_helpers._estimate_process_lifetime(
+                    spec.process_name, spec.command_line or spec.process_name
+                )
+                child_end = (
+                    placed
+                    + child_offset
+                    + timedelta(seconds=(lifetime[1] if lifetime is not None else 0.0) + 2.0)
+                )
+                required = max(required or child_end, child_end)
+                if spec.process_ref is not None:
+                    refs.add(spec.process_ref)
+        return required
+
     @staticmethod
     def _extract_compress_archive_destination(command_line: str) -> str | None:
         """Extract a PowerShell Compress-Archive destination path."""
@@ -3945,11 +4012,11 @@ class StorylineMixin:
                         )
                         self.state_manager.set_current_time(event_t)
                         session_required_until = (
-                            _storyline_session_required_until(
+                            self._storyline_ssh_required_until(
+                                storyline_event,
                                 event_t,
                                 cadence_offsets,
                                 i,
-                                storyline_event.events[i + 1 :],
                             )
                             if spec.type == "ssh_session"
                             else None
@@ -4071,11 +4138,11 @@ class StorylineMixin:
                     )
                     self.state_manager.set_current_time(event_t)
                     session_required_until = (
-                        _storyline_session_required_until(
+                        self._storyline_ssh_required_until(
+                            storyline_event,
                             event_t,
                             cadence_offsets,
                             i,
-                            storyline_event.events[i + 1 :],
                         )
                         if spec.type == "ssh_session"
                         else None

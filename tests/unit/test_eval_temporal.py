@@ -656,6 +656,52 @@ class TestTimingPlausibility:
         result = scorer._score_rate_plausibility(records)
         assert result.score < 100.0
 
+    def test_windows_process_projections_count_one_action_across_sources(self, tmp_path: Path):
+        windows = [
+            _record(
+                "windows_event_security",
+                {
+                    "Computer": "workstation",
+                    "TargetUserName": "jsmith",
+                    "EventID": 4688,
+                    "NewProcessId": hex(pid),
+                },
+                ts=T0 + timedelta(milliseconds=25),
+            )
+            for pid in range(100, 120)
+        ]
+        endpoint = [
+            _record(
+                "ecar",
+                {
+                    "hostname": "workstation",
+                    "principal": "jsmith",
+                    "object": "PROCESS",
+                    "action": "CREATE",
+                    "pid": pid,
+                },
+                ts=T0,
+            )
+            for pid in range(100, 120)
+        ]
+        records = {"windows_event_security": windows, "ecar": endpoint}
+        scorer = TimingScorer()
+        expected = scorer._score_rate_plausibility(records)
+        assert expected.score == 100
+        workspace = EvaluationWorkspace(1, tmp_path)
+        try:
+            with evaluation_workspace(workspace):
+                statistics = IngestionStatistics(_make_scenario())
+                for source, rows in records.items():
+                    for record in rows:
+                        statistics.consume(source, record)
+                workspace.shared["statistics"] = statistics
+                assert scorer._score_rate_plausibility(records) == expected
+        finally:
+            workspace.close()
+        endpoint.append(endpoint[0])
+        assert scorer._score_rate_plausibility(records).score == 0
+
     def test_shared_account_name_has_an_independent_budget_per_endpoint(
         self, tmp_path: Path
     ) -> None:

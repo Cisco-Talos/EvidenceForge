@@ -41,6 +41,17 @@
     "fail": {}
   },
   {
+    "rule": "ecar.file-object-uuid",
+    "pass": {
+      "object": "FILE",
+      "objectID": "ac473ab5-7bd8-56cc-a458-d4b32610ca65"
+    },
+    "fail": {
+      "object": "FILE",
+      "objectID": "file-canonical-key"
+    }
+  },
+  {
     "rule": "ecar.legacy-5",
     "pass": {
       "object": "PROCESS",

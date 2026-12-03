@@ -22211,6 +22211,32 @@ class ActivityGenerator:
             time=request.time,
             transfer_sizes=transfer_sizes,
         )
+        submission_owner: tuple[int, str | None] | None = None
+        if hop_times and route[0].get("submission"):
+            client = route[0]["src_system"]
+            submission_owner = self._email_source_process_attribution(
+                actor=request.actor,
+                src_system=client,
+                hop=route[0],
+                time=hop_times[0],
+                user_agent=user_agent,
+            )
+            pid, _image = submission_owner
+            process = self.state_manager.get_process(client.hostname, pid) if pid > 0 else None
+            if process is not None and process.start_time is not None:
+                ready_at = self._clamp_after_visible_process_create(
+                    client,
+                    pid,
+                    max(hop_times[0], ensure_utc(process.start_time)),
+                    "source.windows_wfp_connection",
+                )
+                shift = ready_at - hop_times[0]
+                hop_times = [hop_time + shift for hop_time in hop_times]
+                self._remember_process_connection_hold(
+                    system=client,
+                    pid=pid,
+                    close_time=ready_at + timedelta(seconds=float(transfer_sizes[0]["duration"])),
+                )
         date_header = self._email_date_header_for_route(
             route=route,
             sender=sender,
@@ -22354,12 +22380,16 @@ class ActivityGenerator:
                     ssl_ctx,
                     cert_chain_fuids=tuple(cert.fuid for cert in x509_chain),
                 )
-            source_pid, source_process_image = self._email_source_process_attribution(
-                actor=request.actor,
-                src_system=src_system,
-                hop=hop,
-                time=hop_time,
-                user_agent=user_agent,
+            source_pid, source_process_image = (
+                submission_owner
+                if index == 0 and submission_owner is not None
+                else self._email_source_process_attribution(
+                    actor=request.actor,
+                    src_system=src_system,
+                    hop=hop,
+                    time=hop_time,
+                    user_agent=user_agent,
+                )
             )
             if hop.get("submission") and source_pid > 0:
                 sender_client_pid = source_pid
@@ -22455,12 +22485,16 @@ class ActivityGenerator:
             email_ctx=email_ctx,
             user=request.actor,
             system=request.system,
-            time=request.time,
+            time=hop_times[0] if submission_owner is not None else request.time,
             pid=sender_client_pid,
         )
         self._maybe_generate_email_recipient_reads(
             email_ctx=email_ctx,
-            delivery_time=request.time,
+            delivery_time=(
+                hop_times[-1] + timedelta(seconds=float(transfer_sizes[-1]["duration"]))
+                if submission_owner is not None
+                else request.time
+            ),
             rng=rng,
         )
         return EmailDeliveryResult(

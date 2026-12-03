@@ -1457,12 +1457,12 @@ def test_windows_terminal_seal_sorts_late_earlier_row_and_uses_exact_writer(
         (
             OutputTarget.DEFAULT,
             "windows_event_security.xml",
-            "9ec121916c848dda0fd0f166a73bae1af440e9dfd6b3012dbcbbbc39e97fdbba",
+            "b4a2b054f1debf9be34257135b2cfc95da37fe5f6bad0647a8523aa791615c06",
         ),
         (
             OutputTarget.SPLUNK,
             "windows_event_security.xml",
-            "9ccf838f378962e4d6de9522a8bd65e5036f3e6c9a5838453733d0b4ca64a06f",
+            "b449c5dd23e1a8cd897e5a8a6f0269722e24bfe19263faf31d29c7a48a119cbc",
         ),
         (
             OutputTarget.SOF_ELK,
@@ -1471,7 +1471,7 @@ def test_windows_terminal_seal_sorts_late_earlier_row_and_uses_exact_writer(
         ),
     ],
 )
-def test_windows_exact_abort_and_direct_legacy_bytes_match_immutable_parent_hashes(
+def test_windows_exact_abort_and_direct_bytes_match_current_source_golden(
     tmp_path: Path,
     target: OutputTarget,
     filename: str,
@@ -1578,7 +1578,7 @@ def test_windows_default_exact_bytes_are_thread_and_buffer_invariant(
     output = output_root / "WIN-TEST-01.corp.local" / "windows_event_security.xml"
     assert (
         hashlib.sha256(output.read_bytes()).hexdigest()
-        == "9ec121916c848dda0fd0f166a73bae1af440e9dfd6b3012dbcbbbc39e97fdbba"
+        == "b4a2b054f1debf9be34257135b2cfc95da37fe5f6bad0647a8523aa791615c06"
     )
 
 

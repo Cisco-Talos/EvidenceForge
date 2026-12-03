@@ -2065,7 +2065,17 @@ def test_network_sensor_close_headroom_covers_firewall_terminal_branches() -> No
         payload_bytes=0,
     )
 
-    assert successful - datagram == timedelta(microseconds=4_000)
+    non_asa = NetworkObservationPlanner(
+        SimpleNamespace(_sensors=()),
+        timing_runtime=TimingRuntime(
+            reference_time=_START,
+            namespace="network-close-headroom-test",
+        ),
+    )
+    assert datagram - successful == timedelta(seconds=120, microseconds=-4_000)
+    assert successful - non_asa.network_sensor_close_positive_headroom(
+        _START, protocol="udp"
+    ) == timedelta(microseconds=4_000)
     assert embryonic - successful == timedelta(seconds=30, microseconds=6_000)
     assert (
         planner.network_sensor_close_positive_headroom(
@@ -2082,7 +2092,7 @@ def test_network_sensor_close_headroom_covers_firewall_terminal_branches() -> No
         )
         == embryonic
     )
-    assert planner.network_sensor_close_positive_headroom(_START) == embryonic
+    assert planner.network_sensor_close_positive_headroom(_START) == datagram
     with pytest.raises(ValueError, match="protocol must be"):
         planner.network_sensor_close_positive_headroom(_START, protocol="TCP")
     with pytest.raises(ValueError, match="conn_state must be"):

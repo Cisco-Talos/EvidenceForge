@@ -261,6 +261,13 @@ def handle_ssh_session(
         source="storyline_ssh_session",
     )
     session_end_plan = self._session_end_plan_for_current_start()
+    if (
+        session_required_until is not None
+        and session_end_plan is not None
+        and session_end_plan.is_hard_deadline
+        and session_required_until >= session_end_plan.canonical_end
+    ):
+        raise StateError("Authored SSH dependents cannot fit before the session's planned close")
     if hasattr(self, "world_planner"):
         source_system = (
             self.world_model.system_for_ip(spec.source_ip)

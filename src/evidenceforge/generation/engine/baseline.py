@@ -6172,6 +6172,9 @@ class BaselineMixin:
             if rng.random() < 0.15 and dcs:
                 dc = rng.choice(dcs)
                 source_system = rng.choice(target_systems)
+                if source_system.ip == dc.ip:
+                    remote_clients = [target for target in target_systems if target.ip != dc.ip]
+                    source_system = rng.choice(remote_clients) if remote_clients else None
                 event_time = current_hour + timedelta(seconds=rng.uniform(0, 3599))
                 if self._baseline_pass_admits(
                     current_hour,
@@ -6181,11 +6184,11 @@ class BaselineMixin:
                     self.state_manager.set_current_time(event_time)
                     self.activity_generator.generate_kerberos_preauth_failed(
                         username=stale.username,
-                        source_ip=source_system.ip,
+                        source_ip=source_system.ip if source_system is not None else "",
                         dc_hostname=dc.hostname,
                         time=event_time,
                         status="0x12",  # KDC_ERR_CLIENT_REVOKED (disabled account)
-                        emit_connection=True,
+                        emit_connection=source_system is not None,
                     )
 
             # Pattern 3: Scheduled task failure (~3%/hour)

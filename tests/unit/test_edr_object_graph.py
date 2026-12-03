@@ -40,6 +40,7 @@ from evidenceforge.generation.activity import ActivityGenerator
 from evidenceforge.generation.emitters.ecar import EcarEmitter
 from evidenceforge.generation.state_manager import StateManager
 from evidenceforge.models import System, User
+from evidenceforge.models.exceptions import StateError
 
 # ---- Fixtures ----
 
@@ -259,16 +260,24 @@ class TestObjectIdLifecycle:
             "cmd.exe",
         )
         create_obj_id = state_manager.get_process_object_id(win_system.hostname, pid)
+        process = state_manager.get_process(win_system.hostname, pid)
+        assert process is not None and process.last_activity_time is not None
+        latest_activity = process.last_activity_time
+        with pytest.raises(StateError, match="precedes retained activity"):
+            state_manager.end_process(
+                win_system.hostname, pid, end_time=latest_activity - timedelta(microseconds=1)
+            )
+        end_time = latest_activity + timedelta(microseconds=1)
         state_manager.end_process(
             win_system.hostname,
             pid,
-            end_time=timestamp + timedelta(seconds=5),
+            end_time=end_time,
         )
 
         activity_gen.generate_process_termination(
             test_user,
             win_system,
-            timestamp + timedelta(seconds=5),
+            end_time,
             pid,
             r"C:\Windows\System32\cmd.exe",
             logon_id,

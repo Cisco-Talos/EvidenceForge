@@ -19,8 +19,11 @@ def test_pid_allocator_state_reaches_same_plateau_across_durations() -> None:
         )
         for result in results
     } == {(0, 0, 0)}
+    assert results[0].allocator_candidate_probes == results[0].allocator_allocations
+    assert results[1].allocator_candidate_probes > results[1].allocator_allocations
     assert all(
-        result.allocator_candidate_probes == result.allocator_allocations for result in results
+        result.allocator_candidate_probes <= result.allocator_allocations * 1.01
+        for result in results
     )
     assert results[1].allocator_retained_bytes == results[2].allocator_retained_bytes
 

@@ -10,6 +10,7 @@ from evidenceforge.events.base import OccurrenceBuilder
 from evidenceforge.events.contexts import HostContext, KerberosContext
 from evidenceforge.events.identity import EventIdentityPlan, ProcessIdentity
 from evidenceforge.events.lifecycle import ActionLifecycleContext
+from evidenceforge.events.network import NetworkEndpointObservationPlan
 from evidenceforge.generation.activity.timing_profiles import TimingWindow, get_timing_window
 from evidenceforge.generation.source_timing import SourceTimingPlanner, endpoint_event_render_key
 from evidenceforge.generation.timing import TimingRuntime
@@ -132,6 +133,41 @@ def test_permit_candidate_with_existing_processing_headroom_is_unchanged() -> No
     wfp, _ = _events()
     candidate = _START + timedelta(milliseconds=4)
     assert _admit_with_candidate(planner, wfp, candidate) == candidate
+
+
+def test_same_host_kerberos_uses_explicit_responder_role_for_wfp_headroom() -> None:
+    planner = SourceTimingPlanner()
+    wfp, kdc = _events(duration_us=3657, event_type="kerberos_preauth_failed")
+    assert wfp.network is not None and wfp.src_host is not None
+    transport = replace(wfp.network, src_ip=wfp.network.dst_ip)
+    wfp.network = kdc.network = transport
+    responder = ProcessIdentity(
+        hostname=wfp.src_host.hostname,
+        object_id="local-kdc",
+        pid=548,
+        parent_pid=516,
+        image=r"C:\Windows\System32\lsass.exe",
+        command_line="lsass.exe",
+        principal="SYSTEM",
+        logon_id="0x3e7",
+        started_at=_START - timedelta(hours=1),
+        lifecycle_group_id="local-kdc-process",
+    )
+    wfp.network_endpoint = NetworkEndpointObservationPlan(
+        role="responder",
+        local_hostname=wfp.src_host.hostname,
+        local_ip=wfp.src_host.ip,
+        process=responder,
+        initiated=False,
+        observed_at=_START,
+        transaction_id=transport.stable_id,
+    )
+    close = _close(planner, wfp)
+    permit = _admit_with_candidate(planner, wfp, close - timedelta(microseconds=380))
+    planner.plan_event(kdc, _FORMAT)
+    assert kdc.source_timing is not None
+    audit = kdc.source_timing.finalized_times[endpoint_event_render_key(_FORMAT, "dc01")]
+    assert permit < audit < close
 
 
 @pytest.mark.parametrize("protocol", ["tcp", "udp"])

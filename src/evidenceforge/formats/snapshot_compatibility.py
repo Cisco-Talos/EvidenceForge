@@ -12,10 +12,16 @@ from evidenceforge.config.provider import packaged_default_document
 from evidenceforge.models.exceptions import ConfigurationError
 from evidenceforge.utils.yaml_loader import load_yaml_text
 
-# Exact legacy validator documents shipped at the immutable 2.1.0 baseline.
+# Exact legacy validator documents retained in immutable releases.
 _LEGACY_RULE_DIGESTS = {
-    "windows_event_security": "3576125ad4f20b5f7c18c7e76ef2fd76b52053b35c16bc8071ac3d0c5f6ec437",
-    "zeek_conn": "23c4168a391e0c90fb4d0ba71fcf7c1ea66ffc29e4df503b42917b108ce76996",
+    "cisco_asa": {
+        "513fb1603b7d1dcfc48f54a40311ce9556e803de51e6ddd8c0deea092dba51ef",
+        "640d0c612825532b10efd6580d0dcb635907f857b0398c0a634830310671345e",
+    },
+    "windows_event_security": {
+        "3576125ad4f20b5f7c18c7e76ef2fd76b52053b35c16bc8071ac3d0c5f6ec437",
+    },
+    "zeek_conn": {"23c4168a391e0c90fb4d0ba71fcf7c1ea66ffc29e4df503b42917b108ce76996"},
 }
 _LEGACY_THRESHOLDS = "395316c618d24c83792baa5887a23b2e357f705887e4a38c9db9eb82bcb638f2"
 
@@ -37,7 +43,7 @@ def decode_validation_snapshot(path: Path, document: dict[str, Any]) -> dict[str
     found, _ = packaged_default_document(path)
     if not found:
         return document
-    if path.stem in _LEGACY_RULE_DIGESTS and _digest(document) == _LEGACY_RULE_DIGESTS[path.stem]:
+    if path.stem in _LEGACY_RULE_DIGESTS and _digest(document) in _LEGACY_RULE_DIGESTS[path.stem]:
         current = load_yaml_text(path.read_text(encoding="utf-8"), source=str(path))
         if current["output"] != document["output"]:
             raise ConfigurationError(

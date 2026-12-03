@@ -248,5 +248,6 @@ jobs:
     uses: ./.github/workflows/windows-preview.yml
     with:
       source-ref: ${{ inputs.source-ref || github.sha }}
+      force-tests: ${{ inputs.force-tests || false }}
       release: ${{ inputs.release || false }}
       source-gates-in-release-ci: ${{ inputs.source-gates-in-release-ci || false }}

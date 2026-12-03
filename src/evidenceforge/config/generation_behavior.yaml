@@ -1,7 +1,7 @@
 schema_version: '1.0'
-current_revision: 636
+current_revision: 637
 history_start_revision: 1
-behavior_surface_sha256: a1be10845475db1a301003e330ea57618742c42d65a663f44e3424999b0cbd7a
+behavior_surface_sha256: 2f6cd37845928a5c64aef08a7f17a632c1f369d87914a624e8e9bd305179e7c9
 changes:
 - revision: 1
   id: initial-generation-behavior-contract
@@ -7302,3 +7302,22 @@ changes:
   - windows_event_sysmon
   summary: Reserve the stable Sysmon provider PID and worker IDs across canonical Windows process
     and thread allocation.
+- revision: 637
+  id: release-qualification-lifecycle-repairs
+  impact: material
+  domains:
+  - artifact-publication
+  - format-snapshot-compatibility
+  - ground-truth-source-identity
+  - kerberos-admission
+  - ssh-session-lifecycle
+  - smtp-submission
+  formats:
+  - cisco_asa
+  - ecar
+  - macos_endpoint_security
+  - syslog
+  - windows_event_security
+  - zeek_conn
+  summary: Bind prepared Mac files before projection, decode frozen ASA metadata, retain SMB
+    source timing in ground truth, and preserve audit, SSH child, and SMTP process ordering.

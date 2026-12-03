@@ -256,6 +256,15 @@ class _RecordIndex:
             and expectation.identifiers.get("sysmon_dns_render_time")
         ):
             return datetime.fromisoformat(expectation.identifiers["sysmon_dns_render_time"])
+        if (
+            selector
+            and selector.get("object") == "FILE"
+            and expectation.format == "ecar"
+            and expectation.role == "source_endpoint"
+            and row.facts.get("smb")
+            and (render_time := expectation.identifiers.get("ecar_smb_client_file_time"))
+        ):
+            return datetime.fromisoformat(render_time)
         anchor = expectation.expected_time or row.time
         view = row.source_views.get(expectation.source_instance)
         if (
@@ -300,14 +309,27 @@ class _RecordIndex:
         )
         if fmt in {"bash_history", "zsh_history", "web_access", "proxy_access"}:
             quantum = 1_000_000
-        ntlm_point = (
-            fmt == "windows_event_security" and row.kind == "ntlm_validation" and timing == "point"
+        security_point = (
+            fmt == "windows_event_security"
+            and row.kind in {"ntlm_validation", "kerberos_service"}
+            and timing == "point"
         )
-        if ntlm_point:
+        ecar_client_file = bool(
+            fmt == "ecar"
+            and timing == "point"
+            and selector.get("object") == "FILE"
+            and expectation.role == "source_endpoint"
+            and row.facts.get("smb")
+            and expectation.identifiers.get("ecar_smb_client_file_time")
+        )
+        if security_point:
             # A legacy Snare row can identify only the second. Modern Snare and
-            # Windows XML retain the exact native time of the validation.
+            # Windows XML retain the exact native time of the authentication audit.
             start = anchor.replace(microsecond=0).timestamp()
             end = start + 1
+        elif ecar_client_file:
+            tick = int(anchor.timestamp() * 1000)
+            start, end = tick / 1000, (tick + 1) / 1000
         elif quantum and timing == "point":
             start = (round(anchor.timestamp() * 1_000_000) // quantum) * quantum / 1_000_000
             end = ((round(anchor.timestamp() * 1_000_000) // quantum) + 1) * quantum / 1_000_000
@@ -317,7 +339,7 @@ class _RecordIndex:
                 end = max(end, datetime.fromisoformat(network["closed_at"]).timestamp() + 2)
         key = (fmt, host)
         items = self.buckets.get(key, [])
-        exclusive = bool(quantum and timing == "point")
+        exclusive = ecar_client_file or bool(quantum and timing == "point")
         if isinstance(items, SpillSequence):
             candidates = items.in_range(start, end, exclusive_upper=exclusive)
         elif self.times is not None:
@@ -326,7 +348,7 @@ class _RecordIndex:
             candidates = items[bisect_left(times, start) : upper]
         else:
             return []
-        if ntlm_point:
+        if security_point:
             return [
                 record
                 for record in candidates
@@ -460,7 +482,7 @@ def _operation_selector(
     seed: int = 42,
     role: str | None = None,
 ) -> dict:
-    """Refine broad Windows audit selectors by stable file identity, not values."""
+    """Refine broad native selectors using occurrence identity fields."""
     refined = dict(selector)
     if fmt == "ecar" and selector.get("object") == "FILE" and required.get("file_path"):
         refined["file_path"] = required["file_path"]
@@ -478,6 +500,13 @@ def _operation_selector(
             from evidenceforge.events.evidence_source_rules import windows_smb_handle_id
 
             refined["HandleId"] = windows_smb_handle_id(smb, seed)
+    if fmt == "windows_event_security" and selector.get("EventID") == 4769:
+        kerberos = (facts or {}).get("kerberos") or {}
+        if address := kerberos.get("source_ip"):
+            refined["IpAddress"] = address
+            refined["IpPort"] = "-" if address == "-" else kerberos.get("source_port") or 0
+        if service := kerberos.get("service_account_name") or kerberos.get("service_name"):
+            refined["ServiceName"] = service
     return refined
 
 
@@ -751,8 +780,6 @@ def _source_inventory(scenario: Scenario) -> dict[str, SourceInstanceDeployment]
 
 def _source_semantic_admission(format_name: str, kind: str, facts: dict, hostname: str) -> bool:
     """Verify Zeek analyzer admission independently of emitter availability."""
-    if format_name == "zeek_x509":
-        return kind == "connection" and (facts.get("network") or {}).get("conn_state") == "SF"
     return semantic_source_admission(format_name, kind, facts, hostname)
 
 

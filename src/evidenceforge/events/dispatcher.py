@@ -830,6 +830,7 @@ class _PreparedActionCohortProjectionRecord:
     occurrence: CanonicalOccurrence
     projection: _PreparedProjection
     source_timing_preparation: SourceTimingPreparation
+    artifact_publications: tuple[LocalArtifactPublishToken, ...]
     authored_intent_id: str | None
     binary_identity_kind: str
     facts: ActionCohortProjectionFacts
@@ -4058,6 +4059,7 @@ class EventDispatcher:
         event: OccurrenceBuilder,
         *,
         source_timing_preparation: SourceTimingPreparation,
+        artifact_publications: tuple[LocalArtifactPublishToken, ...] = (),
         _persistent_smb_target_formats: tuple[str, ...] | None = None,
     ) -> PreparedActionCohortProjection:
         """Freeze one State-neutral projection for later exact cohort-plan binding.
@@ -4099,8 +4101,9 @@ class EventDispatcher:
             if self.storyline_cluster_id and event.storyline_cluster_id is None:
                 event.storyline_cluster_id = self.storyline_cluster_id
             self._finalize_network_routing(event)
-            if event.file is not None and event.smb is None:
-                self._bind_artifact_publications(event, ())
+            artifact_publications = tuple(artifact_publications)
+            if artifact_publications or (event.file is not None and event.smb is None):
+                self._bind_artifact_publications(event, artifact_publications)
             binary_identity_kind = self._attach_process_binary_identity(event)
             self._attach_image_load_binary_identity(event)
             self.identity_lifecycle_planner.plan(event)
@@ -4180,6 +4183,7 @@ class EventDispatcher:
                     occurrence=occurrence,
                     projection=projection,
                     source_timing_preparation=source_timing_preparation,
+                    artifact_publications=artifact_publications,
                     authored_intent_id=authored_intent_id,
                     binary_identity_kind=binary_identity_kind,
                     facts=facts,
@@ -4556,6 +4560,18 @@ class EventDispatcher:
                 state_plan,
             )
             artifact_publications = tuple(artifact_publications)
+            if record.artifact_publications and (
+                len(record.artifact_publications) != len(artifact_publications)
+                or any(
+                    planned is not bound
+                    for planned, bound in zip(
+                        record.artifact_publications, artifact_publications, strict=True
+                    )
+                )
+            ):
+                raise EventContractError(
+                    "Action-cohort projection changed its artifact publication"
+                )
             if artifact_publications:
                 self._bind_artifact_publications(
                     record.occurrence, artifact_publications, attach=False

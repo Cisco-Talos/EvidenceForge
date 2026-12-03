@@ -209,6 +209,21 @@ def test_native_new_credentials_creator_and_target_keep_their_own_logons(tmp_pat
         {"username": "bob", "full_name": "Bob Example", "email": "bob@example.org"}
     )
     data["storyline"][0]["actor"] = "bob"
+    data["storyline"].insert(
+        0,
+        {
+            "id": "open-alice-desktop",
+            "time": "+10s",
+            "actor": "alice",
+            "system": "WS01",
+            "activity": "Alice establishes the interactive caller session",
+            "event_spacing": {"mode": "explicit_offsets", "offsets": ["0s", "5s"]},
+            "events": [
+                {"type": "logon", "logon_type": 2, "source_ip": "-"},
+                {"type": "workstation_unlock"},
+            ],
+        },
+    )
     GenerationEngine(Scenario.model_validate(data), tmp_path).generate()
     ns = {"e": "http://schemas.microsoft.com/win/2004/08/events/event"}
     security = []

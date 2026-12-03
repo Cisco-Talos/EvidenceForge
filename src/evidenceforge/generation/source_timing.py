@@ -5511,9 +5511,14 @@ class SourceTimingPlanner:
                 f"close={source_close.isoformat()}"
             )
         latest = source_close - _WFP_TRANSPORT_EPSILON
+        endpoint = event.network_endpoint
+        is_responder = (
+            endpoint.role == "responder"
+            if endpoint is not None
+            else host.ip == network.dst_ip and network.src_ip != network.dst_ip
+        )
         is_kdc_responder = (
-            host.ip == network.dst_ip
-            and network.src_ip != network.dst_ip
+            is_responder
             and network.dst_port == 88
             and network.protocol.lower() in {"tcp", "udp"}
             and network.service == "kerberos"

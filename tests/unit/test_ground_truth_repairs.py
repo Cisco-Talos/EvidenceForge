@@ -599,7 +599,10 @@ def test_zeek_payload_bytes_use_visible_stream_boundaries(
     assert (r.required["orig_bytes"], r.required["resp_bytes"]) == expected
 
 
-def test_neighboring_ntlm_records_have_distinct_native_clock_identity(tmp_path: Path) -> None:
+@pytest.mark.parametrize("kind", ["ntlm_validation", "kerberos_service"])
+def test_neighboring_windows_audits_have_distinct_native_clock_identity(
+    tmp_path: Path, kind: str
+) -> None:
     from evidenceforge.events.ground_truth_occurrence import (
         GroundTruthOccurrence,
         GroundTruthSourceExpectation,
@@ -609,28 +612,31 @@ def test_neighboring_ntlm_records_have_distinct_native_clock_identity(tmp_path: 
     at = scenario.time_window.start + timedelta(seconds=30, microseconds=198921)
     facts = {"auth": {"username": "alice", "source_ip": "CLIENT", "failure_status": "0x0"}}
     occurrence = GroundTruthOccurrence(
-        occurrence_id="ntlm",
+        occurrence_id=kind,
         action_id="action",
         intent_id="intent",
         storyline_id="story",
         section="storyline",
-        kind="ntlm_validation",
+        kind=kind,
         time=at,
         facts=facts,
     )
     expected = GroundTruthSourceExpectation(
-        expectation_id="ntlm",
+        expectation_id=kind,
         source_instance="windows_security:ws01",
         source_host="WS01",
         family="windows_security",
         format="windows_event_security",
         role="host",
-        phase="ntlm_validation",
+        phase=kind,
         expected="present",
         expected_time=at,
     )
     req = native_requirements(expected.format, occurrence.kind, facts, {}, "host")[0]
-    assert req.required == {"TargetUserName": "alice", "Workstation": "CLIENT", "Status": "0x0"}
+    if kind == "ntlm_validation":
+        assert req.required == {"TargetUserName": "alice", "Workstation": "CLIENT", "Status": "0x0"}
+    else:
+        assert req.selector == {"EventID": 4769}
     records = [
         ParsedRecord(
             source_format=expected.format,
@@ -665,6 +671,54 @@ def test_neighboring_ntlm_records_have_distinct_native_clock_identity(tmp_path: 
     )
     legacy_index = _RecordIndex({expected.format: [coarse]}, scenario)
     assert legacy_index.candidates(occurrence, expected, req.selector, "point") == [coarse]
+
+
+def test_smb_client_file_identity_uses_render_clock_and_retains_duplicates(tmp_path: Path) -> None:
+    from evidenceforge.events.ground_truth_occurrence import (
+        GroundTruthOccurrence,
+        GroundTruthSourceExpectation,
+    )
+
+    scenario = _scenario(tmp_path, [])
+    observed = scenario.time_window.start + timedelta(seconds=30, microseconds=198921)
+    at = observed + timedelta(milliseconds=10)
+    occurrence = GroundTruthOccurrence(
+        occurrence_id="read",
+        action_id="action",
+        intent_id="intent",
+        storyline_id="story",
+        section="storyline",
+        kind="smb_file_read",
+        time=at,
+        facts={"smb": {"local_file_id": "file", "local_path": "C:/report.txt"}},
+    )
+    expected = GroundTruthSourceExpectation(
+        expectation_id="read",
+        source_instance="ecar:ws01",
+        source_host="WS01",
+        family="ecar",
+        format="ecar",
+        role="source_endpoint",
+        phase="smb_file_read",
+        expected="present",
+        expected_time=at,
+        identifiers={"ecar_smb_client_file_time": observed.isoformat()},
+    )
+    rendered = observed.replace(microsecond=198000)
+    fields = {"object": "FILE", "action": "CREATE", "objectID": "file"}
+    records = [
+        ParsedRecord(
+            source_format="ecar",
+            raw="",
+            source_host="WS01",
+            line_number=index,
+            timestamp=rendered + timedelta(milliseconds=offset),
+            fields=fields,
+        )
+        for index, offset in enumerate((0, 1000, 0), start=1)
+    ]
+    index = _RecordIndex({"ecar": records}, scenario)
+    assert index.candidates(occurrence, expected, fields, "point") == [records[0], records[2]]
 
 
 def test_ecar_open_timing_witness_uses_the_opener(tmp_path: Path) -> None:

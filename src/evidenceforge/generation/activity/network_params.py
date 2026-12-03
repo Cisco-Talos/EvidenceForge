@@ -23,7 +23,7 @@ from evidenceforge.config.schemas import (
     RdpPayloadBounds,
     TlsDetectionPhaseConfig,
 )
-from evidenceforge.utils.rng import _stable_seed
+from evidenceforge.utils.rng import _stable_seed, sample_lognormal_magnitude
 
 _CACHED_DATA: dict[str, Any] | None = None
 _DEFAULT_DNS_TUNNEL_TTL_CHOICES: list[tuple[int, float]] = [
@@ -255,8 +255,10 @@ def database_payload_bytes(request_draw: int, response_draw: int) -> tuple[int, 
     workload = rng.choices(
         profile.workloads, weights=[item.weight for item in profile.workloads], k=1
     )[0]
-    request = round(rng.lognormvariate(math.log(workload.request_median_bytes), workload.sigma))
-    response = round(rng.lognormvariate(math.log(workload.response_median_bytes), workload.sigma))
+    request = round(sample_lognormal_magnitude(rng, workload.request_median_bytes, workload.sigma))
+    response = round(
+        sample_lognormal_magnitude(rng, workload.response_median_bytes, workload.sigma)
+    )
     return min(profile.max_bytes, max(1, request)), min(profile.max_bytes, max(1, response))
 
 

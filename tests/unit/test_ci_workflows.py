@@ -131,7 +131,10 @@ def test_parallel_studio_service_preserves_full_platform_coverage() -> None:
     service = jobs["studio-service"]
     assert service["needs"] == jobs["studio"]["needs"] == ["inputs"]
     assert service["strategy"]["matrix"]["os"] == ["macos-latest", "windows-2025"]
-    assert service["env"]["CI_CHECK_KIND"] == "studio-service"
+    assert service["uses"] == "./.github/workflows/ci-studio-service.yml"
+    assert workflow("ci-studio-service.yml")["jobs"]["service"]["env"]["CI_CHECK_KIND"] == (
+        "studio-service"
+    )
     assert "studio_split == 'true'" in service["if"]
     assert "studio-service" in jobs["ci-required"]["needs"]
     checks = "\n".join(step.get("run", "") for step in jobs["ci-required"]["steps"])
@@ -199,10 +202,13 @@ def test_windows_preview_keeps_normal_integration_gates() -> None:
     assert "verify_studio_windows.py" in commands
     assert "package_studio_windows.py" in commands
     native = preview["jobs"]["native-tests"]
-    assert native["runs-on"] == "windows-2025"
+    assert native["uses"] == ci["jobs"]["studio-service"]["uses"]
+    assert native["with"]["runner"] == "windows-2025"
+    assert native["with"]["run-recovery"] is True
     assert "needs" not in native and "needs" not in preview["jobs"]["preview"]
-    native_commands = "\n".join(step.get("run", "") for step in native["steps"])
-    assert "scripts.ci_native_recovery" in native_commands
+    shared = workflow("ci-studio-service.yml")["jobs"]
+    assert shared["recovery"]["uses"] == "./.github/workflows/ci-recovery.yml"
+    native_commands = "\n".join(step.get("run", "") for step in shared["service"]["steps"])
     assert "scripts.ci_studio" in native_commands
 
 
@@ -216,10 +222,10 @@ def test_windows_qualified_artifact_requires_both_native_and_installer_gates() -
         "inputs.source-gates-in-release-ci && needs.native-tests.result == 'skipped'"
         in qualified["if"]
     )
-    for name in ("preview", "native-tests"):
-        assert "source-sha" in jobs[name]["outputs"]
-        for step in jobs[name]["steps"]:
-            assert step.get("with", {}).get("name") != "preview-installer-windows-x86_64"
+    assert "source-sha" in jobs["preview"]["outputs"]
+    assert "source-sha" in workflow("ci-studio-service.yml")[True]["workflow_call"]["outputs"]
+    for step in jobs["preview"]["steps"]:
+        assert step.get("with", {}).get("name") != "preview-installer-windows-x86_64"
     script = "\n".join(step.get("run", "") for step in qualified["steps"])
     assert "$env:PACKAGE_SOURCE -ne $env:NATIVE_SOURCE" in script
     assert "$env:PACKAGE_SOURCE -ne $env:EXPECTED_SOURCE" in script

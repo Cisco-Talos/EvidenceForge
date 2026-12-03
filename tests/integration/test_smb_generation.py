@@ -12,6 +12,7 @@ import pytest
 from evidenceforge.composition import compile_scenario
 from evidenceforge.composition.packs import PackRepository
 from evidenceforge.events.content_identity import FileContentIdentity
+from evidenceforge.events.evidence_source_rules import ecar_file_object_id
 from evidenceforge.generation.engine import GenerationEngine
 from evidenceforge.generation.resource_forecast import (
     ForecastRange,
@@ -267,7 +268,7 @@ def test_batched_client_file_set_upload_preserves_identity_paths_and_direction(
     assert all(record["is_orig"] is True for record in zeek_files)
     assert all(record["orig_bytes"] > record["resp_bytes"] for record in transports)
     assert {record["objectID"] for record in client_reads} == {
-        file.file_id for file in source_files
+        ecar_file_object_id(file.file_id) for file in source_files
     }
     assert {record["objectID"] for record in client_reads}.isdisjoint(
         record["objectID"] for record in server_writes
