@@ -4,6 +4,55 @@ Detailed development history for the EvidenceForge project. Transferred from TOD
 
 ---
 
+## v3.0.0 (2026-12-03)
+
+EvidenceForge 3.0 introduces EvidenceForge Studio and simulated macOS workstations.
+This major version marks the Studio and mixed-OS simulation milestone. Existing CLI,
+agent-skill, and legacy-scenario workflows remain supported.
+
+**EvidenceForge Studio**
+
+- Author, validate, generate, resume, and evaluate scenarios from a desktop workspace.
+  Keep drafts, immutable releases, and their resolved dependencies together. Use the
+  network visualizer to inspect routes, sensors, firewall policy, and NAT in scenarios
+  and organization packs (`1a0bea4e`, `8dca987b`, `70aab625`, `8b985d37`).
+- Use the bundled routed examples, including the Talus Enterprises Acceptance Files
+  scenario, or duplicate a scenario into a project for editing. Studio can review and
+  apply exact pack changes and show their dependencies and validation findings
+  (`05f28a36`, `99d1c3ee`, `a0bcc7ca`).
+
+**Simulation and evaluation**
+
+- Model macOS 27 arm64 workstations in mixed Windows and Linux environments. Supported
+  workloads produce Endpoint Security, Unified Log, shell history, and eCAR evidence
+  within the coverage described in the [macOS simulation guide](docs/macos.md).
+- Schema-5 bundles record authored occurrences and source expectations. Evaluation
+  adds Ground Truth Agreement and can spill intermediate data to disk under a configurable
+  memory budget. Schema-3 and schema-4 bundles retain their four-pillar evaluation
+  (`9d105bb5`, `8f0365cd`, `65fa5c73`, `73212f1e`, `8d412bd5`).
+- Model endpoint file opens across platforms and correlate eCAR file lifetimes with stable
+  object UUIDs. Preserve distinct source and destination file identities for SMB uploads
+  (`800d9ad7`, `692fe014`, `25353f95`).
+- Improve synthetic record consistency across endpoint, authentication, network, and mail
+  sources. The assessment series covered Windows audit timing and identifier allocation,
+  macOS process and filesystem telemetry, SSH and RDP lifecycles, and TLS, proxy, DNS, and
+  SMTP transactions (`028f5fa1`, `51dc9b58`).
+
+**Installers and qualification**
+
+- Studio installers target Apple Silicon macOS, Ubuntu 24.04 ARM64 and x86_64, and
+  Windows 11 x86_64. They include Python, the engine, and the bundled resources.
+  Codex is a separate install for assisted authoring. The macOS DMG is ad-hoc signed
+  without Developer ID signing or notarization. The Windows installer is unsigned.
+- Release qualification checks the native builds and their installed applications,
+  including isolated startup and checkpoint resume. Runtime packaging excludes pytest,
+  and packaged verification uses private test state and local AppImage tooling
+  (`789ecb75`, `75e52418`, `6b9343d4`, `fc9e129d`).
+- The qualification and CI evidence changes introduced in RC4 preserve exact snapshot
+  identities and installer checksums (`9e03b0ef`, `ea99b23d`, `16b13103`, `71e62d1d`).
+
+The candidate and alpha entries below cover the intermediate changes since 2.1.2.
+
 ## v3.0.0rc4 (2026-11-26)
 
 Studio can now visualize networks in scenarios and organization packs. The bundled packs and
