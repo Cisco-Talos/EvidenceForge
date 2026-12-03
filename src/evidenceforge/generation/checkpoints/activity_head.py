@@ -391,6 +391,11 @@ def _capture_rdp_lifecycles(generator: ActivityGenerator) -> list[list[object]]:
             if prepared.userinit_identity is None or prepared.userinit_terminate_at is None:
                 raise CheckpointError("RDP checkpoint userinit progress lost its owner")
             expected_phases.add(f"process:{prepared.userinit_identity.object_id}")
+        if entry.session_manager_terminated:
+            manager = prepared.session_manager_identity
+            if manager is None or prepared.session_manager_terminate_at is None:
+                raise CheckpointError("RDP checkpoint SMSS progress lost its owner")
+            expected_phases.add(f"process:{manager.object_id}")
         if set(completed_phases) != expected_phases or set(timing_proofs) != (
             expected_phases - {"disconnect"}
         ):
@@ -440,6 +445,9 @@ def _capture_rdp_lifecycles(generator: ActivityGenerator) -> list[list[object]]:
                 encode_state_value(prepared.userinit_identity),
                 encode_state_value(prepared.userinit_terminate_at),
                 entry.userinit_terminated,
+                encode_state_value(prepared.session_manager_identity),
+                encode_state_value(prepared.session_manager_terminate_at),
+                entry.session_manager_terminated,
             ]
         )
     return rows
@@ -498,7 +506,7 @@ def _restore_rdp_lifecycles(generator: ActivityGenerator, rows: object) -> None:
     for row in rows:
         if (
             type(row) is not list
-            or len(row) != 23
+            or len(row) not in {23, 26}
             or type(row[0]) is not str
             or not row[0]
             or type(row[2]) is not str
@@ -517,6 +525,7 @@ def _restore_rdp_lifecycles(generator: ActivityGenerator, rows: object) -> None:
             or len(row[18]) != len(set(row[18]))
             or type(row[19]) is not list
             or type(row[22]) is not bool
+            or (len(row) == 26 and type(row[25]) is not bool)
             or row[0] in restored
         ):
             raise CheckpointCorruptionError("RDP checkpoint journal row is invalid")
@@ -535,6 +544,11 @@ def _restore_rdp_lifecycles(generator: ActivityGenerator, rows: object) -> None:
         source_termination_at = decode_state_value(row[15])
         userinit_identity = _canonical_process_identity(generator, row[20])
         userinit_terminate_at = decode_state_value(row[21])
+        manager_identity = (
+            _canonical_process_identity(generator, row[23]) if len(row) == 26 else None
+        )
+        manager_terminate_at = decode_state_value(row[24]) if len(row) == 26 else None
+        manager_terminated = len(row) == 26 and row[25]
         if (
             not isinstance(target_system, System)
             or (row[4] is not None and not isinstance(source_system, System))
@@ -565,6 +579,17 @@ def _restore_rdp_lifecycles(generator: ActivityGenerator, rows: object) -> None:
                 )
             )
             or ((userinit_identity is None) != (userinit_terminate_at is None))
+            or ((manager_identity is None) != (manager_terminate_at is None))
+            or (
+                manager_identity is not None
+                and (
+                    type(manager_terminate_at) is not datetime
+                    or manager_terminate_at.tzinfo is not UTC
+                    or manager_identity.hostname != target_system.hostname
+                    or manager_identity.initial_image.casefold() != r"c:\windows\system32\smss.exe"
+                    or not manager_identity.started_at < manager_terminate_at
+                )
+            )
         ):
             raise CheckpointCorruptionError("RDP checkpoint journal row changed type")
         manager_session = generator._rdp_session_manager.get(
@@ -592,6 +617,8 @@ def _restore_rdp_lifecycles(generator: ActivityGenerator, rows: object) -> None:
             source_tag=row[10],
             userinit_identity=userinit_identity,
             userinit_terminate_at=userinit_terminate_at,
+            session_manager_identity=manager_identity,
+            session_manager_terminate_at=manager_terminate_at,
         )
         continuation = _RdpLifecycleContinuation(
             prepared=prepared,
@@ -666,6 +693,14 @@ def _restore_rdp_lifecycles(generator: ActivityGenerator, rows: object) -> None:
             if userinit_identity is None or userinit_terminate_at is None:
                 raise CheckpointCorruptionError("RDP checkpoint userinit progress lost its owner")
             expected_phases.add(f"process:{userinit_identity.object_id}")
+        if manager_terminated:
+            if manager_identity is None or manager_terminate_at is None:
+                raise CheckpointCorruptionError("RDP checkpoint SMSS progress lost its owner")
+            manager_phase = f"process:{manager_identity.object_id}"
+            manager_proof = proofs.get(manager_phase)
+            if manager_proof is None or manager_proof.canonical_time != manager_terminate_at:
+                raise CheckpointCorruptionError("RDP checkpoint SMSS progress lost its exact time")
+            expected_phases.add(manager_phase)
         if set(row[18]) != expected_phases or set(proofs) != (expected_phases - {"disconnect"}):
             raise CheckpointCorruptionError(
                 "RDP checkpoint terminal ledger disagrees with journal progress"
@@ -691,6 +726,7 @@ def _restore_rdp_lifecycles(generator: ActivityGenerator, rows: object) -> None:
         restored_entry = _RdpLifecycleJournalEntry(
             continuation,
             userinit_terminated=row[22],
+            session_manager_terminated=manager_terminated,
             disconnect_published=row[13],
             source_terminated=row[14],
             source_termination_at=source_termination_at,

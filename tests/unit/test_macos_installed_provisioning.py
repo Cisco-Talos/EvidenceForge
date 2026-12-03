@@ -114,6 +114,9 @@ def test_provisioning_shares_binary_size_and_build_time_but_keeps_local_objects_
     assert before.metadata.modified == after.metadata.modified
     assert before.metadata.file_object_id != after.metadata.file_object_id
     assert before.metadata.born != after.metadata.born
+    assert before.metadata.device >> 24 == after.metadata.device >> 24 == 1
+    assert before.metadata.device != 0x01000001
+    assert after.metadata.device != 0x01000001
     assert before.metadata.mode == 0o100755
     assert before.metadata.uid == before.metadata.gid == 0
     assert before.metadata.allocated_blocks * 512 >= before.metadata.size_bytes
@@ -214,13 +217,16 @@ def test_binary_size_survives_seed_changes_and_order_does_not_change_local_stat(
     assert first.metadata.file_object_id != other_seed.metadata.file_object_id
 
 
-def test_provisioning_respects_release_availability_compiled_from_the_catalog() -> None:
+@pytest.mark.parametrize("release_day", [16, 19])
+def test_provisioning_respects_release_availability_compiled_from_the_catalog(
+    release_day: int,
+) -> None:
     from tests.unit.test_macos_code_signature import _application
 
-    scenario = _scenario()
+    scenario = _scenario(two_macs=True)
     application = _application()
     application.platforms["macos"].command_templates = [application.platforms["macos"].image_path]
-    available = date(2026, 10, 19)
+    available = date(2026, 10, release_day)
     application.platforms["macos"].available_from = available
     deployments = compile_deployment_registry(
         scenario,
@@ -235,8 +241,18 @@ def test_provisioning_respects_release_availability_compiled_from_the_catalog() 
     metadata = result.filesystem.observe(
         deployments, process, observed_at=process.started_at
     ).metadata
-    floor = int(datetime(2026, 10, 19, tzinfo=UTC).timestamp())
-    assert metadata.born.seconds >= floor and metadata.modified.seconds >= floor
+    other = _process(deployments, scenario, "MAC-02", path)
+    other_metadata = result.filesystem.observe(
+        deployments, other, observed_at=other.started_at
+    ).metadata
+    floor = int(datetime(2026, 10, release_day, tzinfo=UTC).timestamp())
+    assert metadata.modified == other_metadata.modified
+    assert metadata.modified.seconds < floor <= metadata.born.seconds
+    assert metadata.modified.seconds < floor <= other_metadata.born.seconds
+    if release_day == 16:
+        assert metadata.born != other_metadata.born
+    else:
+        assert metadata.born == other_metadata.born
     assert metadata.changed.seconds >= floor and metadata.accessed.seconds >= metadata.born.seconds
 
 

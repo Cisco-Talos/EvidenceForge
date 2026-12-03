@@ -1,0 +1,380 @@
+[
+  {
+    "seed": 42,
+    "requested": [
+      null,
+      null
+    ],
+    "client_tunnel": [
+      654,
+      3915
+    ],
+    "origin": [
+      760,
+      4489
+    ],
+    "tls": "TLSv12",
+    "certificate_files": 2,
+    "matched_directions": [
+      false,
+      false
+    ]
+  },
+  {
+    "seed": 42,
+    "requested": [
+      100,
+      200
+    ],
+    "client_tunnel": [
+      654,
+      3915
+    ],
+    "origin": [
+      760,
+      4489
+    ],
+    "tls": "TLSv12",
+    "certificate_files": 2,
+    "matched_directions": [
+      false,
+      false
+    ]
+  },
+  {
+    "seed": 42,
+    "requested": [
+      5000,
+      10000
+    ],
+    "client_tunnel": [
+      5000,
+      10000
+    ],
+    "origin": [
+      5000,
+      10000
+    ],
+    "tls": "TLSv12",
+    "certificate_files": 2,
+    "matched_directions": [
+      true,
+      true
+    ]
+  },
+  {
+    "seed": 43,
+    "requested": [
+      null,
+      null
+    ],
+    "client_tunnel": [
+      421,
+      1117
+    ],
+    "origin": [
+      494,
+      2927
+    ],
+    "tls": "TLSv13",
+    "certificate_files": 0,
+    "matched_directions": [
+      false,
+      false
+    ]
+  },
+  {
+    "seed": 43,
+    "requested": [
+      100,
+      200
+    ],
+    "client_tunnel": [
+      421,
+      1117
+    ],
+    "origin": [
+      725,
+      2940
+    ],
+    "tls": "TLSv13",
+    "certificate_files": 0,
+    "matched_directions": [
+      false,
+      false
+    ]
+  },
+  {
+    "seed": 43,
+    "requested": [
+      5000,
+      10000
+    ],
+    "client_tunnel": [
+      5000,
+      10000
+    ],
+    "origin": [
+      5000,
+      10000
+    ],
+    "tls": "TLSv13",
+    "certificate_files": 0,
+    "matched_directions": [
+      true,
+      true
+    ]
+  },
+  {
+    "seed": 44,
+    "requested": [
+      null,
+      null
+    ],
+    "client_tunnel": [
+      748,
+      3903
+    ],
+    "origin": [
+      791,
+      3954
+    ],
+    "tls": "TLSv13",
+    "certificate_files": 0,
+    "matched_directions": [
+      false,
+      false
+    ]
+  },
+  {
+    "seed": 44,
+    "requested": [
+      100,
+      200
+    ],
+    "client_tunnel": [
+      748,
+      3903
+    ],
+    "origin": [
+      791,
+      3954
+    ],
+    "tls": "TLSv13",
+    "certificate_files": 0,
+    "matched_directions": [
+      false,
+      false
+    ]
+  },
+  {
+    "seed": 44,
+    "requested": [
+      5000,
+      10000
+    ],
+    "client_tunnel": [
+      5000,
+      10000
+    ],
+    "origin": [
+      5000,
+      10000
+    ],
+    "tls": "TLSv13",
+    "certificate_files": 0,
+    "matched_directions": [
+      true,
+      true
+    ]
+  },
+  {
+    "seed": 45,
+    "requested": [
+      null,
+      null
+    ],
+    "client_tunnel": [
+      310,
+      3532
+    ],
+    "origin": [
+      581,
+      3532
+    ],
+    "tls": "TLSv13",
+    "certificate_files": 0,
+    "matched_directions": [
+      false,
+      true
+    ]
+  },
+  {
+    "seed": 45,
+    "requested": [
+      100,
+      200
+    ],
+    "client_tunnel": [
+      310,
+      3532
+    ],
+    "origin": [
+      736,
+      3596
+    ],
+    "tls": "TLSv13",
+    "certificate_files": 0,
+    "matched_directions": [
+      false,
+      false
+    ]
+  },
+  {
+    "seed": 45,
+    "requested": [
+      5000,
+      10000
+    ],
+    "client_tunnel": [
+      5000,
+      10000
+    ],
+    "origin": [
+      5000,
+      10000
+    ],
+    "tls": "TLSv13",
+    "certificate_files": 0,
+    "matched_directions": [
+      true,
+      true
+    ]
+  },
+  {
+    "seed": 46,
+    "requested": [
+      null,
+      null
+    ],
+    "client_tunnel": [
+      407,
+      2742
+    ],
+    "origin": [
+      570,
+      4452
+    ],
+    "tls": "TLSv12",
+    "certificate_files": 2,
+    "matched_directions": [
+      false,
+      false
+    ]
+  },
+  {
+    "seed": 46,
+    "requested": [
+      100,
+      200
+    ],
+    "client_tunnel": [
+      407,
+      2742
+    ],
+    "origin": [
+      802,
+      4374
+    ],
+    "tls": "TLSv12",
+    "certificate_files": 2,
+    "matched_directions": [
+      false,
+      false
+    ]
+  },
+  {
+    "seed": 46,
+    "requested": [
+      5000,
+      10000
+    ],
+    "client_tunnel": [
+      5000,
+      10000
+    ],
+    "origin": [
+      5000,
+      10000
+    ],
+    "tls": "TLSv12",
+    "certificate_files": 2,
+    "matched_directions": [
+      true,
+      true
+    ]
+  },
+  {
+    "seed": 47,
+    "requested": [
+      null,
+      null
+    ],
+    "client_tunnel": [
+      818,
+      1499
+    ],
+    "origin": [
+      626,
+      3670
+    ],
+    "tls": "TLSv12",
+    "certificate_files": 2,
+    "matched_directions": [
+      false,
+      false
+    ]
+  },
+  {
+    "seed": 47,
+    "requested": [
+      100,
+      200
+    ],
+    "client_tunnel": [
+      818,
+      1499
+    ],
+    "origin": [
+      428,
+      3663
+    ],
+    "tls": "TLSv12",
+    "certificate_files": 2,
+    "matched_directions": [
+      false,
+      false
+    ]
+  },
+  {
+    "seed": 47,
+    "requested": [
+      5000,
+      10000
+    ],
+    "client_tunnel": [
+      5000,
+      10000
+    ],
+    "origin": [
+      5000,
+      10000
+    ],
+    "tls": "TLSv12",
+    "certificate_files": 2,
+    "matched_directions": [
+      true,
+      true
+    ]
+  }
+]

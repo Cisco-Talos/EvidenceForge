@@ -28,6 +28,7 @@ from evidenceforge.events.contexts import (
     ProcessAccessContext,
     ProcessContext,
     SmbContext,
+    SyslogContext,
 )
 from evidenceforge.events.identity import (
     EventIdentityPlan,
@@ -456,6 +457,91 @@ def test_samba_session_and_file_follow_admitted_ecar_flow() -> None:
     ]
     assert flow_frontier < login_time < file_time < logout_time
     assert planned_file.timestamp == base + timedelta(milliseconds=200)
+
+
+def test_samba_syslog_projects_through_the_receiver_clock() -> None:
+    """Samba observations use the Linux receiver's clock, even with a different client."""
+    base = _base_time()
+    planner = SourceTimingPlanner(
+        "enterprise_standard",
+        timing_runtime=TimingRuntime(reference_time=base, namespace="samba-receiver-clock"),
+    )
+    server = HostContext(
+        hostname="FILER-01",
+        ip="10.30.0.20",
+        os="Ubuntu Server 24.04",
+        os_category="linux",
+        system_type="server",
+    )
+    client = replace(server, hostname="CLIENT-01", ip="10.30.0.10")
+    event = OccurrenceBuilder(
+        timestamp=base,
+        event_type="logon",
+        src_host=client,
+        dst_host=server,
+        auth=AuthContext(username="viewer", session_kind="smb"),
+        lifecycle=ActionLifecycleContext("share-access", base, "start"),
+    )
+    delay = timedelta(milliseconds=127)
+    planned = planner.plan_event(event, "syslog", observation_delay=delay)
+    server_clock = planner.endpoint_clock_adjustment_for_host(
+        hostname=server.hostname, os_category=server.os_category, timestamp=base + delay
+    )
+    client_clock = planner.endpoint_clock_adjustment_for_host(
+        hostname=client.hostname, os_category=client.os_category, timestamp=base + delay
+    )
+    assert server_clock not in {timedelta(0), client_clock}
+    assert planned.timestamp == base + delay + server_clock
+    assert planned.source_timing is not None and planned.source_timing.canonical_timestamp == base
+
+
+@pytest.mark.parametrize(
+    ("app", "kind", "message"),
+    [
+        ("sshd", "syslog", "Accepted publickey for analyst from 10.30.0.10 port 40123 ssh2"),
+        ("systemd-logind", "syslog", "New session 42 of user analyst."),
+        ("sshd", "logoff", "pam_unix(sshd:session): session closed for user analyst"),
+    ],
+)
+def test_linux_ssh_syslog_projects_through_the_receiver_clock(
+    app: str, kind: str, message: str
+) -> None:
+    base = _base_time()
+    planner = SourceTimingPlanner(
+        "enterprise_standard",
+        timing_runtime=TimingRuntime(reference_time=base, namespace="samba-receiver-clock"),
+    )
+    host = HostContext(
+        hostname="FILER-01",
+        ip="10.30.0.20",
+        os="Ubuntu Server 24.04",
+        os_category="linux",
+        system_type="server",
+    )
+    event = OccurrenceBuilder(
+        timestamp=base,
+        event_type=kind,
+        src_host=host if kind == "syslog" else None,
+        dst_host=host if kind == "logoff" else None,
+        auth=AuthContext(
+            username="analyst",
+            logon_type=10,
+            logon_id="0x1234",
+            source_ip="10.30.0.10",
+            source_port=40123,
+            session_id=42,
+        ),
+        syslog=SyslogContext(app_name=app, pid=1942, message=message),
+    )
+    delay = timedelta(milliseconds=127)
+    planned = planner.plan_event(event, "syslog", observation_delay=delay)
+    adjustment = planner.endpoint_clock_adjustment_for_host(
+        hostname=host.hostname, os_category=host.os_category, timestamp=base
+    )
+    assert adjustment != timedelta(0)
+    assert planned.timestamp == base + adjustment
+    assert planned.source_timing is not None and planned.source_timing.canonical_timestamp == base
+    assert planned.source_timing.observation_delays["syslog"] == delay
 
 
 def test_ecar_logout_finalized_time_consumes_bundle_closure_plan() -> None:

@@ -22,8 +22,11 @@
 
 """Helpers for source-native Windows process and thread identifiers."""
 
+import hashlib
 import random
-from typing import Any
+from typing import Any, NamedTuple
+
+from evidenceforge.utils.rng import _stable_seed
 
 
 def align_windows_id(value: int) -> int:
@@ -66,3 +69,28 @@ def windows_id_randint(rng: random.Random, minimum: int, maximum: int) -> int:
     if aligned_minimum > aligned_maximum:
         return align_windows_id(minimum)
     return rng.randrange(aligned_minimum, aligned_maximum + 1, 4)
+
+
+class SysmonProviderIds(NamedTuple):
+    """Stable identities occupied by a host's modeled Sysmon provider."""
+
+    pid: int
+    threads: tuple[int, ...]
+
+    @property
+    def reserved(self) -> tuple[int, ...]:
+        return (self.pid, *self.threads)
+
+
+def sysmon_provider_ids(hostname: str) -> SysmonProviderIds:
+    """Return the IDs the source projects and Windows allocation must reserve."""
+    digest = hashlib.md5(f"sysmon:{hostname}".encode(), usedforsecurity=False).digest()
+    pid = align_windows_id(1800 + int.from_bytes(digest, "big") % 1200)
+    rng = random.Random(_stable_seed(f"sysmon_threads_{hostname}"))
+    pool_size = rng.randint(3, 5)
+    threads: list[int] = []
+    while len(threads) < pool_size:
+        tid = windows_id_randint(rng, 1000, 5000)
+        if tid != pid and tid not in threads:
+            threads.append(tid)
+    return SysmonProviderIds(pid, tuple(threads))

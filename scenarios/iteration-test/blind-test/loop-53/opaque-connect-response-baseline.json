@@ -1,0 +1,110 @@
+{
+  "counts": {
+    "opaque_successes": 916,
+    "unique_joins_both_sides": 811,
+    "confirmed_originator_payload": 727,
+    "confirmed_client_payload": 727,
+    "no_reported_gaps": 552,
+    "exact_downstream_match": 504,
+    "upstream_exceeds_relay": 36,
+    "relayed_exceeds_upstream": 12
+  },
+  "downstream_excess": [
+    {
+      "proxy_line": 43,
+      "target": "ctldl.windowsupdate.com:443",
+      "client_uid": "CD7iY6KOgCqxvsfvC5",
+      "origin_uid": "C0efRabI5erZLybCEei",
+      "relayed_bytes": 2962,
+      "origin_payload_bytes": 2489
+    },
+    {
+      "proxy_line": 1330,
+      "target": "onedrive.live.com:443",
+      "client_uid": "CAdv1NXq0fdEavotj",
+      "origin_uid": "C8IOEiyCf3e2NfDjO",
+      "relayed_bytes": 3448,
+      "origin_payload_bytes": 2938
+    },
+    {
+      "proxy_line": 1372,
+      "target": "13-236-156-181.microsoft.com:443",
+      "client_uid": "CFGAa4qGUECZuDCus",
+      "origin_uid": "CnqJ5MO2DeIZNPAtoIq",
+      "relayed_bytes": 1330,
+      "origin_payload_bytes": 1302
+    },
+    {
+      "proxy_line": 1405,
+      "target": "pypi.org:443",
+      "client_uid": "CNQdP7PePDALf4mRHk",
+      "origin_uid": "C8oadH4cC8dF8M4Xwf",
+      "relayed_bytes": 2863,
+      "origin_payload_bytes": 1582
+    },
+    {
+      "proxy_line": 1954,
+      "target": "login.microsoftonline.com:443",
+      "client_uid": "C4YhgT7jLIolXH8WsQ",
+      "origin_uid": "CZNXXZuEbc8DII23hSM",
+      "relayed_bytes": 3248,
+      "origin_payload_bytes": 2631
+    },
+    {
+      "proxy_line": 2276,
+      "target": "sharepoint.com:443",
+      "client_uid": "Cz6koa7Vnh4kZME43D",
+      "origin_uid": "CWlNmjYC41L1bM96k",
+      "relayed_bytes": 4427,
+      "origin_payload_bytes": 4209
+    },
+    {
+      "proxy_line": 2285,
+      "target": "content.dropboxapi.com:443",
+      "client_uid": "CGW3yiKjyBOC828vkP",
+      "origin_uid": "CZ0BQUkbIzEEhphDwm",
+      "relayed_bytes": 3057,
+      "origin_payload_bytes": 2750
+    },
+    {
+      "proxy_line": 2442,
+      "target": "20-205-79-152.microsoft.com:443",
+      "client_uid": "CKeznFaMBuzRdqsMxb",
+      "origin_uid": "C9Fl40ZuNZz7ASL7Qsd",
+      "relayed_bytes": 4064,
+      "origin_payload_bytes": 1730
+    },
+    {
+      "proxy_line": 3107,
+      "target": "receiver.citrix.com:443",
+      "client_uid": "C7UO2wo37pZ7icRMZ4",
+      "origin_uid": "CeGvNM5L1rDgOeQsCE",
+      "relayed_bytes": 2828,
+      "origin_payload_bytes": 2773
+    },
+    {
+      "proxy_line": 3820,
+      "target": "server-34-104-145-3.fra56.r.cloudfront.net:443",
+      "client_uid": "Cf3MBwIJoAFh4CYEsQ",
+      "origin_uid": "ClxGU1gNqr0c69hYX8",
+      "relayed_bytes": 4383,
+      "origin_payload_bytes": 3200
+    },
+    {
+      "proxy_line": 4012,
+      "target": "public.tableau.com:443",
+      "client_uid": "CdO3piqI5gB9ViLRl2",
+      "origin_uid": "CPnsmBXzi4HhYual73",
+      "relayed_bytes": 3814,
+      "origin_payload_bytes": 2128
+    },
+    {
+      "proxy_line": 4250,
+      "target": "login.microsoftonline.com:443",
+      "client_uid": "CJFdsRmKo7zrzviaEJ",
+      "origin_uid": "CCQ6yy9zJu4x4QMu3",
+      "relayed_bytes": 3407,
+      "origin_payload_bytes": 1833
+    }
+  ]
+}

@@ -1,0 +1,526 @@
+{
+  "joined": 52,
+  "endpoint_login_before_accept": 0,
+  "earliest_endpoint_login_relative_to_accept_ms": 55.465,
+  "accepted_before_observed_zeek_start": 0,
+  "per_host_counts": {
+    "APP-INT-01": {
+      "count": 8,
+      "inversions": 0
+    },
+    "DB-PROD-01": {
+      "count": 6,
+      "inversions": 0
+    },
+    "FILE-LNX-01": {
+      "count": 5,
+      "inversions": 0
+    },
+    "LOG-MON-01": {
+      "count": 3,
+      "inversions": 0
+    },
+    "MAIL-CLIN-01": {
+      "count": 7,
+      "inversions": 0
+    },
+    "MAIL-EDGE-01": {
+      "count": 8,
+      "inversions": 0
+    },
+    "PROXY-01": {
+      "count": 9,
+      "inversions": 0
+    },
+    "WEB-EXT-01": {
+      "count": 6,
+      "inversions": 0
+    }
+  },
+  "per_host": {
+    "APP-INT-01": [
+      {
+        "user": "aisha.johnson",
+        "source_ip": "10.10.1.35",
+        "source_port": 50169,
+        "method": "publickey",
+        "native_auth_at": "2026-11-02T13:02:23.581402Z",
+        "ecar_minus_sshd_ms": 720.598,
+        "closest_zeek_minus_sshd_ms": -6982.528
+      },
+      {
+        "user": "lina.nguyen",
+        "source_ip": "10.10.1.21",
+        "source_port": 58798,
+        "method": "password",
+        "native_auth_at": "2026-11-02T13:41:54.303414Z",
+        "ecar_minus_sshd_ms": 548.586,
+        "closest_zeek_minus_sshd_ms": -7603.861
+      },
+      {
+        "user": "root",
+        "source_ip": "10.10.3.10",
+        "source_port": 40944,
+        "method": "password",
+        "native_auth_at": "2026-11-02T15:15:13.406050Z",
+        "ecar_minus_sshd_ms": 165.95,
+        "closest_zeek_minus_sshd_ms": -11700.353
+      },
+      {
+        "user": "aisha.johnson",
+        "source_ip": "10.10.1.35",
+        "source_port": 54231,
+        "method": "publickey",
+        "native_auth_at": "2026-11-02T16:47:25.176716Z",
+        "ecar_minus_sshd_ms": 111.284,
+        "closest_zeek_minus_sshd_ms": -10640.723
+      },
+      {
+        "user": "maya.ross",
+        "source_ip": "10.10.1.41",
+        "source_port": 63885,
+        "method": "password",
+        "native_auth_at": "2026-11-02T17:02:27.937154Z",
+        "ecar_minus_sshd_ms": 115.846,
+        "closest_zeek_minus_sshd_ms": -15495.308
+      },
+      {
+        "user": "marcus.chen",
+        "source_ip": "10.10.1.31",
+        "source_port": 50437,
+        "method": "publickey",
+        "native_auth_at": "2026-11-02T17:50:26.011961Z",
+        "ecar_minus_sshd_ms": 159.039,
+        "closest_zeek_minus_sshd_ms": -14012.792
+      },
+      {
+        "user": "root",
+        "source_ip": "10.10.4.10",
+        "source_port": 55021,
+        "method": "publickey",
+        "native_auth_at": "2026-11-02T18:15:58.861213Z",
+        "ecar_minus_sshd_ms": 571.787,
+        "closest_zeek_minus_sshd_ms": -6797.727
+      },
+      {
+        "user": "aisha.johnson",
+        "source_ip": "10.10.1.35",
+        "source_port": 53988,
+        "method": "publickey",
+        "native_auth_at": "2026-11-02T18:20:54.687535Z",
+        "ecar_minus_sshd_ms": 55.465,
+        "closest_zeek_minus_sshd_ms": null
+      }
+    ],
+    "DB-PROD-01": [
+      {
+        "user": "aisha.johnson",
+        "source_ip": "10.10.1.35",
+        "source_port": 63053,
+        "method": "publickey",
+        "native_auth_at": "2026-11-02T14:13:22.047232Z",
+        "ecar_minus_sshd_ms": 72.768,
+        "closest_zeek_minus_sshd_ms": -10820.739
+      },
+      {
+        "user": "lina.nguyen",
+        "source_ip": "10.10.1.21",
+        "source_port": 56633,
+        "method": "password",
+        "native_auth_at": "2026-11-02T14:42:56.111299Z",
+        "ecar_minus_sshd_ms": 160.701,
+        "closest_zeek_minus_sshd_ms": -14055.262
+      },
+      {
+        "user": "aisha.johnson",
+        "source_ip": "10.10.1.35",
+        "source_port": 56008,
+        "method": "publickey",
+        "native_auth_at": "2026-11-02T15:16:56.400408Z",
+        "ecar_minus_sshd_ms": 150.592,
+        "closest_zeek_minus_sshd_ms": -9924.631
+      },
+      {
+        "user": "marcus.chen",
+        "source_ip": "10.10.1.31",
+        "source_port": 51501,
+        "method": "publickey",
+        "native_auth_at": "2026-11-02T15:45:19.162419Z",
+        "ecar_minus_sshd_ms": 170.581,
+        "closest_zeek_minus_sshd_ms": -9496.102
+      },
+      {
+        "user": "marcus.chen",
+        "source_ip": "10.10.1.31",
+        "source_port": 56493,
+        "method": "publickey",
+        "native_auth_at": "2026-11-02T17:30:32.560457Z",
+        "ecar_minus_sshd_ms": 75.543,
+        "closest_zeek_minus_sshd_ms": -10970.182
+      },
+      {
+        "user": "root",
+        "source_ip": "10.10.2.30",
+        "source_port": 40715,
+        "method": "password",
+        "native_auth_at": "2026-11-02T18:15:10.145054Z",
+        "ecar_minus_sshd_ms": 79.946,
+        "closest_zeek_minus_sshd_ms": -16670.452
+      }
+    ],
+    "FILE-LNX-01": [
+      {
+        "user": "priya.patel",
+        "source_ip": "10.10.1.32",
+        "source_port": 65123,
+        "method": "publickey",
+        "native_auth_at": "2026-11-02T14:02:30.946914Z",
+        "ecar_minus_sshd_ms": 763.086,
+        "closest_zeek_minus_sshd_ms": -8883.268
+      },
+      {
+        "user": "marcus.chen",
+        "source_ip": "10.10.1.31",
+        "source_port": 55582,
+        "method": "password",
+        "native_auth_at": "2026-11-02T14:11:57.431304Z",
+        "ecar_minus_sshd_ms": 118.696,
+        "closest_zeek_minus_sshd_ms": -11475.089
+      },
+      {
+        "user": "priya.patel",
+        "source_ip": "10.10.1.32",
+        "source_port": 53348,
+        "method": "publickey",
+        "native_auth_at": "2026-11-02T16:29:24.045717Z",
+        "ecar_minus_sshd_ms": 78.283,
+        "closest_zeek_minus_sshd_ms": -11534.387
+      },
+      {
+        "user": "aisha.johnson",
+        "source_ip": "10.10.1.35",
+        "source_port": 55088,
+        "method": "publickey",
+        "native_auth_at": "2026-11-02T17:06:58.606450Z",
+        "ecar_minus_sshd_ms": 63.55,
+        "closest_zeek_minus_sshd_ms": -11204.222
+      },
+      {
+        "user": "priya.patel",
+        "source_ip": "10.10.1.32",
+        "source_port": 51053,
+        "method": "publickey",
+        "native_auth_at": "2026-11-02T17:57:28.409605Z",
+        "ecar_minus_sshd_ms": 118.395,
+        "closest_zeek_minus_sshd_ms": -11826.73
+      }
+    ],
+    "LOG-MON-01": [
+      {
+        "user": "priya.patel",
+        "source_ip": "10.10.1.32",
+        "source_port": 59879,
+        "method": "publickey",
+        "native_auth_at": "2026-11-02T15:06:04.614867Z",
+        "ecar_minus_sshd_ms": 154.133,
+        "closest_zeek_minus_sshd_ms": -8994.179
+      },
+      {
+        "user": "priya.patel",
+        "source_ip": "10.10.1.32",
+        "source_port": 51431,
+        "method": "publickey",
+        "native_auth_at": "2026-11-02T16:41:56.979839Z",
+        "ecar_minus_sshd_ms": 119.161,
+        "closest_zeek_minus_sshd_ms": -10135.97
+      },
+      {
+        "user": "priya.patel",
+        "source_ip": "10.10.1.32",
+        "source_port": 65153,
+        "method": "publickey",
+        "native_auth_at": "2026-11-02T18:58:30.841180Z",
+        "ecar_minus_sshd_ms": 115.82,
+        "closest_zeek_minus_sshd_ms": null
+      }
+    ],
+    "MAIL-CLIN-01": [
+      {
+        "user": "marcus.chen",
+        "source_ip": "10.10.1.31",
+        "source_port": 52173,
+        "method": "publickey",
+        "native_auth_at": "2026-11-02T13:36:54.378794Z",
+        "ecar_minus_sshd_ms": 167.206,
+        "closest_zeek_minus_sshd_ms": -10112.025
+      },
+      {
+        "user": "aisha.johnson",
+        "source_ip": "10.10.1.35",
+        "source_port": 49715,
+        "method": "password",
+        "native_auth_at": "2026-11-02T13:41:59.967805Z",
+        "ecar_minus_sshd_ms": 860.195,
+        "closest_zeek_minus_sshd_ms": -7934.319
+      },
+      {
+        "user": "marcus.chen",
+        "source_ip": "10.10.1.31",
+        "source_port": 58672,
+        "method": "publickey",
+        "native_auth_at": "2026-11-02T14:51:48.170535Z",
+        "ecar_minus_sshd_ms": 146.465,
+        "closest_zeek_minus_sshd_ms": -9734.633
+      },
+      {
+        "user": "marcus.chen",
+        "source_ip": "10.10.1.31",
+        "source_port": 62706,
+        "method": "publickey",
+        "native_auth_at": "2026-11-02T15:14:01.748629Z",
+        "ecar_minus_sshd_ms": 65.371,
+        "closest_zeek_minus_sshd_ms": -10192.732
+      },
+      {
+        "user": "marcus.chen",
+        "source_ip": "10.10.1.31",
+        "source_port": 56227,
+        "method": "publickey",
+        "native_auth_at": "2026-11-02T16:45:22.303333Z",
+        "ecar_minus_sshd_ms": 122.667,
+        "closest_zeek_minus_sshd_ms": -9595.967
+      },
+      {
+        "user": "aisha.johnson",
+        "source_ip": "10.10.1.35",
+        "source_port": 59981,
+        "method": "password",
+        "native_auth_at": "2026-11-02T17:08:42.625741Z",
+        "ecar_minus_sshd_ms": 97.259,
+        "closest_zeek_minus_sshd_ms": -10912.473
+      },
+      {
+        "user": "marcus.chen",
+        "source_ip": "10.10.1.31",
+        "source_port": 49968,
+        "method": "publickey",
+        "native_auth_at": "2026-11-02T17:40:58.464232Z",
+        "ecar_minus_sshd_ms": 62.768,
+        "closest_zeek_minus_sshd_ms": -10278.159
+      }
+    ],
+    "MAIL-EDGE-01": [
+      {
+        "user": "marcus.chen",
+        "source_ip": "10.10.1.31",
+        "source_port": 53127,
+        "method": "publickey",
+        "native_auth_at": "2026-11-02T13:55:36.237525Z",
+        "ecar_minus_sshd_ms": 64.475,
+        "closest_zeek_minus_sshd_ms": -9729.021
+      },
+      {
+        "user": "marcus.chen",
+        "source_ip": "10.10.1.31",
+        "source_port": 58223,
+        "method": "publickey",
+        "native_auth_at": "2026-11-02T14:25:13.524921Z",
+        "ecar_minus_sshd_ms": 87.079,
+        "closest_zeek_minus_sshd_ms": -8964.526
+      },
+      {
+        "user": "marcus.chen",
+        "source_ip": "10.10.1.31",
+        "source_port": 55348,
+        "method": "publickey",
+        "native_auth_at": "2026-11-02T15:26:13.086771Z",
+        "ecar_minus_sshd_ms": 81.229,
+        "closest_zeek_minus_sshd_ms": -9957.457
+      },
+      {
+        "user": "marcus.chen",
+        "source_ip": "10.10.1.31",
+        "source_port": 64746,
+        "method": "publickey",
+        "native_auth_at": "2026-11-02T15:47:22.566685Z",
+        "ecar_minus_sshd_ms": 166.315,
+        "closest_zeek_minus_sshd_ms": -10109.426
+      },
+      {
+        "user": "aisha.johnson",
+        "source_ip": "10.10.1.35",
+        "source_port": 50381,
+        "method": "publickey",
+        "native_auth_at": "2026-11-02T16:58:37.319049Z",
+        "ecar_minus_sshd_ms": 81.951,
+        "closest_zeek_minus_sshd_ms": -10807.889
+      },
+      {
+        "user": "aisha.johnson",
+        "source_ip": "10.10.1.35",
+        "source_port": 49312,
+        "method": "publickey",
+        "native_auth_at": "2026-11-02T17:18:53.795978Z",
+        "ecar_minus_sshd_ms": 163.022,
+        "closest_zeek_minus_sshd_ms": -10017.286
+      },
+      {
+        "user": "aisha.johnson",
+        "source_ip": "10.10.1.35",
+        "source_port": 55739,
+        "method": "publickey",
+        "native_auth_at": "2026-11-02T18:03:36.284494Z",
+        "ecar_minus_sshd_ms": 178.506,
+        "closest_zeek_minus_sshd_ms": null
+      },
+      {
+        "user": "marcus.chen",
+        "source_ip": "10.10.1.31",
+        "source_port": 62732,
+        "method": "publickey",
+        "native_auth_at": "2026-11-02T18:39:23.159479Z",
+        "ecar_minus_sshd_ms": 111.521,
+        "closest_zeek_minus_sshd_ms": null
+      }
+    ],
+    "PROXY-01": [
+      {
+        "user": "priya.patel",
+        "source_ip": "10.10.1.32",
+        "source_port": 50078,
+        "method": "publickey",
+        "native_auth_at": "2026-11-02T13:08:16.080494Z",
+        "ecar_minus_sshd_ms": 604.506,
+        "closest_zeek_minus_sshd_ms": -6575.027
+      },
+      {
+        "user": "aisha.johnson",
+        "source_ip": "10.10.1.35",
+        "source_port": 63126,
+        "method": "publickey",
+        "native_auth_at": "2026-11-02T13:47:22.393882Z",
+        "ecar_minus_sshd_ms": 597.118,
+        "closest_zeek_minus_sshd_ms": -6788.799
+      },
+      {
+        "user": "priya.patel",
+        "source_ip": "10.10.1.32",
+        "source_port": 51310,
+        "method": "publickey",
+        "native_auth_at": "2026-11-02T14:08:12.988031Z",
+        "ecar_minus_sshd_ms": 639.969,
+        "closest_zeek_minus_sshd_ms": -5984.865
+      },
+      {
+        "user": "priya.patel",
+        "source_ip": "10.10.1.32",
+        "source_port": 61018,
+        "method": "publickey",
+        "native_auth_at": "2026-11-02T14:30:50.719473Z",
+        "ecar_minus_sshd_ms": 613.527,
+        "closest_zeek_minus_sshd_ms": -5705.803
+      },
+      {
+        "user": "priya.patel",
+        "source_ip": "10.10.1.32",
+        "source_port": 65052,
+        "method": "publickey",
+        "native_auth_at": "2026-11-02T15:13:23.740474Z",
+        "ecar_minus_sshd_ms": 92.526,
+        "closest_zeek_minus_sshd_ms": -10193.867
+      },
+      {
+        "user": "marcus.chen",
+        "source_ip": "10.10.1.31",
+        "source_port": 62224,
+        "method": "publickey",
+        "native_auth_at": "2026-11-02T15:44:21.764126Z",
+        "ecar_minus_sshd_ms": 137.874,
+        "closest_zeek_minus_sshd_ms": -8867.051
+      },
+      {
+        "user": "aisha.johnson",
+        "source_ip": "10.10.1.35",
+        "source_port": 61326,
+        "method": "publickey",
+        "native_auth_at": "2026-11-02T16:01:35.401713Z",
+        "ecar_minus_sshd_ms": 183.287,
+        "closest_zeek_minus_sshd_ms": -10265.164
+      },
+      {
+        "user": "marcus.chen",
+        "source_ip": "10.10.1.31",
+        "source_port": 61727,
+        "method": "publickey",
+        "native_auth_at": "2026-11-02T16:12:40.007018Z",
+        "ecar_minus_sshd_ms": 106.982,
+        "closest_zeek_minus_sshd_ms": -9416.191
+      },
+      {
+        "user": "aisha.johnson",
+        "source_ip": "10.10.1.35",
+        "source_port": 50104,
+        "method": "publickey",
+        "native_auth_at": "2026-11-02T18:12:27.137948Z",
+        "ecar_minus_sshd_ms": 89.052,
+        "closest_zeek_minus_sshd_ms": null
+      }
+    ],
+    "WEB-EXT-01": [
+      {
+        "user": "lina.nguyen",
+        "source_ip": "10.10.1.21",
+        "source_port": 42271,
+        "method": "publickey",
+        "native_auth_at": "2026-11-02T13:41:20.582157Z",
+        "ecar_minus_sshd_ms": 749.843,
+        "closest_zeek_minus_sshd_ms": -6097.151
+      },
+      {
+        "user": "root",
+        "source_ip": "10.10.1.32",
+        "source_port": 55537,
+        "method": "password",
+        "native_auth_at": "2026-11-02T14:39:37.134610Z",
+        "ecar_minus_sshd_ms": 146.39,
+        "closest_zeek_minus_sshd_ms": -10769.255
+      },
+      {
+        "user": "aisha.johnson",
+        "source_ip": "10.10.1.35",
+        "source_port": 53776,
+        "method": "publickey",
+        "native_auth_at": "2026-11-02T15:02:06.687095Z",
+        "ecar_minus_sshd_ms": 176.905,
+        "closest_zeek_minus_sshd_ms": -9706.967
+      },
+      {
+        "user": "aisha.johnson",
+        "source_ip": "10.10.1.35",
+        "source_port": 59054,
+        "method": "publickey",
+        "native_auth_at": "2026-11-02T16:53:46.856851Z",
+        "ecar_minus_sshd_ms": 121.149,
+        "closest_zeek_minus_sshd_ms": -9845.92
+      },
+      {
+        "user": "aisha.johnson",
+        "source_ip": "10.10.1.35",
+        "source_port": 62513,
+        "method": "publickey",
+        "native_auth_at": "2026-11-02T17:50:37.982118Z",
+        "ecar_minus_sshd_ms": 176.882,
+        "closest_zeek_minus_sshd_ms": -9442.8
+      },
+      {
+        "user": "root",
+        "source_ip": "10.10.1.42",
+        "source_port": 60495,
+        "method": "publickey",
+        "native_auth_at": "2026-11-02T18:40:19.128518Z",
+        "ecar_minus_sshd_ms": 798.482,
+        "closest_zeek_minus_sshd_ms": null
+      }
+    ]
+  }
+}

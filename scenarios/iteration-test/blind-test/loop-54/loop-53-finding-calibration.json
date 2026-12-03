@@ -1,0 +1,39 @@
+{
+  "dns": {
+    "counts": {
+      "matches": 271,
+      "apparent_shortfall_with_presentation_as_data": 86,
+      "shortfall_after_decoding_native_presentation": 0
+    },
+    "example": {
+      "uid": "CkoRbhL4EsEFPOAVR1v",
+      "question_wire_bytes": 69,
+      "character_strings": 1,
+      "rdata_wire_bytes": 21,
+      "minimum_response_with_owner_pointer": 114,
+      "recorded_response_bytes": 114
+    }
+  },
+  "smb": [
+    {
+      "format": "zeek_conn",
+      "expected": "absent",
+      "reason": "modeled_collection_loss",
+      "identifiers": {
+        "dst_ip": "10.10.2.20",
+        "src_ip": "10.10.1.22",
+        "zeek_uid": "CA85o9gpoNb3K428f8"
+      }
+    },
+    {
+      "format": "zeek_smb_mapping",
+      "expected": "present",
+      "reason": null,
+      "identifiers": {
+        "dst_ip": "10.10.2.20",
+        "src_ip": "10.10.1.22",
+        "zeek_uid": "CA85o9gpoNb3K428f8"
+      }
+    }
+  ]
+}

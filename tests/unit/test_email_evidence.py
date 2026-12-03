@@ -835,28 +835,6 @@ def test_linux_mail_server_emits_postfix_syslog_lifecycle(tmp_path: Path) -> Non
     assert outbound_flow["properties"]["image_path"] == "/usr/lib/postfix/sbin/smtp"
 
 
-def test_postfix_delay_components_vary_by_queue_and_recipient() -> None:
-    delay_tuples = [
-        ActivityGenerator._postfix_delays(
-            "8.00",
-            queue_id=f"{index:09X}",
-            recipient=f"user{index}@corp.example",
-            component="smtp",
-        )
-        for index in range(12)
-    ]
-
-    assert len(set(delay_tuples)) >= 10
-    ratio_shapes: set[tuple[float, ...]] = set()
-    for delay_tuple in delay_tuples:
-        parts = [float(value) for value in delay_tuple.split("/")]
-        assert len(parts) == 4
-        assert abs(sum(parts) - 8.0) <= 0.03
-        ratio_shapes.add(tuple(round(part / 8.0, 2) for part in parts))
-
-    assert len(ratio_shapes) >= 8
-
-
 def test_postfix_queue_ids_use_digest_entropy_without_zero_padding() -> None:
     """Postfix queue IDs should be stable native-width tokens without seed padding."""
     generator = object.__new__(ActivityGenerator)
@@ -908,18 +886,18 @@ def test_postfix_queue_observation_groups_local_delivery_relay_and_removal(
     generator = object.__new__(ActivityGenerator)
     system = System(hostname="MAIL-01", ip="10.10.2.25", os="Ubuntu 22.04", type="server")
     peer = system.model_copy(update={"hostname": "MAIL-02", "ip": "10.10.2.26"})
-    local_recipient = "alice@corp.example"
-    remote_recipient = "bob@corp.example"
+    local_recipients = ["alice@corp.example", "bob@corp.example"]
+    remote_recipients = ["carol@corp.example", "devon@corp.example"]
     actor = _email_scenario().environment.users[0]
     started = datetime(2024, 1, 1, tzinfo=UTC)
     message_id = "<message@corp.example>"
     smtp = SmtpContext(
         helo="mail.corp.example",
-        mailfrom=local_recipient,
-        rcptto=[remote_recipient],
+        mailfrom=local_recipients[0],
+        rcptto=remote_recipients,
         date="",
-        from_header=local_recipient,
-        to_header=[remote_recipient],
+        from_header=local_recipients[0],
+        to_header=remote_recipients,
         msg_id=message_id,
         subject="Queue observation",
         last_reply="250 2.0.0 Ok",
@@ -934,6 +912,9 @@ def test_postfix_queue_observation_groups_local_delivery_relay_and_removal(
     monkeypatch.setattr(generator, "_email_responding_process_pid", lambda *_a, **_k: 3001)
     monkeypatch.setattr(generator, "_postfix_peer_name", lambda device: device.hostname)
     monkeypatch.setattr(generator, "_email_server_fqdn", lambda hostname: hostname)
+    monkeypatch.setattr(
+        generator, "_sample_activity_gap", lambda **_kwargs: timedelta(milliseconds=80)
+    )
 
     generator._emit_postfix_receive_syslog(
         system=system,
@@ -941,13 +922,13 @@ def test_postfix_queue_observation_groups_local_delivery_relay_and_removal(
         time=started,
         duration=1.0,
         message_id=message_id,
-        sender=local_recipient,
+        sender=local_recipients[0],
         actor=actor,
         smtp=smtp,
         size=1000,
         submission=True,
-        queue_recipients=[local_recipient, remote_recipient],
-        local_recipients=[local_recipient],
+        queue_recipients=[*local_recipients, *remote_recipients],
+        local_recipients=local_recipients,
         remove_after_local=False,
     )
     generator._emit_postfix_delivery_syslog(
@@ -963,7 +944,7 @@ def test_postfix_queue_observation_groups_local_delivery_relay_and_removal(
 
     queue_id = generator._postfix_queue_id(message_id, system)
     queue_rows = [row for row in emitted if row[1].startswith(f"{queue_id}: ")]
-    assert len(queue_rows) == 6
+    assert len(queue_rows) == 8
     group = queue_rows[0][2].get("lifecycle_group_id")
     assert group
     assert {row[2].get("lifecycle_group_id") for row in queue_rows} == {group}
@@ -973,6 +954,27 @@ def test_postfix_queue_observation_groups_local_delivery_relay_and_removal(
     assert emitted[0][1].startswith("connect from ")
     assert emitted[0][2].get("lifecycle_group_id") is None
     assert generator._postfix_queue_states == {}
+
+    local_delays = []
+    remote_delays = []
+    for at, message, _ in queue_rows:
+        if "delays=" not in message:
+            continue
+        fields = re.search(r"delay=([\d.]+), delays=([\d./]+)", message)
+        assert fields is not None
+        parts = tuple(map(float, fields[2].split("/")))
+        assert sum(parts) == pytest.approx(float(fields[1]), abs=0.03)
+        assert float(fields[1]) == pytest.approx((at - queue_rows[0][0]).total_seconds(), abs=0.01)
+        destination = local_delays if "relay=local" in message else remote_delays
+        destination.append(parts)
+
+    assert len(local_delays) == len(remote_delays) == 2
+    assert local_delays[0][:3] == local_delays[1][:3]
+    assert remote_delays[0][:3] == remote_delays[1][:3]
+    assert {parts[0] for parts in (*local_delays, *remote_delays)} == {0.44}
+    assert local_delays[0][2] == 0 < remote_delays[0][2]
+    assert local_delays[0][3] < local_delays[1][3]
+    assert remote_delays[0][3] < remote_delays[1][3]
 
 
 @pytest.mark.soak

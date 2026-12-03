@@ -1,7 +1,7 @@
 schema_version: '1.0'
-current_revision: 601
+current_revision: 636
 history_start_revision: 1
-behavior_surface_sha256: daff3fc531664d3116bc879002f44b2504799396a6291f057caa38c12240315a
+behavior_surface_sha256: a1be10845475db1a301003e330ea57618742c42d65a663f44e3424999b0cbd7a
 changes:
 - revision: 1
   id: initial-generation-behavior-contract
@@ -6924,3 +6924,381 @@ changes:
   - cisco_asa
   summary: Use the ASA device UDP idle timer after the last observed packet and reserve matching
     route-aware terminal headroom.
+- revision: 602
+  id: windows-smb-handle-audit-order
+  impact: localized
+  domains:
+  - source-timing
+  formats:
+  - windows_event_security
+  summary: Keep detailed Windows SMB handle request, use and close audit rows in source-local
+    lifecycle order.
+- revision: 603
+  id: macos-document-save-phase-spacing
+  impact: localized
+  domains:
+  - canonical-timing
+  formats:
+  - ecar
+  - macos_endpoint_security
+  summary: Partition canonical macOS document save stages within their reserved interval using
+    action-scoped phase weights.
+- revision: 604
+  id: postfix-shared-delivery-phase-delays
+  impact: localized
+  domains:
+  - mail
+  - source-timing
+  formats:
+  - syslog
+  summary: Use shared Postfix queue and relay phase boundaries for recipient delivery delays.
+- revision: 605
+  id: macos-kernel-before-user-space-boot
+  impact: localized
+  domains:
+  - lifecycle
+  formats:
+  - ecar
+  - macos_endpoint_security
+  - macos_unified_log
+  summary: Place macOS PID 1 after the registered kernel boot using the shared startup timeline.
+- revision: 606
+  id: windows-4624-v2-logon-guid-order
+  impact: localized
+  domains:
+  - source-rendering
+  formats:
+  - windows_event_security
+  summary: Place LogonGuid in the Windows Security 4624 Version 2 native XML field sequence.
+- revision: 607
+  id: samba-receiver-clock-projection
+  impact: localized
+  domains:
+  - source-timing
+  formats:
+  - syslog
+  summary: Apply the same endpoint clock used by eCAR to Linux receiver-side Samba syslog records.
+- revision: 608
+  id: windows-4769-implicit-kerberos-upn
+  impact: localized
+  domains:
+  - source-rendering
+  formats:
+  - windows_event_security
+  summary: Render the Windows Kerberos service-ticket account in native implicit UPN form.
+- revision: 609
+  id: authored-multipart-client-transport-hold
+  impact: localized
+  domains:
+  - explicit-proxy-transactions
+  - http-file-transfers
+  - process-lifecycles
+  formats:
+  - ecar
+  - proxy_access
+  - zeek
+  summary: Preserve the exact live authored multipart client across transport admission so the
+    connection owner can hold its process through the response and close.
+- revision: 610
+  id: macos-native-occurrence-clock-precision
+  impact: localized
+  domains:
+  - macos-endpoint-security
+  - macos-unified-log
+  - source-timing
+  formats:
+  - macos_endpoint_security
+  - macos_unified_log
+  summary: Resolve one boot-scoped occurrence instant below canonical microsecond precision
+    and share it between native wall and Mach timestamps.
+- revision: 611
+  id: windows-session-manager-bootstrap-handoff
+  impact: localized
+  domains:
+  - process-lifecycles
+  - rdp-session-lifecycles
+  - windows-session-bootstrap
+  formats:
+  - ecar
+  - windows_event_security
+  - windows_event_sysmon
+  summary: Close the interactive session SMSS after its Winlogon handoff in local and RDP sessions,
+    preserving parent provenance and recoverable RDP timing proof.
+- revision: 612
+  id: failed-windows-authentication-transport-budget
+  impact: localized
+  domains:
+  - network-payload
+  - remote-authentication
+  - transport-timing
+  formats:
+  - cisco_asa
+  - ecar
+  - windows_event_security
+  - zeek
+  summary: Give observed SMB and RDP credential failures service-specific payload ranges and
+    keep authentication inside the canonical connection interval.
+- revision: 613
+  id: preserve-settled-authentication-through-tcp-reset
+  impact: localized
+  domains:
+  - network-payload
+  - remote-authentication
+  - transport-timing
+  formats:
+  - cisco_asa
+  - ecar
+  - windows_event_security
+  - zeek
+  summary: Preserve the planned duration and directional payload of a completed credential exchange
+    when its final TCP state is a reset.
+- revision: 614
+  id: preserve-inactive-completed-exchange-identity
+  impact: localized
+  domains:
+  - network-request-identity
+  - remote-authentication
+  formats:
+  - cisco_asa
+  - ecar
+  - windows_event_security
+  - zeek
+  summary: Keep the existing request digest when the new completed TCP exchange fact is false,
+    and include the fact for explicitly completed exchanges.
+- revision: 615
+  id: windows-unowned-type3-source-port
+  impact: localized
+  domains:
+  - remote-authentication
+  - session-identity
+  formats:
+  - ecar
+  - windows_event_security
+  summary: Preserve the remote actor and report an unavailable source port for Windows Type
+    3 auth without a supplied port or a modeled transport owner.
+- revision: 616
+  id: opaque-connect-origin-response-floor
+  impact: localized
+  domains:
+  - explicit-proxy
+  - network-transport
+  formats:
+  - asa
+  - ecar
+  - zeek_conn
+  summary: Conserve forwarded response bytes by fitting the committed client relay payload inside
+    the canonical origin TCP ledger.
+- revision: 617
+  id: linux-ssh-receiver-native-clock
+  impact: localized
+  domains:
+  - source-timing
+  - ssh
+  formats:
+  - syslog
+  summary: Project Linux SSH receiver syslog through the same host clock used by endpoint session
+    telemetry.
+- revision: 618
+  id: linux-ssh-originator-timestamp
+  impact: localized
+  domains:
+  - source-timing
+  - ssh
+  formats:
+  - syslog
+  summary: Keep Linux SSH receiver headers on the originator clock even when collection is delayed.
+- revision: 619
+  id: darwin-presented-apfs-device
+  impact: localized
+  domains:
+  - macos-filesystem
+  - macos-native-provisioning
+  formats:
+  - macos_endpoint_security
+  summary: Use a Darwin packed disk device number for the shared presented APFS startup group
+    in the built-in Mac profile.
+- revision: 620
+  id: rsyslog-unanswered-tcp-retry-observation
+  impact: localized
+  domains:
+  - syslog-forwarding
+  - tcp-transport
+  formats:
+  - ecar
+  - zeek_conn
+  summary: Account for repeated unanswered SYNs on routine Linux rsyslog TCP forwarding attempts
+    within the existing lifecycle bound.
+- revision: 621
+  id: kdc-transport-dependent-order
+  impact: localized
+  domains:
+  - source-timing
+  formats:
+  - windows_event_security
+  summary: Apply paired Kerberos audit order inside exact admitted WFP transports even when
+    the responding DC process is attributed.
+- revision: 622
+  id: asa-icmp-echo-reference
+  impact: localized
+  domains:
+  - firewall-native
+  - icmp-transport
+  formats:
+  - cisco_asa
+  summary: Project the canonical ICMP echo reference into the ASA foreign suffix and emit type
+    and code as separate native fields.
+- revision: 623
+  id: asa-icmp-foreign-field-schema
+  impact: localized
+  domains:
+  - firewall-native
+  - format-schema
+  formats:
+  - cisco_asa
+  summary: Declare the optional 16-bit ASA ICMP foreign number for native parser schema validation.
+- revision: 624
+  id: macos-document-interleaved-inodes
+  impact: localized
+  domains:
+  - artifact-identity
+  - macos-filesystem
+  formats:
+  - ecar
+  - macos_endpoint_security
+  summary: Allocate monotonically increasing Mac document inodes with deterministic room for
+    unobserved filesystem activity.
+- revision: 625
+  id: networkmanager-lease-owned-syslog
+  impact: material
+  domains:
+  - dhcp
+  - linux-baseline
+  - source-native-syslog
+  formats:
+  - syslog
+  summary: Remove unowned NetworkManager state noise and report acknowledged DHCP leases through
+    the exact workstation daemon and source timeline.
+- revision: 626
+  id: baseline-database-workload-payload
+  impact: localized
+  domains:
+  - baseline-payload
+  - database-traffic
+  formats:
+  - cisco_asa
+  - ecar
+  - zeek_conn
+  summary: Use a shared deterministic workload mixture for directional byte totals of ordinary
+    baseline TCP database exchanges.
+- revision: 627
+  id: asa-deny-rule-owned-hash
+  impact: material
+  domains:
+  - firewall-policy
+  - source-native-firewall
+  formats:
+  - cisco_asa
+  summary: Resolve deny metadata from an explicit matched firewall rule and retain unknown metadata
+    for default and forced denials.
+- revision: 628
+  id: macos-install-release-time-separation
+  impact: localized
+  domains:
+  - macos-filesystem
+  - release-provisioning
+  formats:
+  - macos_endpoint_security
+  summary: Preserve content-owned package modification time while sampling placements inside
+    the release-eligible installation range.
+- revision: 629
+  id: macos-ecar-process-audit-origin
+  impact: localized
+  domains:
+  - macos-process-attribution
+  - source-native-session
+  formats:
+  - ecar
+  summary: Translate a known unattributed native Mac process audit token without reporting a
+    reserved user logon.
+- revision: 630
+  id: host-specific-logon-allocator-churn
+  impact: material
+  domains:
+  - background-workload
+  - session-identity
+  formats:
+  - ecar
+  - macos_endpoint_security
+  - syslog
+  - windows_event_security
+  summary: Model host-specific varying allocation budgets with one shared canonical candidate
+    across direct and staged LogonID paths.
+- revision: 631
+  id: ssh-network-actor-transport-deadline
+  impact: material
+  domains:
+  - network-ownership
+  - ssh-process-lifecycle
+  formats:
+  - ecar
+  - syslog
+  - zeek_conn
+  summary: Constrain process-owned network intervals to their SSH transport lease and let its
+    exact close own descendants whose foreground grace would exceed it.
+- revision: 632
+  id: opaque-proxy-relay-tls-certificate-accounting
+  impact: material
+  domains:
+  - explicit-proxy
+  - tls-wire-accounting
+  formats:
+  - cisco_asa
+  - proxy_access
+  - zeek_conn
+  - zeek_files
+  - zeek_ssl
+  summary: Budget the full TLS 1.2 relay response before CONNECT client publication and use
+    one directional payload plan on both legs.
+- revision: 633
+  id: tcp-server-greeting-direction-order
+  impact: localized
+  domains:
+  - application-protocol
+  - tcp-history
+  formats:
+  - zeek_conn
+  summary: Set canonical first payload order for classic MySQL and SMTP greetings while preserving
+    TCP control and terminal history.
+- revision: 634
+  id: ocsp-responder-issuer-cache-phase
+  impact: localized
+  domains:
+  - certificate-status
+  - ocsp-cache
+  formats:
+  - zeek_ocsp
+  summary: Offset OCSP status publication by responder and issuer authority while preserving
+    observation-level request and transport truth.
+- revision: 635
+  id: smtp-dialogue-packet-accounting
+  impact: localized
+  domains:
+  - smtp-transport
+  - tcp-packet-accounting
+  formats:
+  - cisco_asa
+  - zeek_conn
+  summary: Reserve directional TCP packet floors for canonical SMTP delivery and established
+    STARTTLS dialogue phases.
+- revision: 636
+  id: sysmon-provider-client-id-reservation
+  impact: material
+  domains:
+  - sysmon-provider
+  - windows-client-id
+  formats:
+  - ecar
+  - windows_event_security
+  - windows_event_sysmon
+  summary: Reserve the stable Sysmon provider PID and worker IDs across canonical Windows process
+    and thread allocation.

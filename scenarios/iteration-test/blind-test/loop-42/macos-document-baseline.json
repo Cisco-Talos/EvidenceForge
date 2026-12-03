@@ -1,0 +1,53 @@
+{
+  "counts": {
+    "complete_create_write_close": 5,
+    "midpoint_writes": 5,
+    "visible_close_to_tail": 4,
+    "tail_gap_equals_initial_span": 4
+  },
+  "cases": [
+    {
+      "host": "MAC-MROSS-01.meridianhcs.local",
+      "inode": 4398046511104,
+      "create_to_write_seconds": 0.263962,
+      "write_to_close_seconds": 0.263962,
+      "close_to_tail_seconds": {}
+    },
+    {
+      "host": "MAC-MROSS-01.meridianhcs.local",
+      "inode": 4398046511105,
+      "create_to_write_seconds": 0.04116,
+      "write_to_close_seconds": 0.04116,
+      "close_to_tail_seconds": {
+        "unlink": 0.08232
+      }
+    },
+    {
+      "host": "MAC-MROSS-01.meridianhcs.local",
+      "inode": 4398046511106,
+      "create_to_write_seconds": 0.061724,
+      "write_to_close_seconds": 0.061724,
+      "close_to_tail_seconds": {
+        "rename": 0.123448
+      }
+    },
+    {
+      "host": "MAC-MROSS-01.meridianhcs.local",
+      "inode": 4398046511107,
+      "create_to_write_seconds": 0.029596,
+      "write_to_close_seconds": 0.029596,
+      "close_to_tail_seconds": {
+        "rename": 0.059192
+      }
+    },
+    {
+      "host": "MAC-MROSS-01.meridianhcs.local",
+      "inode": 4398046511108,
+      "create_to_write_seconds": 0.148278,
+      "write_to_close_seconds": 0.148278,
+      "close_to_tail_seconds": {
+        "rename": 0.296556
+      }
+    }
+  ]
+}

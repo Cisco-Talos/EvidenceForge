@@ -346,7 +346,10 @@ from evidenceforge.generation.activity.windows_auth_realism import (
 from evidenceforge.generation.application_channels import ApplicationChannelRegistry
 from evidenceforge.generation.baseline_timing import BaselineTimingPlanner
 from evidenceforge.generation.causal.engine import CausalExpansionEngine, ExpansionContext
-from evidenceforge.generation.cryptographic_material import CryptographicMaterialRegistry
+from evidenceforge.generation.cryptographic_material import (
+    CryptographicMaterialPreparation,
+    CryptographicMaterialRegistry,
+)
 from evidenceforge.generation.deployment_registry import (
     LocalArtifactPublishToken,
     UserApplicationAssignment,
@@ -2999,6 +3002,7 @@ class _RdpLifecycleJournalEntry:
 
     continuation: Any
     userinit_terminated: bool = False
+    session_manager_terminated: bool = False
     disconnect_published: bool = False
     source_terminated: bool = False
     source_termination_at: datetime | None = None
@@ -5236,6 +5240,22 @@ class ActivityGenerator:
         # close userinit near desktop readiness before transport disconnect.
         for entry in pending:
             continuation = entry.continuation
+            manager_identity = getattr(continuation.prepared, "session_manager_identity", None)
+            manager_terminate_at = getattr(
+                continuation.prepared, "session_manager_terminate_at", None
+            )
+            if (
+                manager_identity is not None
+                and manager_terminate_at is not None
+                and not entry.session_manager_terminated
+                and manager_terminate_at <= canonical_cutoff
+            ):
+                manager_proof = self._rdp_bundle_for_continuation(
+                    continuation
+                ).terminate_exact_rdp_process(continuation, manager_identity, manager_terminate_at)
+                if manager_proof.canonical_time != manager_terminate_at:
+                    raise StateError("Exact RDP SMSS termination changed its canonical time")
+                entry.session_manager_terminated = True
             userinit_identity = getattr(continuation.prepared, "userinit_identity", None)
             userinit_terminate_at = getattr(
                 continuation.prepared,
@@ -11250,7 +11270,7 @@ class ActivityGenerator:
             )
             if caller_process_image is not None:
                 running = self.state_manager.get_process(source_system.hostname, current_pid)
-                if running is not None and self._process_owns_multipart_proxy_request(
+                if running is not None and self._process_owns_multipart_http_request(
                     process=running,
                     candidate_image=caller_process_image,
                     http=event.http,
@@ -11352,7 +11372,7 @@ class ActivityGenerator:
         candidate_image = running.image or process_image
         if not candidate_image:
             return None
-        owns_multipart_request = self._process_owns_multipart_proxy_request(
+        owns_multipart_request = self._process_owns_multipart_http_request(
             process=running,
             candidate_image=candidate_image,
             http=http,
@@ -11444,7 +11464,7 @@ class ActivityGenerator:
         return candidate_image
 
     @staticmethod
-    def _process_owns_multipart_proxy_request(
+    def _process_owns_multipart_http_request(
         *,
         process: Any,
         candidate_image: str,
@@ -11459,8 +11479,15 @@ class ActivityGenerator:
         command_lower = command.lower()
         if not any(marker in command_lower for marker in (" --form ", " -f ")):
             return False
-        target = f"{http.host}{http.uri}".lower()
-        if target not in command_lower:
+        command_url = _extract_http_url_from_command(command)
+        if command_url is None:
+            return False
+        command_authority = urlsplit(command_url).netloc.rsplit("@", 1)[-1]
+        command_uri = _origin_form_uri_from_proxy_url(command_url)
+        if (
+            command_authority.casefold() != http.host.casefold()
+            or command_uri != _origin_form_uri_from_proxy_url(http.uri)
+        ):
             return False
         local_parts = [
             part for part in http.request_multipart.leaf_parts() if part.local_source_path
@@ -11545,6 +11572,116 @@ class ActivityGenerator:
             "zsh",
         }
 
+    def _tls_peer_certificate_profile(
+        self, cert_name: str, *, internal: bool, event_time: datetime
+    ) -> tuple[dict[str, Any], str, int]:
+        """Resolve the configured certificate profile for the canonical TLS peer."""
+        from evidenceforge.generation.activity.tls_issuers import pick_issuer, pick_key_type
+
+        cert_rng = random.Random(_stable_seed(f"tls_cert_profile:{cert_name}"))
+        if internal:
+            issuer_cfg = _enterprise_tls_issuer(getattr(self, "_ad_domain", ""))
+        elif _is_ip_literal(cert_name):
+            issuer_cfg = _raw_ip_tls_issuer(cert_name)
+        else:
+            issuer_cfg = pick_issuer(cert_rng, server_name=cert_name, event_time=event_time)
+        key_type, key_length = pick_key_type(cert_rng, issuer_cfg)
+        key_type, key_length = _tls_key_for_certificate_name(cert_name, key_type, key_length)
+        return issuer_cfg, key_type, key_length
+
+    @staticmethod
+    def _modern_tls_server(server_name: str | None) -> bool:
+        """Return whether this peer has the modern TLS protocol mix."""
+        return bool(server_name) and server_name.endswith(
+            (
+                ".google.com",
+                ".gstatic.com",
+                ".googleapis.com",
+                ".microsoft.com",
+                ".office.com",
+                ".office365.com",
+                ".microsoftonline.com",
+                ".windowsupdate.com",
+                ".cloudfront.net",
+                ".github.com",
+                ".slack.com",
+                ".zoom.us",
+            )
+        )
+
+    @staticmethod
+    def _sample_tls_version(rng: random.Random, *, modern: bool) -> str:
+        if modern:
+            return rng.choices(("TLSv12", "TLSv13"), weights=(15, 85), k=1)[0]
+        return rng.choices(_TLS_VERSION_VALUES, weights=_TLS_VERSION_WEIGHTS, k=1)[0]
+
+    def _prepared_tls_certificate_planner(
+        self,
+        material: CryptographicMaterialPreparation,
+        timing_runtime: TimingRuntime | SourceTimingPlanningRuntime | None = None,
+    ) -> TlsCertificatePlanner:
+        """Use the same configured timing owner for isolated material planning."""
+        return TlsCertificatePlanner(
+            material,
+            timing_runtime=timing_runtime if timing_runtime is not None else self.timing_runtime,
+        )
+
+    def _opaque_connect_tls12_payload_bound(
+        self,
+        *,
+        hostname: str,
+        origin_ip: str,
+        proxy_ip: str,
+        origin_time: datetime,
+        stable_id: str,
+    ) -> int:
+        """Reserve the full TLS 1.2 response before publishing the CONNECT client leg."""
+        from evidenceforge.events.contexts import SslContext
+        from evidenceforge.generation.activity.tls_realism import tls_server_payload_budget
+
+        if not hostname:
+            return 0
+        rng = random.Random(_stable_seed(f"tls:{hostname}:{proxy_ip}"))
+        if self._sample_tls_version(rng, modern=self._modern_tls_server(hostname)) != "TLSv12":
+            return 0
+        internal = _is_private_ip(origin_ip) and _dns_is_internal_name(hostname, self._ad_domain)
+        issuer_cfg, key_type, key_length = self._tls_peer_certificate_profile(
+            hostname, internal=internal, event_time=origin_time
+        )
+        san_dns = (
+            tuple(dict.fromkeys((hostname, hostname.split(".", 1)[0])))
+            if internal
+            else tuple(_tls_san_dns_names(hostname))
+        )
+        material = self._cryptographic_material_registry.begin_tls_preparation()
+        try:
+            planner = self._prepared_tls_certificate_planner(material)
+            presentation = planner.plan(
+                backend_identity=hostname.rstrip(".").lower(),
+                cert_name=hostname,
+                issuer_config=issuer_cfg,
+                event_time=origin_time,
+                connection_identity=stable_id,
+                key_type=key_type,
+                key_size=key_length,
+                san_dns=san_dns,
+            )
+            return tls_server_payload_budget(
+                zeek_uid=stable_id,
+                ssl=SslContext(
+                    version="TLSv12",
+                    cipher=(
+                        "TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256"
+                        if key_type == "ecdsa"
+                        else "TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256"
+                    ),
+                ),
+                chain=planner.x509_contexts(presentation),
+                optional_ceiling=True,
+            )
+        finally:
+            material.cancel()
+
     def _attach_ssl_context(
         self,
         event: OccurrenceBuilder,
@@ -11605,43 +11742,13 @@ class ActivityGenerator:
                     internal_cert_name = dst_host.fqdn or dst_host.hostname
         cert_name = server_name or internal_cert_name or dst_ip
 
-        # Issuer-aware certificate generation from YAML config.
-        from evidenceforge.generation.activity.tls_issuers import pick_issuer, pick_key_type
-
-        cert_rng = random.Random(_stable_seed(f"tls_cert_profile:{cert_name}"))
-        if internal_cert_name:
-            issuer_cfg = _enterprise_tls_issuer(getattr(self, "_ad_domain", ""))
-        elif _is_ip_literal(cert_name):
-            issuer_cfg = _raw_ip_tls_issuer(cert_name)
-        else:
-            issuer_cfg = pick_issuer(cert_rng, server_name=cert_name, event_time=event.timestamp)
-        key_type, key_length = pick_key_type(cert_rng, issuer_cfg)
-        key_type, key_length = _tls_key_for_certificate_name(cert_name, key_type, key_length)
-        is_ecdsa = key_type == "ecdsa"
-
-        modern_tls_domain = bool(server_name) and server_name.endswith(
-            (
-                ".google.com",
-                ".gstatic.com",
-                ".googleapis.com",
-                ".microsoft.com",
-                ".office.com",
-                ".office365.com",
-                ".microsoftonline.com",
-                ".windowsupdate.com",
-                ".cloudfront.net",
-                ".github.com",
-                ".slack.com",
-                ".zoom.us",
-            )
+        issuer_cfg, key_type, key_length = self._tls_peer_certificate_profile(
+            cert_name, internal=bool(internal_cert_name), event_time=event.timestamp
         )
+        is_ecdsa = key_type == "ecdsa"
+        modern_tls_domain = self._modern_tls_server(server_name)
         _tls_rng = random.Random(_stable_seed(f"tls:{server_name or dst_ip}:{net.src_ip}"))
-        if modern_tls_domain:
-            tls_version = _tls_rng.choices(("TLSv12", "TLSv13"), weights=(15, 85), k=1)[0]
-        else:
-            tls_version = _tls_rng.choices(_TLS_VERSION_VALUES, weights=_TLS_VERSION_WEIGHTS, k=1)[
-                0
-            ]
+        tls_version = self._sample_tls_version(_tls_rng, modern=modern_tls_domain)
         if tls_version == "TLSv13":
             cipher = _tls_rng.choices(_TLS13_CIPHER_VALUES, weights=_TLS13_CIPHER_WEIGHTS, k=1)[0]
         elif is_ecdsa:
@@ -11838,11 +11945,9 @@ class ActivityGenerator:
         tls_certificate_planner = (
             self._tls_certificate_planner
             if network_preparation is None
-            else TlsCertificatePlanner(
+            else self._prepared_tls_certificate_planner(
                 network_preparation.cryptographic_material,
-                timing_runtime=(
-                    timing_runtime if timing_runtime is not None else self.timing_runtime
-                ),
+                timing_runtime=timing_runtime,
             )
         )
         event.tls_presentation = tls_certificate_planner.plan(
@@ -12505,18 +12610,22 @@ class ActivityGenerator:
         if not local_logon and source_port is None and source_ip and source_ip != "-":
             if logon_type == 3 and source_ip == system.ip:
                 source_port = 0
-            elif os_cat == "windows" and logon_type in (3, 10):
-                if windows_remote_auth_port is not None:
-                    source_port = self._allocate_ephemeral_port(
-                        source_ip,
-                        system.ip,
-                        windows_remote_auth_port,
-                        "tcp",
-                        time,
-                        self._os_for_ip(source_ip),
-                    )
-                else:
-                    source_port = _ephemeral_port(_get_rng(), self._os_for_ip(source_ip))
+            elif (
+                os_cat == "windows"
+                and logon_type == 3
+                and (windows_remote_auth_port is None or not emit_network_evidence)
+            ):
+                # LSASS can receive a remote host without an exact transport port.
+                source_port = 0
+            elif windows_remote_auth_port is not None:
+                source_port = self._allocate_ephemeral_port(
+                    source_ip,
+                    system.ip,
+                    windows_remote_auth_port,
+                    "tcp",
+                    time,
+                    self._os_for_ip(source_ip),
+                )
             else:
                 source_port = _ephemeral_port(_get_rng(), self._os_for_ip(source_ip))
 
@@ -23393,20 +23502,23 @@ class ActivityGenerator:
         )
         if local_recipients:
             local_pid = self._postfix_component_pid(system, "local", time)
+            local_start = max(active_time, self._smtp_lifecycle_time(time, duration, 0.70))
             latest_delivery_time = active_time
             for offset, recipient in enumerate(local_recipients):
                 delivery_time = max(
                     self._smtp_lifecycle_time(time, duration, 0.78 + 0.05 * offset),
                     active_time + timedelta(milliseconds=180 + (offset * 110)),
                 )
-                delay = self._postfix_delay_between(client_time, delivery_time)
+                delay, delays = self._postfix_delivery_delays(
+                    client_time, active_time, local_start, local_start, delivery_time
+                )
                 self._emit_postfix_queue_record(
                     system,
                     delivery_time,
                     "postfix/local",
                     (
                         f"to=<{recipient}>, relay=local, delay={delay}, "
-                        f"delays={self._postfix_delays(delay, queue_id=queue_id, recipient=recipient, component='local')}, "
+                        f"delays={delays}, "
                         "dsn=2.0.0, "
                         "status=sent (delivered to maildir)"
                     ),
@@ -23468,14 +23580,32 @@ class ActivityGenerator:
             queue_state["client_time"] = start_time
         active_time = queue_state.get("active_time")
         if not isinstance(active_time, datetime):
-            active_time = time
+            active_time = max(start_time, time)
+            queue_state["active_time"] = active_time
+        setup_start = max(active_time, time)
+        first_delivery = max(
+            self._smtp_lifecycle_time(time, duration, 0.82),
+            active_time + timedelta(milliseconds=240),
+        )
+        setup_budget_ms = (first_delivery - setup_start).total_seconds() * 1000
+        # One relay transaction shares its TCP and SMTP setup before MAIL FROM.
+        setup_gap = self._sample_activity_gap(
+            relationship_key="mail.postfix.smtp_setup",
+            stable_id=f"{queue_id}:{peer_system.ip}:{port}:{time.isoformat()}",
+            host=system.hostname,
+            minimum_ms=setup_budget_ms * (0.14 if smtp.tls else 0.06),
+            maximum_ms=setup_budget_ms * (0.62 if smtp.tls else 0.42),
+        )
+        transfer_start = min(first_delivery, setup_start + setup_gap)
         latest_delivery_time = time
         for offset, recipient in enumerate(recipients):
             delivery_time = max(
                 self._smtp_lifecycle_time(time, duration, 0.82 + 0.05 * offset),
                 active_time + timedelta(milliseconds=240 + (offset * 140)),
             )
-            delay = self._postfix_delay_between(start_time, delivery_time)
+            delay, delays = self._postfix_delivery_delays(
+                start_time, active_time, setup_start, transfer_start, delivery_time
+            )
             self._emit_postfix_queue_record(
                 system,
                 delivery_time,
@@ -23483,7 +23613,7 @@ class ActivityGenerator:
                 (
                     f"to=<{recipient}>, relay={peer_name}[{peer_system.ip}]:{port}, "
                     f"delay={delay}, "
-                    f"delays={self._postfix_delays(delay, queue_id=queue_id, recipient=recipient, component='smtp')}, "
+                    f"delays={delays}, "
                     "dsn=2.0.0, "
                     f"status=sent ({remote_reply})"
                 ),
@@ -23699,37 +23829,21 @@ class ActivityGenerator:
         return f"{value:.2f}".rstrip("0").rstrip(".")
 
     @staticmethod
-    def _postfix_delay_between(start_time: datetime, end_time: datetime) -> str:
-        """Return a Postfix delay value derived from visible queue lifecycle time."""
-        value = max(0.01, (end_time - start_time).total_seconds())
-        return f"{value:.2f}".rstrip("0").rstrip(".")
-
-    @staticmethod
-    def _postfix_delays(
-        delay: str,
-        *,
-        queue_id: str = "",
-        recipient: str = "",
-        component: str = "",
-    ) -> str:
-        """Return a plausible Postfix delays tuple that sums near delay."""
-        total = float(delay)
-        floor = min(0.01, total / 8)
-        seed = _stable_seed(f"postfix_delays:{queue_id}:{recipient}:{component}:{delay}")
-        rng = random.Random(seed)
-        weights = [
-            rng.uniform(0.08, 0.35),
-            rng.uniform(0.01, 0.18),
-            rng.uniform(0.06, 0.45),
-            rng.uniform(0.18, 0.70),
-        ]
-        remaining = max(0.0, total - floor * 4)
-        weight_total = sum(weights)
-        before_qmgr = floor + remaining * weights[0] / weight_total
-        qmgr = floor + remaining * weights[1] / weight_total
-        connection = floor + remaining * weights[2] / weight_total
-        delivery = max(floor, total - before_qmgr - qmgr - connection)
-        return f"{before_qmgr:.2f}/{qmgr:.2f}/{connection:.2f}/{delivery:.2f}"
+    def _postfix_delivery_delays(
+        arrival: datetime,
+        active: datetime,
+        setup_start: datetime,
+        transfer_start: datetime,
+        delivered: datetime,
+    ) -> tuple[str, str]:
+        """Render delay and its four Postfix queue and delivery phase intervals."""
+        total = max(0.01, (delivered - arrival).total_seconds())
+        boundaries = (arrival, active, setup_start, transfer_start, delivered)
+        parts = tuple(
+            (end - start).total_seconds()
+            for start, end in zip(boundaries[:-1], boundaries[1:], strict=True)
+        )
+        return f"{total:.2f}".rstrip("0").rstrip("."), "/".join(f"{part:.2f}" for part in parts)
 
     def _email_smtp_hop_times(
         self,
@@ -34042,6 +34156,34 @@ class ActivityGenerator:
                     lifecycle_group_id=request.stable_id,
                     lifecycle_canonical_start=timeline.transport_start,
                 )
+            if system.type == "workstation" and "ACK" in msg_types and ":" not in system.ip:
+                from evidenceforge.generation.activity.extra_syslog import (
+                    networkmanager_message_timestamp,
+                )
+
+                bound_time = timeline.endpoint_phase_times[-1]
+                manager_pid = self._get_system_pid(system.hostname, "networkmanager", 0)
+                manager = (
+                    self.state_manager.get_process_identity_at(
+                        system.hostname, manager_pid, bound_time
+                    )
+                    if manager_pid > 0
+                    else None
+                )
+                if manager is not None and manager.image.rsplit("/", 1)[-1] == "NetworkManager":
+                    timestamp = networkmanager_message_timestamp(bound_time)
+                    self.generate_syslog_event(
+                        system=system,
+                        time=bound_time,
+                        app_name="NetworkManager",
+                        message=(
+                            f"<info>  [{timestamp}] dhcp4 ({interface}): "
+                            f"state changed new lease, address={system.ip}"
+                        ),
+                        pid=manager.pid,
+                        lifecycle_group_id=request.stable_id,
+                        lifecycle_canonical_start=timeline.transport_start,
+                    )
 
     def generate_anonymous_logon(
         self,
@@ -37620,7 +37762,8 @@ class ActivityGenerator:
             if (
                 session_smss is not None
                 and session_smss.image.casefold().endswith("\\smss.exe")
-                and session_smss.pid != self._get_windows_boot_smss_pid(system.hostname)
+                and session_smss.auth_session_id == session.session_id
+                and session_smss.auth_logon_type == session.logon_type
             ):
                 self._emit_windows_session_process_create(
                     system=system,
@@ -37630,6 +37773,8 @@ class ActivityGenerator:
                     event_logon_id="0x3e7",
                     integrity_level="System",
                 )
+            else:
+                session_smss = None
             self._emit_windows_session_process_create(
                 system=system,
                 session=session,
@@ -37641,6 +37786,18 @@ class ActivityGenerator:
             bootstrap_id = (
                 f"windows-session:{system.hostname}:{session.logon_id}:{logon_time.isoformat()}"
             )
+            if winlogon is not None and session_smss is not None:
+                self.generate_process_termination(
+                    user=self._user_model_for_username("SYSTEM"),
+                    system=system,
+                    time=winlogon.start_time
+                    + self._activity_timing_planner.windows_session_manager_exit_delay(
+                        stable_id=bootstrap_id, host=system.hostname
+                    ),
+                    pid=session_smss.pid,
+                    process_name=session_smss.image,
+                    logon_id=session_smss.logon_id,
+                )
             user_manager_delay, desktop_shell_delay = (
                 self._activity_timing_planner.windows_session_bootstrap_delays(
                     stable_id=bootstrap_id,

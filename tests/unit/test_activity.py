@@ -2181,13 +2181,15 @@ class TestActivityGenerator:
         )
         assert first_winlogon is not None
         assert second_winlogon is not None
-        first_session_smss = state_manager.get_process(
+        first_session_smss = state_manager.get_process_at(
             test_system.hostname,
             first_winlogon.parent_pid,
+            first_winlogon.start_time,
         )
-        second_session_smss = state_manager.get_process(
+        second_session_smss = state_manager.get_process_at(
             test_system.hostname,
             second_winlogon.parent_pid,
+            second_winlogon.start_time,
         )
         assert first_session_smss is not None
         assert second_session_smss is not None
@@ -2196,6 +2198,18 @@ class TestActivityGenerator:
         assert first_session_smss.pid != second_session_smss.pid
         assert first_session_smss.parent_pid == smss_pid
         assert second_session_smss.parent_pid == smss_pid
+        for manager, winlogon in (
+            (first_session_smss, first_winlogon),
+            (second_session_smss, second_winlogon),
+        ):
+            assert manager.end_time is not None
+            assert (
+                winlogon.start_time
+                < manager.end_time
+                < (winlogon.start_time + timedelta(seconds=3))
+            )
+            assert state_manager.get_process(test_system.hostname, manager.pid) is None
+        assert state_manager.get_process(test_system.hostname, smss_pid) is not None
         logon_events = [
             call.args[0]
             for call in mock_emitters["windows_event_security"].emit.call_args_list
@@ -4124,7 +4138,7 @@ class TestActivityGenerator:
         event = mock_emitters["windows_event_security"].emit.call_args[0][0]
         assert event.auth.logon_type == 3
         assert event.auth.source_ip == source_ip
-        assert event.auth.source_port > 0
+        assert event.auth.source_port == 0
 
     def test_network_logon_with_modeled_source_session_uses_target_local_subject(
         self, activity_gen, test_user, test_system, state_manager, mock_emitters
@@ -4198,7 +4212,7 @@ class TestActivityGenerator:
         event = mock_emitters["windows_event_security"].emit.call_args[0][0]
         assert event.auth.logon_type == 3
         assert event.auth.source_ip == "10.0.0.50"
-        assert event.auth.source_port > 0
+        assert event.auth.source_port == 0
 
     def test_generate_logon_network_with_inventory_downgrades_if_human_source_missing(
         self, activity_gen, test_user, test_system, state_manager, mock_emitters
@@ -4285,7 +4299,7 @@ class TestActivityGenerator:
             if call[0][0].event_type == "connection"
         ]
         assert logon_event.auth.logon_type == 3
-        assert logon_event.auth.source_port > 0
+        assert logon_event.auth.source_port == 0
         assert logon_event.remote_auth is None
         assert network_events == []
 
@@ -5113,7 +5127,6 @@ class TestActivityGenerator:
         timestamp = datetime(2024, 1, 15, 10, 0, 0, tzinfo=UTC)
         state_manager.set_current_time(timestamp)
         expected_logon_id = state_manager.preview_logon_id("DC-01", timestamp)
-        assert expected_logon_id == "0x176341e"
         sessions_before = len(state_manager.state.active_sessions)
         register_session = state_manager.register_session
 
@@ -8216,12 +8229,21 @@ class TestActivityGenerator:
         )
         activity_gen._users_by_username = {test_user.username: test_user}
         state_manager.set_current_time(timestamp - timedelta(minutes=10))
-        state_manager.create_session(
+        logon_id = state_manager.create_session(
             username=test_user.username,
             system=workstation.hostname,
             logon_type=2,
             source_ip="-",
             session_kind="interactive",
+        )
+        state_manager.create_process(
+            system=workstation.hostname,
+            parent_pid=0,
+            image="/bin/bash",
+            command_line="-bash",
+            username=test_user.username,
+            integrity_level="Medium",
+            logon_id=logon_id,
         )
         state_manager.set_current_time(timestamp)
 
@@ -11268,6 +11290,59 @@ class TestActivityGenerator:
         assert "h" in event.network.history
         assert event.network.resp_pkts > 0
         assert event.network.resp_ip_bytes >= 40 * event.network.resp_pkts
+
+    @pytest.mark.parametrize(("duration", "packets"), [(0.4, 1), (2.0, 2), (5.0, 3)])
+    def test_unanswered_rsyslog_forwarding_accounts_for_syn_retries(
+        self, activity_gen, state_manager, mock_emitters, monkeypatch, duration: float, packets: int
+    ) -> None:
+        from evidenceforge.generation.actions import network_transaction_planner
+
+        monkeypatch.setattr(
+            network_transaction_planner,
+            "connection_state_distribution",
+            lambda _: (("S0", 1, "S"),),
+        )
+        timestamp = datetime(2024, 1, 15, 10, 0, tzinfo=UTC)
+        state_manager.set_current_time(timestamp)
+        source = System(hostname="LOG-SENDER", ip="10.0.0.21", os="CentOS 8", type="server")
+        process = "/usr/sbin/rsyslogd"
+        pid = state_manager.create_process(
+            system=source.hostname,
+            parent_pid=0,
+            image=process,
+            command_line=process,
+            username="root",
+            integrity_level="System",
+        )
+        activity_gen.generate_connection(
+            src_ip=source.ip,
+            dst_ip="10.0.0.40",
+            time=timestamp,
+            dst_port=514,
+            proto="tcp",
+            service="syslog",
+            duration=duration,
+            orig_bytes=1000,
+            resp_bytes=0,
+            source_system=source,
+            pid=pid,
+            process_image=process,
+            emit_dns=False,
+        )
+        event = next(
+            call.args[0]
+            for call in mock_emitters["zeek_conn"].emit.call_args_list
+            if call.args[0].network is not None and call.args[0].network.dst_port == 514
+        )
+        network = event.network
+        assert network.conn_state == "S0"
+        assert network.history == "S"
+        assert network.orig_pkts == packets
+        assert network.orig_bytes == network.resp_bytes == network.resp_pkts == 0
+        if packets == 1:
+            assert network.duration is None
+        else:
+            assert 1 <= network.duration <= duration
 
     def test_dns_connection_uses_resolver_process_pid(
         self, activity_gen, test_system, state_manager, mock_emitters

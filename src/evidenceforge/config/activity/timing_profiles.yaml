@@ -43,6 +43,12 @@ ssh_authentication:
     RSA: {min: 20, max: 240}
 
 relationships:
+  # Modeled initial SYN retry timing for an ordinary Linux forwarding socket.
+  network.syslog.initial_syn_retry:
+    class: causal_prerequisite
+    position: after
+    min_ms: 1000
+    max_ms: 1075
   linux.console.getty_before_login:
     class: causal_prerequisite
     position: before

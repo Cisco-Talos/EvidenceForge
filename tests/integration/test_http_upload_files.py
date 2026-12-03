@@ -15,10 +15,12 @@ from evidenceforge.models.http import HttpMultipartEntitySpec
 from evidenceforge.models.scenario import (
     BaselineActivity,
     Environment,
+    EventSpacingConfig,
     NetworkConfig,
     NetworkSegment,
     NetworkSensor,
     OutputSpec,
+    ProxyConfig,
     Scenario,
     StorylineEvent,
     System,
@@ -116,6 +118,105 @@ def _read_ndjson(root: Path, filename: str) -> list[dict]:
         for line in path.read_text(encoding="utf-8").splitlines()
         if line
     ]
+
+
+@pytest.mark.parametrize("explicit_proxy", [False, True])
+def test_delayed_multipart_upload_keeps_its_foreground_client(
+    tmp_path: Path, explicit_proxy: bool
+) -> None:
+    """A typed multipart request retains its exact client through the response."""
+    host = "diagnostics.workspace-sync.example"
+    archive = "/tmp/support-diagnostics.tar.gz"
+    proxy_option = "--proxy http://10.0.20.10:8080 " if explicit_proxy else ""
+    command = f"curl {proxy_option}--form 'report=@{archive}' http://{host}/api/reports"
+    scenario = _scenario(
+        tmp_path,
+        [
+            {"type": "process", "process_name": "/usr/bin/curl", "command_line": command},
+            {
+                "type": "connection",
+                "hostname": host,
+                "dst_ip": "93.184.216.34",
+                "dst_port": 80,
+                "service": "http",
+                "uri": "/api/reports",
+                "method": "POST",
+                "status_code": 201,
+                "response_body_len": 96,
+                "request_multipart": {
+                    "parts": [
+                        {
+                            "name": "report",
+                            "local_source_path": archive,
+                            "filename": Path(archive).name,
+                            "body_len": 1572864,
+                        }
+                    ]
+                },
+            },
+        ],
+        formats=["ecar", "zeek"],
+    )
+    scenario.environment.systems[0].os = "Ubuntu 24.04"
+    # Include the foreground shell's scheduled start and the response close.
+    scenario.time_window.duration = "6m"
+    scenario.storyline[0].event_spacing = EventSpacingConfig(
+        mode="explicit_offsets", offsets=["0s", "32s"]
+    )
+    if explicit_proxy:
+        scenario.environment.proxy = ProxyConfig(mode="explicit")
+        scenario.environment.systems.append(
+            System(
+                hostname="PROXY",
+                ip="10.0.20.10",
+                os="Ubuntu 24.04",
+                type="server",
+                roles=["forward_proxy"],
+            )
+        )
+        scenario.environment.network.segments.append(
+            NetworkSegment(
+                name="proxy", cidr="10.0.20.0/24", exposure="internal", systems=["PROXY"]
+            )
+        )
+    GenerationEngine(scenario, tmp_path).generate()
+
+    http = next(
+        row
+        for row in _read_ndjson(tmp_path, "http.json")
+        if row.get("host") == host and row.get("method") == "POST"
+    )
+    response = next(
+        row for row in _read_ndjson(tmp_path, "files.json") if row["fuid"] in http["resp_fuids"]
+    )
+    connection = next(
+        row for row in _read_ndjson(tmp_path, "conn.json") if row["uid"] == http["uid"]
+    )
+    endpoint = _read_ndjson(tmp_path, "ecar.json")
+    launch = next(
+        row
+        for row in endpoint
+        if row["object"] == "PROCESS"
+        and row["action"] == "CREATE"
+        and archive in row["properties"].get("command_line", "")
+    )
+    exit_event = next(
+        row
+        for row in endpoint
+        if row["objectID"] == launch["objectID"] and row["action"] == "TERMINATE"
+    )
+    flow = next(
+        row
+        for row in endpoint
+        if row["object"] == "FLOW"
+        and row["hostname"] == launch["hostname"]
+        and row["properties"].get("src_port") == str(http["id.orig_p"])
+        and row["properties"].get("dst_ip") == http["id.resp_h"]
+        and row["properties"].get("dst_port") == str(http["id.resp_p"])
+    )
+    assert flow.get("actorID") == launch["objectID"]
+    assert (response["ts"] + response["duration"]) * 1000 < exit_event["timestamp_ms"]
+    assert (connection["ts"] + connection["duration"]) * 1000 < exit_event["timestamp_ms"]
 
 
 @pytest.mark.soak

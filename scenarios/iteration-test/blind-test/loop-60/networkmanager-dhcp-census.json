@@ -1,0 +1,215 @@
+{
+  "before": {
+    "counts": {
+      "unowned_device_transitions": 40,
+      "unowned_global_transitions": 21,
+      "unowned_lease_notifications": 24
+    },
+    "joins": []
+  },
+  "after": {
+    "counts": {
+      "canonical_lease_notifications": 18
+    },
+    "joins": [
+      {
+        "host": "LT-MRIVERA-02",
+        "pid": 21461,
+        "interface": "ens192",
+        "address": "10.10.1.99",
+        "notice_line": 39,
+        "bound_line": 38,
+        "ack_line": 37,
+        "after_ack_ms": 25.575,
+        "after_bound_ms": 1.0
+      },
+      {
+        "host": "LT-MRIVERA-02",
+        "pid": 21461,
+        "interface": "ens192",
+        "address": "10.10.1.99",
+        "notice_line": 96,
+        "bound_line": 95,
+        "ack_line": 94,
+        "after_ack_ms": 38.011,
+        "after_bound_ms": 1.0
+      },
+      {
+        "host": "LT-MRIVERA-02",
+        "pid": 21461,
+        "interface": "ens192",
+        "address": "10.10.1.99",
+        "notice_line": 142,
+        "bound_line": 141,
+        "ack_line": 140,
+        "after_ack_ms": 17.757,
+        "after_bound_ms": 1.0
+      },
+      {
+        "host": "WS-LNGUYEN-01",
+        "pid": 33386,
+        "interface": "ens160",
+        "address": "10.10.1.21",
+        "notice_line": 4,
+        "bound_line": 3,
+        "ack_line": 2,
+        "after_ack_ms": 33.024,
+        "after_bound_ms": 1.0
+      },
+      {
+        "host": "WS-LNGUYEN-01",
+        "pid": 33386,
+        "interface": "ens160",
+        "address": "10.10.1.21",
+        "notice_line": 34,
+        "bound_line": 33,
+        "ack_line": 32,
+        "after_ack_ms": 22.017,
+        "after_bound_ms": 1.0
+      },
+      {
+        "host": "WS-LNGUYEN-01",
+        "pid": 33386,
+        "interface": "ens160",
+        "address": "10.10.1.21",
+        "notice_line": 62,
+        "bound_line": 61,
+        "ack_line": 60,
+        "after_ack_ms": 19.387,
+        "after_bound_ms": 1.0
+      },
+      {
+        "host": "WS-LNGUYEN-01",
+        "pid": 33386,
+        "interface": "ens160",
+        "address": "10.10.1.21",
+        "notice_line": 88,
+        "bound_line": 87,
+        "ack_line": 86,
+        "after_ack_ms": 2.0,
+        "after_bound_ms": 1.0
+      },
+      {
+        "host": "WS-LNGUYEN-01",
+        "pid": 33386,
+        "interface": "ens160",
+        "address": "10.10.1.21",
+        "notice_line": 113,
+        "bound_line": 112,
+        "ack_line": 111,
+        "after_ack_ms": 29.017,
+        "after_bound_ms": 1.0
+      },
+      {
+        "host": "WS-LNGUYEN-01",
+        "pid": 33386,
+        "interface": "ens160",
+        "address": "10.10.1.21",
+        "notice_line": 149,
+        "bound_line": 148,
+        "ack_line": 147,
+        "after_ack_ms": 5.916,
+        "after_bound_ms": 1.0
+      },
+      {
+        "host": "WS-LNGUYEN-01",
+        "pid": 33386,
+        "interface": "ens160",
+        "address": "10.10.1.21",
+        "notice_line": 181,
+        "bound_line": 180,
+        "ack_line": 179,
+        "after_ack_ms": 7.913,
+        "after_bound_ms": 1.0
+      },
+      {
+        "host": "WS-LNGUYEN-01",
+        "pid": 33386,
+        "interface": "ens160",
+        "address": "10.10.1.21",
+        "notice_line": 202,
+        "bound_line": 201,
+        "ack_line": 200,
+        "after_ack_ms": 30.62,
+        "after_bound_ms": 1.0
+      },
+      {
+        "host": "WS-LNGUYEN-01",
+        "pid": 33386,
+        "interface": "ens160",
+        "address": "10.10.1.21",
+        "notice_line": 233,
+        "bound_line": 232,
+        "ack_line": 231,
+        "after_ack_ms": 20.455,
+        "after_bound_ms": 1.0
+      },
+      {
+        "host": "WS-LNGUYEN-01",
+        "pid": 33386,
+        "interface": "ens160",
+        "address": "10.10.1.21",
+        "notice_line": 264,
+        "bound_line": 263,
+        "ack_line": 262,
+        "after_ack_ms": 16.067,
+        "after_bound_ms": 1.0
+      },
+      {
+        "host": "WS-LNGUYEN-01",
+        "pid": 33386,
+        "interface": "ens160",
+        "address": "10.10.1.21",
+        "notice_line": 275,
+        "bound_line": 274,
+        "ack_line": 273,
+        "after_ack_ms": 4.024,
+        "after_bound_ms": 1.0
+      },
+      {
+        "host": "WS-LNGUYEN-01",
+        "pid": 33386,
+        "interface": "ens160",
+        "address": "10.10.1.21",
+        "notice_line": 290,
+        "bound_line": 289,
+        "ack_line": 288,
+        "after_ack_ms": 8.046,
+        "after_bound_ms": 1.0
+      },
+      {
+        "host": "WS-OHADDAD-01",
+        "pid": 22390,
+        "interface": "ens160",
+        "address": "10.10.1.22",
+        "notice_line": 5,
+        "bound_line": 4,
+        "ack_line": 3,
+        "after_ack_ms": 15.148,
+        "after_bound_ms": 1.0
+      },
+      {
+        "host": "WS-OHADDAD-01",
+        "pid": 22390,
+        "interface": "ens160",
+        "address": "10.10.1.22",
+        "notice_line": 81,
+        "bound_line": 80,
+        "ack_line": 79,
+        "after_ack_ms": 29.135,
+        "after_bound_ms": 1.0
+      },
+      {
+        "host": "WS-OHADDAD-01",
+        "pid": 22390,
+        "interface": "ens160",
+        "address": "10.10.1.22",
+        "notice_line": 129,
+        "bound_line": 128,
+        "ack_line": 127,
+        "after_ack_ms": 23.283,
+        "after_bound_ms": 1.0
+      }
+    ]
+  }
+}

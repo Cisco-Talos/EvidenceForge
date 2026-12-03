@@ -185,7 +185,8 @@ def test_profile_drives_complete_v11_fork_preparation(status: str) -> None:
         record = decode_endpoint_security_record(prepared.ndjson)
         assert record.version == 11
         assert record.event_type == 11
-        assert record.mach_time == source.clock.ticks_at(child.started_at)
+        timestamp = source.clock.project_occurrence(child.started_at)
+        assert (record.time, record.mach_time) == (timestamp.wall_time, timestamp.mach_time)
         assert isinstance(record.model_dump(mode="json")["process"]["audit_token"], dict)
     # Frozen preparation is not canonical commit authority.
     assert source.owner.state.get_process(child.hostname, child.pid) is None
@@ -548,7 +549,7 @@ def test_selected_profile_publishes_canonical_fork_and_restores_native_output(
     assert (files[0].read_text() if files else "") == ("" if filtered else frozen)
 
 
-@pytest.mark.parametrize("change", ["wire_version", "mach_time"])
+@pytest.mark.parametrize("change", ["wire_version", "mach_time", "wall_submicrosecond"])
 def test_canonical_publication_rechecks_the_retained_native_source_profile(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, change: str
 ) -> None:
@@ -574,7 +575,11 @@ def test_canonical_publication_rechecks_the_retained_native_source_profile(
             handle: PreparedESDeliveryCommit, ndjson: str, *, canonical_token: str
         ) -> str:
             row = json.loads(ndjson)
-            row["mach_time"] += 1
+            if change == "mach_time":
+                row["mach_time"] += 1
+            else:
+                changed_ns = (int(row["time"][-4:-1]) + 1) % 1_000
+                row["time"] = f"{row['time'][:-4]}{changed_ns:03d}Z"
             return original_freeze(handle, json.dumps(row) + "\n", canonical_token=canonical_token)
 
         monkeypatch.setattr(PreparedESDeliveryCommit, "freeze_native_projection", changed_clock)

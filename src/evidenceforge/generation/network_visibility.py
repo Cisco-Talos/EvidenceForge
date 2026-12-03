@@ -34,9 +34,15 @@ import random
 from dataclasses import dataclass
 
 from evidenceforge.events.contexts import NatContext
-from evidenceforge.generation.firewall_policy import evaluate_firewall_policy
+from evidenceforge.generation.firewall_policy import resolve_firewall_policy
 from evidenceforge.generation.routing import Path, RoutingTable
-from evidenceforge.models.scenario import NatRule, NetworkConfig, NetworkSensor, System
+from evidenceforge.models.scenario import (
+    FirewallRule,
+    NatRule,
+    NetworkConfig,
+    NetworkSensor,
+    System,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -46,6 +52,7 @@ class RoutedConnection:
     forward: Path
     reverse: Path
     denied_by: NetworkSensor | None = None
+    denying_rule: FirewallRule | None = None
 
     @property
     def reachable(self) -> bool:
@@ -202,16 +209,17 @@ class NetworkVisibilityEngine:
                 or {sensor.name.casefold(), (sensor.hostname or sensor.name).casefold()}
                 & {name.casefold() for name in denied_entities}
             )
-            policy_deny = (
-                dst_port is not None
-                and evaluate_firewall_policy(src, dst, dst_port, sensor, self.routing.segments)
-                == "deny"
+            action, rule = (
+                resolve_firewall_policy(src, dst, dst_port, sensor, self.routing.segments)
+                if dst_port is not None
+                else ("permit", None)
             )
-            if forced_deny or policy_deny:
+            if forced_deny or action == "deny":
                 return RoutedConnection(
                     Path(forward.hops[:index], False, f"{sensor.name} denied traffic"),
                     Path((), False),
                     sensor,
+                    rule if action == "deny" else None,
                 )
         reverse = self.routing.trace(dst, src) if forward.delivered else Path((), False)
         return RoutedConnection(forward, reverse)

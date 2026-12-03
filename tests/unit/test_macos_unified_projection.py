@@ -304,7 +304,10 @@ def test_preparation_uses_real_state_deployment_and_boot_without_allocating(
     assert observation.writer == writer
     assert observation.thread == manager.get_primary_thread(writer.hostname, writer.pid)
     assert observation.binary == registry.resolve_binary(writer.hostname, writer.image, "macos")
-    assert observation.mach_timestamp == (7200 + 30) * 24_000_000
+    clock = manager.get_macos_boot_clock(writer.hostname, timebase=MachTimebase(125, 3))
+    assert (
+        observation.mach_timestamp == clock.project_occurrence(observation.canonical_time).mach_time
+    )
     restored = StateManager()
     _restore_head(restored, _capture_head(manager))
     assert _prepare(restored, registry, writer) == observation

@@ -1,0 +1,36 @@
+{
+  "MAC-MROSS-01.meridianhcs.local": {
+    "removed": {
+      "MODIFY:service_drop": 5,
+      "CREATE:fork": 4,
+      "MODIFY:exec": 5,
+      "MODIFY:job_control": 1,
+      "TERMINATE:default": 3
+    },
+    "sessions": [
+      {
+        "logon_id": "0x899e976",
+        "object_id": "bd91051e-7b80-47c5-9250-4df14698e130"
+      }
+    ],
+    "changed_content_ids": 18,
+    "unattributed_baseline_service_transitions": 4
+  },
+  "MAC-MROSS-02.meridianhcs.local": {
+    "removed": {
+      "MODIFY:service_drop": 6,
+      "CREATE:fork": 4,
+      "MODIFY:exec": 5,
+      "MODIFY:job_control": 1,
+      "TERMINATE:default": 3
+    },
+    "sessions": [
+      {
+        "logon_id": "0x138a4f5f",
+        "object_id": "74dbdf57-75ce-4923-ac9a-938c5d850f19"
+      }
+    ],
+    "changed_content_ids": 19,
+    "unattributed_baseline_service_transitions": 5
+  }
+}

@@ -261,7 +261,8 @@ def test_exec_freezes_exact_occurrence_facts_without_mutation(
         assert ("dyld_exec_path" in execution.model_fields_set) == (version == 9)
         assert record.thread.thread_id == fixture.before.process.primary_thread.tid
         assert record.thread.thread_id != fixture.after.process.primary_thread.tid
-        assert record.mach_time == fixture.clock.ticks_at(fixture.after.observed_at)
+        timestamp = fixture.clock.project_occurrence(fixture.after.observed_at)
+        assert (record.time, record.mach_time) == (timestamp.wall_time, timestamp.mach_time)
         assert prepared.collector.observation.status == status
     assert state.materialization_digest() == before
     assert fixture.owner.collectors.connection(connection.source_instance) == connection

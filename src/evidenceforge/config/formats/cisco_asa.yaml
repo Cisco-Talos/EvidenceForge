@@ -91,6 +91,14 @@ fields:
     required: false
     description: "Bytes transferred from teardown messages"
 
+  - name: icmp_foreign_number
+    type: integer
+    required: false
+    description: "Native faddr suffix from ICMP build and teardown messages"
+    constraints:
+      min_value: 0
+      max_value: 65535
+
   - name: icmp_type
     type: integer
     required: false
@@ -99,7 +107,7 @@ fields:
   - name: icmp_code
     type: integer
     required: false
-    description: "ICMP code from deny messages"
+    description: "ICMP code from lifecycle or deny messages"
 
   - name: protocol
     type: string

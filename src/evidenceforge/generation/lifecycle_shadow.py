@@ -16,6 +16,7 @@ from pathlib import PurePath
 from threading import Lock
 from typing import Literal, TypedDict
 
+from evidenceforge.events.authentication import windows_logon_can_own_desktop
 from evidenceforge.events.base import CanonicalOccurrence
 from evidenceforge.events.contracts import EventKind
 from evidenceforge.events.identity import ProcessIdentity, SessionIdentity
@@ -211,7 +212,7 @@ class LifecycleShadow:
             started_at=identity.started_at,
             image=identity.initial_image,
             parent_object_id=parent_object_id,
-            role=self._process_role(identity.initial_image),
+            role=self._process_role(identity.initial_image, token),
         )
         return candidate, token, membership
 
@@ -656,7 +657,7 @@ class LifecycleShadow:
                 started_at=identity.started_at,
                 image=identity.initial_image,
                 parent_object_id=parent_object_id,
-                role=self._process_role(identity.initial_image),
+                role=self._process_role(identity.initial_image, token),
             ),
             token,
             membership,
@@ -743,11 +744,21 @@ class LifecycleShadow:
         return session
 
     @staticmethod
-    def _process_role(image: str) -> str:
+    def _process_role(image: str, token: ProcessTokenIdentity) -> str:
         executable = PurePath(image.replace("\\", "/")).name.casefold()
         if executable == "userinit.exe":
             # userinit creates Explorer and exits after shell handoff; Explorer's
             # durable lifecycle is session-owned rather than child-contained.
+            return "bootstrap_handoff"
+        if (
+            image.replace("/", "\\").casefold() == r"c:\windows\system32\smss.exe"
+            and token.principal.casefold() == "system"
+            and token.logon_id.casefold() == "0x3e7"
+            and token.session_id is not None
+            and token.session_id > 0
+            and token.logon_type is not None
+            and windows_logon_can_own_desktop(token.logon_type)
+        ):
             return "bootstrap_handoff"
         if executable in {"bash", "sh", "zsh"}:
             return "shell"

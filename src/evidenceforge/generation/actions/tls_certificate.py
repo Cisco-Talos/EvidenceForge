@@ -24,7 +24,10 @@ from evidenceforge.generation.activity.tls_realism import (
     public_leaf_validity_period,
     signature_algorithm_for_issuer,
 )
-from evidenceforge.generation.cryptographic_material import CryptographicMaterialRegistry
+from evidenceforge.generation.cryptographic_material import (
+    CryptographicMaterialPreparation,
+    CryptographicMaterialRegistry,
+)
 from evidenceforge.generation.timing import (
     ConstantDistribution,
     DistributionSpec,
@@ -93,7 +96,7 @@ class TlsCertificatePlanner:
 
     def __init__(
         self,
-        registry: CryptographicMaterialRegistry,
+        registry: CryptographicMaterialRegistry | CryptographicMaterialPreparation,
         *,
         timing_runtime: _TlsCertificateTimingRuntime | None = None,
     ) -> None:

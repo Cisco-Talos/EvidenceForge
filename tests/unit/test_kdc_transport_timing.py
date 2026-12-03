@@ -8,6 +8,7 @@ import pytest
 
 from evidenceforge.events.base import OccurrenceBuilder
 from evidenceforge.events.contexts import HostContext, KerberosContext
+from evidenceforge.events.identity import EventIdentityPlan, ProcessIdentity
 from evidenceforge.events.lifecycle import ActionLifecycleContext
 from evidenceforge.generation.activity.timing_profiles import TimingWindow, get_timing_window
 from evidenceforge.generation.source_timing import SourceTimingPlanner, endpoint_event_render_key
@@ -148,6 +149,55 @@ def test_pair_of_kdc_audits_fits_after_one_admitted_permit(protocol: str) -> Non
         timestamp = event.source_timing.finalized_times[endpoint_event_render_key(_FORMAT, "dc01")]
         assert previous < timestamp < close
         previous = timestamp
+
+
+@pytest.mark.parametrize("protocol", ["tcp", "udp"])
+def test_process_attributed_ticket_audits_obey_their_shared_transport_order(
+    protocol: str,
+) -> None:
+    planner = SourceTimingPlanner()
+    wfp, tgt = _events(protocol=protocol, event_type="kerberos_tgt")
+    responder = ProcessIdentity(
+        hostname="dc01",
+        object_id="kdc-process-object",
+        pid=548,
+        parent_pid=516,
+        image=r"C:\Windows\System32\lsass.exe",
+        command_line=r"C:\Windows\System32\lsass.exe",
+        principal="SYSTEM",
+        logon_id="0x3e7",
+        started_at=_START - timedelta(hours=1),
+        lifecycle_group_id="kdc-process-lifecycle",
+    )
+    tgt.identity_plan = EventIdentityPlan(target=responder)
+    tgs = replace(tgt, event_type="kerberos_service")
+    permit = _admit_with_candidate(planner, wfp, _START + timedelta(milliseconds=1))
+    candidates = {
+        "kerberos_tgt": permit + timedelta(milliseconds=7),
+        "kerberos_service": permit + timedelta(milliseconds=4),
+    }
+    original = planner._windows_kdc_time_after_wfp
+
+    def place(
+        event: OccurrenceBuilder, *, source_instance: str, hostname: str, preferred: datetime
+    ) -> datetime:
+        return original(
+            event,
+            source_instance=source_instance,
+            hostname=hostname,
+            preferred=candidates[event.event_type],
+        )
+
+    with patch.object(planner, "_windows_kdc_time_after_wfp", side_effect=place):
+        for audit in (tgt, tgs):
+            planner.plan_event(audit, _FORMAT)
+            planner.record_admitted_source_event(audit, _FORMAT)
+
+    assert tgt.source_timing is not None and tgs.source_timing is not None
+    key = endpoint_event_render_key(_FORMAT, "dc01")
+    tgt_time = tgt.source_timing.finalized_times[key]
+    assert tgt_time == candidates["kerberos_tgt"]
+    assert permit < tgt_time < tgs.source_timing.finalized_times[key] < _close(planner, wfp)
 
 
 @pytest.mark.parametrize("seed", [42, 137])

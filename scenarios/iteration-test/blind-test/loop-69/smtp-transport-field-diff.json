@@ -1,0 +1,23 @@
+{
+  "zeek_core_rows": 12044,
+  "changed_fields": {
+    "orig_pkts": 58,
+    "resp_pkts": 78,
+    "resp_ip_bytes": 78,
+    "orig_ip_bytes": 57,
+    "missed_bytes": 1,
+    "history": 1
+  },
+  "changed_rows_by_service": {
+    "ssl,smtp": 55,
+    "smtp": 23
+  },
+  "missed_byte_changes": [
+    {
+      "uid": "CX5JWrMNcCLRmMPt4F",
+      "before": 0,
+      "after": 13
+    }
+  ],
+  "asa_changed_rows": 44
+}

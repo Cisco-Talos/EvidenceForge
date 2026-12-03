@@ -150,6 +150,7 @@ from evidenceforge.models.state import (
 from evidenceforge.utils.ids import generate_zeek_uid_from_rng
 from evidenceforge.utils.rng import _get_rng, _stable_seed, stable_uuid
 from evidenceforge.utils.time import ensure_utc
+from evidenceforge.utils.windows_ids import sysmon_provider_ids
 
 logger = logging.getLogger(__name__)
 
@@ -8242,22 +8243,12 @@ class StateManager:
             system,
             current_time,
         )
-        elapsed_seconds = max(0, int((current_time - epoch).total_seconds()))
-        block = elapsed_seconds // 60
-        second_in_block = elapsed_seconds % 60
-        subsecond_bucket = min(15, current_time.microsecond // 62500)
-        ordinal_key = (system, elapsed_seconds, subsecond_bucket)
+        ordinal_key = self._logon_luid_ordinal_key(system, current_time, epoch)
         ordinal = builder._planned_logon_ordinals.get(
             ordinal_key,
             self._logon_id_second_ordinals.get(ordinal_key, 0),
         )
-        stride = self._logon_luid_block_stride(system, block)
-        candidate = base + self._logon_luid_block_offset(system, block)
-        candidate += (second_in_block * stride) + (subsecond_bucket * 3) + ordinal
-        candidate += (
-            _stable_seed(f"logon_luid_low:{system}:{current_time.isoformat()}:{ordinal}") % 3
-        )
-        candidate = _normalize_generated_logon_luid(candidate)
+        candidate = self._logon_luid_candidate(current_time, base, ordinal_key, ordinal)
         occupied = self._used_logon_ids | self._reserved_logon_ids | builder._planned_logon_luids
         while candidate in occupied:
             candidate = _normalize_generated_logon_luid(candidate + 1)
@@ -9567,19 +9558,9 @@ class StateManager:
         current_time = ensure_utc(event_time)
         base, host_base_patch = self._preview_host_logon_base(system)
         epoch, host_epoch_patch = self._preview_host_logon_epoch(system, current_time)
-        elapsed_seconds = max(0, int((current_time - epoch).total_seconds()))
-        block = elapsed_seconds // 60
-        second_in_block = elapsed_seconds % 60
-        subsecond_bucket = min(15, current_time.microsecond // 62500)
-        ordinal_key = (system, elapsed_seconds, subsecond_bucket)
+        ordinal_key = self._logon_luid_ordinal_key(system, current_time, epoch)
         ordinal = self._logon_id_second_ordinals.get(ordinal_key, 0)
-        stride = self._logon_luid_block_stride(system, block)
-        candidate = base + self._logon_luid_block_offset(system, block)
-        candidate += (second_in_block * stride) + (subsecond_bucket * 3) + ordinal
-        candidate += (
-            _stable_seed(f"logon_luid_low:{system}:{current_time.isoformat()}:{ordinal}") % 3
-        )
-        candidate = _normalize_generated_logon_luid(candidate)
+        candidate = self._logon_luid_candidate(current_time, base, ordinal_key, ordinal)
         while candidate in self._used_logon_ids or candidate in self._reserved_logon_ids:
             candidate = _normalize_generated_logon_luid(candidate + 1)
         return candidate, host_base_patch, host_epoch_patch, (ordinal_key, ordinal + 1)
@@ -9974,24 +9955,52 @@ class StateManager:
         self._logon_id_epochs[system] = epoch
         return epoch
 
-    def _logon_luid_block_stride(self, system: str, block: int) -> int:
-        """Return background LSA allocation churn for one minute-scale block."""
-        return 56 + (_stable_seed(f"logon_luid_stride:{system}:{block}") % 73)
+    @staticmethod
+    def _logon_luid_ordinal_key(
+        system: str, event_time: datetime, epoch: datetime
+    ) -> tuple[str, int, int]:
+        elapsed = max(event_time - epoch, timedelta(0))
+        return system, elapsed.days * 86400 + elapsed.seconds, elapsed.microseconds // 62500
 
-    def _logon_luid_block_offset(self, system: str, block: int) -> int:
-        """Return deterministic per-host LUID churn before a minute-scale block.
+    @staticmethod
+    def _logon_luid_block_offset(system: str, block: int, minute_budget: int) -> int:
+        """Return cumulative host-local allocation churn at a minute boundary.
 
-        Scenario event times can be far outside the visible generation window.
-        Compute the block offset directly instead of caching every elapsed
-        minute, keeping allocation CPU and memory bounded by the number of
-        emitted events rather than attacker-controlled wall-clock distance.
+        Hourly anchors vary the background allocation volume. A bounded minute
+        adjustment preserves increasing offsets between anchors. Both are
+        evaluated directly, including for very long simulated uptimes.
         """
-        if block <= 0:
+        if block == 0:
             return 0
+        hour, minute = divmod(block, 60)
+        skew_span = 30 * minute_budget
+        start_skew = _stable_seed(f"logon_luid_hour:{system}:{hour}") % skew_span if hour else 0
+        end_skew = _stable_seed(f"logon_luid_hour:{system}:{hour + 1}") % skew_span
+        hour_skew = start_skew + (end_skew - start_skew) * minute // 60
+        minute_skew = _stable_seed(f"logon_luid_minute:{system}:{block}") % 320
+        return block * minute_budget + hour_skew + minute_skew
 
-        block_width = 8192
-        jitter = _stable_seed(f"logon_luid_block_jitter:{system}:{block}") % 512
-        return (block * block_width) + jitter
+    def _logon_luid_candidate(
+        self,
+        current_time: datetime,
+        base: int,
+        ordinal_key: tuple[str, int, int],
+        ordinal: int,
+    ) -> int:
+        system, elapsed_seconds, subsecond_bucket = ordinal_key
+        block, second_in_block = divmod(elapsed_seconds, 60)
+        minute_budget = 6000 + _stable_seed(f"logon_luid_workload:{system}") % 6001
+        block_start = self._logon_luid_block_offset(system, block, minute_budget)
+        block_end = self._logon_luid_block_offset(system, block + 1, minute_budget)
+        block_span = block_end - block_start
+        buckets_per_minute = 60 * 16
+        bucket_index = second_in_block * 16 + subsecond_bucket
+        bucket_offset = bucket_index * block_span // buckets_per_minute
+        jitter_limit = min(3, block_span // buckets_per_minute)
+        jitter = _stable_seed(f"logon_luid_low:{system}:{current_time.isoformat()}:{ordinal}")
+        return _normalize_generated_logon_luid(
+            base + block_start + bucket_offset + ordinal + jitter % jitter_limit
+        )
 
     def _allocate_logon_luid(self, system: str, event_time: datetime) -> int:
         """Allocate a deterministic host-local Windows LogonID.
@@ -10004,24 +10013,14 @@ class StateManager:
         current_time = ensure_utc(event_time)
         base = self._host_logon_base(system)
         epoch = self._host_logon_epoch(system, current_time)
-        elapsed_seconds = max(0, int((current_time - epoch).total_seconds()))
-        block = elapsed_seconds // 60
-        second_in_block = elapsed_seconds % 60
-        subsecond_bucket = min(15, current_time.microsecond // 62500)
-        ordinal_key = (system, elapsed_seconds, subsecond_bucket)
+        ordinal_key = self._logon_luid_ordinal_key(system, current_time, epoch)
         ordinal = self._logon_id_second_ordinals.get(ordinal_key, 0)
         self._logon_id_second_ordinals[ordinal_key] = ordinal + 1
         self._record_incremental_checkpoint_value(
             "_logon_id_second_ordinals", ordinal_key, ordinal + 1
         )
 
-        stride = self._logon_luid_block_stride(system, block)
-        candidate = base + self._logon_luid_block_offset(system, block)
-        candidate += (second_in_block * stride) + (subsecond_bucket * 3) + ordinal
-        candidate += (
-            _stable_seed(f"logon_luid_low:{system}:{current_time.isoformat()}:{ordinal}") % 3
-        )
-        candidate = _normalize_generated_logon_luid(candidate)
+        candidate = self._logon_luid_candidate(current_time, base, ordinal_key, ordinal)
         while candidate in self._used_logon_ids or candidate in self._reserved_logon_ids:
             candidate = _normalize_generated_logon_luid(candidate + 1)
         self._used_logon_ids.add(candidate)
@@ -10699,6 +10698,24 @@ class StateManager:
             session = self.state.active_sessions.get(self._resolve_logon_id(process.logon_id))
             return session.end_plan if session is not None else None
 
+    def process_network_activity_deadline(self, system: str, pid: int) -> SessionEndPlan | None:
+        """Return the immutable fence for a live process's transport dependents."""
+
+        with self._lock:
+            process = self.state.running_processes.get((system, pid))
+            if process is None or not process.logon_id:
+                return None
+            session = self.state.active_sessions.get(self._resolve_logon_id(process.logon_id))
+            if session is None or session.system != system:
+                return None
+            end_plan = session.end_plan
+            deadline = end_plan if end_plan is not None and end_plan.is_hard_deadline else None
+            if session.session_kind == "ssh" and session.network_close_time is not None:
+                transport_close = ensure_utc(session.network_close_time)
+                if deadline is None or transport_close < ensure_utc(deadline.canonical_end):
+                    return SessionEndPlan(transport_close, "action_bundle")
+            return deadline
+
     def get_session_identity(self, logon_id: str) -> SessionIdentity | None:
         """Return an immutable snapshot of an active or ended session identity."""
 
@@ -11223,7 +11240,8 @@ class StateManager:
         logical_position = counter
         gap = max(1, int(rng.lognormvariate(1.2, 0.8)))
         next_logical = logical_position + (_WINDOWS_PID_STEP * gap)
-        planned = extra_reserved_pids or set()
+        planned = set(sysmon_provider_ids(system).reserved)
+        planned.update(extra_reserved_pids or ())
         occupied = self._reserved_pid_count(system) + len(planned)
         candidates = 0
         for _probe in range(occupied + 1):
@@ -11464,6 +11482,7 @@ class StateManager:
         )
         used = {thread.tid for thread in self._running_threads.find("system", system)}
         used.update(extra_used_tids or ())
+        used.update(sysmon_provider_ids(system).reserved)
         candidate = counter - (counter % 4)
         while candidate in used or candidate <= 0:
             candidate += 4
@@ -11874,7 +11893,14 @@ class StateManager:
             candidate_delta = 0
             allocation_delta = 0
             if fixed_pid is not None:
-                if fixed_pid < 0 or self._pid_is_reserved(system, fixed_pid, effective_start, None):
+                if (
+                    fixed_pid < 0
+                    or (
+                        os_category == "windows"
+                        and fixed_pid in sysmon_provider_ids(system).reserved
+                    )
+                    or self._pid_is_reserved(system, fixed_pid, effective_start, None)
+                ):
                     raise StateError(
                         f"Cannot plan fixed process: PID {fixed_pid} is reserved on {system}"
                     )
@@ -12389,6 +12415,10 @@ class StateManager:
                 if (
                     fixed_pid < 0
                     or fixed_pid in planned_pids
+                    or (
+                        os_category == "windows"
+                        and fixed_pid in sysmon_provider_ids(system).reserved
+                    )
                     or self._pid_is_reserved(system, fixed_pid, effective_start, None)
                 ):
                     raise StateError(
@@ -17500,25 +17530,16 @@ class StateManager:
         current_time: datetime,
     ) -> tuple[int, int]:
         """Allocate a Windows PID without overwriting a live process instance."""
-        logical_position = self._pid_counters[system]
-        gap = max(1, int(pid_rng.lognormvariate(1.2, 0.8)))
-        next_logical_position = logical_position + (_WINDOWS_PID_STEP * gap)
-        occupied = self._reserved_pid_count(system)
-        for _probe in range(occupied + 1):
-            self._pid_candidate_probe_count += 1
-            if logical_position <= _WINDOWS_PID_MAX:
-                pid = logical_position
-            else:
-                pid = self._normalize_windows_pid(logical_position)
-            if not self._pid_is_reserved(system, pid, current_time, None):
-                self._pid_counters[system] = max(
-                    next_logical_position,
-                    logical_position + _WINDOWS_PID_STEP,
-                )
-                self._pid_allocation_count += 1
-                return pid, logical_position
-            logical_position += _WINDOWS_PID_STEP
-        raise StateError("Windows PID namespace is fully occupied by active reservations")
+        pid, logical_position, counter, probes = self._preview_windows_pid(
+            system=system,
+            counter=self._pid_counters[system],
+            rng=pid_rng,
+            current_time=current_time,
+        )
+        self._pid_candidate_probe_count += probes
+        self._pid_counters[system] = counter
+        self._pid_allocation_count += 1
+        return pid, logical_position
 
     def _initialize_pid_allocator(self, system: str, os_category: str) -> None:
         """Initialize a per-system PID allocator without creating a process."""
@@ -18003,6 +18024,7 @@ class StateManager:
             random.Random(_stable_seed(f"windows_tid_alloc:{system}")),
         )
         used = {thread.tid for thread in self._running_threads.find("system", system)}
+        used.update(sysmon_provider_ids(system).reserved)
         candidate = counter - (counter % 4)
         while candidate in used or candidate <= 0:
             candidate += 4
@@ -18075,6 +18097,10 @@ class StateManager:
                 thread_id = self._allocate_thread_id(system, process_object_id, process.pid)
             if thread_id < 0:
                 raise StateError("Cannot create thread: TID must be non-negative")
+            if self._pid_os.get(system, "windows") == "windows" and thread_id in (
+                sysmon_provider_ids(system).reserved
+            ):
+                raise StateError(f"Cannot create thread: TID {thread_id} is reserved on {system}")
             effective_start = start_time or self.state.current_time
             if effective_start is None:
                 raise StateError("Cannot create thread: current_time not set")
@@ -18501,17 +18527,22 @@ class StateManager:
                 metadata=type(fact.metadata).model_validate_json(fact.metadata.canonical_json()),
             )
 
-    def macos_filesystem_next_inode(self, hostname: str, first_inode: int) -> int:
-        """Plan, without consuming, the next host-owned runtime inode."""
+    def macos_filesystem_next_inode(
+        self, hostname: str, first_inode: int, *, allocation_step: int = 1
+    ) -> int:
+        """Plan a host-owned inode without consuming the intervening allocation range."""
         if type(first_inode) is not int or not 0 < first_inode < 2**63:
             raise StateError("Mac filesystem inode policy requires a positive bounded integer")
+        if type(allocation_step) is not int or not 0 < allocation_step < 2**63:
+            raise StateError("Mac filesystem inode allocation requires a positive bounded step")
         with self._lock:
             base, previous = self._macos_filesystem_inodes.get(
                 hostname.casefold(), (first_inode, first_inode - 1)
             )
-            if base != first_inode or previous >= 2**63 - 1:
+            inode = previous + allocation_step
+            if base != first_inode or inode >= 2**63:
                 raise StateError("Mac filesystem inode policy changed or is exhausted")
-            return previous + 1
+            return inode
 
     def _validate_macos_filesystem_patch(self, patch: ActionCohortProcessActivityPatch) -> None:
         change = patch.filesystem_change

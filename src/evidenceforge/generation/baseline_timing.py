@@ -168,6 +168,20 @@ class BaselineTimingPlanner:
         )
         return user_manager_delay, desktop_shell_delay
 
+    def windows_session_manager_exit_delay(self, *, stable_id: str, host: str) -> timedelta:
+        """Model completion of the per-session launcher after it starts Winlogon."""
+        return timedelta(
+            seconds=self.right_skew_seconds(
+                relationship_key="windows.session.smss_exit_after_winlogon",
+                stable_id=stable_id,
+                minimum=1.05,
+                median=1.35,
+                maximum=2.2,
+                host=host,
+                lifecycle_id=stable_id,
+            )
+        )
+
     def http_persistent_request_gap_seconds(
         self,
         *,

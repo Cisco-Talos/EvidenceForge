@@ -153,8 +153,8 @@ def test_terminal_record_uses_owned_outcome_counters_and_occurrence_time_without
         assert record.event.exit.process_exit() == outcome
         assert record.seq_num == 7 and record.global_seq_num == 19
         assert record.thread.thread_id == fixture.process.process.primary_thread.tid
-        assert record.mach_time == fixture.clock.ticks_at(fixture.process.observed_at)
-        assert record.time == fixture.process.observed_at.strftime("%Y-%m-%dT%H:%M:%S.%f") + "000Z"
+        timestamp = fixture.clock.project_occurrence(fixture.process.observed_at)
+        assert (record.time, record.mach_time) == (timestamp.wall_time, timestamp.mach_time)
         assert prepared.collector.observation.status == status
         assert not record.process.is_es_client
     assert fixture.owner.state.materialization_digest() == before

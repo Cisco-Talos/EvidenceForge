@@ -1249,8 +1249,9 @@ class EmitterSetupMixin:
                 raise StateError("Mac boot argv must name its exact executable")
             alias = app["id"].removeprefix("macos-")
             is_init = alias == "launchd"
-            if not is_init:
-                elapsed += boot_gap(alias)
+            # The boot anchor belongs to the kernel. PID 1 enters the same
+            # ordered startup timeline as the rest of the user-space inventory.
+            elapsed += boot_gap(alias)
             inventory_at = boot_time + timedelta(seconds=elapsed) if boot_time else None
             collection_start = getattr(self, "warmup_start_time", None)
             if (

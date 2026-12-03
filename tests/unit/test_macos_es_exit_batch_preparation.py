@@ -127,7 +127,8 @@ def test_all_exit_rows_freeze_before_any_counter_or_canonical_transition(install
         for native, canonical in zip(rows, group.records, strict=True):
             assert native.process.audit_token.pid == canonical.process.process.pid
             assert native.thread.thread_id == canonical.thread.tid
-            assert native.mach_time == group.clock.ticks_at(canonical.process.observed_at)
+            timestamp = group.clock.project_occurrence(canonical.process.observed_at)
+            assert (native.time, native.mach_time) == (timestamp.wall_time, timestamp.mach_time)
         assert group.owner.collectors.connection(connection.source_instance) == connection
         assert group.owner.state.materialization_digest() == before
         frozen = prepared.ndjson

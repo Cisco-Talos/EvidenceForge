@@ -25,6 +25,7 @@ from evidenceforge.generation.macos_filesystem_workload import (
     MacosFilesystemWorkflow,
     document_requests,
     emit_macos_document_workload,
+    file_time,
 )
 from tests.unit.test_macos_finder_generation import _finder_engine
 from tests.unit.test_macos_vscode_generation import HELPER, MAIN
@@ -170,10 +171,9 @@ def test_baseline_produces_empty_create_and_modified_close_without_manual_regist
             == engine.macos_execution_metadata.profile.directory_size_bytes
             + policy.directory_entry_bytes
         )
-        assert engine.state_manager._macos_filesystem_inodes[system.hostname.casefold()] == (
-            policy.first_inode,
-            policy.first_inode,
-        )
+        base, allocated = engine.state_manager._macos_filesystem_inodes[system.hostname.casefold()]
+        assert base == policy.first_inode
+        assert policy.inode_step_range.min <= allocated - base + 1 <= policy.inode_step_range.max
         assert registry.census().prepared_publications == 0
         assert engine.activity_generator._macos_filesystem_workflows == {}
         engine._finalize_macos_process_coverage()
@@ -192,7 +192,7 @@ def test_baseline_produces_empty_create_and_modified_close_without_manual_regist
         created = files[0].event.create.destination.existing_file
         closed = files[1].event.close.target
         assert created.stat.st_size == 0 and closed.stat.st_size == policy.size_max
-        assert created.stat.st_ino == closed.stat.st_ino == policy.first_inode
+        assert created.stat.st_ino == closed.stat.st_ino == allocated
         assert created.stat.st_uid == actor.credentials.effective_uid
         assert files[1].event.close.modified is True
 
@@ -212,6 +212,7 @@ def test_document_rewrite_preserves_inode_and_retires_only_old_placement_lease(
             + "/Documents",
             first,
         )
+        first_inode = None
         for index in range(3):
             requests = document_requests(
                 engine,
@@ -226,12 +227,14 @@ def test_document_rewrite_preserves_inode_and_retires_only_old_placement_lease(
             assert [request.observation.operation for request in requests] == (
                 ["create", "open", "close"] if index == 0 else ["open", "close"]
             )
+            if index == 0:
+                first_inode = requests[0].observation.source.macos_file.inode
             MacosFilesystemWorkflow(MacosFilesystemActionBundle(engine.dispatcher), requests).run()
         registry = engine.dispatcher.local_artifact_registry
         current = registry.resolve_record_for_execution_path(
             system.hostname, actor.principal, old_directory.native_path + "/work-notes.md", "macos"
         )
-        assert current.macos_file.inode == provider.profile.filesystem_workload.first_inode
+        assert first_inode is not None and current.macos_file.inode == first_inode
         assert current.content.size_bytes == 258
         # Directory entry stat changes only at creation, not at content writes.
         latest = provider.directory(
@@ -279,6 +282,10 @@ def test_filesystem_state_and_inode_reservation_roll_back_with_the_file(
             "rollback-file",
         )
         workflow = MacosFilesystemWorkflow(MacosFilesystemActionBundle(engine.dispatcher), requests)
+        allocation = requests[0].filesystem_change.allocation
+        assert allocation is not None
+        base, prior_inode, allocated = allocation
+        assert prior_inode == base - 1 and allocated > base
         before = state.materialization_digest()
         ingress_count = engine.dispatcher.macos_es_ingress.event_count
         original = StateManager._apply_claimed_action_cohort_materialization
@@ -309,10 +316,9 @@ def test_filesystem_state_and_inode_reservation_roll_back_with_the_file(
         assert engine.dispatcher.macos_es_ingress.event_count == ingress_count
         assert engine.dispatcher.local_artifact_registry.census().prepared_publications == 0
         workflow.run()
-        policy = engine.macos_execution_metadata.profile.filesystem_workload
         assert state._macos_filesystem_inodes[system.hostname.casefold()] == (
-            policy.first_inode,
-            policy.first_inode,
+            base,
+            allocated,
         )
         assert engine.dispatcher.macos_es_ingress.event_count == ingress_count + 2
     finally:
@@ -469,12 +475,14 @@ def test_atomic_save_replaces_the_destination_and_cleanup_withdraws_its_placemen
         )
         old_directory = provider.directory(system.hostname, directory_path, at)
         records = []
+        save_phase_offsets = set()
         for index in range(2):
+            started_at = at + timedelta(seconds=index)
             requests = document_requests(
                 engine,
                 host,
                 actor,
-                at + timedelta(seconds=index),
+                started_at,
                 "work-notes.md",
                 256,
                 0.01,
@@ -482,6 +490,30 @@ def test_atomic_save_replaces_the_destination_and_cleanup_withdraws_its_placemen
                 mode="atomic_replace",
                 cleanup=cleanup and index == 1,
             )
+            operations = {
+                request.observation.operation: request.observation for request in requests
+            }
+            opened_at = operations["open"].observed_at
+            closed = operations["close"]
+            written = closed.source.macos_file.modified
+            opened = file_time(opened_at)
+            closed_stamp = file_time(closed.observed_at)
+            assert (opened.seconds, opened.nanoseconds) < (written.seconds, written.nanoseconds)
+            assert (written.seconds, written.nanoseconds) < (
+                closed_stamp.seconds,
+                closed_stamp.nanoseconds,
+            )
+            save_phase_offsets.add((opened_at - started_at, written.nanoseconds))
+            renamed_at = operations["rename"].observed_at
+            assert closed.observed_at < renamed_at
+            if "unlink" in operations:
+                assert (
+                    renamed_at
+                    < operations["unlink"].observed_at
+                    < started_at + timedelta(milliseconds=30)
+                )
+            else:
+                assert renamed_at < started_at + timedelta(milliseconds=20)
             MacosFilesystemWorkflow(MacosFilesystemActionBundle(engine.dispatcher), requests).run()
             rename = next(
                 request.observation
@@ -491,7 +523,10 @@ def test_atomic_save_replaces_the_destination_and_cleanup_withdraws_its_placemen
             records.append(rename.target)
             if index:
                 assert rename.replacement == records[0]
-                assert records[1].macos_file.inode != records[0].macos_file.inode
+                step_range = provider.profile.filesystem_workload.inode_step_range
+                step = records[1].macos_file.inode - records[0].macos_file.inode
+                assert step_range.min <= step <= step_range.max
+        assert len(save_phase_offsets) == 2
         final = registry.resolve_record_for_execution_path(
             system.hostname, actor.principal, directory_path + "/work-notes.md", "macos"
         )
@@ -551,9 +586,15 @@ def test_filesystem_checkpoint_restores_shared_stat_inode_allocator_and_current_
         assert restored._macos_filesystem_inodes == engine.state_manager._macos_filesystem_inodes
         assert restored.get_process_identity(system.hostname, actor.pid) == actor
         policy = engine.macos_execution_metadata.profile.filesystem_workload
+        base, allocated = restored._macos_filesystem_inodes[system.hostname.casefold()]
+        assert base == policy.first_inode and allocated > base
+        assert (
+            restored.macos_filesystem_next_inode(system.hostname, base, allocation_step=43)
+            == allocated + 43
+        )
         assert (
             restored.macos_filesystem_next_inode(system.hostname, policy.first_inode)
-            == policy.first_inode + 1
+            == allocated + 1
         )
         directory = next(iter(restored._macos_filesystem_directories.values()))[-1]
         observed = restored.macos_filesystem_directory(

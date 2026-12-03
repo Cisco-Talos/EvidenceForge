@@ -1,0 +1,22 @@
+[
+  {
+    "format": "zeek_conn",
+    "expected": "absent",
+    "reason": "modeled_collection_loss",
+    "identifiers": {
+      "dst_ip": "10.10.2.20",
+      "src_ip": "10.10.1.22",
+      "zeek_uid": "ClA7sE2hCur1JNheAs"
+    }
+  },
+  {
+    "format": "zeek_smb_mapping",
+    "expected": "present",
+    "reason": null,
+    "identifiers": {
+      "dst_ip": "10.10.2.20",
+      "src_ip": "10.10.1.22",
+      "zeek_uid": "ClA7sE2hCur1JNheAs"
+    }
+  }
+]

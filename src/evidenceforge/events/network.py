@@ -29,6 +29,7 @@ from datetime import datetime, timedelta
 from typing import Literal
 
 from evidenceforge.events.identity import ProcessIdentity
+from evidenceforge.utils.rng import _stable_seed
 
 NetworkTransactionOutcome = Literal["success", "failure", "denied"]
 NetworkEndpointRole = Literal["initiator", "responder"]
@@ -530,6 +531,12 @@ class NetworkTransactionPlan:
                 raise ValueError("Network transaction duration does not match its interval")
         elif self.duration is not None:
             raise ValueError("Network transaction duration requires a close timestamp")
+
+    @property
+    def icmp_echo_reference(self) -> int:
+        """Return the 16-bit echo reference owned by this modeled transaction."""
+
+        return _stable_seed(f"icmp_echo_reference:{self.stable_id}") % 65535 + 1
 
     @property
     def orig_bytes(self) -> int:

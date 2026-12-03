@@ -227,6 +227,7 @@ SOURCE_TIMING_PLANNER_CHECKPOINT_FIELDS = _fields(
         "_runtime_process_credential_times",
         "_sysmon_process_render_create_times",
         "_watermark",
+        "_windows_smb_handle_audit_times",
     ),
     rebuilt=(
         "_detached_binding_capacity",

@@ -571,6 +571,8 @@ class _PreparedRdpLifecycleContinuation:
     source_tag: str
     userinit_identity: ProcessIdentity | None
     userinit_terminate_at: datetime | None
+    session_manager_identity: ProcessIdentity | None = None
+    session_manager_terminate_at: datetime | None = None
     projection_ledger: _RdpTerminalProjectionLedger = field(
         default_factory=_RdpTerminalProjectionLedger,
         compare=False,
@@ -1477,16 +1479,9 @@ class RdpSessionActionBundle:
             raise StateError("Exact RDP transport must close before its logical deadline")
         session_start = ensure_utc(logon_time)
         action_id = self._request.stable_id
-        smss = next(
-            (
-                process
-                for process in state.get_processes_on_system(self._request.target_system.hostname)
-                if process.image.replace("/", "\\").rsplit("\\", 1)[-1].casefold() == "smss.exe"
-                and process.username.casefold() == "system"
-                and ensure_utc(process.start_time) <= session_start
-            ),
-            None,
-        )
+        target_hostname = self._request.target_system.hostname
+        boot_smss_pid = self._executor._get_windows_boot_smss_pid(target_hostname)
+        smss = state.get_process_at(target_hostname, boot_smss_pid, session_start)
         session_smss = None
         phases = plan_rdp_target_bootstrap(
             timing=self._timing_planner(),
@@ -1693,6 +1688,8 @@ class RdpSessionActionBundle:
             source_tag=self._request.source,
             userinit_identity=userinit.identity,
             userinit_terminate_at=userinit_terminate_at,
+            session_manager_identity=session_smss.identity if session_smss is not None else None,
+            session_manager_terminate_at=phases.session_manager_exit,
         )
         prepared = _PreparedDeferredRdpOpen(
             authority=authority,

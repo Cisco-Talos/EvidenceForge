@@ -1970,6 +1970,21 @@ class _CanonicalIdentityEncoder:
         semantic_fields = tuple(
             field_name for field_name, compare in request_fields if compare is True
         )
+        completed_exchange = _identity_dataclass_field_value(
+            self._types,
+            request,
+            request_mro,
+            "completed_tcp_exchange",
+            None,
+            ("completed_tcp_exchange",),
+        )
+        if completed_exchange is False:
+            # Absent opt-in semantics keep the established request identity.
+            semantic_fields = tuple(
+                name for name in semantic_fields if name != "completed_tcp_exchange"
+            )
+        elif completed_exchange is not True:
+            raise TypeError("Network connection identity requires an exact exchange flag")
         self._ensure_members(len(semantic_fields), ())
         self._ensure_child_nodes(len(semantic_fields), ())
         self._ensure_encoded(len(semantic_fields) * _IDENTITY_DIGEST_ATOM_BYTES, ())

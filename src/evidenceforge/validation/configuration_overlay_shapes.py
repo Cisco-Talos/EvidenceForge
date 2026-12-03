@@ -218,6 +218,7 @@ OVERLAY_FILE_SCHEMAS: dict[str, dict] = {
             "linux_smb_connection_owners": "role",
         },
         "dict_fields": {
+            "database_payload",
             "tls_detection_phase",
             "rdp_payload_bounds",
             "dns_tunnel_rtt",

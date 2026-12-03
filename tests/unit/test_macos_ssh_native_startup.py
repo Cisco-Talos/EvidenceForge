@@ -154,6 +154,29 @@ def test_native_receiver_stages_publish_six_execs_and_only_real_fork_only_childr
     # owner separately. These retained stages contain five further real forks.
     assert sum(row["event_type"] == 11 for row in rows) == (5 if rows else 0)
     assert sum(row["event_type"] == 15 for row in rows) == (3 if rows else 0)
+    if "ecar" in formats:
+        processes = [
+            record
+            for path in tmp_path.rglob("ecar.json")
+            for line in path.read_text().splitlines()
+            if (record := json.loads(line)).get("object") == "PROCESS"
+        ]
+        unauthenticated = [
+            row for row in processes if row["properties"].get("audit_uid") == str(2**32 - 1)
+        ]
+        assert unauthenticated
+        assert all("logon_id" not in row["properties"] for row in unauthenticated)
+        bind = next(row for row in processes if row["properties"].get("operation") == "audit_bind")
+        assert bind["properties"]["logon_id"] == session.identity.logon_id
+        assert bind["properties"]["audit_uid"] == str(environment.account.uid)
+        helper_ids = {row["objectID"] for row in unauthenticated} - {bind["objectID"]}
+        helper_lifecycle = [
+            row
+            for row in processes
+            if row["objectID"] in helper_ids and row["action"] in {"CREATE", "TERMINATE"}
+        ]
+        assert helper_lifecycle
+        assert all("logon_id" not in row["properties"] for row in helper_lifecycle)
     logs = [
         json.loads(line)
         for path in tmp_path.rglob("macos_unified_log.ndjson")

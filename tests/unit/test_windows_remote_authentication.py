@@ -3,13 +3,18 @@
 
 """Focused tests for canonical Windows remote-authentication transport texture."""
 
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from unittest.mock import Mock
+
+import pytest
 
 from evidenceforge.generation.actions import (
     WindowsRemoteAuthenticationPlanner,
     WindowsRemoteAuthenticationRequest,
 )
+from evidenceforge.generation.activity import ActivityGenerator
+from evidenceforge.generation.state_manager import StateManager
 from evidenceforge.models import System
 
 
@@ -94,3 +99,51 @@ def test_failed_remote_auth_attempts_remain_short_and_newly_identified():
     assert 0.02 <= second.duration <= 1.5
     assert first.stable_id != second.stable_id
     assert first.src_port != second.src_port
+
+
+@pytest.mark.parametrize(("port", "minimum_response"), [(445, 360), (3389, 1550)])
+def test_failed_service_transport_contains_credential_disposition(
+    port: int, minimum_response: int
+) -> None:
+    """Credential failures have an established exchange on the exact tuple."""
+    planner = WindowsRemoteAuthenticationPlanner(Mock())
+    for ordinal in range(80):
+        request = replace(
+            _request(source="activity_generator", outcome="failure", source_port=51000 + ordinal),
+            destination_port=port,
+        )
+        network = planner._network_request(request)
+        assert network.resp_bytes is not None and network.resp_bytes >= minimum_response
+        assert network.duration is not None
+        assert network.time < request.time < network.time + timedelta(seconds=network.duration)
+        assert network.conn_state in {"SF", "RSTR"}
+
+
+@pytest.mark.parametrize("port", [445, 3389])
+def test_reset_after_credential_failure_keeps_the_committed_exchange(port: int) -> None:
+    """A final reset can close a complete bidirectional credential exchange."""
+    state = StateManager()
+    emitter = Mock()
+    emitter.can_handle.return_value = True
+    planner = WindowsRemoteAuthenticationPlanner(ActivityGenerator(state, {"zeek_conn": emitter}))
+    requests = (
+        replace(
+            _request(source="activity_generator", outcome="failure", source_port=51000 + ordinal),
+            destination_port=port,
+        )
+        for ordinal in range(80)
+    )
+    request = next(item for item in requests if planner._network_request(item).conn_state == "RSTR")
+    proposed = planner._network_request(request)
+    assert proposed.duration is not None
+    state.set_current_time(proposed.time)
+    result = planner.execute(request)
+    assert result.primary_transport is not None
+    assert result.primary_transport.closed_at == proposed.time + timedelta(
+        seconds=proposed.duration
+    )
+    assert result.primary_transport.closed_at > request.time
+    observed = emitter.emit.call_args.args[0].network
+    assert observed.conn_state == "RSTR"
+    assert observed.traffic.orig.payload_bytes == proposed.orig_bytes
+    assert observed.traffic.resp.payload_bytes == proposed.resp_bytes

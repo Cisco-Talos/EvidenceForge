@@ -1,4 +1,134 @@
-# Realism assessment series through loop 40
+# Realism assessment series through loop 70
+
+Loops 61–70 completed in the frozen `2026-11-20-realism` epoch.
+Each loop used a fresh deterministic bundle and four independent
+reviews of a verified data-only copy. The audit checked all 40
+standalone reviews, the published scores, each copied dataset,
+the fixed scenario inputs and reviewer briefings, and the serial
+boundary before each generation. 0 panels triggered the
+prescribed additional deliberation.
+
+Automated evaluation passed in all 10 loops and ranged from
+**98.14** to **98.58**. Loop 70 passed
+at **98.45** across **139,356**
+records. Its initial blind mean was **71.75**
+and the five-loop rolling mean was **74.85**.
+The 10-loop initial blind mean was **74.83**, with
+loop means from **71.75** to **79.50**.
+Lower blind scores mean the output appeared less synthetic. Reviewer
+variation and changes to unrelated sampled baseline records limit
+how precisely score movement can be attributed to one repair.
+
+[Final loop report](loop-70/REPORT.md) ·
+[Dashboard, loops 61–70](assessment-effectiveness-dashboard-loops-61-70.svg) ·
+[Verification audit](series-audit-through-70.json) ·
+[Series status](SERIES.json) · [History](HISTORY.json)
+
+## Continuation scores
+
+| Loop | Eval | Threat Hunter | Detection Engineer | Network Forensics | Host/EDR | Blind mean | Deliberation mean | Rolling five |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| [61](loop-61/REPORT.md) | 98.14 | 77 | 63 | 70 | 89 | 74.75 | — | 73.90 |
+| [62](loop-62/REPORT.md) | 98.29 | 86 | 74 | 57 | 84 | 75.25 | — | 74.10 |
+| [63](loop-63/REPORT.md) | 98.29 | 72 | 69 | 78 | 79 | 74.50 | — | 74.15 |
+| [64](loop-64/REPORT.md) | 98.29 | 73 | 77 | 69 | 74 | 73.25 | — | 74.20 |
+| [65](loop-65/REPORT.md) | 98.16 | 77 | 69 | 86 | 73 | 76.25 | — | 74.80 |
+| [66](loop-66/REPORT.md) | 98.58 | 78 | 74 | 90 | 76 | 79.50 | — | 75.75 |
+| [67](loop-67/REPORT.md) | 98.58 | 75 | 65 | 83 | 78 | 75.25 | — | 75.75 |
+| [68](loop-68/REPORT.md) | 98.58 | 80 | 65 | 76 | 72 | 73.25 | — | 75.50 |
+| [69](loop-69/REPORT.md) | 98.58 | 77 | 64 | 73 | 84 | 74.50 | — | 75.75 |
+| [70](loop-70/REPORT.md) | 98.45 | 78 | 63 | 74 | 72 | 71.75 | — | 74.85 |
+
+## Selected verified repairs
+
+- Mac process telemetry now separates the package modification date from installation and omits a future session ID on native unauthenticated audit tokens. The two repairs touched distinct projections on the same two Macs. [Package census](loop-63/macos-package-time-census.json) · [Session attribution census](loop-64/macos-audit-logon-census.json)
+- Windows and normalized Linux session identifiers now have distinct host-specific allocation rates. The first regeneration exposed a process-owned connection outliving its SSH transport. The accepted candidate also bounded that connection and recovered exact descendant teardown. A 229 ms eCAR exit-order difference remained in the selected source observation. [Allocation and recovery report](loop-65/REPORT.md)
+- All 666 uniquely inferred opaque CONNECT pairs agree on directional relay payload, with zero shortfalls across 176 complete TLS 1.2 certificate chains. [Proxy census](loop-66/opaque-tls-relay-benchmark-census.json)
+- MySQL and SMTP show their server greeting first in complete TCP exchanges. The SMTP transport then gained a packet floor for its separate application turns. All 69 no-gap SMTP flows meet the revised directional budgets. [Greeting census](loop-67/tcp-greeting-census.json) · [SMTP packet census](loop-69/smtp-dialogue-packet-census.json)
+- OCSP status publication advances on each responder and issuer's schedule. All 129 visible status intervals enclose the observation timestamp. [Publication census](loop-68/ocsp-publication-census.json)
+- All ten observed Sysmon provider ID sets carry forward. The final census found zero provider TID overlaps across 708 complete process lifetimes, down from ten. Eight reused provider IDs in Event 10 subject fields also cleared. [Windows provider census](loop-70/sysmon-provider-reservation-census.json)
+
+## Integration
+
+The pre-continuation work through loop 40 is on origin/dev at
+`028f5fa1cb8850a8b4be4ad4f5bf063308ec8fad`. The assessment work through
+loop 70 is in the local dev workspace. Each accepted iteration used
+focused tests, deterministic regeneration and evaluation, followed by
+independent blind review.
+
+![Assessment trend, loops 61–70](assessment-effectiveness-dashboard-loops-61-70.svg)
+
+## Summary at loop 60
+
+Loops 41–60 completed in the frozen `2026-11-20-realism` epoch.
+Each loop used a fresh deterministic bundle and four independent
+reviews of a verified data-only copy. The audit checked all 80
+standalone reviews, the published scores, each copied dataset,
+the fixed scenario inputs and reviewer briefings, and the serial
+boundary before each generation. 2 panels triggered the
+prescribed additional deliberation.
+
+Automated evaluation passed in all 20 loops and ranged from
+**98.20** to **98.49**. Loop 60 passed
+at **98.38** across **143,870**
+records. Its initial blind mean was **73.25**
+and the five-loop rolling mean was **75.00**.
+The 20-loop initial blind mean was **75.86**, with
+loop means from **70.00** to **80.50**.
+Lower blind scores mean the output appeared less synthetic. Reviewer
+variation and changes to unrelated sampled baseline records limit
+how precisely score movement can be attributed to one repair.
+
+[Final loop report](loop-60/REPORT.md) ·
+[Dashboard, loops 41–60](assessment-effectiveness-dashboard-loops-41-60.svg) ·
+[Verification audit](series-audit-through-60.json) ·
+[Series status](SERIES.json) · [History](HISTORY.json)
+
+### Continuation scores
+
+| Loop | Eval | Threat Hunter | Detection Engineer | Network Forensics | Host/EDR | Blind mean | Deliberation mean | Rolling five |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| [41](loop-41/REPORT.md) | 98.46 | 73 | 75 | 82 | 84 | 78.50 | — | 78.95 |
+| [42](loop-42/REPORT.md) | 98.46 | 71 | 77 | 66 | 82 | 74.00 | — | 77.70 |
+| [43](loop-43/REPORT.md) | 98.46 | 85 | 78 | 80 | 54 | 74.25 | 81.25 | 77.15 |
+| [44](loop-44/REPORT.md) | 98.46 | 71 | 83 | 71 | 78 | 75.75 | — | 76.00 |
+| [45](loop-45/REPORT.md) | 98.46 | 75 | 68 | 84 | 79 | 76.50 | — | 75.80 |
+| [46](loop-46/REPORT.md) | 98.46 | 74 | 76 | 86 | 86 | 80.50 | — | 76.20 |
+| [47](loop-47/REPORT.md) | 98.46 | 82 | 78 | 74 | 79 | 78.25 | — | 77.05 |
+| [48](loop-48/REPORT.md) | 98.46 | 72 | 78 | 78 | 92 | 80.00 | — | 78.20 |
+| [49](loop-49/REPORT.md) | 98.46 | 79 | 73 | 86 | 71 | 77.25 | — | 78.50 |
+| [50](loop-50/REPORT.md) | 98.20 | 76 | 62 | 82 | 76 | 74.00 | — | 78.00 |
+| [51](loop-51/REPORT.md) | 98.25 | 76 | 75 | 78 | 77 | 76.50 | — | 77.20 |
+| [52](loop-52/REPORT.md) | 98.49 | 76 | 76 | 88 | 76 | 79.00 | — | 77.35 |
+| [53](loop-53/REPORT.md) | 98.49 | 67 | 67 | 69 | 77 | 70.00 | — | 75.35 |
+| [54](loop-54/REPORT.md) | 98.49 | 83 | 77 | 77 | 72 | 77.25 | — | 75.35 |
+| [55](loop-55/REPORT.md) | 98.49 | 76 | 56 | 72 | 78 | 70.50 | 77.50 | 74.65 |
+| [56](loop-56/REPORT.md) | 98.49 | 83 | 76 | 79 | 83 | 80.25 | — | 75.40 |
+| [57](loop-57/REPORT.md) | 98.49 | 76 | 77 | 69 | 75 | 74.25 | — | 74.45 |
+| [58](loop-58/REPORT.md) | 98.49 | 77 | 65 | 72 | 83 | 74.25 | — | 75.30 |
+| [59](loop-59/REPORT.md) | 98.49 | 76 | 65 | 73 | 78 | 73.00 | — | 74.45 |
+| [60](loop-60/REPORT.md) | 98.38 | 79 | 72 | 67 | 75 | 73.25 | — | 75.00 |
+
+### Selected verified changes
+
+- Linux SSH receiver observations share their host clock. The 20 endpoint-login inversions among 52 exact joins cleared in loop 54. [Timing census](loop-54/linux-ssh-auth-clock-census.json)
+- Exact Windows DC transport ownership now orders the paired Kerberos audits. Loop 57 cleared 20 service-ticket inversions while preserving all 37 visible pairs. [Paired audit census](loop-57/kerberos-pair-census.json)
+- ASA exposes distinct echo references and explicit type and code. Loop 58 preserved all 305 build and teardown pairs and isolated the changes to the ASA file. [Lifecycle census](loop-58/asa-icmp-lifecycle-census.json)
+- Mac document allocation allows gaps for unobserved filesystem operations. Loop 59 uses distinct monotonic advances and retains each file's lifetime identity. [Native inode census](loop-59/macos-document-inode-census.json)
+- NetworkManager lease notices now consume canonical DHCP state and the active workstation daemon identity. The final report documents the corrected coverage and any broader baseline resampling. [Loop 60 report](loop-60/REPORT.md)
+
+### Integration
+
+The pre-continuation work through loop 40 was pushed to `origin/dev`
+as `028f5fa1cb8850a8b4be4ad4f5bf063308ec8fad`. Loops 41–60 ran
+on local changes based on that commit. Full routine-suite failures on
+the pushed work were reproduced on clean dev. The continuation used
+focused tests plus deterministic end-to-end validation, generation,
+evaluation and independent review in every loop.
+
+![Assessment trend, loops 41–60](assessment-effectiveness-dashboard-loops-41-60.svg)
+
+### Summary at loop 40
 
 Ten continuation assessments, loops 31–40, are complete in the
 `2026-11-20-realism` epoch. Each had a fresh generation, an accepted automated
@@ -19,7 +149,7 @@ attribution of score changes to a generator revision.
 [Verification audit](series-audit-through-40.json) ·
 [Series status](SERIES.json) · [History](HISTORY.json)
 
-## Continuation scores
+### Continuation scores
 
 | Loop | Eval | Threat Hunter | Detection Engineer | Network Forensics | Host/EDR | Blind mean | Interpretation | Deliberation mean | Rolling five |
 |---|---:|---:|---:|---:|---:|---:|---|---:|---:|
@@ -34,7 +164,7 @@ attribution of score changes to a generator revision.
 | [39](loop-39/REPORT.md) | 98.46 | 76 | 78 | 84 | 88 | 81.50 | confidently synthetic | — | 78.75 |
 | [40](loop-40/REPORT.md) | 98.46 | 76 | 69 | 87 | 78 | 77.50 | likely synthetic | — | 77.90 |
 
-## Repairs and outcomes
+### Repairs and outcomes
 
 | Loop | Selected family | Verified result |
 |---|---|---|
@@ -58,7 +188,7 @@ bundle, previous-panel timestamp and score audit verifies the serial
 sequence for those five runs.
 [Unscored OCSP trial](loop-36/unreviewed-ocsp-generation-behavior596/README.md).
 
-## Remaining realism gaps
+### Remaining realism gaps
 
 - Opaque CONNECT flows can still carry inconsistent byte budgets between
   the client and origin legs. Exact pairs in multiple panels include
@@ -75,7 +205,7 @@ sequence for those five runs.
   and some SSH connections, with related short-flow and capture alternatives
   documented in the individual reviews.
 
-## Verification
+### Verification
 
 Each loop retains its source-specific regression evidence, automated
 evaluation, and original reviewer reports. The final selected gates passed
@@ -85,7 +215,7 @@ passed. The additional whole-unit suite was stopped after the assessment
 finished, with 9,055 passing tests and 11 skips at the point of interruption.
 [Partial unit test log](loop-40/whole-unit-partial.txt).
 
-## Summary at loop 30
+### Summary at loop 30
 
 Epoch: `2026-11-20-realism`. All 30 requested assessments are complete on the approved expanded canonical scenario. Four authored file hashes and reviewer briefing/persona hashes stayed fixed. Earlier scenarios and exploratory candidate scores are excluded.
 

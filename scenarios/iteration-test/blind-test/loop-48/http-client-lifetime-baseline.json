@@ -1,0 +1,16 @@
+{
+  "endpoint_pid": 3264223,
+  "endpoint_process_object_id": "c1a9ae98-42f4-4b09-9033-91ba75667d70",
+  "flow_actor_id": null,
+  "flow_pid": null,
+  "client_zeek_uid": "CbCtwSQamWBqXFXIQ",
+  "request_file_bytes": 1572864,
+  "response_file_bytes": 96,
+  "canonical_initiating_pid": -1,
+  "canonical_transport_close": "2026-11-02T16:37:04.272406+00:00",
+  "canonical_process_close": "2026-11-02T16:36:40.710870Z",
+  "canonical_process_exit_after_transport_close_seconds": -23.561536,
+  "observed_process_exit_after_response_start_seconds": -15.663956,
+  "observed_process_exit_after_response_end_seconds": -15.671091,
+  "observed_process_exit_after_transport_close_seconds": -22.983349
+}

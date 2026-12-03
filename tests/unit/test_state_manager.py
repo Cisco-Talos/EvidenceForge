@@ -43,6 +43,7 @@ from evidenceforge.generation.indexes import TemporalAllocationIndex
 from evidenceforge.generation.state_manager import StateManager
 from evidenceforge.generation.storage_world import CompiledStorageFile
 from evidenceforge.models.exceptions import StateError
+from evidenceforge.utils.windows_ids import sysmon_provider_ids
 
 _SMB_TRANSIENT_SUMMARY_FIELDS = (
     "smb_file_mutation_journals",
@@ -2481,6 +2482,28 @@ class TestSessionManagement:
 
         assert int(earlier, 16) < int(later, 16)
 
+    def test_logon_id_churn_varies_across_hosts_and_hours(self) -> None:
+        boot = datetime(2024, 1, 15, 9, 0, 0, 437500, tzinfo=UTC)
+        manager = StateManager()
+        growth = []
+        for host in ("DC-01", "DC-02", "WS-01", "LNX-01"):
+            manager.register_boot_time(host, boot)
+            hourly_growth = []
+            for hour in range(3, 7):
+                boundary = boot + timedelta(hours=hour)
+                before = boundary - timedelta(milliseconds=100)
+                previous_hour = boundary - timedelta(hours=1)
+                current = manager.preview_logon_id(host, boundary)
+                assert manager.allocate_logon_id(host, boundary) == current
+                earlier = manager.allocate_logon_id(host, before)
+                assert int(earlier, 16) < int(current, 16)
+                hourly_growth.append(
+                    int(current, 16) - int(manager.allocate_logon_id(host, previous_hour), 16)
+                )
+            assert max(hourly_growth) - min(hourly_growth) > 1000
+            growth.append(sum(hourly_growth))
+        assert max(growth) - min(growth) > 100_000
+
     def test_allocate_logon_id_far_future_time_does_not_materialize_blocks(self):
         """Far-future Windows LogonIDs should not cache every elapsed minute block."""
         sm = StateManager()
@@ -2711,6 +2734,27 @@ class TestCanonicalIdentityState:
             "SYSTEM",
             "System",
         )
+
+    def test_windows_processes_and_threads_skip_sysmon_provider_workers(self) -> None:
+        manager = StateManager()
+        host = "MAIL-FIN-01"
+        manager.set_current_time(datetime(2024, 1, 15, 10, 0, 0, tzinfo=UTC))
+        provider = sysmon_provider_ids(host)
+        occupied_tid = provider.threads[0]
+        manager._thread_id_counters[host] = occupied_tid
+        pid = self._create_windows_process(manager, host, occupied_tid)
+        assert pid not in provider.reserved
+        process = manager.get_process(host, pid)
+        assert process is not None
+        primary = manager.get_primary_thread(host, pid)
+        assert primary is not None
+        assert primary.tid not in provider.reserved
+
+        manager._thread_id_counters[host] = occupied_tid
+        worker = manager.create_thread(host, process.ecar_object_id)
+        assert worker.tid not in provider.reserved
+        with pytest.raises(StateError, match="TID .* is reserved"):
+            manager.create_thread(host, process.ecar_object_id, tid=occupied_tid)
 
     def test_identical_pid_and_tid_on_different_hosts_do_not_collide(self) -> None:
         """Host and process object scope identical host-local numeric identifiers."""

@@ -92,7 +92,17 @@ firewall_deny:
     data = load_host_activity_profiles()
     assert data["host_types"]["workstation"]
     assert data["role_profiles"]["web_server"]["families"]["firewall_deny"] == 2.0
-    assert firewall_deny_hash_values(random.Random(4)) != ("0x0", "0x0")
+    from evidenceforge.models.scenario import FirewallRule
+
+    deny = FirewallRule(src="dmz", dst="inside", ports=[8080], action="deny")
+    first = firewall_deny_hash_values("FW-1", "dmz_access_in", deny)
+    assert first[0] != "0x0" and len(first[0]) == 10 and first[1] == "0x0"
+    assert first == firewall_deny_hash_values("fw-1", "dmz_access_in", deny)
+    assert first != firewall_deny_hash_values("fw-2", "dmz_access_in", deny)
+    assert first != firewall_deny_hash_values(
+        "fw-1", "dmz_access_in", FirewallRule(src="dmz", dst="inside", ports=[443], action="deny")
+    )
+    assert firewall_deny_hash_values("fw-1", "dmz_access_in", None) == ("0x0", "0x0")
 
 
 def test_encoded_powershell_variants_are_data_driven_and_decodable():

@@ -461,6 +461,22 @@ class EcarEmitter(HostMultiplexEmitter):
             if event_data.get("object") == "USER_SESSION":
                 event_data["session_type"] = "smb"
             return
+        if (
+            event_data.get("object") == "PROCESS"
+            and event.src_host is not None
+            and event.src_host.os_category == "macos"
+            and event.identity_plan is not None
+            and isinstance(event.identity_plan.subject, ProcessIdentity)
+        ):
+            credentials = event.identity_plan.subject.credentials
+            if (
+                credentials is not None
+                and credentials.audit_session_id is not None
+                and credentials.has_no_authenticated_audit_origin
+            ):
+                # The internal reservation owns startup and cleanup. Native
+                # observations acquire the user logon only at audit binding.
+                return
         logon_id = ""
         if auth is not None:
             logon_id = auth.logon_id

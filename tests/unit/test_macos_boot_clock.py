@@ -49,6 +49,29 @@ def test_mach_projection_is_integer_exact_monotonic_and_independent_of_export_or
         clock.ticks_at(datetime(2026, 10, 16))
 
 
+def test_native_occurrence_keeps_wall_and_mach_precision_on_one_boot_clock() -> None:
+    clock = _clock()
+    assert clock.project_occurrence(_START).mach_time == 0
+    instants = [_START + timedelta(microseconds=offset) for offset in range(1, 65)]
+    projections = [clock.project_occurrence(instant) for instant in instants]
+    residues: set[int] = set()
+    for offset, (instant, projection) in enumerate(zip(instants, projections, strict=True), 1):
+        assert datetime.fromisoformat(projection.wall_time) == instant
+        submicrosecond = int(projection.wall_time[-4:-1])
+        assert projection.mach_time == clock.timebase.ticks_for_nanoseconds(
+            offset * 1_000 + submicrosecond
+        )
+        residues.add(projection.mach_time % 24)
+    assert len(residues) > 10
+    assert [value.mach_time for value in projections] == sorted(
+        {value.mach_time for value in projections}
+    )
+    for instant, expected in reversed(list(zip(instants, projections, strict=True))):
+        assert clock.project_occurrence(instant.astimezone(timezone(timedelta(hours=-4)))) == (
+            expected
+        )
+
+
 @pytest.mark.parametrize("value", [0, -1, True, 1.0, "1", None, 2**32])
 def test_timebase_rejects_unknown_coerced_and_out_of_range_components(value: object) -> None:
     for numerator, denominator in ((value, 1), (1, value)):

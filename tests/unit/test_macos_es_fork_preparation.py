@@ -160,8 +160,8 @@ def test_prepared_fork_joins_exact_snapshots_counters_and_clock_without_committi
         assert record.process.is_es_client and not record.event.fork.child.is_es_client
         assert record.thread.thread_id == fixture.parent.process.primary_thread.tid
         assert record.process.executable == record.event.fork.child.executable
-        assert record.mach_time == fixture.clock.ticks_at(fixture.child.observed_at)
-        assert record.time == fixture.child.observed_at.strftime("%Y-%m-%dT%H:%M:%S.%f") + "000Z"
+        timestamp = fixture.clock.project_occurrence(fixture.child.observed_at)
+        assert (record.time, record.mach_time) == (timestamp.wall_time, timestamp.mach_time)
         assert record.process.audit_token != record.event.fork.child.audit_token
         assert state.materialization_digest() == before
         assert fixture.owner.collectors.connection(connection.source_instance) == connection

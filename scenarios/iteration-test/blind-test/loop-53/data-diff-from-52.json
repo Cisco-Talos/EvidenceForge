@@ -1,0 +1,19 @@
+{
+  "before": "loop-52",
+  "after": "loop-53",
+  "before_files": 117,
+  "after_files": 117,
+  "same": 115,
+  "changed": {
+    "fw-perimeter/cisco_asa.log": {
+      "before": "7fc3ddb25f2bb18c9e6caaf4ed2486c867633b509a13b6d6eb1bd9b5d3713b81",
+      "after": "953c9e4a9a9a9fd4ca83a1aed6f3cb6cfd24fadb2f66bbbff7bf2fad0a38528d"
+    },
+    "zeek-dmz/conn.json": {
+      "before": "48cdeb3b1b805f0ac790c6e71487390331487099cf05cd51848cef1e378be57e",
+      "after": "dfc37776ac078b5e14c3bc409037e622305dc526d6183a5e293275f7407d6dd5"
+    }
+  },
+  "added": [],
+  "removed": []
+}

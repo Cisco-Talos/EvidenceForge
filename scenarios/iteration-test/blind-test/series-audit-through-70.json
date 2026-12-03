@@ -1,0 +1,125 @@
+{
+  "scope": "Assessment loops 61\u201370. Recheck score source reports, fixed authored and reviewer input hashes, generation and evaluation receipts, and complete blind-copy byte inventory.",
+  "authored_sha256": {
+    "scenario.yaml": "ccd1b117736c9a8e6a4c2a94bfd860113e115d5b414f710ee2f730ccccd5ea5b",
+    "environment.yaml": "05f421a6bca7557c4f86230dfdd40a71cdfda0afbc4d626209a42eed149e59f6",
+    "baseline_activity.yaml": "26349715dfc21e990af889c2af2eadc609b0b7619d356c75f575fe7aa4b60861",
+    "email_corpus.yaml": "0d7429209923c521556e93f84c6e028745e027849b54ac5c820837a562cf3002"
+  },
+  "reviewer_source_sha256": {
+    "expert-briefing.md": "0ba7858b79562384792cedf81f2bcfe9102570ac945b8dc06d2553e4c54d3e27",
+    "expert-personas.md": "26ff3c883d57f9e1a6ec6535293f06692339042051586d58342aeda9a3cf7ea4"
+  },
+  "loops": [
+    {
+      "loop": 61,
+      "generation_behavior": 626,
+      "behavior_surface_sha256": "7d90a6cab6ac69cc0050e6764769c4e3905cafb3f046b9ed48ff50199ff1e54c",
+      "visible_files": 117,
+      "records": 152247,
+      "automated_eval": 98.14058080179483,
+      "initial_average": 74.75,
+      "rolling_five_initial_average": 73.9,
+      "deliberation_average": null
+    },
+    {
+      "loop": 62,
+      "generation_behavior": 627,
+      "behavior_surface_sha256": "44cc761726474fa2be1cbbb9fef8045f62775040da43ee51049a87288f5496cc",
+      "visible_files": 117,
+      "records": 143625,
+      "automated_eval": 98.28644476973187,
+      "initial_average": 75.25,
+      "rolling_five_initial_average": 74.1,
+      "deliberation_average": null
+    },
+    {
+      "loop": 63,
+      "generation_behavior": 628,
+      "behavior_surface_sha256": "4e928e973a6b1a77785bdfbdb998fbe90414bd12e920e2da82b28c0e6e8d04d2",
+      "visible_files": 117,
+      "records": 143625,
+      "automated_eval": 98.28644476973187,
+      "initial_average": 74.5,
+      "rolling_five_initial_average": 74.15,
+      "deliberation_average": null
+    },
+    {
+      "loop": 64,
+      "generation_behavior": 629,
+      "behavior_surface_sha256": "130e4d1504019112f6f4bc0978903e69e0126370171499ef95cea74f19004b5d",
+      "visible_files": 117,
+      "records": 143625,
+      "automated_eval": 98.28644476973187,
+      "initial_average": 73.25,
+      "rolling_five_initial_average": 74.2,
+      "deliberation_average": null
+    },
+    {
+      "loop": 65,
+      "generation_behavior": 631,
+      "behavior_surface_sha256": "94038c21199760a08de1d8cea4762c137e743902f1216da470f2644e00eb7744",
+      "visible_files": 116,
+      "records": 144364,
+      "automated_eval": 98.15812926338378,
+      "initial_average": 76.25,
+      "rolling_five_initial_average": 74.8,
+      "deliberation_average": null
+    },
+    {
+      "loop": 66,
+      "generation_behavior": 632,
+      "behavior_surface_sha256": "68a38eb3ee70ef54bb83ba037d81ff0367fe65fe5819bad9b7f315bdea45d2fb",
+      "visible_files": 117,
+      "records": 138944,
+      "automated_eval": 98.57658549463889,
+      "initial_average": 79.5,
+      "rolling_five_initial_average": 75.75,
+      "deliberation_average": null
+    },
+    {
+      "loop": 67,
+      "generation_behavior": 633,
+      "behavior_surface_sha256": "022f7253163e99a2b7b5e13b9ced52d677ef1aa42f3de70386182c4548f06609",
+      "visible_files": 117,
+      "records": 138944,
+      "automated_eval": 98.57658549463889,
+      "initial_average": 75.25,
+      "rolling_five_initial_average": 75.75,
+      "deliberation_average": null
+    },
+    {
+      "loop": 68,
+      "generation_behavior": 634,
+      "behavior_surface_sha256": "4abda36c6c680373a230ab2ce36d3a302a8568b4a7bc874de3a3fac34b62c373",
+      "visible_files": 117,
+      "records": 138950,
+      "automated_eval": 98.57658573520573,
+      "initial_average": 73.25,
+      "rolling_five_initial_average": 75.5,
+      "deliberation_average": null
+    },
+    {
+      "loop": 69,
+      "generation_behavior": 635,
+      "behavior_surface_sha256": "66f5147455c3a9024037a87b74edb48bb899fce81752f34df978f66c9cfc881d",
+      "visible_files": 117,
+      "records": 138950,
+      "automated_eval": 98.57658573520573,
+      "initial_average": 74.5,
+      "rolling_five_initial_average": 75.75,
+      "deliberation_average": null
+    },
+    {
+      "loop": 70,
+      "generation_behavior": 636,
+      "behavior_surface_sha256": "a1be10845475db1a301003e330ea57618742c42d65a663f44e3424999b0cbd7a",
+      "visible_files": 118,
+      "records": 139356,
+      "automated_eval": 98.44912083566378,
+      "initial_average": 71.75,
+      "rolling_five_initial_average": 74.85,
+      "deliberation_average": null
+    }
+  ]
+}

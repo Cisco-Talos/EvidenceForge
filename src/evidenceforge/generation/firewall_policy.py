@@ -3,7 +3,7 @@
 from collections.abc import Mapping
 from ipaddress import IPv4Network, IPv6Network
 
-from evidenceforge.models.scenario import NetworkSensor
+from evidenceforge.models.scenario import FirewallRule, NetworkSensor
 
 
 def evaluate_firewall_policy(
@@ -14,6 +14,18 @@ def evaluate_firewall_policy(
     segment_cidrs: Mapping[str, IPv4Network | IPv6Network],
 ) -> str:
     """Return the first matching policy action or the firewall default."""
+    action, _rule = resolve_firewall_policy(src_ip, dst_ip, dst_port, sensor, segment_cidrs)
+    return action
+
+
+def resolve_firewall_policy(
+    src_ip: str,
+    dst_ip: str,
+    dst_port: int,
+    sensor: NetworkSensor,
+    segment_cidrs: Mapping[str, IPv4Network | IPv6Network],
+) -> tuple[str, FirewallRule | None]:
+    """Return the action and its explicit rule, if one matched."""
     import ipaddress as _ipaddress
 
     def _resolve_segment(ip: str) -> str:
@@ -61,6 +73,6 @@ def evaluate_firewall_policy(
             port_list = [int(p) if isinstance(p, int) else p for p in rule.ports]
             if "any" not in port_list and dst_port not in port_list:
                 continue
-        return rule.action
+        return rule.action, rule
 
-    return sensor.default_action
+    return sensor.default_action, None

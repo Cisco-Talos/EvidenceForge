@@ -1,0 +1,14 @@
+{
+  "MAC-MROSS-01.meridianhcs.local": {
+    "native_rows": 167,
+    "mach_zero": "2026-10-21T12:16:08.599319+00:00",
+    "launchd_start": "2026-10-21T12:16:08.599319+00:00",
+    "kernel_lead_seconds": 0.0
+  },
+  "MAC-MROSS-02.meridianhcs.local": {
+    "native_rows": 187,
+    "mach_zero": "2026-10-06T12:58:21.625101+00:00",
+    "launchd_start": "2026-10-06T12:58:21.625101+00:00",
+    "kernel_lead_seconds": 0.0
+  }
+}

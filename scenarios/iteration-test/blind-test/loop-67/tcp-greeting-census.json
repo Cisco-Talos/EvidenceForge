@@ -1,0 +1,102 @@
+{
+  "loop-66": {
+    "mysql_db": {
+      "rows": 223,
+      "first_payload": {
+        "D": 223
+      },
+      "no_gap_first_payload": {
+        "D": 211
+      }
+    },
+    "mysql_dmz": {
+      "rows": 223,
+      "first_payload": {
+        "D": 223
+      },
+      "no_gap_first_payload": {
+        "D": 206
+      }
+    },
+    "mysql_unique_no_gap_pairs": {
+      "DD": 195
+    },
+    "smtp_core": {
+      "rows": 79,
+      "first_payload": {
+        "D": 79
+      },
+      "no_gap_first_payload": {
+        "D": 70
+      }
+    }
+  },
+  "loop-67": {
+    "mysql_db": {
+      "rows": 223,
+      "first_payload": {
+        "d": 223
+      },
+      "no_gap_first_payload": {
+        "d": 211
+      }
+    },
+    "mysql_dmz": {
+      "rows": 223,
+      "first_payload": {
+        "d": 223
+      },
+      "no_gap_first_payload": {
+        "d": 206
+      }
+    },
+    "mysql_unique_no_gap_pairs": {
+      "dd": 195
+    },
+    "smtp_core": {
+      "rows": 79,
+      "first_payload": {
+        "d": 79
+      },
+      "no_gap_first_payload": {
+        "d": 70
+      }
+    }
+  },
+  "field_comparison": {
+    "zeek-core": {
+      "shared_rows": 12044,
+      "added": 0,
+      "removed": 0,
+      "field_changes": {
+        "history": 79
+      },
+      "history_only_services": {
+        "ssl,smtp": 56,
+        "smtp": 23
+      }
+    },
+    "zeek-db": {
+      "shared_rows": 437,
+      "added": 0,
+      "removed": 0,
+      "field_changes": {
+        "history": 223
+      },
+      "history_only_services": {
+        "mysql": 223
+      }
+    },
+    "zeek-dmz": {
+      "shared_rows": 9711,
+      "added": 0,
+      "removed": 0,
+      "field_changes": {
+        "history": 223
+      },
+      "history_only_services": {
+        "mysql": 223
+      }
+    }
+  }
+}

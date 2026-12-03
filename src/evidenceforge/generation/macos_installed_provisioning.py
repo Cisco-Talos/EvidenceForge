@@ -114,21 +114,37 @@ def _file_spec(
     with generation_seed_scope(DEFAULT_GENERATION_SEED):
         build_rng = random.Random(_stable_seed(f"macos-installed-build:{binary.content_id}"))
     minimum_age = profile.installation_age_seconds.min
+    maximum_age = profile.installation_age_seconds.max
+    release_boundary = (
+        datetime(available_from.year, available_from.month, available_from.day, tzinfo=UTC)
+        if available_from is not None
+        else None
+    )
     if installed_before is not None:
         # Condition the existing age support; do not clamp birthtime to boot or
         # create an installation older than the configured finite support.
         minimum_age = max(
             minimum_age, math.ceil((window_start - installed_before).total_seconds()) + 1
         )
-        if minimum_age > profile.installation_age_seconds.max:
+        if minimum_age > maximum_age:
             raise StateError("Mac preboot installation does not fit configured age support")
-    age = rng.randint(minimum_age, profile.installation_age_seconds.max)
+    if release_boundary is not None:
+        eligible_age = math.floor((window_start - release_boundary).total_seconds())
+        if eligible_age >= minimum_age:
+            maximum_age = min(maximum_age, eligible_age)
+    age = rng.randint(minimum_age, maximum_age)
     born = _time(window_start - timedelta(seconds=age), rng)
+    # The packaged file can retain its own build mtime when later deployed.
+    # A release's availability gates placement and execution.
+    build_anchor = release_boundary or (
+        window_start - timedelta(seconds=profile.installation_age_seconds.max)
+    )
     modified = _time(
-        window_start
+        build_anchor
         - timedelta(
-            seconds=profile.installation_age_seconds.max
-            + build_rng.randint(profile.build_lead_seconds.min, profile.build_lead_seconds.max)
+            seconds=build_rng.randint(
+                profile.build_lead_seconds.min, profile.build_lead_seconds.max
+            )
         ),
         build_rng,
         whole_second_probability=profile.package_whole_second_probability,
@@ -137,16 +153,13 @@ def _file_spec(
         born if age == 1 else _time(window_start - timedelta(seconds=rng.randint(1, age - 1)), rng)
     )
     valid_from = window_start
-    if available_from is not None:
-        boundary = datetime(
-            available_from.year, available_from.month, available_from.day, tzinfo=UTC
-        )
-        valid_from = max(window_start, boundary)
+    if release_boundary is not None:
+        valid_from = max(window_start, release_boundary)
         if valid_from >= window_end:
             raise StateError(
                 "Mac installed provisioning requires a release available in its window"
             )
-        delta = boundary - datetime(1970, 1, 1, tzinfo=UTC)
+        delta = release_boundary - datetime(1970, 1, 1, tzinfo=UTC)
         floor = MacosFileTime(seconds=delta.days * 86400, nanoseconds=0)
 
         def time_key(value: MacosFileTime) -> tuple[int, int]:
@@ -161,7 +174,6 @@ def _file_spec(
             if time_key(floor) >= boot_key:
                 raise StateError("Mac preboot file release must precede the known host boot")
         born = max(born, floor, key=time_key)
-        modified = max(modified, floor, key=time_key)
         accessed = max(accessed, born, key=time_key)
     unit = profile.allocation_unit_bytes
     permissions = next(

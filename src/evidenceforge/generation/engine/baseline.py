@@ -115,6 +115,7 @@ from evidenceforge.generation.activity.linux_interfaces import linux_primary_int
 from evidenceforge.generation.activity.network import _generate_random_external_ip, _is_private_ip
 from evidenceforge.generation.activity.network_params import (
     activity_dns_resolver_ips,
+    database_payload_bytes,
     external_scanner_port_for_source,
 )
 from evidenceforge.generation.activity.process_access_patterns import (
@@ -161,6 +162,8 @@ from evidenceforge.generation.world_model import (
 from evidenceforge.models.exceptions import StateError
 from evidenceforge.models.scenario import (
     EmailMessageEventSpec,
+    FirewallRule,
+    NetworkSensor,
     Persona,
     SmbActivityEventSpec,
     SmbFileSelector,
@@ -451,6 +454,11 @@ def _profile_connection_payload_bytes(
     sampled_resp_bytes = rng.randint(500, 50000)
     if connection.get("service") == "syslog":
         return orig_bytes, 0
+    if (
+        connection.get("proto", "tcp") == "tcp"
+        and normalize_database_service(connection.get("service")) is not None
+    ):
+        return database_payload_bytes(orig_bytes, sampled_resp_bytes)
     return orig_bytes, sampled_resp_bytes
 
 
@@ -1084,12 +1092,6 @@ def _extra_syslog_arrival_offsets(
             for i in range(target)
         )
     )
-
-
-def _networkmanager_message_timestamp(ts: datetime) -> str:
-    """Return the source-native NetworkManager bracket timestamp."""
-    timestamp = ts if ts.tzinfo is not None else ts.replace(tzinfo=UTC)
-    return f"{timestamp.timestamp():.4f}"
 
 
 def _session_started_by(session: Any, time: datetime) -> bool:
@@ -6477,6 +6479,10 @@ class BaselineMixin:
             ):
                 return
             self.state_manager.set_current_time(ts)
+            duration = rng.uniform(0.1, 30.0)
+            orig_bytes, resp_bytes = _profile_connection_payload_bytes(
+                {"service": service, "proto": proto}, rng
+            )
             self.activity_generator.generate_connection(
                 src_ip=src_sys.ip,
                 dst_ip=dst_sys.ip,
@@ -6484,9 +6490,9 @@ class BaselineMixin:
                 dst_port=port,
                 proto=proto,
                 service=service,
-                duration=rng.uniform(0.1, 30.0),
-                orig_bytes=rng.randint(200, 5000),
-                resp_bytes=rng.randint(500, 50000),
+                duration=duration,
+                orig_bytes=orig_bytes,
+                resp_bytes=resp_bytes,
                 emit_dns=True,
                 source_system=src_sys,
             )
@@ -7667,19 +7673,29 @@ class BaselineMixin:
         sensor,
         segment_cidrs: dict,
     ) -> str:
-        """Evaluate a connection against the firewall's policy rules.
+        """Return the policy action for an endpoint tuple."""
+        action, _rule = self._resolve_firewall_policy(
+            src_ip, dst_ip, dst_port, sensor, segment_cidrs
+        )
+        return action
 
-        Walks rules in order (first match wins). Returns 'permit' or 'deny'.
-        If no rule matches, returns sensor.default_action.
-        """
-        from evidenceforge.generation.firewall_policy import evaluate_firewall_policy
+    def _resolve_firewall_policy(
+        self,
+        src_ip: str,
+        dst_ip: str,
+        dst_port: int,
+        sensor: NetworkSensor,
+        segment_cidrs: dict,
+    ) -> tuple[str, FirewallRule | None]:
+        """Resolve both the action and any matching rule in the proper address view."""
+        from evidenceforge.generation.firewall_policy import resolve_firewall_policy
 
         visibility = getattr(getattr(self, "dispatcher", None), "visibility_engine", None)
         if visibility is not None and visibility.routing is not None:
             segment_cidrs = visibility.routing.segments
             src_ip = visibility.resolve_endpoint_ip(src_ip)
             dst_ip = visibility.resolve_endpoint_ip(dst_ip)
-        return evaluate_firewall_policy(src_ip, dst_ip, dst_port, sensor, segment_cidrs)
+        return resolve_firewall_policy(src_ip, dst_ip, dst_port, sensor, segment_cidrs)
 
     def _firewall_controls_connection_path(
         self,
@@ -7947,12 +7963,10 @@ class BaselineMixin:
                     src_ip, policy_dst_ip, sensor, segment_cidrs
                 ):
                     continue
-                if (
-                    self._evaluate_firewall_policy(
-                        src_ip, policy_dst_ip, dst_port, sensor, segment_cidrs
-                    )
-                    != "deny"
-                ):
+                action, deny_rule = self._resolve_firewall_policy(
+                    src_ip, policy_dst_ip, dst_port, sensor, segment_cidrs
+                )
+                if action != "deny":
                     continue
 
                 offset_sec = pick_firewall_deny_offset(
@@ -7990,7 +8004,9 @@ class BaselineMixin:
                 src_iface = _resolve_iface(src_ip)
                 dst_iface = _resolve_iface(dst_ip)
                 acl_name = f"{src_iface}_access_in"
-                deny_hash_a, deny_hash_b = firewall_deny_hash_values(rng)
+                deny_hash_a, deny_hash_b = firewall_deny_hash_values(
+                    sensor.hostname or sensor.name, acl_name, deny_rule
+                )
 
                 fw_ctx = FirewallContext(
                     action="deny",
@@ -10698,11 +10714,12 @@ class BaselineMixin:
                     # Policy uses system.ip (real IP) — correct for modern ASA.
                     fw_denied = False
                     denying_sensor = None
+                    deny_rule = None
                     if _inbound_fw_sensors:
                         for fw_sensor in _inbound_fw_sensors:
                             if not _fw_is_on_path(fw_sensor, src_ip, system.ip):
                                 continue
-                            action = self._evaluate_firewall_policy(
+                            action, matched_rule = self._resolve_firewall_policy(
                                 src_ip,
                                 system.ip,
                                 conn["port"],
@@ -10712,6 +10729,7 @@ class BaselineMixin:
                             if action == "deny":
                                 fw_denied = True
                                 denying_sensor = fw_sensor
+                                deny_rule = matched_rule
                                 break
 
                     offset = _burst_offset()
@@ -10773,7 +10791,11 @@ class BaselineMixin:
                         dst_hostname = self.world_model.fqdn_for_system(system)
 
                     if fw_denied and denying_sensor:
-                        deny_hash_a, deny_hash_b = firewall_deny_hash_values(rng)
+                        source_interface = _fw_iface_for(src_ip, denying_sensor)
+                        access_group = f"{source_interface}_access_in"
+                        deny_hash_a, deny_hash_b = firewall_deny_hash_values(
+                            denying_sensor.hostname or denying_sensor.name, access_group, deny_rule
+                        )
                         # Emit as a deny record from the actual in-path firewall
                         deny_state = "REJ" if denying_sensor.drop_mode == "reject" else "S0"
                         self.activity_generator.generate_connection(
@@ -10788,9 +10810,9 @@ class BaselineMixin:
                                 action="deny",
                                 msg_id=106023,
                                 connection_id=0,
-                                src_interface=_fw_iface_for(src_ip, denying_sensor),
+                                src_interface=source_interface,
                                 dst_interface=_fw_iface_for(system.ip, denying_sensor),
-                                access_group=f"{_fw_iface_for(src_ip, denying_sensor)}_access_in",
+                                access_group=access_group,
                                 deny_hash_a=deny_hash_a,
                                 deny_hash_b=deny_hash_b,
                             ),
@@ -12558,6 +12580,7 @@ class BaselineMixin:
                         filter_syslog_message_entries,
                         get_positive_syslog_weight,
                         load_extra_syslog_messages,
+                        networkmanager_message_timestamp,
                         render_extra_syslog_message,
                     )
 
@@ -12617,7 +12640,7 @@ class BaselineMixin:
                         msg = render_extra_syslog_message(
                             entry,
                             rng,
-                            positional_value=_networkmanager_message_timestamp(ts),
+                            positional_value=networkmanager_message_timestamp(ts),
                             system_services=system.services,
                             values={"interface": primary_interface},
                         )

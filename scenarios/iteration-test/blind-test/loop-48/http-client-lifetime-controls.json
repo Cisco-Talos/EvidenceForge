@@ -1,0 +1,30 @@
+[
+  {
+    "kind": "legacy_age_gate",
+    "route": "direct",
+    "exact_flow_actor": false,
+    "exit_after_response_ms": 115.339,
+    "exit_after_transport_ms": -7393.199
+  },
+  {
+    "kind": "legacy_age_gate",
+    "route": "explicit_proxy",
+    "exact_flow_actor": false,
+    "exit_after_response_ms": -15380.088,
+    "exit_after_transport_ms": -21559.513
+  },
+  {
+    "kind": "repaired",
+    "route": "direct",
+    "exact_flow_actor": true,
+    "exit_after_response_ms": 14922.339,
+    "exit_after_transport_ms": 7413.801
+  },
+  {
+    "kind": "repaired",
+    "route": "explicit_proxy",
+    "exact_flow_actor": true,
+    "exit_after_response_ms": 9694.912,
+    "exit_after_transport_ms": 3515.487
+  }
+]

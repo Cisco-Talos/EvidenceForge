@@ -12227,8 +12227,7 @@ class EventDispatcher:
                     parsed.event_type != observation.event_type
                     or parsed.seq_num != observation.seq_num
                     or parsed.global_seq_num != observation.global_seq_num
-                    or parsed.time
-                    != event.timestamp.astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%S.%f") + "000Z"
+                    or datetime.fromisoformat(parsed.time) != event.timestamp
                 ):
                     raise ValueError(
                         "Native delivery header changed its canonical counters or event time"
@@ -12245,9 +12244,11 @@ class EventDispatcher:
                         ),
                     )
                     coverage = self.es_collectors.complete_membership_coverage(observation.hostname)
+                    timestamp = clock.project_occurrence(observation.observed_at)
                     if (
                         parsed.version != source.message_version
-                        or parsed.mach_time != clock.ticks_at(observation.observed_at)
+                        or parsed.time != timestamp.wall_time
+                        or parsed.mach_time != timestamp.mach_time
                         or clock.boot_time != source.boot_time
                         or clock.boot_uuid != source.boot_uuid
                         or coverage is None
@@ -17488,6 +17489,9 @@ class EventDispatcher:
 
         network = event.network
         if network is None or network.conn_state not in {"REJ", "S0"} or network.duration is None:
+            return event
+        if network.conn_state == "S0" and network.protocol == "tcp" and network.orig_pkts > 1:
+            # The recorded duration spans observed packets on this attempt.
             return event
         return replace(
             event,

@@ -4171,6 +4171,7 @@ def _collect_network_parameter_schema_checks(
 ) -> None:
     """Validate network parameter families at the original loader and diagnostic boundary."""
     from evidenceforge.config.schemas import (
+        DatabasePayloadProfile,
         DnsTunnelRttConfig,
         HttpRequestPhaseConfig,
         HttpTransportFloorSlackConfig,
@@ -4228,6 +4229,14 @@ def _collect_network_parameter_schema_checks(
         )
         if err:
             result.issues.append(Issue("ERROR", "network_params.yaml (http_request_phase)", err))
+        if "database_payload" in net_params:
+            err = validate_entry(
+                net_params["database_payload"],
+                DatabasePayloadProfile,
+                "network_params.yaml (database_payload)",
+            )
+            if err:
+                result.issues.append(Issue("ERROR", "network_params.yaml (database_payload)", err))
         if "rdp_payload_bounds" in net_params:
             err = validate_entry(
                 net_params["rdp_payload_bounds"],

@@ -72,7 +72,7 @@ def prepare_unified_log_observation(
             thread=thread,
             binary=binary,
             boot_uuid=clock.boot_uuid,
-            mach_timestamp=clock.ticks_at(canonical_time),
+            mach_timestamp=clock.project_occurrence(canonical_time).mach_time,
             callsite=callsite,
             message=message,
             backtrace_offsets=backtrace_offsets,
@@ -226,7 +226,7 @@ def prepare_policy_refusal(
         sender_path=profile.sender_path,
         sender_binary=sender,
         thread_id=allocation.kernel_thread_id,
-        mach_timestamp=clock.ticks_at(target.refused_at),
+        mach_timestamp=clock.project_occurrence(target.refused_at).mach_time,
         callsite=KernelLogCallsite(
             profile.format_string, profile.format_string_offset, profile.program_counter
         ),

@@ -5282,6 +5282,40 @@ def test_exact_close_receiver_descendant_retry_recovers_before_consumed_state(
     assert len(zeek_rows) == 1
 
 
+def test_foreground_grace_leaves_close_with_exact_ssh_owner(tmp_path: Path) -> None:
+    reset_thread_rng(42)
+    fixture = _fixture(tmp_path)
+    logon_id, _receiver_pid, _shell_pid, child_pid = _open_exact_ssh_receiver_descendant_graph(
+        fixture
+    )
+    continuation = fixture.generator._pending_ssh_session_closures[0]
+    transport_close = continuation.plan.close_time
+    child = fixture.state.get_process_identity(fixture.target.hostname, child_pid)
+    assert child is not None
+    fixture.generator._remember_process_connection_hold(
+        system=fixture.target,
+        pid=child_pid,
+        close_time=transport_close - timedelta(milliseconds=25),
+    )
+    fixture.generator.generate_process_termination(
+        fixture.user,
+        fixture.target,
+        transport_close + timedelta(seconds=2),
+        child_pid,
+        child.image,
+        logon_id,
+    )
+    assert fixture.state.get_process(fixture.target.hostname, child_pid) is not None
+
+    fixture.generator.finalize_ssh_session_lifecycles(transport_close + timedelta(minutes=1))
+    assert fixture.state.get_process(fixture.target.hostname, child_pid) is None
+    descendant_closes = continuation.receiver_descendant_terminations()
+    assert descendant_closes is not None
+    child_close = next(entry.terminate_at for entry in descendant_closes if entry.identity == child)
+    assert transport_close < child_close < continuation.plan.receiver_terminate_time
+    fixture.close_and_read()
+
+
 def test_exact_close_descendant_impossible_window_fails_before_process_mutation(
     tmp_path: Path,
 ) -> None:

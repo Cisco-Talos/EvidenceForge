@@ -2328,6 +2328,8 @@ class NetworkConnectionRequest:
     kerberos_audit_service_name: str = ""
     suppress_source_pid_inference: bool = False
     preserve_explicit_payload: bool = False
+    # The caller has budgeted the observed exchange and its final TCP close.
+    completed_tcp_exchange: bool = False
     suppress_prereq_dns: bool = False
     packet_overhead_bytes: int | None = None
     responding_pid: int = -1
@@ -2387,6 +2389,15 @@ class NetworkConnectionRequest:
     def __post_init__(self) -> None:
         """Validate occurrence-local lifecycle routing at the request boundary."""
 
+        if self.completed_tcp_exchange and (
+            self.proto != "tcp"
+            or self.conn_state not in {"SF", "RSTO", "RSTR"}
+            or self.duration is None
+            or self.duration <= 0
+            or (self.orig_bytes or 0) <= 0
+            or (self.resp_bytes or 0) <= 0
+        ):
+            raise ValueError("A completed TCP exchange requires a duration and both payloads")
         if self.proto.strip().casefold() == "udp" and self.dst_port == 514:
             # Classic UDP syslog is a one-way datagram submission. Normalize this at
             # the canonical network boundary so every caller and renderer shares the

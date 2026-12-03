@@ -24,7 +24,6 @@ from evidenceforge.generation.macos_es_publication import (
 )
 from evidenceforge.generation.state_manager import ActionCohortMaterializationPlan
 from evidenceforge.models.exceptions import StateError
-from evidenceforge.utils.time import ensure_utc
 
 
 def file_occurrence(event: CanonicalOccurrence) -> tuple[str, int]:
@@ -127,6 +126,7 @@ def prepared_macos_es_file_publication(
                     collection=collection,
                     version=11,
                 )
+            timestamp = source.clock.project_occurrence(event.timestamp)
             record = EndpointSecurityRecord(
                 schema_version=1,
                 version=11,
@@ -135,8 +135,8 @@ def prepared_macos_es_file_publication(
                 action=ESAction.model_validate(
                     {"result": {"result_type": 0, "result": {"auth": 0}}}
                 ),
-                time=ensure_utc(event.timestamp).strftime("%Y-%m-%dT%H:%M:%S.%f") + "000Z",
-                mach_time=source.clock.ticks_at(event.timestamp),
+                time=timestamp.wall_time,
+                mach_time=timestamp.mach_time,
                 seq_num=0,
                 global_seq_num=0,
                 thread=ESThread(thread_id=actor.primary_thread.tid),

@@ -131,6 +131,16 @@ class TestWindowsEventEmitter:
         assert re.search(r"2024-01-15T10:30:45\.123456\dZ", content)
         assert "<Computer>WIN-TEST-01.corp.local</Computer>" in content
         assert '<Data Name="TargetUserName">jsmith</Data>' in content
+        names = re.findall(r'<Data Name="([^"]+)">', content)
+        first = names.index("LogonType")
+        assert names[first : first + 6] == [
+            "LogonType",
+            "LogonProcessName",
+            "AuthenticationPackageName",
+            "WorkstationName",
+            "LogonGuid",
+            "TransmittedServices",
+        ]
 
     def test_spool_database_uses_local_runtime_directory(self, format_def, tmp_path, monkeypatch):
         """Windows Security spool state should stay out of the final output directory."""
@@ -3260,8 +3270,19 @@ class TestWindowsEventEmitter:
         assert len(timestamps) == 20
         assert len({fraction[-1] for fraction in timestamps}) > 1
 
-    def test_kerberos_service_ticket_target_username_is_account_name(self, format_def, temp_output):
-        """4769 renders account/domain fields separately instead of UPN-style TargetUserName."""
+    @pytest.mark.parametrize(
+        ("principal", "realm", "expected"),
+        [
+            ("alice@alternate.example", "CORP.LOCAL", "alice@CORP.LOCAL"),
+            ("CLIENT-01$", "CORP.LOCAL", "CLIENT-01$@CORP.LOCAL"),
+            ("alice@CORP.LOCAL", "-", "alice@CORP.LOCAL"),
+            ("-", "CORP.LOCAL", "-"),
+        ],
+    )
+    def test_kerberos_service_ticket_renders_implicit_upn(
+        self, format_def, temp_output, principal, realm, expected
+    ):
+        """4769 writes the SAM account with its native Kerberos realm."""
         emitter = WindowsEventEmitter(format_def, temp_output, buffer_size=1)
         host = HostContext(
             hostname="DC-01",
@@ -3277,8 +3298,8 @@ class TestWindowsEventEmitter:
             event_type="kerberos_service",
             dst_host=host,
             kerberos=KerberosContext(
-                target_username="alice@CORP.LOCAL",
-                target_domain="CORP.LOCAL",
+                target_username=principal,
+                target_domain=realm,
                 service_name="cifs/FILE-01",
                 service_account_name="FILE-01$",
                 service_sid="S-1-5-21-123-456-789-1104",
@@ -3296,11 +3317,10 @@ class TestWindowsEventEmitter:
 
         content = temp_output.read_text()
         assert "<EventID>4769</EventID>" in content
-        assert '<Data Name="TargetUserName">alice</Data>' in content
-        assert '<Data Name="TargetDomainName">CORP.LOCAL</Data>' in content
+        assert f'<Data Name="TargetUserName">{expected}</Data>' in content
+        assert f'<Data Name="TargetDomainName">{realm}</Data>' in content
         assert '<Data Name="ServiceName">FILE-01$</Data>' in content
         assert "cifs/FILE-01" not in content
-        assert "alice@CORP.LOCAL" not in content
 
     def test_emit_kerberos_preauth_failed(self, format_def, temp_output):
         """Test emitting 4771 (Kerberos pre-auth failed)."""

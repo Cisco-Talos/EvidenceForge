@@ -48,11 +48,16 @@ BUILT_TCP_UDP = re.compile(
     r"\((\S+)/(\d+)\)"
 )
 
-# Built ICMP: "Built {inbound/outbound} ICMP connection for faddr ip/type gaddr ip/0 laddr ip/0"
+# ICMP address roles and optional explicit type and code are shared by both messages.
+_ICMP_ADDRESSES = (
+    r"(?P<foreign>[^/\s]+)/(?P<foreign_number>\d+)"
+    r"(?:\s+gaddr\s+(?P<global>[^/\s]+)/\d+\s+laddr\s+(?P<local>[^/\s]+)/\d+)?"
+    r"(?:\s+type\s+(?P<type>\d+)\s+code\s+(?P<code>\d+))?"
+)
+
 BUILT_ICMP = re.compile(
-    r"Built\s+(inbound|outbound)\s+ICMP\s+connection\s+for\s+faddr\s+"
-    r"([^/\s]+)/(\d+)"
-    r"(?:\s+gaddr\s+([^/\s]+)/\d+\s+laddr\s+([^/\s]+)/\d+)?"
+    r"Built\s+(?P<direction>inbound|outbound)\s+ICMP\s+connection\s+for\s+faddr\s+"
+    + _ICMP_ADDRESSES
 )
 
 # Teardown connection: "Teardown TCP connection 12345 for outside:203.0.113.50/443 to ..."
@@ -63,12 +68,7 @@ TEARDOWN_TCP_UDP = re.compile(
     r"duration\s+(\S+)\s+bytes\s+(\d+)"
 )
 
-# Teardown ICMP: "Teardown ICMP connection for faddr ip/type gaddr ip/0 laddr ip/0"
-TEARDOWN_ICMP = re.compile(
-    r"Teardown\s+ICMP\s+connection\s+for\s+faddr\s+"
-    r"([^/\s]+)/(\d+)"
-    r"(?:\s+gaddr\s+([^/\s]+)/\d+\s+laddr\s+([^/\s]+)/\d+)?"
-)
+TEARDOWN_ICMP = re.compile(r"Teardown\s+ICMP\s+connection\s+for\s+faddr\s+" + _ICMP_ADDRESSES)
 
 # Deny: "Deny tcp src outside:104.248.71.33/44231 dst inside:10.0.10.50/445 ..."
 DENY = re.compile(
@@ -145,7 +145,7 @@ class CiscoAsaParser(LogParser):
         # A teardown has native foreign/local endpoints, but no initiation direction.
         # Bound remembered builds; unmatched/evicted closes remain explicitly native.
         tracked_builds: dict[tuple[str, int], dict] = {}
-        tracked_icmp_directions: dict[tuple[str, str | None, str | None, str | None], str] = {}
+        tracked_icmp_directions: dict[tuple[str, str | None, str | None, str | None, int], str] = {}
         maximum_tracked_builds = 65_536
         for line_num, line in iter_bounded_text_lines(path):
             line = line.rstrip("\n")
@@ -154,12 +154,13 @@ class CiscoAsaParser(LogParser):
             record = self._parse_line(line, line_num, seed_year)
             fields = record.fields
             if fields.get("msg_id") in (302020, 302021) and "local_ip" in fields:
-                # ICMP rows have no connection ID; their native address triple is stable.
+                # Reuse the build direction only for the same native addresses and number.
                 icmp_key = (
                     fields["hostname"],
                     fields.get("foreign_ip"),
                     fields.get("mapped_local_ip"),
                     fields.get("local_ip"),
+                    fields["icmp_foreign_number"],
                 )
                 if fields["msg_id"] == 302020:
                     if len(tracked_icmp_directions) >= maximum_tracked_builds:
@@ -258,10 +259,8 @@ class CiscoAsaParser(LogParser):
         elif msg_id in (302020,):
             match = BUILT_ICMP.search(message)
             if match:
-                CiscoAsaParser._extract_icmp_endpoints(
-                    fields, match.group(2), match.group(3), match.group(4), match.group(5)
-                )
-                CiscoAsaParser._normalize_icmp_endpoints(fields, match.group(1))
+                CiscoAsaParser._extract_icmp_endpoints(fields, match)
+                CiscoAsaParser._normalize_icmp_endpoints(fields, match.group("direction"))
         elif msg_id in (302014, 302016):
             match = TEARDOWN_TCP_UDP.search(message)
             if match:
@@ -282,9 +281,7 @@ class CiscoAsaParser(LogParser):
         elif msg_id in (302021,):
             match = TEARDOWN_ICMP.search(message)
             if match:
-                CiscoAsaParser._extract_icmp_endpoints(
-                    fields, match.group(1), match.group(2), match.group(3), match.group(4)
-                )
+                CiscoAsaParser._extract_icmp_endpoints(fields, match)
                 if "local_ip" not in fields:
                     # Legacy single-address rows retain their historical faddr view.
                     fields["dst_ip"] = fields.pop("foreign_ip")
@@ -341,23 +338,26 @@ class CiscoAsaParser(LogParser):
                 fields["cumulative_count"] = int(match.group(7))
 
     @staticmethod
-    def _extract_icmp_endpoints(
-        fields: dict,
-        foreign_token: str,
-        icmp_type: str,
-        global_token: str | None,
-        local_token: str | None,
-    ) -> None:
+    def _extract_icmp_endpoints(fields: dict, match: re.Match[str]) -> None:
         """Record the native ICMP faddr/gaddr/laddr roles without inferring initiation."""
         fields["protocol"] = "icmp"
-        fields["icmp_type"] = int(icmp_type)
-        for native, token in (("foreign", foreign_token), ("local", local_token)):
+        foreign_number = int(match.group("foreign_number"))
+        fields["icmp_foreign_number"] = foreign_number
+        if match.group("type") is not None:
+            fields["icmp_type"] = int(match.group("type"))
+            fields["icmp_code"] = int(match.group("code"))
+        elif foreign_number <= 255:
+            # Earlier EvidenceForge rows placed the type in the foreign slot.
+            fields["icmp_type"] = foreign_number
+        for native in ("foreign", "local"):
+            token = match.group(native)
             if token is None:
                 continue
             interface, address = _parse_asa_address_token(token)
             if interface:
                 fields[f"{native}_interface"] = interface
             fields[f"{native}_ip"] = address
+        global_token = match.group("global")
         if global_token is not None:
             fields["mapped_local_ip"] = _parse_asa_address_token(global_token)[1]
 

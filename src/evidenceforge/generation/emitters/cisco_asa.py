@@ -876,6 +876,7 @@ class CiscoAsaEmitter(SensorMultiplexEmitter):
                 return
             sensor_hosts = self._sensor_hostnames or [""]
 
+        echo_reference = net.icmp_echo_reference if protocol == "icmp" else 0
         for sensor_hostname in sensor_hosts:
             observation = observations.get(sensor_hostname)
             route = self._route_projection(event, sensor_hostname, observation)
@@ -907,6 +908,14 @@ class CiscoAsaEmitter(SensorMultiplexEmitter):
                     fw_hostname,
                 )
             else:
+                icmp_endpoints = ""
+                if protocol == "icmp":
+                    icmp_endpoints = self._icmp_connection_endpoints(
+                        sensor_net,
+                        self._connection_direction(src_iface, dst_iface, sensor_hostname),
+                        nat_view,
+                        echo_reference,
+                    )
                 conn_id = (
                     fw.connection_id
                     if fw is not None and fw.connection_id > 0
@@ -935,6 +944,7 @@ class CiscoAsaEmitter(SensorMultiplexEmitter):
                     sensor_hostname,
                     fw_hostname,
                     nat_view,
+                    icmp_endpoints=icmp_endpoints,
                 )
                 teardown_emitted = self._emit_teardown(
                     sensor_timestamp,
@@ -947,6 +957,7 @@ class CiscoAsaEmitter(SensorMultiplexEmitter):
                     fw_hostname,
                     observation,
                     nat_view,
+                    icmp_endpoints=icmp_endpoints,
                 )
                 if nat_view is not None and nat_view.nat_type != "static":
                     if teardown_emitted:
@@ -1007,6 +1018,25 @@ class CiscoAsaEmitter(SensorMultiplexEmitter):
             )
         return None
 
+    @staticmethod
+    def _icmp_connection_endpoints(
+        net: Any,
+        direction: str,
+        nat: NatSensorObservation | None,
+        echo_reference: int,
+    ) -> str:
+        """Render one ASA ICMP endpoint view shared by build and teardown."""
+
+        foreign_ip, internal_ip = (
+            (net.src_ip, net.dst_ip) if direction == "inbound" else (net.dst_ip, net.src_ip)
+        )
+        global_ip = nat.global_ip if nat is not None else internal_ip
+        local_ip = nat.local_ip if nat is not None else internal_ip
+        return (
+            f"faddr {foreign_ip}/{echo_reference} gaddr {global_ip}/0 laddr {local_ip}/0 "
+            f"type {net.dst_port or 8} code 0"
+        )
+
     def _emit_built(
         self,
         timestamp: datetime,
@@ -1018,27 +1048,15 @@ class CiscoAsaEmitter(SensorMultiplexEmitter):
         sensor_hostname: str,
         fw_hostname: str,
         nat: NatSensorObservation | None,
+        *,
+        icmp_endpoints: str,
     ) -> None:
         """Emit a Built connection record (302013/302015/302020)."""
         direction = self._connection_direction(src_iface, dst_iface, sensor_hostname)
 
         if protocol == "icmp":
             msg_id = 302020
-            icmp_type = net.dst_port if net.dst_port else 8  # Default echo request
-            if direction == "inbound":
-                foreign_ip = net.src_ip
-                global_ip = nat.global_ip if nat is not None else net.dst_ip
-                local_ip = nat.local_ip if nat is not None else net.dst_ip
-            else:
-                foreign_ip = net.dst_ip
-                global_ip = nat.global_ip if nat is not None else net.src_ip
-                local_ip = nat.local_ip if nat is not None else net.src_ip
-            message = (
-                f"Built {direction} ICMP connection for faddr "
-                f"{foreign_ip}/{icmp_type} "
-                f"gaddr {global_ip}/0 "
-                f"laddr {local_ip}/0"
-            )
+            message = f"Built {direction} ICMP connection for {icmp_endpoints}"
         else:
             msg_id = 302013 if protocol == "tcp" else 302015
             proto_upper = protocol.upper()
@@ -1091,6 +1109,8 @@ class CiscoAsaEmitter(SensorMultiplexEmitter):
         fw_hostname: str,
         observation: Any | None = None,
         nat: NatSensorObservation | None = None,
+        *,
+        icmp_endpoints: str,
     ) -> bool:
         """Emit a Teardown connection record (302014/302016/302021)."""
         if observation is not None and not observation.firewall_teardown_observed:
@@ -1113,22 +1133,7 @@ class CiscoAsaEmitter(SensorMultiplexEmitter):
 
         if protocol == "icmp":
             msg_id = 302021
-            icmp_type = net.dst_port if net.dst_port else 8
-            direction = self._connection_direction(src_iface, dst_iface, sensor_hostname)
-            if direction == "inbound":
-                foreign_ip = net.src_ip
-                global_ip = nat.global_ip if nat is not None else net.dst_ip
-                local_ip = nat.local_ip if nat is not None else net.dst_ip
-            else:
-                foreign_ip = net.dst_ip
-                global_ip = nat.global_ip if nat is not None else net.src_ip
-                local_ip = nat.local_ip if nat is not None else net.src_ip
-            message = (
-                f"Teardown ICMP connection for faddr "
-                f"{foreign_ip}/{icmp_type} "
-                f"gaddr {global_ip}/0 "
-                f"laddr {local_ip}/0"
-            )
+            message = f"Teardown ICMP connection for {icmp_endpoints}"
         else:
             msg_id = 302014 if protocol == "tcp" else 302016
             proto_upper = protocol.upper()

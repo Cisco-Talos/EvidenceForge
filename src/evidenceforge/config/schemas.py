@@ -2425,6 +2425,32 @@ class HttpRequestPhaseConfig(BaseModel, extra="forbid", frozen=True):
         return self
 
 
+class DatabasePayloadWorkload(BaseModel, extra="forbid", frozen=True):
+    """Directional byte centers for one ordinary database workload class."""
+
+    weight: float = Field(gt=0, le=100, allow_inf_nan=False)
+    request_median_bytes: int = Field(ge=1, le=2**20, strict=True)
+    response_median_bytes: int = Field(ge=1, le=2**20, strict=True)
+    sigma: float = Field(gt=0, le=2, allow_inf_nan=False)
+
+
+class DatabasePayloadProfile(BaseModel, extra="forbid", frozen=True):
+    """Bounded mixture used for ordinary baseline database exchanges."""
+
+    max_bytes: int = Field(ge=1, le=2**20, strict=True)
+    workloads: tuple[DatabasePayloadWorkload, ...] = Field(min_length=1, max_length=16)
+
+    @model_validator(mode="after")
+    def centers_fit(self) -> Self:
+        """Keep the configured centers within the byte budget."""
+        if any(
+            max(item.request_median_bytes, item.response_median_bytes) > self.max_bytes
+            for item in self.workloads
+        ):
+            raise ValueError("Database workload medians must fit the byte budget")
+        return self
+
+
 class RdpPayloadBounds(BaseModel, extra="forbid", frozen=True):
     """Shared physical RDP payload support and logical traffic provisioning."""
 
@@ -3434,12 +3460,30 @@ class WindowsRemoteAuthOutcomeProfiles(BaseModel, extra="forbid", frozen=True):
     failure: str = Field(min_length=1)
 
 
+class WindowsRemoteAuthFailurePayload(BaseModel, extra="forbid", frozen=True):
+    """Directional TCP payload ranges for an observed credential exchange."""
+
+    originator_bytes: tuple[int, int]
+    responder_bytes: tuple[int, int]
+
+    @field_validator("originator_bytes", "responder_bytes")
+    @classmethod
+    def bounds_are_positive_and_ordered(cls, bounds: tuple[int, int]) -> tuple[int, int]:
+        """An established application exchange carries payload in both directions."""
+        if not 0 < bounds[0] <= bounds[1]:
+            raise ValueError("credential-exchange payload bounds must be positive and ordered")
+        return bounds
+
+
 class WindowsRemoteAuthTransportConfig(BaseModel, extra="forbid", frozen=True):
     """Source/outcome-aware Windows remote-authentication transport texture."""
 
     profiles: dict[str, WindowsRemoteAuthDurationProfile]
     defaults: WindowsRemoteAuthOutcomeProfiles
     sources: dict[str, WindowsRemoteAuthOutcomeProfiles]
+    failure_payloads: dict[
+        Annotated[int, Field(ge=1, le=65535)], WindowsRemoteAuthFailurePayload
+    ] = Field(default_factory=dict)
 
     @model_validator(mode="after")
     def profile_references_exist(self) -> Self:
@@ -4537,7 +4581,7 @@ class MacosTerminalDeviceProfile(BaseModel, extra="forbid", frozen=True):
 
 
 class MacosExecutionMetadataRange(BaseModel, extra="forbid", frozen=True):
-    """Bounded deterministic draws for host- and path-scoped Mac directory facts."""
+    """Bounded deterministic draws for Mac execution and filesystem facts."""
 
     min: int = Field(strict=True, ge=1, lt=2**63)
     max: int = Field(strict=True, ge=1, lt=2**63)
@@ -4887,6 +4931,10 @@ class MacosFilesystemWorkloadProfile(BaseModel, extra="forbid", frozen=True):
     directory_name: str = Field(pattern=r"^[A-Za-z][A-Za-z0-9_-]{0,63}$")
     filenames: tuple[str, ...] = Field(min_length=1, max_length=16)
     first_inode: int = Field(strict=True, ge=1, lt=2**63)
+    inode_step_range: MacosExecutionMetadataRange = Field(
+        default_factory=lambda: MacosExecutionMetadataRange(min=1, max=1),
+        description="Advance between observed placements, including unobserved allocations",
+    )
     count_min: int = Field(strict=True, ge=0, le=4)
     count_max: int = Field(strict=True, ge=0, le=4)
     size_min: int = Field(strict=True, ge=1, le=4096)
@@ -4907,6 +4955,7 @@ class MacosFilesystemWorkloadProfile(BaseModel, extra="forbid", frozen=True):
             self.count_min > self.count_max
             or self.size_min > self.size_max
             or self.close_delay_min > self.close_delay_max
+            or self.first_inode + self.inode_step_range.max - 1 >= 2**63
             or any(
                 not name or name in {".", ".."} or "/" in name or "\\" in name or "\0" in name
                 for name in self.filenames

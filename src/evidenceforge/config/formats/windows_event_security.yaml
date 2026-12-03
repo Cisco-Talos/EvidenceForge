@@ -1446,10 +1446,10 @@ output:
         <Data Name="TargetDomainName">{{ TargetDomainName }}</Data>
         <Data Name="TargetLogonId">{{ TargetLogonId }}</Data>
         <Data Name="LogonType">{{ LogonType }}</Data>
-        <Data Name="LogonGuid">{{ LogonGuid | default('{00000000-0000-0000-0000-000000000000}') }}</Data>
         <Data Name="LogonProcessName">{{ LogonProcessName | default('-') }}</Data>
         <Data Name="AuthenticationPackageName">{{ AuthenticationPackageName | default('-') }}</Data>
         <Data Name="WorkstationName">{{ WorkstationName }}</Data>
+        <Data Name="LogonGuid">{{ LogonGuid | default('{00000000-0000-0000-0000-000000000000}') }}</Data>
         <Data Name="TransmittedServices">{{ TransmittedServices | default('-') }}</Data>
         <Data Name="LmPackageName">{{ LmPackageName | default('-') }}</Data>
         <Data Name="KeyLength">{{ KeyLength | default(0) }}</Data>

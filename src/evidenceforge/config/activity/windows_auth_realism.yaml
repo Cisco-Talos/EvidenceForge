@@ -52,6 +52,15 @@ remote_auth_transport:
     anonymous_logon:
       success: anonymous_success
       failure: failure
+  # Aggregate observed negotiation and credential exchange, without modeling
+  # session establishment or replaying protocol messages on the wire.
+  failure_payloads:
+    445:
+      originator_bytes: [400, 1400]
+      responder_bytes: [360, 1800]
+    3389:
+      originator_bytes: [850, 2600]
+      responder_bytes: [1550, 4200]
 anonymous_smb_baseline:
   hourly_probability: 0.35
   events_per_active_hour_min: 1

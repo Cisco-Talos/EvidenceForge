@@ -693,6 +693,7 @@ def tls_server_payload_budget(
     chain: tuple[X509Context, ...] | list[X509Context],
     service: str = "",
     application_bytes: int = 0,
+    optional_ceiling: bool = False,
 ) -> int:
     """Compute a conservative full TLS 1.2 responder payload budget.
 
@@ -708,9 +709,12 @@ def tls_server_payload_budget(
     # Handshake header + vector length + each certificate's uint24 length.
     certificate_message = 4 + 3 + 3 * len(chain) + cert_bytes
     # ServerHello header, fixed fields, a full session ID and extension vector.
-    server_hello = (
-        4 + 38 + 32 + 2 + rng.randint(profile.extension_bytes_min, profile.extension_bytes_max)
+    extension_bytes = (
+        profile.extension_bytes_max
+        if optional_ceiling
+        else rng.randint(profile.extension_bytes_min, profile.extension_bytes_max)
     )
+    server_hello = 4 + 38 + 32 + 2 + extension_bytes
     cipher = ssl.cipher or ""
     key_exchange = 0
     if "DHE" in cipher:
@@ -723,9 +727,20 @@ def tls_server_payload_budget(
     # ServerHelloDone + CCS + Finished (verify data, nonce and AEAD tag),
     # with five record headers. This is a conservative bound, not a PCAP.
     completion = 4 + 1 + 4 + 12 + 8 + 16 + 5 * 5
-    ticket = 4 + 6 + rng.randint(profile.ticket_bytes_min, profile.ticket_bytes_max)
+    ticket_bytes = (
+        profile.ticket_bytes_max
+        if optional_ceiling
+        else rng.randint(profile.ticket_bytes_min, profile.ticket_bytes_max)
+    )
+    ticket = 4 + 6 + ticket_bytes
     dialogue = (
-        rng.randint(profile.starttls_dialogue_bytes_min, profile.starttls_dialogue_bytes_max)
+        (
+            profile.starttls_dialogue_bytes_max
+            if optional_ceiling
+            else rng.randint(
+                profile.starttls_dialogue_bytes_min, profile.starttls_dialogue_bytes_max
+            )
+        )
         if service in {"smtp", "imap", "pop3", "ftp"}
         else 0
     )

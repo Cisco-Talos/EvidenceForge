@@ -124,6 +124,27 @@ class TestInboundProfiles:
         assert {conn["port"] for conn in conns} == {3306}
 
 
+def test_tcp_database_profiles_share_workload_classes_and_rng_cursor() -> None:
+    mysql_rng = Random(19)
+    postgres_rng = Random(19)
+    control_rng = Random(19)
+    mysql = [_profile_connection_payload_bytes({"service": "mysql"}, mysql_rng) for _ in range(256)]
+    postgres = [
+        _profile_connection_payload_bytes({"service": "postgresql"}, postgres_rng)
+        for _ in range(256)
+    ]
+    for _ in range(256):
+        control_rng.randint(200, 5000)
+        control_rng.randint(500, 50000)
+
+    assert mysql == postgres
+    assert mysql_rng.getstate() == postgres_rng.getstate() == control_rng.getstate()
+    assert all(0 < request <= 524288 and 0 < response <= 524288 for request, response in mysql)
+    assert sum(response < 5000 for _, response in mysql) > 128
+    assert any(response > 50000 for _, response in mysql)
+    assert any(request > response for request, response in mysql)
+
+
 class TestEnsureConnectionProcessCommandLine:
     """Regression: ensure_connection_process should emit catalog command templates."""
 

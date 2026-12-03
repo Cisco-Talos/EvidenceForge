@@ -134,6 +134,31 @@ class TestParseBuiltRecords:
 
 
 class TestParseTeardownRecords:
+    def test_parse_icmp_type_code_and_teardown_direction_from_distinct_references(self, tmp_path):
+        log = tmp_path / "cisco_asa.log"
+        endpoints = "gaddr 10.0.10.50/0 laddr 10.0.10.50/0 type 8 code 0"
+        header = "<166>Jun 15 14:23:05 fw01 %ASA-6-"
+        log.write_text(
+            f"{header}302020: Built outbound ICMP connection for faddr "
+            f"203.0.113.50/15343 {endpoints}\n"
+            f"{header}302020: Built inbound ICMP connection for faddr "
+            f"203.0.113.50/531 {endpoints}\n"
+            f"{header}302021: Teardown ICMP connection for faddr "
+            f"203.0.113.50/15343 {endpoints}\n"
+            f"{header}302021: Teardown ICMP connection for faddr 203.0.113.50/531 "
+            f"{endpoints}\n"
+        )
+        first, second, close_first, close_second = CiscoAsaParser().parse_file(log)
+        for built, closed, reference, source in (
+            (first, close_first, 15343, "10.0.10.50"),
+            (second, close_second, 531, "203.0.113.50"),
+        ):
+            for record in (built, closed):
+                assert record.fields["icmp_foreign_number"] == reference
+                assert record.fields["icmp_type"] == 8
+                assert record.fields["icmp_code"] == 0
+                assert record.fields["src_ip"] == source
+
     def test_parse_302014_tcp_teardown(self, tmp_path):
         log = tmp_path / "cisco_asa.log"
         log.write_text(

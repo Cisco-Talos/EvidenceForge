@@ -1,0 +1,473 @@
+{
+  "before": "loop-51",
+  "after": "loop-52",
+  "before_files": 119,
+  "after_files": 117,
+  "same": 2,
+  "changed": {
+    "APP-INT-01.meridianhcs.local/bash_history/aisha.johnson.bash_history": {
+      "before": "7f30ad0554c4ddbfe43fec72054ee38dd587d2f7b272fbc4ef2903c91012f1b7",
+      "after": "eaebae926c067bcc8aaeafe5ed4f2d7accd438e93ec40e528172a6527f259a67"
+    },
+    "APP-INT-01.meridianhcs.local/bash_history/lina.nguyen.bash_history": {
+      "before": "f79627a0cecde4a9270b55184ab505445e87ced2f5e6e1e4e19ee8d16c4ad83d",
+      "after": "78b5dd9dee54840cdeedb92bbae2be4ab60cfd5b0f8b5edd2bc937cbb887412c"
+    },
+    "APP-INT-01.meridianhcs.local/bash_history/marcus.chen.bash_history": {
+      "before": "5583b5021eea307b581e3dad8d1fea837bb1d86eab45556dfc8824a72315bf35",
+      "after": "7b7745d07e6032cbd6fb6b33a6db09b339062fb7325137371be4ebf7641fb316"
+    },
+    "APP-INT-01.meridianhcs.local/bash_history/maya.ross.bash_history": {
+      "before": "fbea814b2d37b10adfe2c897aff61af3cba44a643eda553203daf839e75f429f",
+      "after": "c95a4b44186a6cdc2e8eeabecf79804e69891d3d0bad41ca11838120e1344fb7"
+    },
+    "APP-INT-01.meridianhcs.local/ecar.json": {
+      "before": "0a99e5b6ba95957c7f896151abef7711471ff5c41b248cad6e21fa161e4a2960",
+      "after": "b7aa6947942f52f1f999a530d063d0b4cf264b130b59f353b3f5849d811da5b2"
+    },
+    "APP-INT-01.meridianhcs.local/syslog.log": {
+      "before": "8d6eaff3e9f770eb78180ec5b1e184d2bde20f088470495db479bbb8aa8c5d10",
+      "after": "d9c9e4dc7d0d1f7007b4f892824f6370d31685010604544803c9cca78ead0b58"
+    },
+    "DB-PROD-01.meridianhcs.local/bash_history/aisha.johnson.bash_history": {
+      "before": "6cbc81c084ccd3c08b691acc1d8b1c96009ba0e66bb4e3dbbb121eb536173086",
+      "after": "b016985c6da266dad5ef064f885551ff8d2eada846d25fb4fac9a2e982abca46"
+    },
+    "DB-PROD-01.meridianhcs.local/bash_history/lina.nguyen.bash_history": {
+      "before": "b4d892b369a50efe4dc5539c233a0e4209a68cd4a34460fe6d8fe94e86130ec0",
+      "after": "f0ce95a0c254d4fb5a17927a6784989e80a409b01d1edf46b993c45319244398"
+    },
+    "DB-PROD-01.meridianhcs.local/bash_history/marcus.chen.bash_history": {
+      "before": "e3c8069e6017964fc0432048db92e682b6ddc1750430cfce6ca6aa5f9f0cb47c",
+      "after": "2788eadb2e18228ff11de9e9b0e9b5bf4cc1629f5005fc5b54810c4c1c27a65a"
+    },
+    "DB-PROD-01.meridianhcs.local/bash_history/root.bash_history": {
+      "before": "156e46fbe57a319fccec2d01f2167a20cc541fe54f9cb6b2afc9977d1d180382",
+      "after": "0a580a3e82a1e664893b5e7baff1109bb304e5fa764d711c6ed086111008ddc5"
+    },
+    "DB-PROD-01.meridianhcs.local/ecar.json": {
+      "before": "4584b9a795117182bd53c3d7da8f2a9aba933c5a5f499735e4dd381fac24ca3d",
+      "after": "d79d73d47e03c88e6637004a17d6342ffe53dedc53084015ce17f06ce3961840"
+    },
+    "DB-PROD-01.meridianhcs.local/syslog.log": {
+      "before": "dc18e42d37acde2430b5779db02de31809273c418db01ebd0a94e640c0f38318",
+      "after": "335698e3fa45ca8ca07f58643d5c5a02ff30b70be8a3001954369a47c67d7574"
+    },
+    "DC-01.meridianhcs.local/ecar.json": {
+      "before": "c1849fe5f1a98df717f65ce1536409b517dc4925993418ca8bdef54967faa7f7",
+      "after": "3a0a974f5e245ba9621919706fa827916b4eab158cf668c1efa9b48046f2d081"
+    },
+    "DC-01.meridianhcs.local/windows_event_security.xml": {
+      "before": "9f487814413437be8757fc059c9d839140285679a5c19de2d384ab1499064353",
+      "after": "6f82f872cd9d90c9539e9aac2591b8a7c7706c332a9ead9b97e1840635722fff"
+    },
+    "DC-01.meridianhcs.local/windows_event_sysmon.xml": {
+      "before": "1d3c28e7482d954249f4fe9398dcf8558b31a87068624e279e1083302912a95a",
+      "after": "d1d5107740318ecf632bfa0ebe7e044d51b9fe8e9b1a71fe56598b14639d9b9b"
+    },
+    "DC-02.meridianhcs.local/ecar.json": {
+      "before": "aa749dfedc0e20930b4dd9d3b4fbf11a29f0351465b72271c2117a81d0d500c6",
+      "after": "a9cdc204590eb0e971eca839f39527b9101cf457016c4cb8e8856dc2c83f1f5f"
+    },
+    "DC-02.meridianhcs.local/windows_event_security.xml": {
+      "before": "d48aa3396db9e1542f93a90353e62c74ba04ee83273838dc3a53547e2dc3c2ab",
+      "after": "4c4339f604f0e29589226d516ecce7666b85eed5e790056f725ba794be71d140"
+    },
+    "DC-02.meridianhcs.local/windows_event_sysmon.xml": {
+      "before": "9db29674f586f6798d9ea7c576149802937dfbaf446b88d80413bb6d853d87b8",
+      "after": "e8eaaef773c4ee30f02fba773d11172052621bfd39a606e1768749712aca20dd"
+    },
+    "FILE-LNX-01.meridianhcs.local/bash_history/aisha.johnson.bash_history": {
+      "before": "67bd589904769696e0a9a74536f47b70dfa4edb646a4434000b0aced16fe0882",
+      "after": "6fa15bfc1b0356cdcdfdf2e6de357c5cb13dd3f4288e98e6e612399bb5f56a7c"
+    },
+    "FILE-LNX-01.meridianhcs.local/bash_history/marcus.chen.bash_history": {
+      "before": "c5b9ac6c3b159c13eda8cf8a047e24a932b404adfefa58ba87b3691c7cfe51ac",
+      "after": "4a851a01dc5d952089f6fcf1adbc431c07ab0f06f7c6f21d000ebc451b841d2a"
+    },
+    "FILE-LNX-01.meridianhcs.local/bash_history/priya.patel.bash_history": {
+      "before": "391f316391dc86d3d8c14d8640a3c9ac86026fbdef0c26d983c9f33c039f1b7e",
+      "after": "2f766f4327428318d4ee4b5e6be02cecafb5dc14332c701aacd07b9b8b52807b"
+    },
+    "FILE-LNX-01.meridianhcs.local/ecar.json": {
+      "before": "9bc474a719ec9f84f4acb2808ec8e1f1a458f838e20f3d4edd2569b9f24ba4b4",
+      "after": "63407054a788715b2d0ab0363af04656b50227bea002bb8e4a5ac65308ac44b6"
+    },
+    "FILE-LNX-01.meridianhcs.local/syslog.log": {
+      "before": "c837f3e0d1247aca3c50c79334e46b7ec0a83ee1d5823b2a95ee19938e97f733",
+      "after": "dc758ff38e5b1303fc1cde4ae4c55cc9eaa79d6fa6e0851141ab331055dc9212"
+    },
+    "FILE-SRV-01.meridianhcs.local/ecar.json": {
+      "before": "46e72f912b1a681b3fb5803223c7e2f17434f8bcf70339d8210a0b16905305dc",
+      "after": "497e6c432697270ae25d63202046ba7971879bf8d3beb828d97df824cf225f71"
+    },
+    "FILE-SRV-01.meridianhcs.local/windows_event_security.xml": {
+      "before": "dd3e738dc88233ad0d49219fa850583579f5ca7286a99a3c5fb4278b323f1c9b",
+      "after": "b7f146ac6aa67b7ee6c72cdf3dcf4b44b9b3b3c26c585390bb88754e6a75b140"
+    },
+    "FILE-SRV-01.meridianhcs.local/windows_event_sysmon.xml": {
+      "before": "32d90e95888cd83630b00b439f9fa52e95362826abeb31f6d0566b6aaec5c281",
+      "after": "f439f206af539b4200b293853b6b91522157ea75bbad5dfee6853a72f5c3322e"
+    },
+    "LOG-MON-01.meridianhcs.local/bash_history/priya.patel.bash_history": {
+      "before": "444a4a9867d2524ad318ae7bd3c6463d1b3e0325a5bcc9eb7e94e6f147dacd54",
+      "after": "9286eb3f837039dc4b3ed2652e70d79e56921c9a33afc7c2583f845cea5b34ce"
+    },
+    "LOG-MON-01.meridianhcs.local/ecar.json": {
+      "before": "8489ff378cfd82dbfe695d7726962967cd311b1c67e809bf3ebfe59f86ca49cd",
+      "after": "5b85045b9472ffb628e6702ed18ca0e5845fb0d4a5ea45a50bb27bef37376375"
+    },
+    "LOG-MON-01.meridianhcs.local/syslog.log": {
+      "before": "bf6da8e636015c0bba94f42909663311fa1b9934363df542fa338956640d19d5",
+      "after": "8cb922cac6b7122e3fe6b28ec0528822c4ae55a79c29d293c07e963540f106ad"
+    },
+    "LT-MRIVERA-02.meridianhcs.local/ecar.json": {
+      "before": "0659f58f41e8bf63ed6fe1fdd556fb12aee4de4c910f77b2130471d0828e1c05",
+      "after": "ed7abf58417076263d1f0c73f906d9109d26751f295f62065cf3ec72a5c5d54a"
+    },
+    "LT-MRIVERA-02.meridianhcs.local/syslog.log": {
+      "before": "85762a9533d4a382db726b1b37be16efc2ceca9738ca97b145431c72b855c751",
+      "after": "fb9fb509726ca82f29528ba0817a54a1a598fcf57721dccebb62c22d18f2d4b3"
+    },
+    "MAC-MROSS-01.meridianhcs.local/ecar.json": {
+      "before": "4def0db1b68bd2aab43fdfc15e0bd74aec1ec9e54db56218ff388c1e6376a477",
+      "after": "678228074c51722f5668087b714277811e544c89b4a6db85d072d7f0b0441729"
+    },
+    "MAC-MROSS-01.meridianhcs.local/macos_endpoint_security.ndjson": {
+      "before": "56dd909c44cbcf89c272e4462445e1a2c8cc8da47f0c0ea60ed54f492b0e4aa8",
+      "after": "b65fcab777c1cf182f8e02325449754f41291004ea96a540baa5cf99bb984da4"
+    },
+    "MAC-MROSS-01.meridianhcs.local/macos_unified_log.ndjson": {
+      "before": "d26de240b2fa2865363c1de629c3cca23cdb27e2a7a40abcbae32a56181655c2",
+      "after": "9d88b7a4b91da02686af1bf73924469c7473144e59b9b7915093ea7899b9cc75"
+    },
+    "MAC-MROSS-01.meridianhcs.local/zsh_history/maya.ross.zsh_history": {
+      "before": "b47a9f6105d546ee1c097e2ae978250013cc6861390b8648833e64c19de4513a",
+      "after": "fd96642a7b03350a21723bdb08b7b270227592fa9acb1b1042b8007360c6a82e"
+    },
+    "MAC-MROSS-02.meridianhcs.local/ecar.json": {
+      "before": "c9ff8ea0023f5c1eeee153d4899acf1d6ebb4ada57f4ba4746c0b76498826cd8",
+      "after": "9860ae28446ac671ac7af8a42dc34639e38595a28ab2f3ca4d17f269507c0144"
+    },
+    "MAC-MROSS-02.meridianhcs.local/macos_endpoint_security.ndjson": {
+      "before": "6d479761c8337ec26f0b40a45f7c0603c22d563d67b7b795c283c8d9acca45d4",
+      "after": "640ece632f18479606ca2a9bd190bbeb2d7ee0e3ad620fb34876fbf870d6b1b1"
+    },
+    "MAC-MROSS-02.meridianhcs.local/macos_unified_log.ndjson": {
+      "before": "e37ec60c7e44422d1ee99e7d94dcf816157b31504b40625d7e9a0c4d9fce473c",
+      "after": "41d18dd6f0ef23cdf0feec9db0f1d3540874222835546925254956a8d4b6c5b9"
+    },
+    "MAC-MROSS-02.meridianhcs.local/zsh_history/maya.ross.zsh_history": {
+      "before": "59d884046397f661663d319f39fc95b534550a6bc28abe378cc9b136b23fe144",
+      "after": "ec241cf3d608aec674e6b0216425f2b0c92a96d3d858417f425ce5460915a250"
+    },
+    "MAIL-CLIN-01.meridianhcs.local/bash_history/aisha.johnson.bash_history": {
+      "before": "ca203aa85f0299078b443f0c7da94d5553a16b20b9f12024f3aba372c891aeb6",
+      "after": "ae06c8d828b9c8e762a749843c8d774a1a21ed6c2629e2937ce256fb39510be4"
+    },
+    "MAIL-CLIN-01.meridianhcs.local/bash_history/marcus.chen.bash_history": {
+      "before": "7832fa37caaa106e505cf6dec76d0aeaf1fe1ab18bf89192e92e6d0798713c50",
+      "after": "99cc7a3670ea64969d85eba9efbec6a85be000b0d06da1f4d8c99b85035b6f12"
+    },
+    "MAIL-CLIN-01.meridianhcs.local/ecar.json": {
+      "before": "2f37b610a291247bdc52c4724c656c09985793afebf426c450bdef98a002fc1b",
+      "after": "8fe9c36afcbed42546db2122a69b3ee6148e2e54de59b41141c43637790e99b0"
+    },
+    "MAIL-CLIN-01.meridianhcs.local/syslog.log": {
+      "before": "227304367495ba82199026bd0ba960f26148130bf59ba90111bf8f5fdf9bf21e",
+      "after": "90c5a01319ee5ec66d3054fbae60f039574147fcaac05a7dbacfa235ef61ce64"
+    },
+    "MAIL-EDGE-01.meridianhcs.local/bash_history/aisha.johnson.bash_history": {
+      "before": "d2b15b0d752887cc1f1f0395b9f9e5b6174b387e364bd3b96ef3cddb28d7cfee",
+      "after": "4158ab05ec978035bee401223f2029c55abe9a9533343f29ceff6c1186336cd4"
+    },
+    "MAIL-EDGE-01.meridianhcs.local/bash_history/marcus.chen.bash_history": {
+      "before": "8b2c07981dc01694d878d2c30dfa7d97c56b217a1e22e1d06a62cd65916e1d69",
+      "after": "e98b6bec95a701b5c8afca3b8683c965f79f2133ae716eeeec2888b0ce9c2692"
+    },
+    "MAIL-EDGE-01.meridianhcs.local/ecar.json": {
+      "before": "21b15bdbafbb61c8664255716a94ecd9f63f4cca7356ecd899a9ddbb77d3b42f",
+      "after": "de8d7a5b13b5faa424ce128b83440b8be82a681620dc22dee6960f8fa1030c0b"
+    },
+    "MAIL-EDGE-01.meridianhcs.local/syslog.log": {
+      "before": "66a140c79acb7837794089b9d6e5003cc08edee88ef147ada4e27253c7c3edbd",
+      "after": "8e7e7857abac5c729fc6af9ab65022341dfe2ad3ca372d4123cb4538d8a759cd"
+    },
+    "MAIL-FIN-01.meridianhcs.local/ecar.json": {
+      "before": "8f47dd7aede8ac7f7f664ac4aba318976232f77cf350736976c5c6cb9dd97562",
+      "after": "376425c6658cf8b036ed6a752b2ae2dab27c6c7509a9fe64a0bebb4e57a91c8e"
+    },
+    "MAIL-FIN-01.meridianhcs.local/windows_event_security.xml": {
+      "before": "944136aad4f26e05183d97abc546a37ec608986b05c160f87222b81f40574ca3",
+      "after": "e7563c598d15343b42ad02310801e35374bb5d4b20890c87106e4f8558763af3"
+    },
+    "MAIL-FIN-01.meridianhcs.local/windows_event_sysmon.xml": {
+      "before": "074b1070ad87393bf23b3e41d31c7b91f1efa7586f594de91c6a7f731b911bd2",
+      "after": "902a6dd33116c56d58948ab65d8781f3388607e835571721b2d18907bded96b7"
+    },
+    "PROXY-01.meridianhcs.local/bash_history/aisha.johnson.bash_history": {
+      "before": "47ee62710445af914bd0e565d9e9f1583e9b1a96de20af9de57f2bd0b3b1a41c",
+      "after": "7a80a20cbfeb0aef854be2a67bb1f87c7c9b42b8b58e6a97dfe04413c583cb84"
+    },
+    "PROXY-01.meridianhcs.local/bash_history/marcus.chen.bash_history": {
+      "before": "e9c3c0ccef3fdba2546b8c80c67098142a289691763966440e6781973d8f042a",
+      "after": "4f76a7a4229cd7442572024de1f93bb3943d8556ba21fb2b52b1a5d009ad53d6"
+    },
+    "PROXY-01.meridianhcs.local/bash_history/priya.patel.bash_history": {
+      "before": "3f400d298c6f89bf86d6ce6c114ece2da803af24fc35f06c0ad946d0d47a1b6d",
+      "after": "1e2a50ab720e86eb3daf5af365b818cf3797499beb86ce2cc6d94e157780f1df"
+    },
+    "PROXY-01.meridianhcs.local/ecar.json": {
+      "before": "b184b14e347c98b619ad9cbb87bab2173660afd1de4c095335bd1e70e0a7b5a5",
+      "after": "68d4a5388662da9409fc329774d5d5c34c84db2bcc1ffc73bef65d21c3a97b68"
+    },
+    "PROXY-01.meridianhcs.local/proxy_access.log": {
+      "before": "9d8df3c7f53a3f0cded86551546723d1c930a1b9a9976cfc088857793fa28541",
+      "after": "0ca9d0cd9da1f2f681fb19b52d515e034eb31877992dc29adf1cb502fdc6a54e"
+    },
+    "PROXY-01.meridianhcs.local/syslog.log": {
+      "before": "32bf9013a9de070c4bd3007695aa16393adc99b052e04118e15527523a3c35ac",
+      "after": "25e5678968c1b216bd3348376e64e3e7995e8919990c9683a95f62bffea1dcd9"
+    },
+    "WEB-EXT-01.meridianhcs.local/bash_history/lina.nguyen.bash_history": {
+      "before": "84d2a93c8cd43d6f3939a0a0b11303e206cd0a6f6d0de48d7ec647be06bbea81",
+      "after": "f294c4a04ae5c8e325be26abe15fd1664cfe1a575d9aa2167e2c37015c6ff03a"
+    },
+    "WEB-EXT-01.meridianhcs.local/bash_history/marcus.chen.bash_history": {
+      "before": "b0fd9420819ac35dca03575874a2237f71464fc353b349779d748e269df58fa2",
+      "after": "4cbbba95753bfebcde6ea99f46e3233ffe4fde4ced5d06457ceeb477a6cbb8a3"
+    },
+    "WEB-EXT-01.meridianhcs.local/ecar.json": {
+      "before": "37e6337437fd04ba0c2ce934f1467681e7b3579951e35e894b91aacacf6ad23d",
+      "after": "9138ca6c91b3efd798cd22ff4904c6b8227abc2601389e45340215faa1ebaf5b"
+    },
+    "WEB-EXT-01.meridianhcs.local/syslog.log": {
+      "before": "1e51836fe0f5cc0f57ab2f96e50e438561acd5af10dd17893d6a5e069078ca1b",
+      "after": "6e4f70e62ca2a2bb8815acf4292167c89b9a03184731c1f56216ede160559dcb"
+    },
+    "WEB-EXT-01.meridianhcs.local/web_access.log": {
+      "before": "72b43828340cc4a0c34f01369ed67b542c7acea30089cf8d247084bbd4418e59",
+      "after": "01c24921d19ec3591c6c9597910b4c1b13ce007aae310539ccffef7d03432205"
+    },
+    "WS-AJOHNSON-01.meridianhcs.local/ecar.json": {
+      "before": "813fa9880de38981388062beaf9549793d9533c836dfc5a958569c14830332e5",
+      "after": "481c101112ea6c101eede8f7320fa3eeca0fd477a6c8f3f8e25a007436e324ff"
+    },
+    "WS-AJOHNSON-01.meridianhcs.local/windows_event_security.xml": {
+      "before": "810b742bd1728622f9fba36f2cdb64c97eaf48b202ee4d3790b7f562065e69a7",
+      "after": "da7588dda93a9abd1f100e3ea02424c8beba2d4eee013351295aa041353e09af"
+    },
+    "WS-AJOHNSON-01.meridianhcs.local/windows_event_sysmon.xml": {
+      "before": "4588e4c3efcf67cac8e4c93cf7a4afa320e78db4d5490151b40d5a801fabd9b3",
+      "after": "5bc60aed709892c4eac5eab65f35c3bf058c9d051dde429c866cb17d8b45fc89"
+    },
+    "WS-DRAMIREZ-01.meridianhcs.local/ecar.json": {
+      "before": "d7b587138ecb1104524192f92241dc3212832fa0fbe220b00475d6c36dccb3f3",
+      "after": "8a87701c202da529ad522bd45918cc23a49fdad2328c5c956c2d8c2b601f2d60"
+    },
+    "WS-DRAMIREZ-01.meridianhcs.local/windows_event_security.xml": {
+      "before": "acf6a69de3fc27fd77a07eb7b057b2829c61cdf4de49b6c08bc28f1fd2551e85",
+      "after": "249bfdf36cb2791447d3b0f7d6b3f9a2a5e4285d5a1e565343b63e2e92daf053"
+    },
+    "WS-DRAMIREZ-01.meridianhcs.local/windows_event_sysmon.xml": {
+      "before": "2cd8999ad1c3ca8ca10aa91517009410c6d553d861b6a5fc6e550b7aa5983f0a",
+      "after": "ebdea3cd67c5a4c5580a242bf338b133e6881979387e571631499be4fc13510f"
+    },
+    "WS-EBROOKS-01.meridianhcs.local/ecar.json": {
+      "before": "64bc4ac1e8e9061abe91972387afee40e9f4553e897495d6b4c5ae52132be6d7",
+      "after": "f217e9bfc25e4d862985726a5cb096af4313a02cd71d5036cb709b9aa55fc41f"
+    },
+    "WS-EBROOKS-01.meridianhcs.local/windows_event_security.xml": {
+      "before": "4cebb4bbe22407361e25dea037968c9083cc0974ee763a4b923d2d2c5c43a34d",
+      "after": "014b5f63a8be85ce0949ca024d7fd131f9b30d4f2af85838060bf45451d0a79a"
+    },
+    "WS-EBROOKS-01.meridianhcs.local/windows_event_sysmon.xml": {
+      "before": "31d0f9f9b382c7e24cff670761423e9bdc103a900dc6dce208db074018ffb45e",
+      "after": "bd7d15db88dfe5974c1e3a683b014a2b09186e481d166b07c119d8bb9a01ab69"
+    },
+    "WS-LNGUYEN-01.meridianhcs.local/bash_history/lina.nguyen.bash_history": {
+      "before": "869002f888aefcb0d5fb83518fb29540f43243ce34af592c75955e85ebc58f56",
+      "after": "9d37a34d4ef640f266e5076b5dac8912977dbe96cf28cb5e32284f7617202e85"
+    },
+    "WS-LNGUYEN-01.meridianhcs.local/ecar.json": {
+      "before": "89920547f4213c87e44b6e9d0b52eaa761f7b03a03126d369d2daaa8ba487eb5",
+      "after": "0fc477753beee9f61bfab36f52ea87169ec37365cf10bdced827ceec36b50c94"
+    },
+    "WS-LNGUYEN-01.meridianhcs.local/syslog.log": {
+      "before": "9af5ee80e3b1183d47513008e52faf30409eda4765e181c4234ded27e2cf8c3c",
+      "after": "71949f9e6aec42730e71b4bdf9cb7a96a480d554d3016a4f9b9216dcfd2fdab5"
+    },
+    "WS-MCHEN-01.meridianhcs.local/ecar.json": {
+      "before": "bcc0f727c729df7a298dd3509577c3ae781c0967c7e14e96e71b9a81fa0c7312",
+      "after": "b69d332916d6285e438064b601d4534cf8416e58e787b27797b01724a815ee32"
+    },
+    "WS-MCHEN-01.meridianhcs.local/windows_event_security.xml": {
+      "before": "20cc4d6e99bdee95a25d4f59a74af8a03d0be6428b3d6ceb672acbab3b095522",
+      "after": "a962b5560e0f30a766e64f0c9a04256560e99949ca8af06473ce2d66433427e8"
+    },
+    "WS-MCHEN-01.meridianhcs.local/windows_event_sysmon.xml": {
+      "before": "2ed80713db35e716b71fa5ebaa5a78f1183dbb7ab94c6719fd80ee68ec0577e2",
+      "after": "d1fc89fbe751cf326db31caad5dd51c55552c089aeb2dc947302f38e034f099a"
+    },
+    "WS-OHADDAD-01.meridianhcs.local/bash_history/omar.haddad.bash_history": {
+      "before": "b993711beaaa651dd3e22b95f4ab7ebfd7374a63888990f4adb687fff0a85a7d",
+      "after": "2605ddec58562df971205de5ebff0224ed855c78995b1d8a380d769d9ad988d2"
+    },
+    "WS-OHADDAD-01.meridianhcs.local/ecar.json": {
+      "before": "db05243fc99e6e492ece9953f7ad8830adb56bf41c815c4ad0e655344bfdf1eb",
+      "after": "22b3ba58d0f7cc913aaecfc78e0633c09478ef3614ad270b8bb3a52aeb111c73"
+    },
+    "WS-OHADDAD-01.meridianhcs.local/syslog.log": {
+      "before": "50ebf8c15b92ebc614614f0a0d2bc0813147d6cae543dbef290284e80224b9d6",
+      "after": "1508c552394b4076346be7ba6f7966ef84941c4a3b18cbb358ff019f9210561a"
+    },
+    "WS-PPATEL-01.meridianhcs.local/ecar.json": {
+      "before": "06fdc34939862613322aa42ea0507e762bf422346161612a30df6ed00bede929",
+      "after": "5143e81500ba1849d411d8b4498daff6c6315160b3f1e79ad8700a4d42593a2b"
+    },
+    "WS-PPATEL-01.meridianhcs.local/windows_event_security.xml": {
+      "before": "f6992fe0a4eff7b3aa356fe0a3277339a1c2b60c1fe4539f41ff57d1037d745c",
+      "after": "2a971ce4dd2e25cb3777e7c51afba786db53aa1ae38737db88648dbe437bd52f"
+    },
+    "WS-PPATEL-01.meridianhcs.local/windows_event_sysmon.xml": {
+      "before": "34c9dd290d45a9d4342c22890f4fa31ff343a1ea56f0efd91db51472dc3d5eec",
+      "after": "133986f13bfa90490e6334cfb818d4f240e9d6a85bb9d03bef3b6bd837443be8"
+    },
+    "WS-SMARTINEZ-01.meridianhcs.local/ecar.json": {
+      "before": "68c1ddc2bcec58273deb544750bd3b587a04baaded54287616d13ecb7899f24d",
+      "after": "ee0315ab5f0c1db465927fac9d810983625b5a1d336527605be126dfe9c3b893"
+    },
+    "WS-SMARTINEZ-01.meridianhcs.local/windows_event_security.xml": {
+      "before": "8674f3c7593cc53873f7f88a41dc55da7bb8b9e817286cbaa3dc0bed7748f9c6",
+      "after": "7d56b96b4cf8c2ce16f2a5ebcaa8e9eddbc910d6a7b7438deee1fd2bea4d49b4"
+    },
+    "WS-SMARTINEZ-01.meridianhcs.local/windows_event_sysmon.xml": {
+      "before": "ddf391f35a40c33a6e17954f14faaf1052edd70db67ac5672752c7689e12a1e6",
+      "after": "2c0f144948665e13c7a85bc12b7243b33678b610fb9b8a022c1ee086dfb44795"
+    },
+    "fw-perimeter/cisco_asa.log": {
+      "before": "95ef19f4bb6daedf48cfb5c5fd386e00e298f08a2507c4003d07809638c5be9c",
+      "after": "7fc3ddb25f2bb18c9e6caaf4ed2486c867633b509a13b6d6eb1bd9b5d3713b81"
+    },
+    "snort-core/snort_alert.log": {
+      "before": "6e9e6b3f29ad0d436532e5fc68a4b7995ae9be999264bdba38b482988f4f32b8",
+      "after": "0201a36ed2f4caf44e6692e98d7f38cdb90faabaf77d35b843126066c5e96b6e"
+    },
+    "snort-perimeter/snort_alert.log": {
+      "before": "597bb263218ee4a5087b33706d6eea067dbfdc144b2aaa925578996fb1e27506",
+      "after": "ad6436fbb4815f17008c9aba8d61c297766c4b123bdfef30fd59555353df1a67"
+    },
+    "zeek-core/conn.json": {
+      "before": "4b8be176e5584248d7c1e93ae28b95086e4c78ea72dcd396bbb099ee7d31e910",
+      "after": "5f51eb88c97284164dc2a3d255ad96f82a1779b49a72162bded7735fa8f7190b"
+    },
+    "zeek-core/dhcp.json": {
+      "before": "676d85cebb7b498b09aaaba2c2bdf6b303d6151427464125befcda718ec4f9c0",
+      "after": "e1eea4579ff940c12e9c87dedb412ac2fb29555c6f78a1e2be7e9bbf7677ffa3"
+    },
+    "zeek-core/dns.json": {
+      "before": "300355761ff28c5dcd57b5bc81a790bc8185111c6443863ba292422c754d92c5",
+      "after": "adf9ea3d561712c1c8ce1cf49b06c68e3d99efaba40599ac7e0f60127865b542"
+    },
+    "zeek-core/files.json": {
+      "before": "6662fb2140314c34d514e1453a4a15fca349aec2eb6f96f0c1d1b7a96489962b",
+      "after": "87f83927744d86184194d6bfde2a1276a7956a7127652a4697a7b712351bf5cc"
+    },
+    "zeek-core/http.json": {
+      "before": "c9510fe198c8a3df6bccea597d8713c3e971889526421c34763328c5a003322b",
+      "after": "e53d24e9e9a3efb03357edc2d44a2b911fa97076c6d52466611078ef320059de"
+    },
+    "zeek-core/ocsp.json": {
+      "before": "2ee72d165cb3f6f76429878dbc94342587f06afadb88a984eac8020584316567",
+      "after": "8c80966f3e94491e00151a622fb433ebdbe3f4dd0a9c0b14289af81d5c83b43f"
+    },
+    "zeek-core/pe.json": {
+      "before": "547c17befbfda986130a797219b5e0012215ecf0e294d14c2569f34aefa9265d",
+      "after": "c196374b7c4d3941cc736d954c0da42b7d3dbea589b1671fed810e1dc9ad93dd"
+    },
+    "zeek-core/smb_files.json": {
+      "before": "1e89ee9706447c0f3b7fe33c7d3c6479e8195fd9b671fe097c6c9ed6e77877c8",
+      "after": "fc13a1d235f02a71fa930c3e68798856651a80d7e07994a53f40be86693027a5"
+    },
+    "zeek-core/smb_mapping.json": {
+      "before": "b9a4489fecfa003b751f0e926a909764227899ae4d4950f6b957862f1151d9d4",
+      "after": "375ed7ce629be799a17158a63c9412d89639c6dfd44585dcd5757cef28b6996e"
+    },
+    "zeek-core/smtp.json": {
+      "before": "793c19b49eec7c571789ee40d563b0f8301ceccc9f2ce693b73f2233ff504075",
+      "after": "c05b7b5ac26ccae8b7dca5e3191a26274d50e57754c8cae86b953a347ca2e03b"
+    },
+    "zeek-core/ssl.json": {
+      "before": "bce01a8ea2fce1085d5beea1074e72dbf5716d9531bff64f208e7d15a65defe5",
+      "after": "f99775b6594fc3da7f08a6e63be429a24e44f60d7ab28c586c2fc544c2fd579e"
+    },
+    "zeek-core/x509.json": {
+      "before": "f1ef8aa447bf8867dd9dd56442994b152ed984c8094603e62144c2501639cf57",
+      "after": "45f7df981da8a78141a624ce9ad6133f4cc0228c18a48c8fa9f6dbbd2ced777e"
+    },
+    "zeek-db/conn.json": {
+      "before": "c4497b8eb3ecc5d027737e21a1eea419d173a951cef224bb8858cf8b9d78dcc5",
+      "after": "1f2f9fc0175ad3cea5b8331e5bed11346ab756437594658ad76dbcda6d8daeba"
+    },
+    "zeek-db/dns.json": {
+      "before": "35e55c31236429e19d09930058d52d71d248bce25ae2bf025b72d9a5d7849007",
+      "after": "d62d51fb1576c7d3d57decbda6a88bda27f1122880078c2c44d93825c0195391"
+    },
+    "zeek-db/files.json": {
+      "before": "75214f40078ed2c00f4b338992bfbc153100c3741d0fdb740273c17960e24fa0",
+      "after": "a09f2e6461069ffa9cd2b38a08080ea5e06fd10dd44b9c52706a920afbdbfbef"
+    },
+    "zeek-db/http.json": {
+      "before": "a28325471f8427b8699410270c2c1058811471d55d571d16f212476b223c4d21",
+      "after": "a9beeab49d8a99d6e9f36860dd816b3ff389d06ea45b5046e835fcef46c96fca"
+    },
+    "zeek-db/ssl.json": {
+      "before": "15a40bc9b719c6151addc9789627832e614ae722c20f5089b8682a3217059055",
+      "after": "d0263418a40d581c6ca08b9fb196b55a9e68e14c3019afefcf565beae765655c"
+    },
+    "zeek-db/x509.json": {
+      "before": "d8c8ba7437d94e4dc89d1b6b5b85735d3974627ee9601486d759d0717c6f2eee",
+      "after": "707d3a92e069870cd4991d14196a410b490368ac1ab9fc2d464107958412e7cc"
+    },
+    "zeek-dmz/conn.json": {
+      "before": "ac8e0f5d0d21644cf75e61b5450dfd48ecf58407fa187c48533d8322f5d47382",
+      "after": "48cdeb3b1b805f0ac790c6e71487390331487099cf05cd51848cef1e378be57e"
+    },
+    "zeek-dmz/dns.json": {
+      "before": "44382ded6ce02f0c2a333afc52fd43374ea7e2ec312c50d9d67bddccccc20dee",
+      "after": "96d5ec6ce6139c21784f2a7ac17e2a6bd24d10a0f2eb059563738e927a922180"
+    },
+    "zeek-dmz/files.json": {
+      "before": "a0dbaa3c32c372b1744e9bf1ba4351d2949d46705749359150475e92c2391aa9",
+      "after": "abcbc652959f8f119727ba43aa000fea8188a49fd2f0eda4272a732a9e468db6"
+    },
+    "zeek-dmz/http.json": {
+      "before": "46b628b5ee9e805058fa92ecee77ca5945ad719835dee9c34f159b8d8640eab7",
+      "after": "2f534c5c62ed276cf05117dc05f942a993afd3f1bf1f5379dcf9fe9ae5116dd4"
+    },
+    "zeek-dmz/ocsp.json": {
+      "before": "d755e920a7b39da8a4acf2618eaf1d4090aa7199929f7a955385c78433ff24b1",
+      "after": "260757b8db76d2e78f130bef89d19224f93e055ec3c5c653fb013615f98b60b7"
+    },
+    "zeek-dmz/pe.json": {
+      "before": "72ae40d533bbdf47be7e380717232100fcf6f39b3280db9e1335e899ed27d94d",
+      "after": "5bdd8b37949e9279ced7099635d18730a1454ca76269896c1c4f9e1f06c1186d"
+    },
+    "zeek-dmz/ssl.json": {
+      "before": "85a929e34b4fc771fc447816cee4eb465fdfbf5918e88d217556414cdef46c08",
+      "after": "7dad65116fe4a0337010f737a887e1fae7428773bab5b808eaa39be4c15e706d"
+    },
+    "zeek-dmz/x509.json": {
+      "before": "48f6287000bde51a8262505f85a8559164a92116f59bee79861437322b3f6f8c",
+      "after": "2896f9f88222499a0eb460793c4e82050d3d658bc0502c6623f88eaf8bee472c"
+    }
+  },
+  "added": [
+    "WEB-EXT-01.meridianhcs.local/bash_history/aisha.johnson.bash_history"
+  ],
+  "removed": [
+    "LOG-MON-01.meridianhcs.local/bash_history/marcus.chen.bash_history",
+    "WEB-EXT-01.meridianhcs.local/bash_history/maya.ross.bash_history",
+    "zeek-db/ocsp.json"
+  ]
+}

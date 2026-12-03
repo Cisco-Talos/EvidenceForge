@@ -476,6 +476,9 @@ class TestEvaluateFirewallPolicy:
             "203.0.113.1", "10.0.10.50", 80, sensor, self._segment_cidrs()
         )
         assert result == "deny"
+        assert mixin._resolve_firewall_policy(
+            "203.0.113.1", "10.0.10.50", 80, sensor, self._segment_cidrs()
+        ) == ("deny", None)
 
     def test_default_permit_no_rules(self):
         mixin = self._make_baseline_mixin()
@@ -527,6 +530,9 @@ class TestEvaluateFirewallPolicy:
             "203.0.113.1", "172.16.0.5", 445, sensor, self._segment_cidrs()
         )
         assert result == "deny"
+        assert mixin._resolve_firewall_policy(
+            "203.0.113.1", "172.16.0.5", 445, sensor, self._segment_cidrs()
+        ) == ("deny", sensor.policy[1])
 
     def test_firewall_path_requires_both_internal_segments(self):
         mixin = self._make_baseline_mixin()

@@ -105,6 +105,13 @@ class TestUsernameExtraction:
         r = _record("windows_event_security", {"TargetUserName": "jsmith"})
         assert _extract_username(r) == "jsmith"
 
+    def test_kerberos_service_ticket_uses_the_existing_account_pivot(self) -> None:
+        for principal in ("JSmith", "JSmith@CORP.LOCAL"):
+            record = _record(
+                "windows_event_security", {"EventID": 4769, "TargetUserName": principal}
+            )
+            assert _extract_username(record) == "jsmith"
+
     def test_bash_history(self):
         r = _record("bash_history", {"username": "admin"})
         assert _extract_username(r) == "admin"

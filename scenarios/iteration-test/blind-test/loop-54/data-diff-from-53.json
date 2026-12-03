@@ -1,0 +1,43 @@
+{
+  "before": "loop-53",
+  "after": "loop-54",
+  "before_files": 117,
+  "after_files": 117,
+  "same": 109,
+  "changed": {
+    "APP-INT-01.meridianhcs.local/syslog.log": {
+      "before": "d9c9e4dc7d0d1f7007b4f892824f6370d31685010604544803c9cca78ead0b58",
+      "after": "2cddaa8ac9ab5ada0ab7239cc7006bd5fe890432023b29c5f18318d254fc1bee"
+    },
+    "DB-PROD-01.meridianhcs.local/syslog.log": {
+      "before": "335698e3fa45ca8ca07f58643d5c5a02ff30b70be8a3001954369a47c67d7574",
+      "after": "3054b7e65c762f71b99fd3bb74c328b6c239705ebb0f3210c772441476f19c7c"
+    },
+    "FILE-LNX-01.meridianhcs.local/syslog.log": {
+      "before": "dc758ff38e5b1303fc1cde4ae4c55cc9eaa79d6fa6e0851141ab331055dc9212",
+      "after": "accbdc6f1101cd00583bc15fa04f523e8668ba81ff7a861ca6a5eeefcb3f608e"
+    },
+    "LOG-MON-01.meridianhcs.local/syslog.log": {
+      "before": "8cb922cac6b7122e3fe6b28ec0528822c4ae55a79c29d293c07e963540f106ad",
+      "after": "572173764e8d9954bea3c13f5249435fca1bdb1b295d93b13b5e8727f2532e5a"
+    },
+    "MAIL-CLIN-01.meridianhcs.local/syslog.log": {
+      "before": "90c5a01319ee5ec66d3054fbae60f039574147fcaac05a7dbacfa235ef61ce64",
+      "after": "f359b1b9b1a9409cae384854b3631f5ef25a335571a8d29ab4003b030a018f59"
+    },
+    "MAIL-EDGE-01.meridianhcs.local/syslog.log": {
+      "before": "8e7e7857abac5c729fc6af9ab65022341dfe2ad3ca372d4123cb4538d8a759cd",
+      "after": "7adb73ec1414bcc6326ea336e056ef88677ec612d34a622fa09820ba86c4b198"
+    },
+    "PROXY-01.meridianhcs.local/syslog.log": {
+      "before": "25e5678968c1b216bd3348376e64e3e7995e8919990c9683a95f62bffea1dcd9",
+      "after": "577082d2ec475176164dcf0b6947f62abdec72ee76a7ec3c61d19cdef71f9bd4"
+    },
+    "WEB-EXT-01.meridianhcs.local/syslog.log": {
+      "before": "6e4f70e62ca2a2bb8815acf4292167c89b9a03184731c1f56216ede160559dcb",
+      "after": "016889aa311ffceee6cef7e1f25d09466f98b260133d1eb00d8bfb56b61c783a"
+    }
+  },
+  "added": [],
+  "removed": []
+}

@@ -634,7 +634,9 @@ def test_rdp_checkpoint_rebinds_disconnected_generation_waiting_for_logout(
 ) -> None:
     """Hydration preserves a completed disconnect that still awaits its logout deadline."""
 
-    harness = _open_rdp_terminal_harness(tmp_path / "original")
+    harness = _open_rdp_terminal_harness(
+        tmp_path / "original", modeled_target_pid4=True, modeled_target_smss=True
+    )
     with harness.generator._rdp_lifecycle_journal_lock:
         original_entry = next(iter(harness.generator._pending_rdp_lifecycle_continuations.values()))
     prepared = original_entry.continuation.prepared
@@ -647,6 +649,7 @@ def test_rdp_checkpoint_rebinds_disconnected_generation_waiting_for_logout(
 
     assert original_entry.disconnect_published
     assert original_entry.source_terminated
+    assert original_entry.session_manager_terminated
     assert not original_entry.manager_logged_out
     state_seal = StateManagerParticipant(harness.state).prepare_checkpoint(0)
     application_seal = ApplicationChannelRegistryParticipant(
@@ -697,6 +700,10 @@ def test_rdp_checkpoint_rebinds_disconnected_generation_waiting_for_logout(
     restored_entry = next(iter(fresh_generator._pending_rdp_lifecycle_continuations.values()))
     assert restored_entry.disconnect_published
     assert restored_entry.source_terminated
+    assert restored_entry.session_manager_terminated
+    assert restored_entry.continuation.prepared.session_manager_identity == (
+        original_entry.continuation.prepared.session_manager_identity
+    )
     assert not restored_entry.manager_logged_out
     assert fresh_rdp.get(harness.session_object_id).state is RdpSessionState.DISCONNECTED
     _close_rdp_terminal_harness(harness)
@@ -711,6 +718,8 @@ def test_rdp_checkpoint_rebinds_future_lifecycle_to_fresh_authorities(
     harness = _open_rdp_terminal_harness(
         tmp_path / "original",
         service_account=None if actor_declaration == "user" else "svc-rdp",
+        modeled_target_pid4=True,
+        modeled_target_smss=True,
     )
     with harness.generator._rdp_lifecycle_journal_lock:
         original_entry = next(iter(harness.generator._pending_rdp_lifecycle_continuations.values()))
@@ -778,6 +787,10 @@ def test_rdp_checkpoint_rebinds_future_lifecycle_to_fresh_authorities(
     assert fresh_generator.rdp_lifecycle_journal_census().pending_generations == 1
     restored_entry = next(iter(fresh_generator._pending_rdp_lifecycle_continuations.values()))
     assert restored_entry.continuation.prepared.manager is fresh_rdp
+    assert restored_entry.continuation.prepared.session_manager_identity is not None
+    assert restored_entry.continuation.prepared.session_manager_terminate_at == (
+        prepared.session_manager_terminate_at
+    )
     assert restored_entry.continuation.prepared.user == prepared.user
     assert restored_entry.continuation.session == fresh_rdp.get(
         original_entry.continuation.session.identity.logical_session_id
@@ -3147,6 +3160,17 @@ def test_initial_rdp_winlogon_uses_live_smss_parent(tmp_path: Path) -> None:
     )
     assert winlogon.parent_pid == session_smss.pid
 
+    harness.generator.advance_rdp_session_lifecycle_watermark(
+        winlogon.started_at + timedelta(seconds=3)
+    )
+    assert harness.state.get_process(harness.target_hostname, session_smss.pid) is None
+    retained = harness.state.get_process_at(
+        harness.target_hostname, session_smss.pid, winlogon.started_at
+    )
+    assert retained is not None and retained.end_time is not None
+    assert winlogon.started_at < retained.end_time < winlogon.started_at + timedelta(seconds=3)
+    assert harness.state.get_process(harness.target_hostname, winlogon.pid) is not None
+    assert harness.state.get_process(harness.target_hostname, boot_smss.pid) is not None
     harness.generator.finalize_rdp_session_lifecycles(_END)
     harness.generator.assert_rdp_session_lifecycles_drained()
     assert harness.state.get_process(harness.target_hostname, session_smss.pid) is None

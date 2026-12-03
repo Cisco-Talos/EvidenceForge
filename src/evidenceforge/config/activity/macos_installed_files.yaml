@@ -6,7 +6,9 @@
 schema_version: "1.0"
 profile: modeled-macos-installed-v1
 volume_id: modeled-installed-volume
-volume_device: {min: 1, max: 4095}
+# Presented APFS startup group uses a packed Darwin disk device number.
+# Major 1 with a small minor models ordinary local startup disk layouts.
+volume_device: {min: 16777218, max: 16777247}
 first_inode: {min: 50000, max: 5000000}
 logical_size_bytes: {min: 16384, max: 33554432}
 size_median_bytes: 1048576

@@ -1,0 +1,26 @@
+{
+  "DC-01.meridianhcs.local/windows_event_security.xml": {
+    "total_before": 6377,
+    "total_after": 6377,
+    "previous_rows": {
+      "4769": 8,
+      "4768": 8
+    },
+    "revised_rows": {
+      "4768": 8,
+      "4769": 8
+    }
+  },
+  "DC-02.meridianhcs.local/windows_event_security.xml": {
+    "total_before": 5252,
+    "total_after": 5252,
+    "previous_rows": {
+      "4769": 12,
+      "4768": 11
+    },
+    "revised_rows": {
+      "4768": 11,
+      "4769": 12
+    }
+  }
+}

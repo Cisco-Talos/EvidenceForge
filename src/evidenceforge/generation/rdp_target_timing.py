@@ -82,6 +82,7 @@ class RdpTargetPhasePlan(BaseModel):
     """Canonical phase times consumed unchanged by State and source projection."""
 
     session_manager: datetime | None = Field(description="Optional per-session smss birth")
+    session_manager_exit: datetime | None = Field(description="Optional per-session smss exit")
     winlogon: datetime = Field(description="Winlogon birth after its launch work")
     authentication: datetime = Field(description="Target authentication source readiness")
     user_manager: datetime = Field(description="Userinit birth after authentication")
@@ -157,6 +158,11 @@ def plan_rdp_target_bootstrap(
     winlogon_ready = max(requested, manager_time or requested)
     winlogon_work = work("rdp.winlogon_spawn_after_ready", windows.winlogon_spawn)
     winlogon_time = winlogon_ready + winlogon_work
+    manager_exit_work = (
+        timing.windows_session_manager_exit_delay(stable_id=stable_id, host=hostname)
+        if has_session_manager
+        else None
+    )
     auth_work = work("rdp.authentication_after_winlogon", windows.authentication)
     auth_time = winlogon_time + auth_work
     user_delay, desktop_delay = timing.windows_session_bootstrap_delays(
@@ -194,6 +200,9 @@ def plan_rdp_target_bootstrap(
         graph.constrain_after("winlogon_ready", "manager", min_gap=timedelta(0))
     graph.add_node("winlogon", winlogon_time)
     graph.constrain_after("winlogon", "winlogon_ready", min_gap=winlogon_work)
+    if manager_exit_work is not None:
+        graph.add_node("manager_exit", winlogon_time + manager_exit_work)
+        graph.constrain_after("manager_exit", "winlogon", min_gap=manager_exit_work)
     graph.add_node("authentication", auth_time)
     graph.constrain_after("authentication", "winlogon", min_gap=auth_work)
     graph.add_node("user_manager", user_time)
@@ -209,11 +218,14 @@ def plan_rdp_target_bootstrap(
         )
     graph.add_node("transport_close", closed, not_before=closed, not_after=closed)
     graph.constrain_after("transport_close", "user_manager_exit", min_gap=timedelta(microseconds=1))
+    if manager_exit_work is not None:
+        graph.constrain_after("transport_close", "manager_exit", min_gap=timedelta(microseconds=1))
     graph.add_node("session_deadline", deadline, not_before=deadline, not_after=deadline)
     graph.constrain_after("session_deadline", "transport_close", min_gap=timedelta(microseconds=1))
     values = graph.resolve()
     return RdpTargetPhasePlan(
         session_manager=values.get("manager"),
+        session_manager_exit=values.get("manager_exit"),
         winlogon=values["winlogon"],
         authentication=values["authentication"],
         user_manager=values["user_manager"],

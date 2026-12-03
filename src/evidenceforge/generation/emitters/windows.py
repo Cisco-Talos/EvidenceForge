@@ -1887,6 +1887,10 @@ class WindowsEventEmitter(LogEmitter):
         krb = event.kerberos
         host = self._get_host(event)
         is_failure = krb.ticket_status != "0x0"
+        account_name = krb.target_username
+        if account_name not in {"", "-"} and krb.target_domain not in {"", "-"}:
+            sam_account = account_name.split("@", 1)[0]
+            account_name = f"{sam_account}@{krb.target_domain}"
 
         event_data = {
             "EventID": 4769,
@@ -1897,7 +1901,7 @@ class WindowsEventEmitter(LogEmitter):
             "Keywords": "0x8010000000000000" if is_failure else "0x8020000000000000",
             "ExecutionProcessID": self._security_provider_pid(host, krb.reporting_pid),
             "ExecutionThreadID": rng.randint(100, 500),
-            "TargetUserName": krb.target_username.split("@", 1)[0],
+            "TargetUserName": account_name,
             "TargetDomainName": krb.target_domain,
             "ServiceName": krb.service_account_name or krb.service_name,
             "ServiceSid": krb.service_sid,

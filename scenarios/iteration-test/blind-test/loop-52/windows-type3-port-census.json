@@ -1,0 +1,37 @@
+{
+  "dc_and_file_server_4624": {
+    "local_5156_match": 230,
+    "network_match": 339,
+    "port_unavailable": 6,
+    "positive_port": 339,
+    "valid_remote_ip": 345
+  },
+  "dc_and_file_server_4625": {
+    "local_5156_match": 2,
+    "network_match": 2,
+    "port_unavailable": 0,
+    "positive_port": 2,
+    "valid_remote_ip": 2
+  },
+  "other_4625": {
+    "local_5156_match": 1,
+    "network_match": 1,
+    "port_unavailable": 0,
+    "positive_port": 1,
+    "valid_remote_ip": 1
+  },
+  "workstations_4624": {
+    "local_5156_match": 0,
+    "network_match": 0,
+    "port_unavailable": 23,
+    "positive_port": 0,
+    "valid_remote_ip": 23
+  },
+  "workstations_4625": {
+    "local_5156_match": 4,
+    "network_match": 4,
+    "port_unavailable": 0,
+    "positive_port": 4,
+    "valid_remote_ip": 4
+  }
+}

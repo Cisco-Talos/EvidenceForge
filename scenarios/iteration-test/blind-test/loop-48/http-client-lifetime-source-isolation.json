@@ -1,0 +1,46 @@
+{
+  "PROXY-01.meridianhcs.local/ecar.json": {
+    "added": [
+      {
+        "object": "FLOW",
+        "action": "CONNECT",
+        "objectID": "25a0a10a-b78e-4fa2-85ab-fae4709515bb"
+      }
+    ],
+    "removed": [
+      {
+        "object": "FLOW",
+        "action": "CONNECT",
+        "objectID": "535fe98c-d7f6-4345-a97e-3e85ad8f21e3"
+      }
+    ],
+    "changed": []
+  },
+  "WS-LNGUYEN-01.meridianhcs.local/ecar.json": {
+    "added": [
+      {
+        "object": "FLOW",
+        "action": "CONNECT",
+        "objectID": "ad064e46-db1e-47ae-8b07-38631180af3a"
+      },
+      {
+        "object": "PROCESS",
+        "action": "TERMINATE",
+        "objectID": "c1a9ae98-42f4-4b09-9033-91ba75667d70"
+      }
+    ],
+    "removed": [
+      {
+        "object": "PROCESS",
+        "action": "TERMINATE",
+        "objectID": "c1a9ae98-42f4-4b09-9033-91ba75667d70"
+      },
+      {
+        "object": "FLOW",
+        "action": "CONNECT",
+        "objectID": "4cc278d0-fa0c-4570-92c2-9371ea3c1afe"
+      }
+    ],
+    "changed": []
+  }
+}

@@ -29,7 +29,13 @@ from unittest.mock import Mock, patch
 import pytest
 
 from evidenceforge.events.base import OccurrenceBuilder
-from evidenceforge.events.contexts import DnsContext, IdsAlertPlan
+from evidenceforge.events.contexts import (
+    DnsContext,
+    EmailContext,
+    IdsAlertPlan,
+    SmtpContext,
+    SslContext,
+)
 from evidenceforge.events.lifecycle import SessionEndPlan
 from evidenceforge.events.network import (
     DirectionalTrafficLedger,
@@ -313,7 +319,112 @@ def test_tcp_dns_response_owns_successful_transport_state() -> None:
     assert event.network.resp_pkts >= 3
 
 
-@pytest.mark.parametrize("authority", ["explicit_storyline", "action_bundle"])
+@pytest.mark.parametrize(
+    ("service", "port", "client_bytes", "first_payload"),
+    [
+        ("mysql", 3306, 512, "d"),
+        ("mysql", 3306, 0, "d"),
+        ("smtp", 25, 512, "d"),
+        ("smtp", 587, 512, "d"),
+        ("postgresql", 5432, 512, "D"),
+    ],
+)
+def test_tcp_history_preserves_protocol_greeting_order(
+    service: str, port: int, client_bytes: int, first_payload: str
+) -> None:
+    state = StateManager()
+    start = datetime(2024, 1, 15, 10, 0, 0, tzinfo=UTC)
+    state.set_current_time(start)
+    emitter = Mock()
+    emitter.can_handle.return_value = True
+    generator = ActivityGenerator(state, {"zeek_conn": emitter})
+
+    uid = generator.generate_connection(
+        src_ip="10.0.1.10",
+        dst_ip="10.0.2.10",
+        time=start,
+        dst_port=port,
+        proto="tcp",
+        service=service,
+        duration=2.0,
+        orig_bytes=client_bytes,
+        resp_bytes=2048,
+        conn_state="SF",
+    )
+
+    connection = next(
+        call.args[0].network
+        for call in emitter.emit.call_args_list
+        if call.args[0].event_type == "connection" and call.args[0].network.zeek_uid == uid
+    )
+    assert next(marker for marker in connection.history if marker in "Dd") == first_payload
+    assert connection.orig_bytes == client_bytes
+    assert connection.resp_bytes == 2048
+    assert connection.history.startswith("Sh")
+    assert connection.history.index("F") > connection.history.index(first_payload)
+
+
+@pytest.mark.parametrize("starttls", [False, True])
+def test_smtp_delivery_reserves_packets_for_dialogue(starttls: bool) -> None:
+    state = StateManager()
+    start = datetime(2024, 1, 15, 10, 0, 0, tzinfo=UTC)
+    state.set_current_time(start)
+    emitter = Mock()
+    emitter.can_handle.return_value = True
+    generator = ActivityGenerator(state, {"zeek_conn": emitter})
+    email = EmailContext(
+        message_id="<delivery@example.test>",
+        artifact_id="delivery",
+        envelope_from="alice@example.test",
+        header_from="Alice <alice@example.test>",
+        to=["bob@example.test"],
+    )
+    smtp = SmtpContext(
+        helo="client.example.test",
+        mailfrom=email.envelope_from,
+        rcptto=email.to,
+        date="Mon, 15 Jan 2024 10:00:00 +0000",
+        from_header=email.header_from,
+        to_header=email.to,
+        msg_id=email.message_id,
+        subject="Status update",
+        last_reply="220 Ready for TLS" if starttls else "250 OK",
+        tls=starttls,
+        encrypted_message=starttls,
+    )
+    uid = generator.generate_connection(
+        src_ip="10.0.1.10",
+        dst_ip="10.0.2.10",
+        time=start,
+        dst_port=587 if starttls else 25,
+        proto="tcp",
+        service="smtp",
+        duration=2.0,
+        orig_bytes=768,
+        resp_bytes=512,
+        conn_state="SF",
+        email=email,
+        smtp=smtp,
+        ssl=SslContext(version="TLSv13", established=True) if starttls else None,
+        suppress_application_side_effects=True,
+    )
+
+    connection = next(
+        call.args[0].network
+        for call in emitter.emit.call_args_list
+        if call.args[0].event_type == "connection" and call.args[0].network.zeek_uid == uid
+    )
+    orig_control = sum(marker.isupper() and marker != "D" for marker in connection.history)
+    resp_control = sum(marker.islower() and marker != "d" for marker in connection.history)
+    assert connection.orig_pkts >= orig_control + (6 if starttls else 3)
+    assert connection.resp_pkts >= resp_control + (7 if starttls else 4)
+    assert connection.orig_bytes == 768
+    assert connection.resp_bytes == 512
+    assert connection.orig_ip_bytes >= 768 + 40 * connection.orig_pkts
+    assert connection.resp_ip_bytes >= 512 + 40 * connection.resp_pkts
+
+
+@pytest.mark.parametrize("authority", ["explicit_storyline", "action_bundle", "ssh_transport"])
 def test_process_owned_connection_is_capped_before_hard_session_deadline(
     authority: str,
 ) -> None:
@@ -324,7 +435,7 @@ def test_process_owned_connection_is_capped_before_hard_session_deadline(
     source = System(
         hostname="WKS-01",
         ip="10.0.0.10",
-        os="Windows 11",
+        os="Ubuntu 22.04" if authority == "ssh_transport" else "Windows 11",
         type="workstation",
     )
     state.set_current_time(start)
@@ -334,18 +445,21 @@ def test_process_owned_connection_is_capped_before_hard_session_deadline(
         logon_type=10,
         source_ip="10.0.0.50",
         start_time=start,
-        session_kind="rdp",
+        session_kind="ssh" if authority == "ssh_transport" else "rdp",
     )
-    plan = SessionEndPlan(
-        deadline,
-        authority,
-        "rdp-close" if authority == "explicit_storyline" else "",
-    )
-    state.plan_session_end(logon_id, plan)
+    if authority == "ssh_transport":
+        state.update_session_metadata(logon_id, network_close_time=deadline)
+    else:
+        plan = SessionEndPlan(
+            deadline,
+            authority,
+            "rdp-close" if authority == "explicit_storyline" else "",
+        )
+        state.plan_session_end(logon_id, plan)
     pid = state.create_process(
         source.hostname,
         4,
-        r"C:\Windows\System32\OpenSSH\ssh.exe",
+        "/usr/bin/ssh" if authority == "ssh_transport" else r"C:\Windows\System32\OpenSSH\ssh.exe",
         "ssh app@example",
         "alice",
         "Medium",

@@ -107,11 +107,7 @@ from evidenceforge.output_targets import OutputTarget
 from evidenceforge.utils.paths import sanitize_path_component
 from evidenceforge.utils.rng import _stable_seed
 from evidenceforge.utils.time import ensure_utc
-from evidenceforge.utils.windows_ids import (
-    align_windows_id,
-    normalize_windows_id_value,
-    windows_id_randint,
-)
+from evidenceforge.utils.windows_ids import normalize_windows_id_value, sysmon_provider_ids
 
 # Well-known Windows port names for Sysmon Event 3
 _PORT_NAMES: dict[int, str] = {
@@ -1165,10 +1161,7 @@ class SysmonEventEmitter(LogEmitter):
         if last_threads is None:
             last_threads = self._sysmon_last_thread_by_host = {}
         if hostname not in cache:
-            rng = random.Random(_stable_seed(f"sysmon_threads_{hostname}"))
-            cache[hostname] = [
-                windows_id_randint(rng, 1000, 5000) for _ in range(rng.randint(3, 5))
-            ]
+            cache[hostname] = list(sysmon_provider_ids(hostname).threads)
             counters[hostname] = 0
         pool = cache[hostname]
         counter = counters.get(hostname, 0)
@@ -1233,14 +1226,7 @@ class SysmonEventEmitter(LogEmitter):
                 )
             try:
                 if hostname not in cache:
-                    h = int(
-                        hashlib.md5(
-                            f"sysmon:{hostname}".encode(),
-                            usedforsecurity=False,
-                        ).hexdigest(),
-                        16,
-                    )
-                    cache[hostname] = align_windows_id(1800 + (h % 1200))
+                    cache[hostname] = sysmon_provider_ids(hostname).pid
                 return cache[hostname]
             finally:
                 if receipt is not None:

@@ -1,0 +1,351 @@
+{
+  "loop-69": {
+    "counts": {
+      "observations": 11421,
+      "hosts": 10,
+      "complete_process_lifetimes": 746,
+      "subject_thread_uses_provider_tid": 8,
+      "provider_tid_overlaps_live_process": 10,
+      "provider_pid_overlaps_live_process": 0
+    },
+    "provider_values": {
+      "DC-01": {
+        "execution_process_ids": [
+          2824
+        ],
+        "execution_thread_ids": [
+          1464,
+          4208,
+          4732
+        ],
+        "process_ids_with_complete_lifetimes": 153
+      },
+      "DC-02": {
+        "execution_process_ids": [
+          2000
+        ],
+        "execution_thread_ids": [
+          2780,
+          3156,
+          3672,
+          4584
+        ],
+        "process_ids_with_complete_lifetimes": 117
+      },
+      "FILE-SRV-01": {
+        "execution_process_ids": [
+          2756
+        ],
+        "execution_thread_ids": [
+          1540,
+          3428,
+          3660
+        ],
+        "process_ids_with_complete_lifetimes": 83
+      },
+      "MAIL-FIN-01": {
+        "execution_process_ids": [
+          2904
+        ],
+        "execution_thread_ids": [
+          1436,
+          2676,
+          4112,
+          4580
+        ],
+        "process_ids_with_complete_lifetimes": 80
+      },
+      "WS-AJOHNSON-01": {
+        "execution_process_ids": [
+          2716
+        ],
+        "execution_thread_ids": [
+          3684,
+          3920,
+          4036,
+          4236
+        ],
+        "process_ids_with_complete_lifetimes": 72
+      },
+      "WS-DRAMIREZ-01": {
+        "execution_process_ids": [
+          2140
+        ],
+        "execution_thread_ids": [
+          1752,
+          1764,
+          4452
+        ],
+        "process_ids_with_complete_lifetimes": 37
+      },
+      "WS-EBROOKS-01": {
+        "execution_process_ids": [
+          1888
+        ],
+        "execution_thread_ids": [
+          2740,
+          4520,
+          4804,
+          4812
+        ],
+        "process_ids_with_complete_lifetimes": 40
+      },
+      "WS-MCHEN-01": {
+        "execution_process_ids": [
+          2760
+        ],
+        "execution_thread_ids": [
+          1204,
+          1792,
+          2500,
+          3324
+        ],
+        "process_ids_with_complete_lifetimes": 94
+      },
+      "WS-PPATEL-01": {
+        "execution_process_ids": [
+          2440
+        ],
+        "execution_thread_ids": [
+          1040,
+          2612,
+          4416,
+          4896
+        ],
+        "process_ids_with_complete_lifetimes": 31
+      },
+      "WS-SMARTINEZ-01": {
+        "execution_process_ids": [
+          2492
+        ],
+        "execution_thread_ids": [
+          3468,
+          3476,
+          4724
+        ],
+        "process_ids_with_complete_lifetimes": 39
+      }
+    },
+    "overlaps": [
+      {
+        "host": "MAIL-FIN-01",
+        "role": "provider_tid",
+        "value": 4112,
+        "event_record_id": "781260",
+        "process_start_record_id": "781245",
+        "process_close_record_id": "781274",
+        "process_guid": "{bef5213c-aa54-6ae8-7302-00008f71b1a5}"
+      },
+      {
+        "host": "MAIL-FIN-01",
+        "role": "provider_tid",
+        "value": 4112,
+        "event_record_id": "781261",
+        "process_start_record_id": "781245",
+        "process_close_record_id": "781274",
+        "process_guid": "{bef5213c-aa54-6ae8-7302-00008f71b1a5}"
+      },
+      {
+        "host": "MAIL-FIN-01",
+        "role": "provider_tid",
+        "value": 4112,
+        "event_record_id": "781271",
+        "process_start_record_id": "781245",
+        "process_close_record_id": "781274",
+        "process_guid": "{bef5213c-aa54-6ae8-7302-00008f71b1a5}"
+      },
+      {
+        "host": "WS-EBROOKS-01",
+        "role": "provider_tid",
+        "value": 4804,
+        "event_record_id": "359965",
+        "process_start_record_id": "359964",
+        "process_close_record_id": "360001",
+        "process_guid": "{2fa70b62-b86c-6ae8-9a02-0000278c3f40}"
+      },
+      {
+        "host": "WS-EBROOKS-01",
+        "role": "provider_tid",
+        "value": 4804,
+        "event_record_id": "359970",
+        "process_start_record_id": "359964",
+        "process_close_record_id": "360001",
+        "process_guid": "{2fa70b62-b86c-6ae8-9a02-0000278c3f40}"
+      },
+      {
+        "host": "WS-EBROOKS-01",
+        "role": "provider_tid",
+        "value": 4804,
+        "event_record_id": "359982",
+        "process_start_record_id": "359964",
+        "process_close_record_id": "360001",
+        "process_guid": "{2fa70b62-b86c-6ae8-9a02-0000278c3f40}"
+      },
+      {
+        "host": "WS-EBROOKS-01",
+        "role": "provider_tid",
+        "value": 4804,
+        "event_record_id": "359985",
+        "process_start_record_id": "359964",
+        "process_close_record_id": "360001",
+        "process_guid": "{2fa70b62-b86c-6ae8-9a02-0000278c3f40}"
+      },
+      {
+        "host": "WS-EBROOKS-01",
+        "role": "provider_tid",
+        "value": 4804,
+        "event_record_id": "359989",
+        "process_start_record_id": "359964",
+        "process_close_record_id": "360001",
+        "process_guid": "{2fa70b62-b86c-6ae8-9a02-0000278c3f40}"
+      },
+      {
+        "host": "WS-EBROOKS-01",
+        "role": "provider_tid",
+        "value": 4804,
+        "event_record_id": "359992",
+        "process_start_record_id": "359964",
+        "process_close_record_id": "360001",
+        "process_guid": "{2fa70b62-b86c-6ae8-9a02-0000278c3f40}"
+      },
+      {
+        "host": "WS-EBROOKS-01",
+        "role": "provider_tid",
+        "value": 4804,
+        "event_record_id": "359994",
+        "process_start_record_id": "359964",
+        "process_close_record_id": "360001",
+        "process_guid": "{2fa70b62-b86c-6ae8-9a02-0000278c3f40}"
+      }
+    ]
+  },
+  "loop-70": {
+    "counts": {
+      "observations": 11113,
+      "hosts": 10,
+      "complete_process_lifetimes": 708,
+      "subject_thread_uses_provider_tid": 0,
+      "provider_tid_overlaps_live_process": 0,
+      "provider_pid_overlaps_live_process": 0
+    },
+    "provider_values": {
+      "DC-01": {
+        "execution_process_ids": [
+          2824
+        ],
+        "execution_thread_ids": [
+          1464,
+          4208,
+          4732
+        ],
+        "process_ids_with_complete_lifetimes": 137
+      },
+      "DC-02": {
+        "execution_process_ids": [
+          2000
+        ],
+        "execution_thread_ids": [
+          2780,
+          3156,
+          3672,
+          4584
+        ],
+        "process_ids_with_complete_lifetimes": 108
+      },
+      "FILE-SRV-01": {
+        "execution_process_ids": [
+          2756
+        ],
+        "execution_thread_ids": [
+          1540,
+          3428,
+          3660
+        ],
+        "process_ids_with_complete_lifetimes": 75
+      },
+      "MAIL-FIN-01": {
+        "execution_process_ids": [
+          2904
+        ],
+        "execution_thread_ids": [
+          1436,
+          2676,
+          4112,
+          4580
+        ],
+        "process_ids_with_complete_lifetimes": 73
+      },
+      "WS-AJOHNSON-01": {
+        "execution_process_ids": [
+          2716
+        ],
+        "execution_thread_ids": [
+          3684,
+          3920,
+          4036,
+          4236
+        ],
+        "process_ids_with_complete_lifetimes": 71
+      },
+      "WS-DRAMIREZ-01": {
+        "execution_process_ids": [
+          2140
+        ],
+        "execution_thread_ids": [
+          1752,
+          1764,
+          4452
+        ],
+        "process_ids_with_complete_lifetimes": 36
+      },
+      "WS-EBROOKS-01": {
+        "execution_process_ids": [
+          1888
+        ],
+        "execution_thread_ids": [
+          2740,
+          4520,
+          4804,
+          4812
+        ],
+        "process_ids_with_complete_lifetimes": 39
+      },
+      "WS-MCHEN-01": {
+        "execution_process_ids": [
+          2760
+        ],
+        "execution_thread_ids": [
+          1204,
+          1792,
+          2500,
+          3324
+        ],
+        "process_ids_with_complete_lifetimes": 88
+      },
+      "WS-PPATEL-01": {
+        "execution_process_ids": [
+          2440
+        ],
+        "execution_thread_ids": [
+          1040,
+          2612,
+          4416,
+          4896
+        ],
+        "process_ids_with_complete_lifetimes": 39
+      },
+      "WS-SMARTINEZ-01": {
+        "execution_process_ids": [
+          2492
+        ],
+        "execution_thread_ids": [
+          3468,
+          3476,
+          4724
+        ],
+        "process_ids_with_complete_lifetimes": 42
+      }
+    },
+    "overlaps": []
+  }
+}

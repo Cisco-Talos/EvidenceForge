@@ -1,0 +1,97 @@
+{
+  "MAC-MROSS-01.meridianhcs.local": {
+    "endpoint_security": {
+      "records": 164,
+      "old_exact_microsecond_ticks": 164,
+      "new_exact_microsecond_ticks": 8,
+      "wall_microseconds_unchanged": 164,
+      "distinct_tick_residues": [
+        0,
+        1,
+        2,
+        3,
+        4,
+        5,
+        6,
+        7,
+        8,
+        9,
+        10,
+        11,
+        12,
+        13,
+        14,
+        15,
+        16,
+        17,
+        18,
+        19,
+        20,
+        21,
+        22,
+        23
+      ],
+      "exact_nanosecond_and_mach_matches": 164
+    },
+    "unified_log": {
+      "records": 3,
+      "old_exact_microsecond_ticks": 3,
+      "new_exact_microsecond_ticks": 0,
+      "wall_microseconds_unchanged": 3,
+      "distinct_tick_residues": [
+        7,
+        9,
+        13
+      ],
+      "exact_nanosecond_and_mach_matches": null
+    },
+    "boot_anchor_utc": "2026-10-21T12:16:08.599319+00:00"
+  },
+  "MAC-MROSS-02.meridianhcs.local": {
+    "endpoint_security": {
+      "records": 185,
+      "old_exact_microsecond_ticks": 185,
+      "new_exact_microsecond_ticks": 8,
+      "wall_microseconds_unchanged": 185,
+      "distinct_tick_residues": [
+        0,
+        1,
+        2,
+        3,
+        4,
+        5,
+        6,
+        7,
+        8,
+        9,
+        10,
+        11,
+        12,
+        13,
+        14,
+        15,
+        16,
+        17,
+        18,
+        19,
+        20,
+        21,
+        22,
+        23
+      ],
+      "exact_nanosecond_and_mach_matches": 185
+    },
+    "unified_log": {
+      "records": 2,
+      "old_exact_microsecond_ticks": 2,
+      "new_exact_microsecond_ticks": 0,
+      "wall_microseconds_unchanged": 2,
+      "distinct_tick_residues": [
+        16,
+        20
+      ],
+      "exact_nanosecond_and_mach_matches": null
+    },
+    "boot_anchor_utc": "2026-10-06T12:58:21.625101+00:00"
+  }
+}

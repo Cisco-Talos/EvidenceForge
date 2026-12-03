@@ -14,6 +14,7 @@ from pydantic import ValidationError
 from evidenceforge.config import get_activity_directory
 from evidenceforge.config.overlay import extend_list, load_with_overlay, merge_keyed_list
 from evidenceforge.config.schemas import (
+    DatabasePayloadProfile,
     DnsTunnelRttConfig,
     HttpRequestPhaseConfig,
     HttpTransportFloorSlackConfig,
@@ -93,6 +94,8 @@ _DEFAULT_EXTERNAL_SCANNER_PORT_PROFILES: list[dict[str, Any]] = [
 def merge_network_params(default: dict[str, Any], overlay: dict[str, Any]) -> dict[str, Any]:
     """Merge overlay network params into defaults."""
     result = dict(default)
+    if "database_payload" in overlay:
+        result["database_payload"] = overlay["database_payload"]
     for family in ("transport_histories", "ssl_histories"):
         if isinstance(overlay.get(family), dict):
             result[family] = {**default.get(family, {}), **overlay[family]}
@@ -240,6 +243,21 @@ def protocol_confirmation_config() -> ProtocolConfirmationConfig:
     return ProtocolConfirmationConfig.model_validate(
         load_network_params().get("protocol_confirmation", {})
     )
+
+
+def database_payload_bytes(request_draw: int, response_draw: int) -> tuple[int, int]:
+    """Shape the caller's existing entropy into one paired workload observation."""
+    config = load_network_params().get("database_payload")
+    if config is None:
+        return request_draw, response_draw
+    profile = DatabasePayloadProfile.model_validate(config)
+    rng = random.Random(_stable_seed(f"baseline_database_payload:{request_draw}:{response_draw}"))
+    workload = rng.choices(
+        profile.workloads, weights=[item.weight for item in profile.workloads], k=1
+    )[0]
+    request = round(rng.lognormvariate(math.log(workload.request_median_bytes), workload.sigma))
+    response = round(rng.lognormvariate(math.log(workload.response_median_bytes), workload.sigma))
+    return min(profile.max_bytes, max(1, request)), min(profile.max_bytes, max(1, response))
 
 
 def rdp_payload_bounds() -> RdpPayloadBounds:

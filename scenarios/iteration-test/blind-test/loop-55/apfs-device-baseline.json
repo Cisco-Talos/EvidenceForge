@@ -1,0 +1,56 @@
+{
+  "MAC-MROSS-01": {
+    "counts": {
+      "data_paths": 89,
+      "devfs": 148,
+      "other": 2,
+      "root": 25,
+      "system_paths": 228
+    },
+    "devices": {
+      "data_paths": [
+        2876
+      ],
+      "devfs": [
+        16777217
+      ],
+      "other": [
+        2876
+      ],
+      "root": [
+        2876
+      ],
+      "system_paths": [
+        2876
+      ]
+    },
+    "root_inodes": [
+      2
+    ]
+  },
+  "MAC-MROSS-02": {
+    "counts": {
+      "data_paths": 71,
+      "devfs": 155,
+      "root": 26,
+      "system_paths": 247
+    },
+    "devices": {
+      "data_paths": [
+        692
+      ],
+      "devfs": [
+        16777217
+      ],
+      "root": [
+        692
+      ],
+      "system_paths": [
+        692
+      ]
+    },
+    "root_inodes": [
+      2
+    ]
+  }
+}

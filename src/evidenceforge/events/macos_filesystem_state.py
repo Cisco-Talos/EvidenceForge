@@ -58,6 +58,6 @@ class MacosFilesystemChange:
                 raise ValueError("Filesystem change requires an exact three-value allocation")
             base, before, after = self.allocation
             if any(type(value) is not int for value in self.allocation) or not (
-                0 < base <= after < 2**63 and before == after - 1 and before >= base - 1
+                0 < base <= after < 2**63 and base - 1 <= before < after
             ):
                 raise ValueError("Filesystem change requires one exact monotonic inode allocation")

@@ -25,8 +25,9 @@ from evidenceforge.generation.actions.macos_filesystem import (
     MacosFilesystemRequest,
 )
 from evidenceforge.generation.runtime_content import runtime_artifact_application_profile_id
+from evidenceforge.generation.timing.phase_allocation import partition_phase_interval
 from evidenceforge.models.exceptions import StateError
-from evidenceforge.utils.rng import stable_uuid
+from evidenceforge.utils.rng import _stable_seed, stable_uuid
 
 if TYPE_CHECKING:
     from evidenceforge.events.dispatcher import (
@@ -142,8 +143,16 @@ def document_requests(
     allocation = None
     after = directory
     if existing is None or mode == "atomic_replace":
-        inode = state.macos_filesystem_next_inode(host.hostname, policy.first_inode)
-        allocation = policy.first_inode, inode - 1, inode
+        step = random.Random(
+            _stable_seed(
+                f"macos_document_inode:{host.hostname.casefold()}:"
+                f"{directory.metadata.volume_id}:{action_id}"
+            )
+        ).randint(policy.inode_step_range.min, policy.inode_step_range.max)
+        inode = state.macos_filesystem_next_inode(
+            host.hostname, policy.first_inode, allocation_step=step
+        )
+        allocation = policy.first_inode, inode - step, inode
         object_id = stable_uuid("macos-runtime-file-object", host.hostname.casefold(), inode)
         user = engine.deployment_registry.user_profile_for(host.hostname, actor.principal, "macos")
         installation = engine.deployment_registry.installation_for_image(
@@ -218,7 +227,32 @@ def document_requests(
         )
     else:
         empty = existing
-    opened_at = at + timedelta(seconds=delay / 4)
+
+    def phase_weight(name: str) -> timedelta:
+        return max(
+            timedelta(microseconds=1),
+            engine.activity_generator._sample_activity_gap(
+                relationship_key="macos.document.phase_weight",
+                stable_id=action_id,
+                host=host.hostname,
+                sample_key=name,
+                minimum_ms=policy.close_delay_min * 1000,
+                maximum_ms=policy.close_delay_max * 1000,
+            ),
+        )
+
+    close_gap = timedelta(seconds=delay)
+    closed_at = at + close_gap
+    if close_gap >= timedelta(microseconds=3):
+        _, opened_at, written_at, _ = partition_phase_interval(
+            at,
+            closed_at,
+            tuple(phase_weight(name) for name in ("open", "write", "close")),
+        )
+    else:
+        # Preserve sub-resolution saves when there is no room for three steps.
+        opened_at = at + timedelta(seconds=delay / 4)
+        written_at = at + timedelta(seconds=delay / 2)
     requests.append(
         MacosFilesystemRequest(
             action_id + ":open",
@@ -227,9 +261,8 @@ def document_requests(
             MacosFileOperationObservation("open", empty, opened_at, access_mode="write_only"),
         )
     )
-    closed_at = at + timedelta(seconds=delay)
     # Write completes before close; the native close observes its resulting stat.
-    written = file_time(at + timedelta(seconds=delay / 2))
+    written = file_time(written_at)
     content = FileContentIdentity(
         empty.content.file_object_id,
         empty.content.version + 1,
@@ -266,9 +299,28 @@ def document_requests(
         )
     )
     final = full
-    finished_at = closed_at
+    tail_operations = tuple(
+        operation
+        for operation, enabled in (("rename", mode == "atomic_replace"), ("unlink", cleanup))
+        if enabled
+    )
+    tail_times: dict[str, datetime] = {}
+    if tail_operations:
+        tail_end = at + timedelta(seconds=(1 + len(tail_operations)) * delay)
+        if tail_end - closed_at >= timedelta(microseconds=len(tail_operations) + 1):
+            tail = partition_phase_interval(
+                closed_at,
+                tail_end,
+                tuple(phase_weight(name) for name in (*tail_operations, "tail-slack")),
+            )
+            tail_times = dict(zip(tail_operations, tail[1:-1], strict=True))
+        else:
+            tail_times = {
+                operation: min(tail_end, closed_at + index * close_gap)
+                for index, operation in enumerate(tail_operations, start=1)
+            }
     if mode == "atomic_replace":
-        renamed_at = closed_at + timedelta(seconds=delay)
+        renamed_at = tail_times["rename"]
         before = replace(after, observed_at=renamed_at)
         stamp = file_time(renamed_at)
         final_directory = replace(
@@ -305,9 +357,9 @@ def document_requests(
                 placement_lease_until=lease_until,
             )
         )
-        after, final, finished_at = final_directory, target, renamed_at
+        after, final = final_directory, target
     if cleanup:
-        removed_at = finished_at + timedelta(seconds=delay)
+        removed_at = tail_times["unlink"]
         before = replace(after, observed_at=removed_at)
         stamp = file_time(removed_at)
         removed_directory = replace(

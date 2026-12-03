@@ -1,0 +1,51 @@
+{
+  "before": "loop-44",
+  "after": "loop-45",
+  "before_files": 117,
+  "after_files": 117,
+  "same": 107,
+  "changed": {
+    "DC-01.meridianhcs.local/windows_event_security.xml": {
+      "before": "af38f33b94dfdd7f967cb1617d2c6684c73553dcd780d686adf7df9b9ac0fb66",
+      "after": "72a96ea2d6bbb39aaa74a2fd33148f88b8a394662eb1fe271b7d00acc2eeb581"
+    },
+    "DC-02.meridianhcs.local/windows_event_security.xml": {
+      "before": "cb5c28bcb8982134fb12c521b5d3fc25a4927f4eb90f555b126337ec5e3e4f05",
+      "after": "1314ae0ac62fcea551e9eff8ce509e132aed0122b1bd77eeeeb4f36a6623861c"
+    },
+    "FILE-SRV-01.meridianhcs.local/windows_event_security.xml": {
+      "before": "46bd21178c4cbd2c5848549faec61f26b03ed966ea60614f8bf8c73541981245",
+      "after": "dc0af6d2c15230e69f0b91103a415e722830c261a47dc06ad7953632bd80dd39"
+    },
+    "MAIL-FIN-01.meridianhcs.local/windows_event_security.xml": {
+      "before": "69e5d2632b0ab4a04857d69872b94e124726811d9702ce4ed12a41fa4ae229d6",
+      "after": "db9e34e879f9fb96909eff1bf839a16ea6f97c14e288df43e984f15e73675ca6"
+    },
+    "WS-AJOHNSON-01.meridianhcs.local/windows_event_security.xml": {
+      "before": "20f3fc453177a4513f02cfa8c02ee7d31e405703ccd09ec6433dc9078bb2186d",
+      "after": "b893d40dac776bcaab984afbcb016079bc885361b8e768fd19c0d015516babfb"
+    },
+    "WS-DRAMIREZ-01.meridianhcs.local/windows_event_security.xml": {
+      "before": "8d5cafe1dec54927b8a8c2f9786449074808180c5a3c81278c96d8decf830f6b",
+      "after": "065dd82e7b9e942659cd4ef16c2d0012fdf7d134e3a8d372640c0fdde1dab534"
+    },
+    "WS-EBROOKS-01.meridianhcs.local/windows_event_security.xml": {
+      "before": "e87dcbcb357feead095fad91dd9f35e73fd2c8d7afcc9766f9f6840d5b3215dd",
+      "after": "e17a4355baf6e0467a3b2907a7275e5e90ad6c333718bb69ea67a5358613f832"
+    },
+    "WS-MCHEN-01.meridianhcs.local/windows_event_security.xml": {
+      "before": "a7af4c58dddad69487917cafb77c443e8f726301fb9e820cd1e94192eab07df3",
+      "after": "9a74954baa025ed8856a07117cd4a193bbbf919cd93f752d0db426966ce52e87"
+    },
+    "WS-PPATEL-01.meridianhcs.local/windows_event_security.xml": {
+      "before": "37035bb871ae3bd6e9b829b448fa9dbd78cab7482ee8b15b5fd19b3d16486f8a",
+      "after": "9b9ab4375ef8104e62977cfa7a0cb2151f1933893477ba29c8e00c7823e352f5"
+    },
+    "WS-SMARTINEZ-01.meridianhcs.local/windows_event_security.xml": {
+      "before": "abaa946a284d19e1a51bebfedf90b6d417a0f50524a8235bf680415aee1b0230",
+      "after": "11983d3ba30d17a290f266624da96c4a0ab4d0428054aa5e57c5b054bee7db33"
+    }
+  },
+  "added": [],
+  "removed": []
+}

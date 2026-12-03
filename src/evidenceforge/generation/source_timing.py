@@ -24,6 +24,7 @@ from typing import Any, cast
 from weakref import ReferenceType, ref
 
 from evidenceforge.events.base import CanonicalOccurrence, OccurrenceBuilder
+from evidenceforge.events.evidence_source_rules import ecar_samba_session
 from evidenceforge.events.identity import ProcessIdentity, SessionIdentity
 from evidenceforge.generation.activity.timing_profiles import (
     endpoint_clock_timing,
@@ -385,6 +386,12 @@ PRODUCTION_SOURCE_TIMING_INDEX_FAMILIES: tuple[SourceTimingIndexFamilySpec, ...]
         "admitted_ecar_smb_transport",
         "host/network tuple",
         "datetime",
+        "transport+10m",
+    ),
+    SourceTimingIndexFamilySpec(
+        "windows_smb_handle_audit",
+        "source_instance/hostname/session_id/handle_id",
+        "phase/canonical datetime/native datetime",
         "transport+10m",
     ),
 )
@@ -1285,6 +1292,9 @@ class SourceTimingPlanner:
         )
         self._admitted_ecar_smb_transports = _SourceTimingCache(
             default_deadline=_transport_retention_deadline
+        )
+        self._windows_smb_handle_audit_times = _SourceTimingCache(
+            default_deadline=lambda point: _transport_retention_deadline(point[1])
         )
         self._watermark: datetime | None = None
         self._preparation_lock = RLock()
@@ -2305,6 +2315,7 @@ class SourceTimingPlanner:
             ),
             ("admitted_ecar_ssh_transport", self._admitted_ecar_ssh_transports),
             ("admitted_ecar_smb_transport", self._admitted_ecar_smb_transports),
+            ("windows_smb_handle_audit", self._windows_smb_handle_audit_times),
         )
 
     @property
@@ -2437,6 +2448,12 @@ class SourceTimingPlanner:
             return (
                 (host, src_ip, network_tuple[1], dst_ip, dst_port, "tcp"),
                 timestamp,
+                transport_deadline,
+            )
+        if family == "windows_smb_handle_audit":
+            return (
+                (source_instance, host, f"session-{ordinal}", f"handle-{ordinal}"),
+                ("open", timestamp, timestamp),
                 transport_deadline,
             )
         raise KeyError(f"Unknown source timing index family: {family}")
@@ -3511,8 +3528,21 @@ class SourceTimingPlanner:
             projected = native_time + observation_delay
             plan.finalized_times["macos_unified_log.event"] = projected
             return replace(event, timestamp=projected)
+        syslog_host = (event.dst_host or event.src_host) if format_name == "syslog" else None
+        auth = event.auth
+        linux_ssh = (
+            syslog_host is not None
+            and syslog_host.os_category == "linux"
+            and event.syslog is not None
+            and event.syslog.app_name in {"sshd", "systemd-logind"}
+            and auth is not None
+            and auth.logon_type == 10
+            and bool(auth.logon_id)
+            and (auth.source_port or 0) > 0
+        )
         runtime_owned = self._runtime_owns_projection(event, format_name)
-        if observation_delay and not runtime_owned:
+        # SSH's native syslog header carries the originator timestamp.
+        if observation_delay and not runtime_owned and not linux_ssh:
             event = replace(
                 event,
                 timestamp=plan.canonical_timestamp + observation_delay,
@@ -3558,6 +3588,25 @@ class SourceTimingPlanner:
             "windows_event_security",
         }:
             event = self._plan_session_lifecycle_time(event, format_name)
+        if syslog_host is not None:
+            smb = event.smb
+            samba = event.dst_host is not None and ecar_samba_session(
+                syslog_host.os_category,
+                auth.session_kind if auth is not None else None,
+                smb.provider if smb is not None else None,
+                smb.server_platform if smb is not None else None,
+            )
+            if linux_ssh or samba:
+                # Complete lifecycle ordering before applying the receiver's
+                # host clock, shared with its endpoint authentication records.
+                event = replace(
+                    event,
+                    timestamp=self._runtime_endpoint_clock_time(
+                        event.timestamp,
+                        hostname=syslog_host.hostname,
+                        os_category=syslog_host.os_category,
+                    ),
+                )
         return event
 
     @staticmethod
@@ -4356,6 +4405,14 @@ class SourceTimingPlanner:
                     hostname=hostname,
                     preferred=native_time,
                 )
+                if family == "windows_security" and event.smb is not None:
+                    native_time = self._apply_windows_smb_handle_audit_order(
+                        event,
+                        phase=phase,
+                        source_instance=instance,
+                        hostname=hostname,
+                        preferred=native_time,
+                    )
                 phase_times[phase] = native_time
                 render_time = specialized[1] if specialized is not None else native_time
                 if specialized is not None and specialized_native is not None:
@@ -4396,6 +4453,66 @@ class SourceTimingPlanner:
                     phase=phase,
                     timestamp=render_time,
                 )
+
+    def _apply_windows_smb_handle_audit_order(
+        self,
+        event: TimingOccurrence,
+        *,
+        phase: str,
+        source_instance: str,
+        hostname: str,
+        preferred: datetime,
+    ) -> datetime:
+        """Order 4656, 4663, and 4658 for one Windows SMB handle."""
+
+        smb = event.smb
+        if smb is None or smb.audit != "high" or smb.result != "success" or not smb.handle_id:
+            return preferred
+        if phase != "smb_object_open" and smb.phase not in {
+            "read",
+            "write",
+            "rename",
+            "delete",
+            "close",
+        }:
+            return preferred
+
+        key = (source_instance, hostname.casefold(), smb.session_id, smb.handle_id)
+        canonical = self._ensure_plan(event).canonical_timestamp
+        previous: tuple[str, datetime, datetime] | None = self._windows_smb_handle_audit_times.get(
+            key
+        )
+        if previous is not None and previous[:2] == (smb.phase, canonical):
+            return previous[2]
+        if previous is not None and previous[1] > canonical:
+            return preferred
+
+        timestamp = preferred
+        if phase != "smb_object_open" and previous is not None and timestamp <= previous[2]:
+            self.timing_runtime.audit.record_repair("windows_security.smb.handle_order")
+            timestamp = self._sample_after_floor(
+                previous[2],
+                relationship_key="windows_security.smb.handle_order",
+                scope=TimingScope(
+                    stable_id=self._endpoint_event_object_id(event, hostname, phase),
+                    host=hostname,
+                    source=source_instance,
+                    lifecycle_id=smb.handle_id,
+                ),
+                minimum_us=1,
+                maximum_us=2_000,
+            )
+        if smb.phase == "close":
+            self._windows_smb_handle_audit_times.pop(key)
+            return timestamp
+
+        transport_close = event.network.closed_at if event.network is not None else None
+        self._windows_smb_handle_audit_times.set(
+            key,
+            (smb.phase, canonical, timestamp),
+            deadline=_transport_retention_deadline(max(canonical, transport_close or canonical)),
+        )
+        return timestamp
 
     @staticmethod
     def _process_credential_observation_key(
@@ -5677,7 +5794,28 @@ class SourceTimingPlanner:
             # admitted dependents. A session-wide frontier may include unrelated
             # later activity and must not stretch a one-shot process lifetime.
             return timestamp
-        if self._endpoint_process_scope(event, hostname) is not None:
+        # The responding DC process may be attributed to both audits. The exact
+        # admitted transport still owns their order and processing window.
+        network = event.network
+        target = event.dst_host
+        bounded_kdc = (
+            family == "windows_security"
+            and event.event_type in {"kerberos_tgt", "kerberos_service", "kerberos_preauth_failed"}
+            and network is not None
+            and network.closed_at is not None
+            and target is not None
+            and self._transaction_transport_key(
+                lifecycle.group_id,
+                hostname,
+                network.src_ip,
+                network.src_port,
+                network.dst_ip,
+                network.dst_port,
+                network.protocol,
+            )
+            in self._admitted_windows_transport_transactions
+        )
+        if not bounded_kdc and self._endpoint_process_scope(event, hostname) is not None:
             # Process-owned endpoint evidence is ordered by its process lifecycle
             # and typed transport/action constraints.  A session may contain
             # unrelated activity admitted later in canonical time, especially
@@ -5686,7 +5824,11 @@ class SourceTimingPlanner:
             # modules and other process effects beyond their real lifecycle.
             return timestamp
         session = event.identity_plan.session if event.identity_plan is not None else None
-        if isinstance(session, SessionIdentity) and session.lifecycle_group_id == session_group:
+        if (
+            not bounded_kdc
+            and isinstance(session, SessionIdentity)
+            and session.lifecycle_group_id == session_group
+        ):
             # Independent observations in one durable auth session do not
             # causally follow whichever unrelated dependent was admitted last.
             # Keep the login floor above and retain the maximum frontier for
@@ -5707,22 +5849,10 @@ class SourceTimingPlanner:
                 maximum_us=4_000,
             )
             if (
-                family == "windows_security"
-                and event.event_type
-                in {"kerberos_tgt", "kerberos_service", "kerberos_preauth_failed"}
-                and event.network is not None
-                and event.network.closed_at is not None
-                and event.dst_host is not None
-                and self._transaction_transport_key(
-                    lifecycle.group_id,
-                    hostname,
-                    event.network.src_ip,
-                    event.network.src_port,
-                    event.network.dst_ip,
-                    event.network.dst_port,
-                    event.network.protocol,
-                )
-                in self._admitted_windows_transport_transactions
+                bounded_kdc
+                and network is not None
+                and network.closed_at is not None
+                and target is not None
             ):
                 # A network-group dependent is not an unbounded session row.
                 # Preserve an admissible existing ordering draw; if it escapes
@@ -5733,9 +5863,9 @@ class SourceTimingPlanner:
                 # ordering; no WFP admission established this shared budget.
                 # See test_unobserved_transport_preserves_existing_paired_ticket_order.
                 close = self._runtime_endpoint_clock_time(
-                    event.network.closed_at,
+                    network.closed_at,
                     hostname=hostname,
-                    os_category=event.dst_host.os_category,
+                    os_category=target.os_category,
                 )
                 if timestamp >= close:
                     available_us = (close - previous) // _WFP_TRANSPORT_EPSILON

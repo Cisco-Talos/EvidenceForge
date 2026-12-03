@@ -1,0 +1,157 @@
+{
+  "total_before": 156952,
+  "total_after": 144960,
+  "total_delta": -11992,
+  "sources": [
+    {
+      "source": "cisco_asa",
+      "before": 29237,
+      "after": 25679,
+      "delta": -3558
+    },
+    {
+      "source": "zeek_conn",
+      "before": 25036,
+      "after": 23137,
+      "delta": -1899
+    },
+    {
+      "source": "ecar",
+      "before": 40161,
+      "after": 38296,
+      "delta": -1865
+    },
+    {
+      "source": "proxy_access",
+      "before": 5882,
+      "after": 4493,
+      "delta": -1389
+    },
+    {
+      "source": "zeek_http",
+      "before": 6720,
+      "after": 5591,
+      "delta": -1129
+    },
+    {
+      "source": "zeek_ssl",
+      "before": 4300,
+      "after": 3660,
+      "delta": -640
+    },
+    {
+      "source": "windows_event_security",
+      "before": 18020,
+      "after": 17632,
+      "delta": -388
+    },
+    {
+      "source": "windows_event_sysmon",
+      "before": 11805,
+      "after": 11422,
+      "delta": -383
+    },
+    {
+      "source": "zeek_files",
+      "before": 2852,
+      "after": 2539,
+      "delta": -313
+    },
+    {
+      "source": "zeek_x509",
+      "before": 1650,
+      "after": 1351,
+      "delta": -299
+    },
+    {
+      "source": "zeek_dns",
+      "before": 4582,
+      "after": 4383,
+      "delta": -199
+    },
+    {
+      "source": "syslog",
+      "before": 4198,
+      "after": 4367,
+      "delta": 169
+    },
+    {
+      "source": "bash_history",
+      "before": 320,
+      "after": 367,
+      "delta": 47
+    },
+    {
+      "source": "zeek_smb_files",
+      "before": 312,
+      "after": 272,
+      "delta": -40
+    },
+    {
+      "source": "zeek_ocsp",
+      "before": 159,
+      "after": 121,
+      "delta": -38
+    },
+    {
+      "source": "web_access",
+      "before": 778,
+      "after": 744,
+      "delta": -34
+    },
+    {
+      "source": "zeek_smb_mapping",
+      "before": 178,
+      "after": 156,
+      "delta": -22
+    },
+    {
+      "source": "snort_alert",
+      "before": 176,
+      "after": 167,
+      "delta": -9
+    },
+    {
+      "source": "zeek_pe",
+      "before": 6,
+      "after": 3,
+      "delta": -3
+    },
+    {
+      "source": "email_artifacts",
+      "before": 42,
+      "after": 42,
+      "delta": 0
+    },
+    {
+      "source": "macos_endpoint_security",
+      "before": 349,
+      "after": 349,
+      "delta": 0
+    },
+    {
+      "source": "macos_unified_log",
+      "before": 5,
+      "after": 5,
+      "delta": 0
+    },
+    {
+      "source": "zeek_dhcp",
+      "before": 60,
+      "after": 60,
+      "delta": 0
+    },
+    {
+      "source": "zeek_smtp",
+      "before": 79,
+      "after": 79,
+      "delta": 0
+    },
+    {
+      "source": "zsh_history",
+      "before": 45,
+      "after": 45,
+      "delta": 0
+    }
+  ]
+}

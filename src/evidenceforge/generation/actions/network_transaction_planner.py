@@ -72,6 +72,7 @@ from evidenceforge.generation.activity.helpers import (
     _get_os_category,
     _get_rng,
 )
+from evidenceforge.generation.activity.host_activity_profiles import firewall_deny_hash_values
 from evidenceforge.generation.activity.network import (
     REVERSE_DNS,
     _generate_internal_hostname,
@@ -124,9 +125,11 @@ from evidenceforge.generation.activity.network_transport import (
     _UDP_OVERHEAD_VALUES,
     _UDP_OVERHEAD_WEIGHTS,
     _align_tcp_network_payload_with_history,
+    _apply_smtp_delivery_packet_floor,
     _ephemeral_port,
     _icmp_echo_duration,
     _icmp_echo_payload_size,
+    _ordered_tcp_greeting_history,
     _preserve_explicit_tcp_payload_overrides,
     _tcp_application_exchange_eligible,
     _tcp_history_consistent_with_payload,
@@ -1788,6 +1791,55 @@ class NetworkTransactionPlanner:
             sigma=0.88,
         )
 
+    def _account_for_rsyslog_syn_retries(
+        self, request: NetworkConnectionRequest, event: _NetworkOccurrenceDraft
+    ) -> None:
+        """Record repeated unanswered SYNs inside the relay's finite attempt window."""
+
+        network = event.network
+        if (
+            request.service != "syslog"
+            or request.conn_state is not None
+            or network.protocol != "tcp"
+            or network.dst_port != 514
+            or network.conn_state != "S0"
+            or event.src_host is None
+            or event.src_host.os_category != "linux"
+            or event.process is None
+            or event.process.image != "/usr/sbin/rsyslogd"
+            or network.orig_pkts != 1
+        ):
+            return
+        available = min(request.duration or 0.0, network.duration or 0.0)
+        if available < 1.0:
+            return
+        relationship = "network.syslog.initial_syn_retry"
+        window = get_timing_window(
+            relationship,
+            default_min_ms=1000,
+            default_max_ms=1075,
+            default_position="after",
+            default_class="causal_prerequisite",
+        )
+        interval = self._sample_duration_seconds(
+            request,
+            relationship_key=relationship,
+            sample_key="retry",
+            minimum_us=max(1_000_000, window.min_ms * 1000),
+            median_us=max(1_015_000, window.min_ms * 1000),
+            maximum_us=max(1_000_000, window.min_ms * 1000, window.max_ms * 1000) + 3,
+            sigma=0.36,
+        )
+        close = 0.0
+        packet_bytes = network.orig_ip_bytes or 0
+        while network.orig_pkts < 7 and close + interval <= available:
+            close += interval
+            interval *= 2
+            network.orig_pkts += 1
+        if network.orig_pkts > 1:
+            network.orig_ip_bytes = packet_bytes * network.orig_pkts
+            network.duration = close
+
     def _ntp_timing_components(
         self,
         request: NetworkConnectionRequest,
@@ -1905,11 +1957,11 @@ class NetworkTransactionPlanner:
 
         if source_system is None or pid <= 0:
             return duration
-        end_plan = self._executor.state_manager.process_session_end_plan(
+        end_plan = self._executor.state_manager.process_network_activity_deadline(
             source_system.hostname,
             pid,
         )
-        if end_plan is None or not end_plan.is_hard_deadline:
+        if end_plan is None:
             return duration
         relationship_key = (
             "network.action_bundle_session_close_gap"
@@ -1971,6 +2023,8 @@ class NetworkTransactionPlanner:
     def _reconcile_application_payload(
         self,
         event: _NetworkOccurrenceDraft,
+        *,
+        response_payload_floor: int = 0,
     ) -> bool:
         """Fit canonical application objects and framing inside transport payload."""
 
@@ -1992,15 +2046,16 @@ class NetworkTransactionPlanner:
             return False
 
         orig_floor = 0
-        resp_floor = 0
+        resp_floor = response_payload_floor
         if dns_payload_state:
-            _duration, orig_floor, resp_floor = _dns_payload_accounting(
+            _duration, orig_floor, dns_resp_floor = _dns_payload_accounting(
                 dns=event.dns,
                 duration=network.duration,
                 orig_bytes=network.orig_bytes,
                 resp_bytes=network.resp_bytes,
                 proto="tcp",
             )
+            resp_floor = max(resp_floor, dns_resp_floor)
         if event.http is not None:
             http_orig, http_resp = _http_flow_payload_bytes(event.http)
             orig_floor = max(orig_floor, http_orig)
@@ -2708,6 +2763,7 @@ class NetworkTransactionPlanner:
         time: datetime,
         dst_ip: str,
         dst_port: int,
+        http: HttpContext | None,
         caller_supplied_pid: bool,
         suppress_source_pid_inference: bool,
     ) -> tuple[int, RunningProcess | None, bool]:
@@ -2751,15 +2807,10 @@ class NetworkTransactionPlanner:
             resolved_process = None
             drop_explicit_pid_without_inference = caller_supplied_pid
         elif (
-            (
-                owning_end_plan := executor.state_manager.process_session_end_plan(
-                    resolved_source_system.hostname, pid
-                )
+            owning_end_plan := executor.state_manager.process_network_activity_deadline(
+                resolved_source_system.hostname, pid
             )
-            is not None
-            and owning_end_plan.is_hard_deadline
-            and ensure_utc(time) >= ensure_utc(owning_end_plan.canonical_end)
-        ):
+        ) is not None and ensure_utc(time) >= ensure_utc(owning_end_plan.canonical_end):
             logger.debug(
                 "Dropping connection PID after its owning session ended: "
                 "host=%s pid=%s session_end=%s connection_time=%s dst=%s:%s",
@@ -2780,6 +2831,18 @@ class NetworkTransactionPlanner:
                 resolved_source_system,
                 resolved_process,
                 time,
+            )
+            # A live authored multipart owner is held for its typed connection.
+            # Its command identifies the dependent use beyond the generic age.
+            and not (
+                caller_supplied_pid
+                and resolved_process.story_created
+                and resolved_process.end_time is None
+                and executor._process_owns_multipart_http_request(
+                    process=resolved_process,
+                    candidate_image=resolved_process.image,
+                    http=http,
+                )
             )
         ):
             logger.debug(
@@ -3363,13 +3426,19 @@ class NetworkTransactionPlanner:
                 src_interface, dst_interface = visibility.forwarding_interfaces(
                     name, src_ip, dst_ip
                 )
+                access_group = f"{src_interface}_access_in"
+                deny_hash_a, deny_hash_b = firewall_deny_hash_values(
+                    name, access_group, flow.denying_rule
+                )
                 firewall = FirewallContext(
                     action="deny",
                     msg_id=106023,
                     connection_id=0,
                     src_interface=src_interface,
                     dst_interface=dst_interface,
-                    access_group=f"{src_interface}_access_in",
+                    access_group=access_group,
+                    deny_hash_a=deny_hash_a,
+                    deny_hash_b=deny_hash_b,
                     enforcing_entities=(name,),
                 )
             elif forced is not None:
@@ -3572,6 +3641,7 @@ class NetworkTransactionPlanner:
                     time=time,
                     dst_ip=dst_ip,
                     dst_port=dst_port,
+                    http=http,
                     caller_supplied_pid=caller_supplied_pid,
                     suppress_source_pid_inference=suppress_source_pid_inference,
                 )
@@ -3901,7 +3971,7 @@ class NetworkTransactionPlanner:
                 )
             if resp_bytes:
                 resp_bytes = int(resp_bytes * rng.uniform(0.2, 0.7))
-        elif conn_state in ("RSTO", "RSTR"):
+        elif conn_state in ("RSTO", "RSTR") and not request.completed_tcp_exchange:
             if duration is not None:
                 duration = self._failed_transport_duration_seconds(
                     request,
@@ -4341,10 +4411,8 @@ class NetworkTransactionPlanner:
 
         # Protocol-aware connection state selection
 
-        # REJ/S0 are source-native observations with no rendered duration, but the
-        # canonical physical transaction still needs a terminal interval for State
-        # and lifecycle authority. Preserve the already planned attempt budget so
-        # finalization can close internal truth without inventing a second draw.
+        # Failed attempts retain their budget for terminal State and lifecycle
+        # ownership even when the source recorded only the initial packet.
         canonical_terminal_duration = duration
 
         dns_has_response = (
@@ -4437,8 +4505,12 @@ class NetworkTransactionPlanner:
                     + response_records * rng.randint(22, 38)
                 )
             else:
-                orig_bytes = max(orig_bytes or 0, rng.randint(180, 900))
-                resp_bytes = max(resp_bytes or 0, rng.randint(900, 4500))
+                sampled_orig = rng.randint(180, 900)
+                sampled_resp = rng.randint(900, 4500)
+                proxy_open = request.explicit_proxy_open_preparation
+                if proxy_open is None or not proxy_open.owns_opaque_relay_payload:
+                    orig_bytes = max(orig_bytes or 0, sampled_orig)
+                    resp_bytes = max(resp_bytes or 0, sampled_resp)
             duration = self._completed_tls_duration_seconds(request, duration)
 
         if (
@@ -4660,14 +4732,12 @@ class NetworkTransactionPlanner:
             )
         else:
             if pid > 0 and endpoints.resolved_source_system is not None:
-                final_end_plan = executor.state_manager.process_session_end_plan(
+                final_end_plan = executor.state_manager.process_network_activity_deadline(
                     endpoints.resolved_source_system.hostname,
                     pid,
                 )
-                if (
-                    final_end_plan is not None
-                    and final_end_plan.is_hard_deadline
-                    and ensure_utc(time) >= ensure_utc(final_end_plan.canonical_end)
+                if final_end_plan is not None and ensure_utc(time) >= ensure_utc(
+                    final_end_plan.canonical_end
                 ):
                     logger.debug(
                         "Dropping connection PID after source timing crossed its session end: "
@@ -5718,10 +5788,12 @@ class NetworkTransactionPlanner:
                 and not facts.suppress_application_side_effects
                 and not facts.http_application_layer_only
             ):
-                event.network.orig_bytes = max(event.network.orig_bytes or 0, rng.randint(180, 900))
-                event.network.resp_bytes = max(
-                    event.network.resp_bytes or 0, rng.randint(900, 4500)
-                )
+                sampled_orig = rng.randint(180, 900)
+                sampled_resp = rng.randint(900, 4500)
+                proxy_open = request.explicit_proxy_open_preparation
+                if proxy_open is None or not proxy_open.owns_opaque_relay_payload:
+                    event.network.orig_bytes = max(event.network.orig_bytes or 0, sampled_orig)
+                    event.network.resp_bytes = max(event.network.resp_bytes or 0, sampled_resp)
             event.network.orig_pkts, event.network.resp_pkts = (
                 _tcp_packet_counts_from_payload_and_history(
                     event.network.orig_bytes,
@@ -6016,7 +6088,30 @@ class NetworkTransactionPlanner:
         ):
             pass
 
-        self._reconcile_application_payload(event)
+        proxy_open = request.explicit_proxy_open_preparation
+        if proxy_open is not None:
+            from evidenceforge.generation.actions.proxy_transaction import (
+                ExplicitProxyOpenPreparation,
+            )
+
+            if not isinstance(proxy_open, ExplicitProxyOpenPreparation):
+                raise StateError("Network request has an invalid explicit-proxy open preparation")
+        self._reconcile_application_payload(
+            event,
+            response_payload_floor=proxy_open.opaque_response_payload_floor if proxy_open else 0,
+        )
+        event.network.history = _ordered_tcp_greeting_history(event.network)
+        if (
+            event.smtp is not None
+            and event.email is not None
+            and event.email.outcome == "delivered"
+        ):
+            _apply_smtp_delivery_packet_floor(
+                event.network,
+                established_starttls=(
+                    event.smtp.tls and event.ssl is not None and event.ssl.established
+                ),
+            )
 
         scenario_end = getattr(executor, "_scenario_end_time", None)
         if scenario_end is not None and ensure_utc(request.time) == ensure_utc(scenario_end):
@@ -6059,6 +6154,21 @@ class NetworkTransactionPlanner:
         # payload, and process-visibility adjustment has settled. Dispatch creates
         # source-local event copies with collection delay, so the immutable interval
         # must live on the finalized transaction rather than be re-derived from those copies.
+        if pid > 0 and endpoints.resolved_source_system is not None:
+            end_plan = executor.state_manager.process_network_activity_deadline(
+                endpoints.resolved_source_system.hostname,
+                pid,
+            )
+            if end_plan is not None and ensure_utc(event.timestamp) >= ensure_utc(
+                end_plan.canonical_end
+            ):
+                executor._set_connection_process_context(
+                    event,
+                    source_system=endpoints.resolved_source_system,
+                    pid=-1,
+                )
+                pid = -1
+                process_ctx = None
         canonical_duration = event.network.duration
         if canonical_duration is None and event.network.conn_state in {"REJ", "S0"}:
             canonical_duration = max(0.000001, stage_input.canonical_terminal_duration or 0.000001)
@@ -6069,6 +6179,7 @@ class NetworkTransactionPlanner:
             pid=pid,
             stable_id=facts.stable_id,
         )
+        self._account_for_rsyslog_syn_retries(request, event)
         event.network.source_visible_start_time = event.timestamp
         event.network.source_visible_close_time = (
             event.timestamp + timedelta(seconds=max(0.0, event.network.duration))
@@ -6358,8 +6469,6 @@ class NetworkTransactionPlanner:
         stage_input: PlannedNetworkEvidence,
     ) -> PreparedNetworkPublication | str:
         """Assemble and validate state, lifecycle, and source publication capabilities."""
-        from evidenceforge.generation.actions.proxy_transaction import ExplicitProxyOpenPreparation
-
         executor = self._executor
         publication_inputs = stage_input.publication
         applications = stage_input.applications
@@ -6418,8 +6527,6 @@ class NetworkTransactionPlanner:
 
         explicit_proxy_open = request.explicit_proxy_open_preparation
         if explicit_proxy_open is not None:
-            if not isinstance(explicit_proxy_open, ExplicitProxyOpenPreparation):
-                raise StateError("Network request has an invalid explicit-proxy open preparation")
             if publication_inputs.event.network.application_layer_only:
                 raise StateError("Explicit-proxy open requires a physical origin transport")
             client_root = explicit_proxy_open.client_root

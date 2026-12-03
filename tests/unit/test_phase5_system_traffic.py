@@ -35,6 +35,7 @@ from evidenceforge.generation.activity import ActivityGenerator
 from evidenceforge.generation.activity.extra_syslog import (
     filter_syslog_message_entries,
     load_extra_syslog_messages,
+    networkmanager_message_timestamp,
     render_extra_syslog_message,
 )
 from evidenceforge.generation.activity.linux_interfaces import linux_primary_interface
@@ -51,7 +52,6 @@ from evidenceforge.generation.engine.baseline import (
     _kernel_uptime_stamp,
     _machine_account_ntlm_offset_seconds,
     _machine_account_tgs_gap_ms,
-    _networkmanager_message_timestamp,
     _pick_dc_kerberos_service,
     _pick_dc_kerberos_target,
     _registry_writer_candidates,
@@ -165,7 +165,7 @@ def test_networkmanager_message_timestamp_uses_epoch_time():
     """NetworkManager bracket timestamps should be epoch-style source timestamps."""
     ts = datetime(2024, 3, 18, 12, 8, 39, 757990, tzinfo=UTC)
 
-    assert _networkmanager_message_timestamp(ts) == "1710763719.7580"
+    assert networkmanager_message_timestamp(ts) == "1710763719.7580"
 
 
 def test_systemd_resolved_messages_follow_native_feature_state_transitions():

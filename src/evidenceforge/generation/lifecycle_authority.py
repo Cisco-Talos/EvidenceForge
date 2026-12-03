@@ -3993,7 +3993,7 @@ class GeneratorLifecycleAuthority:
                 execution_ordinal=execution.after.execution_ordinal,
                 changed_at=execution.after.execution_started_at,
                 image=execution.after.image,
-                role=self._shadow._process_role(execution.after.image),
+                role=self._shadow._process_role(execution.after.image, before.token),
                 token=before.token,
                 gui_attribution=before.gui_attribution,
             )

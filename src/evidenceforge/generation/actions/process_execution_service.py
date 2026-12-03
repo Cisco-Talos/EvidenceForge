@@ -2715,6 +2715,7 @@ class ProcessTerminationService:
             if owning_session is not None
             else None
         )
+        ssh_transport_end: datetime | None = None
         if (
             owning_session is not None
             and owning_session.session_kind == "ssh"
@@ -2775,6 +2776,14 @@ class ProcessTerminationService:
                 pid=pid,
                 requested_time=time,
             )
+        if (
+            frozen_generic_close_time is None
+            and ssh_transport_end is not None
+            and ensure_utc(time) >= ssh_transport_end
+        ):
+            # The SSH continuation owns descendant teardown after transport
+            # close. A foreground grace period cannot preempt that schedule.
+            return
         if not process_logon_id:
             if process_username in _SYSTEM_ACCOUNTS:
                 process_logon_id = "0x3e7"

@@ -364,6 +364,15 @@ ssl_histories:
     weight: 25
 
 # Shared physical traffic support; logical RDP quotas must cover later draws.
+# Nominal query/result and write-heavy workload classes for ordinary baseline connections.
+database_payload:
+  max_bytes: 524288
+  workloads:
+    - {weight: 52, request_median_bytes: 380, response_median_bytes: 1250, sigma: 0.58}
+    - {weight: 32, request_median_bytes: 780, response_median_bytes: 8800, sigma: 0.82}
+    - {weight: 12, request_median_bytes: 1800, response_median_bytes: 49500, sigma: 0.93}
+    - {weight: 4, request_median_bytes: 9600, response_median_bytes: 2200, sigma: 0.65}
+
 rdp_payload_bounds:
   initiator_minimum_bytes: 50000
   initiator_maximum_bytes: 500000

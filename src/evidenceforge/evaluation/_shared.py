@@ -60,7 +60,15 @@ def _extract_username(record: ParsedRecord) -> str | None:
     for uf in user_fields:
         val = fields.get(uf)
         if val and isinstance(val, str) and val != "-":
-            return (val.rsplit("\\", 1)[-1] if fmt == "windows_event_sysmon" else val).lower()
+            if fmt == "windows_event_sysmon":
+                val = val.rsplit("\\", 1)[-1]
+            elif (
+                fmt == "windows_event_security"
+                and uf == "TargetUserName"
+                and fields.get("EventID") == 4769
+            ):
+                val = val.split("@", 1)[0]
+            return val.lower()
 
     # Syslog: try to extract from message
     if fmt == "syslog":

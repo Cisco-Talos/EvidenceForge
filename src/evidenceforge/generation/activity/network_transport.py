@@ -132,7 +132,6 @@ _CLIENT_FIRST_TCP_PAYLOAD_SERVICES = frozenset(
         "ldap",
         "ldaps",
         "mssql",
-        "mysql",
         "postgresql",
         "rdp",
         "smb",
@@ -156,7 +155,6 @@ _CLIENT_FIRST_TCP_PAYLOAD_PORTS = frozenset(
         1433,
         3268,
         3269,
-        3306,
         3389,
         5432,
         5985,
@@ -165,6 +163,35 @@ _CLIENT_FIRST_TCP_PAYLOAD_PORTS = frozenset(
         8443,
     }
 )
+
+
+def _tcp_service_requires_server_payload_first(service: str | None, dst_port: int) -> bool:
+    """Recognize the opening greeting in classic MySQL or cleartext SMTP."""
+    normalized = (service or "").strip().lower()
+    if normalized == "mysql":
+        return True
+    if normalized in {"smtp", "ssl,smtp", "smtp,ssl"}:
+        return dst_port != 465
+    return normalized in {"", "tcp"} and dst_port in {25, 587, 3306}
+
+
+def _ordered_tcp_greeting_history(net: NetworkTransactionDraft) -> str | None:
+    """Place the initial greeting before the client's first application data."""
+    history = net.history
+    if (
+        net.protocol != "tcp"
+        or net.conn_state != "SF"
+        or not history
+        or "S" not in history
+        or "h" not in history
+        or not _tcp_service_requires_server_payload_first(net.service, net.dst_port)
+    ):
+        return history
+    originator = history.find("D")
+    responder = history.find("d")
+    if originator < 0 or responder <= originator:
+        return history
+    return f"{history[:originator]}d{history[originator:responder]}{history[responder + 1 :]}"
 
 
 def _tcp_effective_mss_bytes(rng: random.Random) -> int:
@@ -302,7 +329,7 @@ def _tcp_history_with_application_payload(
 def _tcp_service_requires_client_payload_first(service: str | None, dst_port: int) -> bool:
     """Return whether responder payload requires prior originator payload."""
     normalized_service = (service or "").strip().lower()
-    return (
+    return not _tcp_service_requires_server_payload_first(service, dst_port) and (
         normalized_service in _CLIENT_FIRST_TCP_PAYLOAD_SERVICES
         or dst_port in _CLIENT_FIRST_TCP_PAYLOAD_PORTS
     )
@@ -331,9 +358,8 @@ def _client_first_originator_payload_floor(
         return rng.randint(120, 620)
     if normalized_service in {"smb", "ldap", "ldaps", "kerberos", "dce_rpc", "rdp", "winrm"}:
         return rng.randint(72, 420)
-    if normalized_service in {"mssql", "mysql", "postgresql", "tds"} or dst_port in {
+    if normalized_service in {"mssql", "postgresql", "tds"} or dst_port in {
         1433,
-        3306,
         5432,
     }:
         return rng.randint(64, 360)
@@ -412,6 +438,32 @@ def _align_tcp_network_payload_with_history(
         retransmitted="t" in (net.history or ""),
     )
     return True
+
+
+def _apply_smtp_delivery_packet_floor(
+    net: NetworkTransactionDraft, *, established_starttls: bool
+) -> None:
+    """Fit a modeled SMTP delivery's separated dialogue turns in its TCP ledger."""
+    if net.protocol != "tcp" or net.conn_state != "SF" or not net.orig_bytes or not net.resp_bytes:
+        return
+    _, _, orig_control, resp_control = _tcp_history_packet_counts(net.history)
+    # Allow pipelined MAIL/RCPT/DATA. Greeting, EHLO reply, DATA permission
+    # and final acceptance remain distinct server turns. A completed STARTTLS
+    # exchange adds the upgrade, a handshake flight and a new EHLO exchange.
+    additional_turns = 3 if established_starttls else 0
+    orig_floor = orig_control + 3 + additional_turns
+    resp_floor = resp_control + 4 + additional_turns
+    accounting_rng = random.Random(_stable_seed(f"smtp-dialogue-packet-floor:{net.zeek_uid}"))
+    if net.orig_pkts < orig_floor:
+        net.orig_pkts = orig_floor
+        net.orig_ip_bytes = _tcp_ip_byte_count(
+            net.orig_bytes, orig_floor, accounting_rng, retransmitted="T" in (net.history or "")
+        )
+    if net.resp_pkts < resp_floor:
+        net.resp_pkts = resp_floor
+        net.resp_ip_bytes = _tcp_ip_byte_count(
+            net.resp_bytes, resp_floor, accounting_rng, retransmitted="t" in (net.history or "")
+        )
 
 
 def _preserve_explicit_tcp_payload_overrides(

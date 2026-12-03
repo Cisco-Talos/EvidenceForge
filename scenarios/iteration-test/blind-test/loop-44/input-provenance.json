@@ -1,0 +1,23 @@
+{
+  "loop": 44,
+  "epoch": "2026-11-20-realism",
+  "started_utc": "2026-12-03T03:51:03.217574+00:00",
+  "git_head": "028f5fa1cb8850a8b4be4ad4f5bf063308ec8fad",
+  "source_worktree_changes": [
+    " M src/evidenceforge/config/generation_behavior.yaml",
+    " M src/evidenceforge/generation/activity/generator.py",
+    " M src/evidenceforge/generation/checkpoints/owner_inventory.py",
+    " M src/evidenceforge/generation/checkpoints/source_timing_head.py",
+    " M src/evidenceforge/generation/engine/emitter_setup.py",
+    " M src/evidenceforge/generation/macos_filesystem_workload.py",
+    " M src/evidenceforge/generation/source_timing.py"
+  ],
+  "behavior_revision": 605,
+  "behavior_surface_sha256": "85d718fd37a2341bc5df6628548da9ace527fcf991488b65c3f150fdf4148b0f",
+  "authored_sha256": {
+    "scenario.yaml": "ccd1b117736c9a8e6a4c2a94bfd860113e115d5b414f710ee2f730ccccd5ea5b",
+    "environment.yaml": "05f421a6bca7557c4f86230dfdd40a71cdfda0afbc4d626209a42eed149e59f6",
+    "baseline_activity.yaml": "26349715dfc21e990af889c2af2eadc609b0b7619d356c75f575fe7aa4b60861",
+    "email_corpus.yaml": "0d7429209923c521556e93f84c6e028745e027849b54ac5c820837a562cf3002"
+  }
+}

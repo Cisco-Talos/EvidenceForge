@@ -1,0 +1,19 @@
+{
+  "before": "loop-58",
+  "after": "loop-59",
+  "before_files": 117,
+  "after_files": 117,
+  "same": 115,
+  "changed": {
+    "MAC-MROSS-01.meridianhcs.local/ecar.json": {
+      "before": "678228074c51722f5668087b714277811e544c89b4a6db85d072d7f0b0441729",
+      "after": "dd9a6689ef31f6930ff16f0546897760b002e69334ae836c8ab4bad21d64c8c4"
+    },
+    "MAC-MROSS-01.meridianhcs.local/macos_endpoint_security.ndjson": {
+      "before": "54225f22b850702b33790556273f0644d266ba879fa9c952c0de7f2b664ab84e",
+      "after": "483f2a80264a609d91c6ead7d9ecef31c11b47f1b0c18ec522dc5ee18594d3ae"
+    }
+  },
+  "added": [],
+  "removed": []
+}

@@ -1,0 +1,23 @@
+{
+  "before": "loop-66",
+  "after": "loop-67",
+  "before_files": 117,
+  "after_files": 117,
+  "same": 114,
+  "changed": {
+    "zeek-core/conn.json": {
+      "before": "f8fa2ec9d58a2dd4056c0cb492b2df403c5d723cc264e15ea85314094db5fd4e",
+      "after": "f1e6c759ec4690e7a76e7d1f4b251db5d845ae847f0f3025f4ab2ffa7ccb34c5"
+    },
+    "zeek-db/conn.json": {
+      "before": "21dba5055a4bc613d32b2e453b66e629d577ce6c0f251636a440ba6a1fe027c5",
+      "after": "8509bfd301844ecd364c349b25b697c482cf82ff4c66c972ea61b514cb999e8b"
+    },
+    "zeek-dmz/conn.json": {
+      "before": "3b3ce1a401df7b3a1ab1e265d462931d1930a0386617b08561338182dfa0391c",
+      "after": "366f11b59f8ca85098e6d0e0f7600a0acd6a0950333ef19042ef7caadb33cb89"
+    }
+  },
+  "added": [],
+  "removed": []
+}

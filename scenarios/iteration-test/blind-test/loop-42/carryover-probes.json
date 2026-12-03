@@ -1,0 +1,30 @@
+{
+  "http_1x": {
+    "multi_transaction_counts_by_sensor": {
+      "zeek-core": 24,
+      "zeek-db": 0,
+      "zeek-dmz": 24
+    },
+    "response_entity_start_order_violations": []
+  },
+  "smtp_analyzer_labels_by_sensor": {
+    "zeek-core": [
+      {
+        "smtp": "starttls",
+        "established_tls_row": true,
+        "conn_service": "ssl,smtp",
+        "count": 56
+      },
+      {
+        "smtp": "plaintext",
+        "established_tls_row": false,
+        "conn_service": "smtp",
+        "count": 23
+      }
+    ]
+  },
+  "dovecot": {
+    "visible_counters": 19,
+    "positive_bytes_zero_count": 0
+  }
+}

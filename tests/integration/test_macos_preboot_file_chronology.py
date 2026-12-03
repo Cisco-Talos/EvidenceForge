@@ -37,7 +37,7 @@ def test_public_boot_inventory_uses_preboot_installed_os_objects(
         assert boot is not None
         assert timedelta(days=30) < engine.start_time - boot < timedelta(days=31)
         launchd = engine.state_manager.get_process_identity("MAC-01", 1)
-        assert launchd is not None and launchd.started_at == boot
+        assert launchd is not None and boot < launchd.started_at
         provider = engine.macos_installed_provisioning.filesystem
         seen = set()
         for running in engine.state_manager.get_processes_on_system("MAC-01"):

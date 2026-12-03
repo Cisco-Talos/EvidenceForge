@@ -17,15 +17,6 @@
 # Authoring reference: commands/eforge/references/config-host-activity.md
 
 programs:
-  - app: NetworkManager
-    system_types: [workstation]
-    weight: 3
-    messages:
-      - "<info>  [{}] dhcp4 ({interface}): state changed renew -> bound"
-      - "<info>  [{}] device ({interface}): state change: disconnected -> prepare"
-      - "<info>  [{}] device ({interface}): state change: ip-config -> activated"
-      - "<info>  [{}] manager: NetworkManager state is now CONNECTED_GLOBAL"
-
   - app: dbus-daemon
     weight: 1
     max_per_host_window: 8

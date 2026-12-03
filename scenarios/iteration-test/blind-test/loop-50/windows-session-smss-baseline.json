@@ -1,0 +1,282 @@
+{
+  "hosts": 10,
+  "manager_to_winlogon_joins": 30,
+  "visible_manager_exits": 20,
+  "visible_manager_and_winlogon_exits": 20,
+  "manager_exits_after_winlogon_exit": 20,
+  "manager_exits_after_winlogon_birth": 20,
+  "max_manager_exit_after_winlogon_birth_seconds": 15218.864403,
+  "median_manager_lifetime_seconds": 3637.4624805,
+  "per_process": [
+    {
+      "host": "DC-01.meridianhcs.local",
+      "session_id": 5,
+      "process_guid": "{83eb9c06-9424-6ae8-2d00-00002552fc78}",
+      "winlogon_guid": "{83eb9c06-9426-6ae8-2600-001095e43048}",
+      "exit_after_start_seconds": 3325.262266,
+      "exit_after_winlogon_birth_seconds": 3323.524427,
+      "exit_after_winlogon_exit_seconds": 448.95581
+    },
+    {
+      "host": "DC-01.meridianhcs.local",
+      "session_id": 6,
+      "process_guid": "{83eb9c06-a31e-6ae8-e602-00100e633b7e}",
+      "winlogon_guid": "{83eb9c06-a321-6ae8-d502-00009d92bb9f}",
+      "exit_after_start_seconds": 2849.664531,
+      "exit_after_winlogon_birth_seconds": 2847.442701,
+      "exit_after_winlogon_exit_seconds": 448.481599
+    },
+    {
+      "host": "DC-01.meridianhcs.local",
+      "session_id": 7,
+      "process_guid": "{83eb9c06-d203-6ae8-ef02-0010a8749f26}",
+      "winlogon_guid": "{83eb9c06-d204-6ae8-d800-00002cb4dccf}",
+      "exit_after_start_seconds": 2646.149884,
+      "exit_after_winlogon_birth_seconds": 2644.650174,
+      "exit_after_winlogon_exit_seconds": 651.460769
+    },
+    {
+      "host": "DC-02.meridianhcs.local",
+      "session_id": 5,
+      "process_guid": "{d55311aa-94ab-6ae8-ab02-001091402e0e}",
+      "winlogon_guid": "{d55311aa-94ad-6ae8-fc00-000093e362d0}",
+      "exit_after_start_seconds": 2502.236047,
+      "exit_after_winlogon_birth_seconds": 2501.074,
+      "exit_after_winlogon_exit_seconds": 317.565285
+    },
+    {
+      "host": "DC-02.meridianhcs.local",
+      "session_id": 1,
+      "process_guid": "{d55311aa-a2e3-6ae8-de00-000051179dbd}",
+      "winlogon_guid": "{d55311aa-a2e3-6ae8-c902-001002f7bbe1}",
+      "exit_after_start_seconds": null,
+      "exit_after_winlogon_birth_seconds": null,
+      "exit_after_winlogon_exit_seconds": null
+    },
+    {
+      "host": "DC-02.meridianhcs.local",
+      "session_id": 6,
+      "process_guid": "{d55311aa-ade0-6ae8-7d00-00001b405d94}",
+      "winlogon_guid": "{d55311aa-ade2-6ae8-6002-00002a7fc64a}",
+      "exit_after_start_seconds": 3886.8844,
+      "exit_after_winlogon_birth_seconds": 3885.199575,
+      "exit_after_winlogon_exit_seconds": 459.353174
+    },
+    {
+      "host": "FILE-SRV-01.meridianhcs.local",
+      "session_id": 7,
+      "process_guid": "{1b54004d-9118-6ae8-bf00-0010db7bbabe}",
+      "winlogon_guid": "{1b54004d-911a-6ae8-3100-00102d1e91ee}",
+      "exit_after_start_seconds": 1466.234275,
+      "exit_after_winlogon_birth_seconds": 1464.533457,
+      "exit_after_winlogon_exit_seconds": 425.30113
+    },
+    {
+      "host": "FILE-SRV-01.meridianhcs.local",
+      "session_id": 8,
+      "process_guid": "{1b54004d-9188-6ae8-7100-00006c9d5762}",
+      "winlogon_guid": "{1b54004d-918a-6ae8-5a02-0010f59b07f8}",
+      "exit_after_start_seconds": 770.306473,
+      "exit_after_winlogon_birth_seconds": 768.85845,
+      "exit_after_winlogon_exit_seconds": 316.267252
+    },
+    {
+      "host": "FILE-SRV-01.meridianhcs.local",
+      "session_id": 9,
+      "process_guid": "{1b54004d-a20a-6ae8-1d00-001026fba963}",
+      "winlogon_guid": "{1b54004d-a20c-6ae8-6e00-00008c1ea95a}",
+      "exit_after_start_seconds": 2289.704648,
+      "exit_after_winlogon_birth_seconds": 2287.972563,
+      "exit_after_winlogon_exit_seconds": 665.142177
+    },
+    {
+      "host": "FILE-SRV-01.meridianhcs.local",
+      "session_id": 10,
+      "process_guid": "{1b54004d-afb2-6ae8-be00-0000f1a746bc}",
+      "winlogon_guid": "{1b54004d-afb4-6ae8-fb02-0000fff95e9e}",
+      "exit_after_start_seconds": 4493.288337,
+      "exit_after_winlogon_birth_seconds": 4491.930337,
+      "exit_after_winlogon_exit_seconds": 765.993749
+    },
+    {
+      "host": "FILE-SRV-01.meridianhcs.local",
+      "session_id": 11,
+      "process_guid": "{1b54004d-b36d-6ae8-7d02-001080c45342}",
+      "winlogon_guid": "{1b54004d-b36e-6ae8-a600-00002fc5c4b0}",
+      "exit_after_start_seconds": 2593.137281,
+      "exit_after_winlogon_birth_seconds": 2591.82585,
+      "exit_after_winlogon_exit_seconds": 656.074126
+    },
+    {
+      "host": "MAIL-FIN-01.meridianhcs.local",
+      "session_id": 6,
+      "process_guid": "{bef5213c-9255-6ae8-bd02-0010bf4642ff}",
+      "winlogon_guid": "{bef5213c-9257-6ae8-5b00-00101fff9f22}",
+      "exit_after_start_seconds": 4055.307498,
+      "exit_after_winlogon_birth_seconds": 4053.799064,
+      "exit_after_winlogon_exit_seconds": 364.533769
+    },
+    {
+      "host": "MAIL-FIN-01.meridianhcs.local",
+      "session_id": 7,
+      "process_guid": "{bef5213c-9338-6ae8-b802-001014884f39}",
+      "winlogon_guid": "{bef5213c-9339-6ae8-f402-0000cd943ae3}",
+      "exit_after_start_seconds": 3998.131122,
+      "exit_after_winlogon_birth_seconds": 3996.63006,
+      "exit_after_winlogon_exit_seconds": 709.226539
+    },
+    {
+      "host": "MAIL-FIN-01.meridianhcs.local",
+      "session_id": 1,
+      "process_guid": "{bef5213c-973f-6ae8-9502-0010192e7237}",
+      "winlogon_guid": "{bef5213c-9740-6ae8-3d02-0000f2065b29}",
+      "exit_after_start_seconds": 14841.2251,
+      "exit_after_winlogon_birth_seconds": 14840.243532,
+      "exit_after_winlogon_exit_seconds": 0.429364
+    },
+    {
+      "host": "MAIL-FIN-01.meridianhcs.local",
+      "session_id": 8,
+      "process_guid": "{bef5213c-a203-6ae8-b800-001074b4bfa0}",
+      "winlogon_guid": "{bef5213c-a205-6ae8-1f02-0010667d9c21}",
+      "exit_after_start_seconds": 3388.040561,
+      "exit_after_winlogon_birth_seconds": 3385.880927,
+      "exit_after_winlogon_exit_seconds": 643.790581
+    },
+    {
+      "host": "MAIL-FIN-01.meridianhcs.local",
+      "session_id": 9,
+      "process_guid": "{bef5213c-ae52-6ae8-2600-00005128a220}",
+      "winlogon_guid": "{bef5213c-ae55-6ae8-b902-0010e9cf1b0f}",
+      "exit_after_start_seconds": 1644.217958,
+      "exit_after_winlogon_birth_seconds": 1642.09082,
+      "exit_after_winlogon_exit_seconds": 803.957865
+    },
+    {
+      "host": "MAIL-FIN-01.meridianhcs.local",
+      "session_id": 10,
+      "process_guid": "{bef5213c-cf68-6ae8-4002-000081e80c6a}",
+      "winlogon_guid": "{bef5213c-cf6a-6ae8-f202-00103f00afb1}",
+      "exit_after_start_seconds": null,
+      "exit_after_winlogon_birth_seconds": null,
+      "exit_after_winlogon_exit_seconds": null
+    },
+    {
+      "host": "WS-AJOHNSON-01.meridianhcs.local",
+      "session_id": 3,
+      "process_guid": "{fd907e59-9102-6ae8-2702-00007f451085}",
+      "winlogon_guid": "{fd907e59-9103-6ae8-2702-001086bd0faa}",
+      "exit_after_start_seconds": 6869.88823,
+      "exit_after_winlogon_birth_seconds": 6868.677999,
+      "exit_after_winlogon_exit_seconds": 0.525389
+    },
+    {
+      "host": "WS-AJOHNSON-01.meridianhcs.local",
+      "session_id": 2,
+      "process_guid": "{fd907e59-910a-6ae8-5c02-001075ccf913}",
+      "winlogon_guid": "{fd907e59-910b-6ae8-2900-000036d6c434}",
+      "exit_after_start_seconds": null,
+      "exit_after_winlogon_birth_seconds": null,
+      "exit_after_winlogon_exit_seconds": null
+    },
+    {
+      "host": "WS-AJOHNSON-01.meridianhcs.local",
+      "session_id": 4,
+      "process_guid": "{fd907e59-b3d2-6ae8-2502-0000c7f05ccc}",
+      "winlogon_guid": "{fd907e59-b3d3-6ae8-9b02-00008580747f}",
+      "exit_after_start_seconds": 9987.515831,
+      "exit_after_winlogon_birth_seconds": 9985.99419,
+      "exit_after_winlogon_exit_seconds": 858.819733
+    },
+    {
+      "host": "WS-DRAMIREZ-01.meridianhcs.local",
+      "session_id": 3,
+      "process_guid": "{5af96291-8bff-6ae8-a800-001040c29ff5}",
+      "winlogon_guid": "{5af96291-8c00-6ae8-8700-0010f9b299f5}",
+      "exit_after_start_seconds": 7056.650671,
+      "exit_after_winlogon_birth_seconds": 7055.569392,
+      "exit_after_winlogon_exit_seconds": 0.536448
+    },
+    {
+      "host": "WS-DRAMIREZ-01.meridianhcs.local",
+      "session_id": 1,
+      "process_guid": "{5af96291-8ed4-6ae8-b002-0000f2eabdd8}",
+      "winlogon_guid": "{5af96291-8ed5-6ae8-e302-001018ef3a62}",
+      "exit_after_start_seconds": null,
+      "exit_after_winlogon_birth_seconds": null,
+      "exit_after_winlogon_exit_seconds": null
+    },
+    {
+      "host": "WS-EBROOKS-01.meridianhcs.local",
+      "session_id": 2,
+      "process_guid": "{2fa70b62-8974-6ae8-aa00-0000441257de}",
+      "winlogon_guid": "{2fa70b62-8974-6ae8-af00-0010a419c6e6}",
+      "exit_after_start_seconds": null,
+      "exit_after_winlogon_birth_seconds": null,
+      "exit_after_winlogon_exit_seconds": null
+    },
+    {
+      "host": "WS-MCHEN-01.meridianhcs.local",
+      "session_id": 5,
+      "process_guid": "{7b2a0e3f-9138-6ae8-0702-00109652d532}",
+      "winlogon_guid": "{7b2a0e3f-913a-6ae8-7502-001084d0e864}",
+      "exit_after_start_seconds": null,
+      "exit_after_winlogon_birth_seconds": null,
+      "exit_after_winlogon_exit_seconds": null
+    },
+    {
+      "host": "WS-MCHEN-01.meridianhcs.local",
+      "session_id": 1,
+      "process_guid": "{7b2a0e3f-917c-6ae8-9f02-00002b68f680}",
+      "winlogon_guid": "{7b2a0e3f-917c-6ae8-1b02-0010ff4c7e18}",
+      "exit_after_start_seconds": 15219.433871,
+      "exit_after_winlogon_birth_seconds": 15218.864403,
+      "exit_after_winlogon_exit_seconds": 0.577942
+    },
+    {
+      "host": "WS-MCHEN-01.meridianhcs.local",
+      "session_id": 6,
+      "process_guid": "{7b2a0e3f-a1bd-6ae8-2502-00109f0a7bd0}",
+      "winlogon_guid": "{7b2a0e3f-a1be-6ae8-ee02-0000197b7f41}",
+      "exit_after_start_seconds": null,
+      "exit_after_winlogon_birth_seconds": null,
+      "exit_after_winlogon_exit_seconds": null
+    },
+    {
+      "host": "WS-PPATEL-01.meridianhcs.local",
+      "session_id": 2,
+      "process_guid": "{398565f9-af8c-6ae8-ca02-00106932eab4}",
+      "winlogon_guid": "{398565f9-af8d-6ae8-bb02-00109b324e30}",
+      "exit_after_start_seconds": null,
+      "exit_after_winlogon_birth_seconds": null,
+      "exit_after_winlogon_exit_seconds": null
+    },
+    {
+      "host": "WS-SMARTINEZ-01.meridianhcs.local",
+      "session_id": 5,
+      "process_guid": "{f613acc2-8b5e-6ae8-de00-00107119a4f2}",
+      "winlogon_guid": "{f613acc2-8b5f-6ae8-5c02-0000afeb4ad8}",
+      "exit_after_start_seconds": null,
+      "exit_after_winlogon_birth_seconds": null,
+      "exit_after_winlogon_exit_seconds": null
+    },
+    {
+      "host": "WS-SMARTINEZ-01.meridianhcs.local",
+      "session_id": 2,
+      "process_guid": "{f613acc2-9580-6ae8-0600-0000b138793a}",
+      "winlogon_guid": "{f613acc2-9581-6ae8-7302-0010c1129507}",
+      "exit_after_start_seconds": 4507.76393,
+      "exit_after_winlogon_birth_seconds": 4507.012554,
+      "exit_after_winlogon_exit_seconds": 0.521231
+    },
+    {
+      "host": "WS-SMARTINEZ-01.meridianhcs.local",
+      "session_id": 6,
+      "process_guid": "{f613acc2-9885-6ae8-2800-001031ff92e8}",
+      "winlogon_guid": "{f613acc2-9886-6ae8-9b02-0010a27332d9}",
+      "exit_after_start_seconds": null,
+      "exit_after_winlogon_birth_seconds": null,
+      "exit_after_winlogon_exit_seconds": null
+    }
+  ]
+}

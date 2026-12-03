@@ -1307,6 +1307,73 @@ class TestExplicitProxyVisibility:
         assert conn_event.network.resp_pkts > 0
         assert not emitters["zeek_ssl"].emit.called
 
+    @pytest.mark.parametrize(("seed", "resp_bytes"), [(45, None), (42, 200), (45, 10_000)])
+    def test_opaque_connect_carries_one_tls_payload_on_both_legs(
+        self, seed: int, resp_bytes: int | None
+    ) -> None:
+        from evidenceforge.utils.rng import generation_seed_scope, reset_thread_rng
+
+        with generation_seed_scope(seed):
+            reset_thread_rng(seed)
+            generator, emitters = _generator(
+                [
+                    NetworkSensor(
+                        type="network",
+                        name="both-sides",
+                        monitoring_segments=["workstations", "dmz"],
+                        direction="bidirectional",
+                        log_formats=["zeek"],
+                    )
+                ]
+            )
+            uid = generator.generate_connection(
+                src_ip="10.0.1.10",
+                dst_ip="93.184.216.34",
+                time=datetime(2024, 1, 15, 10, 0, tzinfo=UTC),
+                dst_port=443,
+                proto="tcp",
+                service="ssl",
+                duration=1.0,
+                orig_bytes=5000 if resp_bytes == 10_000 else resp_bytes,
+                resp_bytes=resp_bytes,
+                source_system=generator._ip_to_system["10.0.1.10"],
+                hostname="example.com",
+                conn_state="SF",
+                proxy=ProxyContext(
+                    client_ip="10.0.1.10",
+                    method="CONNECT",
+                    url="example.com:443",
+                    host="example.com",
+                    status_code=200,
+                    cs_bytes=400,
+                    sc_bytes=200,
+                    time_taken=1000,
+                    proxy_fqdn="PROXY-01.example.org",
+                    proxy_action="tunnel",
+                ),
+            )
+        connections = [
+            call.args[0]
+            for call in emitters["zeek_conn"].emit.call_args_list
+            if call.args[0].event_type == "connection"
+        ]
+        (client,) = [event for event in connections if event.network.zeek_uid == uid]
+        (origin,) = [event for event in connections if event.network.dst_port == 443]
+        assert origin.protocol.ssl.established
+        assert (
+            origin.network.orig_bytes == client.network.orig_bytes - client.protocol.proxy.cs_bytes
+        )
+        response_bytes = client.network.resp_bytes - client.protocol.proxy.sc_bytes
+        assert origin.network.resp_bytes == response_bytes
+        if origin.protocol.x509_chain:
+            from evidenceforge.generation.activity.tls_realism import tls_server_payload_budget
+
+            assert response_bytes >= tls_server_payload_budget(
+                zeek_uid=origin.network.zeek_uid,
+                ssl=origin.protocol.ssl,
+                chain=origin.protocol.x509_chain,
+            )
+
     def test_browser_proxy_user_agent_uses_user_process_instead_of_svchost(self):
         generator, emitters = _generator(
             [

@@ -1,0 +1,240 @@
+{
+  "loop-64": {
+    "windows_security_4624": {
+      "cohorts_with_four_rows_and_three_hours": 4,
+      "minimum_rate": 136.50573,
+      "maximum_rate": 136.584395,
+      "hosts": {
+        "DC-01": {
+          "rows": 161,
+          "unique_ids": 161,
+          "span_seconds": 21356.297679,
+          "id_units_per_second": 136.584395
+        },
+        "DC-02": {
+          "rows": 166,
+          "unique_ids": 166,
+          "span_seconds": 21046.879887,
+          "id_units_per_second": 136.550359
+        },
+        "FILE-SRV-01": {
+          "rows": 68,
+          "unique_ids": 68,
+          "span_seconds": 21263.825343,
+          "id_units_per_second": 136.50573
+        },
+        "MAIL-FIN-01": {
+          "rows": 4,
+          "unique_ids": 4,
+          "span_seconds": 8869.315746,
+          "id_units_per_second": 136.673227
+        },
+        "WS-AJOHNSON-01": {
+          "rows": 4,
+          "unique_ids": 4,
+          "span_seconds": 1433.952341,
+          "id_units_per_second": 136.554748
+        },
+        "WS-DRAMIREZ-01": {
+          "rows": 4,
+          "unique_ids": 4,
+          "span_seconds": 14580.523801,
+          "id_units_per_second": 136.531583
+        },
+        "WS-EBROOKS-01": {
+          "rows": 2,
+          "unique_ids": 2,
+          "span_seconds": 12540.846653,
+          "id_units_per_second": 136.529299
+        },
+        "WS-MCHEN-01": {
+          "rows": 12,
+          "unique_ids": 12,
+          "span_seconds": 9240.888577,
+          "id_units_per_second": 136.516525
+        },
+        "WS-PPATEL-01": {
+          "rows": 2,
+          "unique_ids": 2,
+          "span_seconds": 3531.92279,
+          "id_units_per_second": 135.520799
+        }
+      }
+    },
+    "linux_ecar_ssh": {
+      "cohorts_with_four_rows_and_three_hours": 7,
+      "minimum_rate": 136.44864,
+      "maximum_rate": 136.699702,
+      "hosts": {
+        "APP-INT-01": {
+          "rows": 10,
+          "unique_ids": 10,
+          "span_seconds": 18708.805,
+          "id_units_per_second": 136.44864
+        },
+        "DB-PROD-01": {
+          "rows": 4,
+          "unique_ids": 4,
+          "span_seconds": 14527.485,
+          "id_units_per_second": 136.468976
+        },
+        "FILE-LNX-01": {
+          "rows": 5,
+          "unique_ids": 5,
+          "span_seconds": 12424.272,
+          "id_units_per_second": 136.697184
+        },
+        "LOG-MON-01": {
+          "rows": 9,
+          "unique_ids": 9,
+          "span_seconds": 18675.854,
+          "id_units_per_second": 136.49598
+        },
+        "MAIL-CLIN-01": {
+          "rows": 5,
+          "unique_ids": 5,
+          "span_seconds": 10890.074,
+          "id_units_per_second": 136.572809
+        },
+        "MAIL-EDGE-01": {
+          "rows": 4,
+          "unique_ids": 4,
+          "span_seconds": 13356.775,
+          "id_units_per_second": 136.638223
+        },
+        "PROXY-01": {
+          "rows": 2,
+          "unique_ids": 2,
+          "span_seconds": 5615.087,
+          "id_units_per_second": 136.586664
+        },
+        "WEB-EXT-01": {
+          "rows": 6,
+          "unique_ids": 6,
+          "span_seconds": 14833.134,
+          "id_units_per_second": 136.699702
+        }
+      }
+    },
+    "lifecycle": {
+      "windows_matched_closes": 418,
+      "windows_reversed_closes": 0
+    }
+  },
+  "loop-65": {
+    "windows_security_4624": {
+      "cohorts_with_four_rows_and_three_hours": 3,
+      "minimum_rate": 124.458884,
+      "maximum_rate": 192.438895,
+      "hosts": {
+        "DC-01": {
+          "rows": 135,
+          "unique_ids": 135,
+          "span_seconds": 20866.654891,
+          "id_units_per_second": 192.438895
+        },
+        "DC-02": {
+          "rows": 134,
+          "unique_ids": 134,
+          "span_seconds": 20941.028225,
+          "id_units_per_second": 124.458884
+        },
+        "FILE-SRV-01": {
+          "rows": 67,
+          "unique_ids": 67,
+          "span_seconds": 21263.824914,
+          "id_units_per_second": 141.457899
+        },
+        "MAIL-FIN-01": {
+          "rows": 2,
+          "unique_ids": 2,
+          "span_seconds": 2824.218621,
+          "id_units_per_second": 131.262147
+        },
+        "WS-AJOHNSON-01": {
+          "rows": 4,
+          "unique_ids": 4,
+          "span_seconds": 8536.187834,
+          "id_units_per_second": 146.109953
+        },
+        "WS-DRAMIREZ-01": {
+          "rows": 3,
+          "unique_ids": 3,
+          "span_seconds": 11388.869363,
+          "id_units_per_second": 186.432203
+        },
+        "WS-EBROOKS-01": {
+          "rows": 3,
+          "unique_ids": 3,
+          "span_seconds": 17.942996,
+          "id_units_per_second": 117.093043
+        },
+        "WS-MCHEN-01": {
+          "rows": 5,
+          "unique_ids": 5,
+          "span_seconds": 6245.003497,
+          "id_units_per_second": 121.376233
+        }
+      }
+    },
+    "linux_ecar_ssh": {
+      "cohorts_with_four_rows_and_three_hours": 7,
+      "minimum_rate": 119.071968,
+      "maximum_rate": 180.96796,
+      "hosts": {
+        "APP-INT-01": {
+          "rows": 10,
+          "unique_ids": 10,
+          "span_seconds": 18358.109,
+          "id_units_per_second": 121.570637
+        },
+        "DB-PROD-01": {
+          "rows": 5,
+          "unique_ids": 5,
+          "span_seconds": 17656.347,
+          "id_units_per_second": 173.792801
+        },
+        "FILE-LNX-01": {
+          "rows": 7,
+          "unique_ids": 7,
+          "span_seconds": 17585.334,
+          "id_units_per_second": 176.378339
+        },
+        "LOG-MON-01": {
+          "rows": 4,
+          "unique_ids": 4,
+          "span_seconds": 21484.049,
+          "id_units_per_second": 119.071968
+        },
+        "MAIL-CLIN-01": {
+          "rows": 5,
+          "unique_ids": 5,
+          "span_seconds": 11007.827,
+          "id_units_per_second": 180.96796
+        },
+        "MAIL-EDGE-01": {
+          "rows": 4,
+          "unique_ids": 4,
+          "span_seconds": 13404.915,
+          "id_units_per_second": 164.738754
+        },
+        "PROXY-01": {
+          "rows": 2,
+          "unique_ids": 2,
+          "span_seconds": 10957.546,
+          "id_units_per_second": 124.324917
+        },
+        "WEB-EXT-01": {
+          "rows": 8,
+          "unique_ids": 8,
+          "span_seconds": 19729.321,
+          "id_units_per_second": 126.787384
+        }
+      }
+    },
+    "lifecycle": {
+      "windows_matched_closes": 348,
+      "windows_reversed_closes": 0
+    }
+  }
+}

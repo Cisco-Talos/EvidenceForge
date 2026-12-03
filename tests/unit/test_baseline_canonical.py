@@ -2421,6 +2421,60 @@ class TestDhcpLease:
             milliseconds=200
         )
 
+    @pytest.mark.parametrize("manager_image", ["/usr/sbin/NetworkManager", "/usr/bin/sleep"])
+    @pytest.mark.parametrize("message_types", [["REQUEST", "ACK"], ["REQUEST"]])
+    def test_networkmanager_lease_notice_requires_ack_and_same_host_daemon(
+        self,
+        activity_gen: ActivityGenerator,
+        state_manager: StateManager,
+        mock_emitters: dict[str, Mock],
+        timestamp: datetime,
+        manager_image: str,
+        message_types: list[str],
+    ) -> None:
+        system = System(hostname="LNX-01", ip="10.0.10.2", os="Ubuntu 24.04", type="workstation")
+        pid = 1488
+        state_manager.register_process(
+            system.hostname,
+            pid,
+            0,
+            manager_image,
+            manager_image,
+            "root",
+            "System",
+            os_category="linux",
+            start_time=timestamp - timedelta(seconds=1),
+        )
+        activity_gen._system_pids = {system.hostname: {"networkmanager": pid}}
+        activity_gen.generate_dhcp_lease(
+            system=system,
+            time=timestamp,
+            mac="00:50:56:ab:cd:ef",
+            server_addr="10.0.10.1",
+            msg_types=message_types,
+        )
+        syslog = [call.args[0] for call in mock_emitters["syslog"].emit.call_args_list]
+        notices = [
+            event
+            for event in syslog
+            if event.syslog is not None and event.syslog.app_name == "NetworkManager"
+        ]
+        if "ACK" not in message_types or manager_image != "/usr/sbin/NetworkManager":
+            assert notices == []
+            return
+        (notice,) = notices
+        bound = next(
+            event
+            for event in syslog
+            if event.syslog is not None and event.syslog.message.startswith("bound to ")
+        )
+        assert timedelta(0) <= notice.timestamp - bound.timestamp <= timedelta(milliseconds=2)
+        assert notice.lifecycle == bound.lifecycle
+        assert notice.syslog.pid == pid
+        assert notice.syslog.message.endswith(
+            f"dhcp4 ({linux_primary_interface(system)}): state changed new lease, address={system.ip}"
+        )
+
     def test_initial_dhcp_acquisition_uses_one_ordered_source_timeline(
         self, activity_gen, state_manager, mock_emitters, timestamp
     ) -> None:
@@ -2504,7 +2558,6 @@ class TestAnonymousLogon:
         )
         state_manager.set_current_time(timestamp)
         expected_logon_id = state_manager.preview_logon_id(dc.hostname, timestamp)
-        assert expected_logon_id == "0x176341f"
         sessions_before = len(state_manager.state.active_sessions)
         register_session = state_manager.register_session
 

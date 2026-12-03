@@ -1,0 +1,189 @@
+{
+  "delivery_rows": 62,
+  "component_sums_outside_rounding": 0,
+  "local_rows_with_nonzero_connection_setup": 29,
+  "queue_arrival_to_active": {
+    "comparable_groups": 6,
+    "inconsistent_groups": [
+      {
+        "scope": [
+          "MAIL-CLIN-01",
+          "9BD17880B1"
+        ],
+        "parts": [
+          0.32,
+          0.29,
+          1.69
+        ]
+      },
+      {
+        "scope": [
+          "MAIL-CLIN-01",
+          "BFCB0EA5C0D"
+        ],
+        "parts": [
+          0.19,
+          2.83
+        ]
+      },
+      {
+        "scope": [
+          "MAIL-EDGE-01",
+          "F9E843FA40"
+        ],
+        "parts": [
+          0.52,
+          2.21,
+          1.1
+        ]
+      },
+      {
+        "scope": [
+          "MAIL-EDGE-01",
+          "6CCE75CDD7C"
+        ],
+        "parts": [
+          0.35,
+          0.23,
+          0.36
+        ]
+      },
+      {
+        "scope": [
+          "MAIL-EDGE-01",
+          "9935F87760E"
+        ],
+        "parts": [
+          0.23,
+          0.24,
+          2.02,
+          1.27
+        ]
+      },
+      {
+        "scope": [
+          "MAIL-EDGE-01",
+          "680CEB4BD"
+        ],
+        "parts": [
+          0.45,
+          2.26
+        ]
+      }
+    ]
+  },
+  "local_pickup": {
+    "comparable_groups": 3,
+    "inconsistent_groups": [
+      {
+        "scope": [
+          "MAIL-CLIN-01",
+          "9BD17880B1",
+          "707466"
+        ],
+        "parts": [
+          [
+            0.32,
+            0.14,
+            0.2
+          ],
+          [
+            0.29,
+            0.11,
+            0.29
+          ]
+        ]
+      },
+      {
+        "scope": [
+          "MAIL-EDGE-01",
+          "6CCE75CDD7C",
+          "2296658"
+        ],
+        "parts": [
+          [
+            0.35,
+            0.16,
+            0.11
+          ],
+          [
+            0.23,
+            0.07,
+            0.28
+          ],
+          [
+            0.36,
+            0.06,
+            0.21
+          ]
+        ]
+      },
+      {
+        "scope": [
+          "MAIL-EDGE-01",
+          "9935F87760E",
+          "2327256"
+        ],
+        "parts": [
+          [
+            0.23,
+            0.14,
+            0.19
+          ],
+          [
+            0.24,
+            0.07,
+            0.28
+          ]
+        ]
+      }
+    ]
+  },
+  "smtp_setup": {
+    "comparable_groups": 2,
+    "inconsistent_groups": [
+      {
+        "scope": [
+          "MAIL-EDGE-01",
+          "F9E843FA40",
+          "2295180",
+          "mail-fin.meridianhcs.com[10.10.2.27]:25",
+          "250 2.6.0 <notices-b9dac45a-8235363@benefits-serviceportal.com> [InternalId=653158520] Queued mail for delivery"
+        ],
+        "parts": [
+          [
+            2.21,
+            1.05,
+            0.75
+          ],
+          [
+            1.1,
+            0.32,
+            3.49
+          ]
+        ]
+      },
+      {
+        "scope": [
+          "MAIL-EDGE-01",
+          "9935F87760E",
+          "2295180",
+          "mail-fin.meridianhcs.com[10.10.2.27]:25",
+          "250 2.1.5 004FD32924 queued for delivery"
+        ],
+        "parts": [
+          [
+            2.02,
+            0.99,
+            2.12
+          ],
+          [
+            1.27,
+            1.09,
+            1.13
+          ]
+        ]
+      }
+    ]
+  }
+}

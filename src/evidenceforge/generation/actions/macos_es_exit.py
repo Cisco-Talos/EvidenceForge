@@ -41,7 +41,6 @@ from evidenceforge.generation.macos_installed_filesystem import MacosInstalledFi
 from evidenceforge.generation.state_manager import ActionCohortMaterializationPlan
 from evidenceforge.generation.timing.macos import MacosBootClock
 from evidenceforge.models.exceptions import StateError
-from evidenceforge.utils.time import ensure_utc
 
 
 @dataclass(frozen=True, slots=True)
@@ -211,14 +210,15 @@ def _exit_record(
             collection=process,
             version=version,
         )
+    timestamp = clock.project_occurrence(at)
     record = EndpointSecurityRecord(
         schema_version=1,
         version=version,
         event_type=15,
         action_type=1,
         action=action,
-        time=ensure_utc(at).strftime("%Y-%m-%dT%H:%M:%S.%f") + "000Z",
-        mach_time=clock.ticks_at(at),
+        time=timestamp.wall_time,
+        mach_time=timestamp.mach_time,
         seq_num=observation.seq_num,
         global_seq_num=observation.global_seq_num,
         thread=ESThread(thread_id=thread.tid),

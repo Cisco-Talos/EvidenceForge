@@ -1,0 +1,13 @@
+{
+  "changed_rows": {
+    "MAC-MROSS-01.meridianhcs.local": 36,
+    "MAC-MROSS-02.meridianhcs.local": 26
+  },
+  "field_differences": {
+    "stat.st_ino": 79,
+    "stat.st_atimespec": 79,
+    "stat.st_mtimespec": 79,
+    "stat.st_ctimespec": 79,
+    "stat.st_birthtimespec": 79
+  }
+}

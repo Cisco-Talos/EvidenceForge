@@ -31,6 +31,7 @@ _MIN_UNLOCK_GAP_SECONDS = 60
 _MAX_UNLOCK_GAP_SECONDS = 86_400
 _MACHINE_ACCOUNT_LOGOFF_DELAY_MAX_SECONDS = 30.0
 _MACHINE_ACCOUNT_ENDPOINT_FORMATS = ("ecar", "windows_event_security")
+REMOTE_AUTH_FAILURE_MINIMUM_TAIL_SECONDS = 0.012
 
 
 def load_windows_auth_realism() -> dict[str, Any]:
@@ -106,10 +107,10 @@ def remote_auth_transport_max_duration_seconds(
     source_profiles = config.sources.get(source, config.defaults)
     profile_name = source_profiles.success if outcome == "success" else source_profiles.failure
     maximum_seconds = config.profiles[profile_name].maximum_seconds
-    # Successful transports are planned around the authentication anchor. If
-    # an overlay's configured maximum is shorter than the sampled lead, the
-    # owner extends the transport to close at least 250 ms after authentication.
-    return max(maximum_seconds, 0.25) if outcome == "success" else maximum_seconds
+    # The transport starts before authentication. A short configured maximum
+    # still leaves the modeled completion tail after that anchor.
+    minimum_tail = 0.25 if outcome == "success" else REMOTE_AUTH_FAILURE_MINIMUM_TAIL_SECONDS
+    return max(maximum_seconds, minimum_tail)
 
 
 def machine_account_authentication_close_bound_seconds(
