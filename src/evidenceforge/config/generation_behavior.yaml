@@ -1,7 +1,7 @@
 schema_version: '1.0'
-current_revision: 637
+current_revision: 638
 history_start_revision: 1
-behavior_surface_sha256: 2f6cd37845928a5c64aef08a7f17a632c1f369d87914a624e8e9bd305179e7c9
+behavior_surface_sha256: 9de902f94b836a0ef38a1ec32a73559d1d71a73ec4c7f5a54ccc56eb83b0d5c0
 changes:
 - revision: 1
   id: initial-generation-behavior-contract
@@ -7321,3 +7321,15 @@ changes:
   - zeek_conn
   summary: Bind prepared Mac files before projection, decode frozen ASA metadata, retain SMB
     source timing in ground truth, and preserve audit, SSH child, and SMTP process ordering.
+- revision: 638
+  id: authored-ssh-inherited-process-ref
+  impact: localized
+  domains:
+  - ssh-session-lifecycle
+  formats:
+  - ecar
+  - macos_endpoint_security
+  - syslog
+  - zeek_conn
+  summary: Keep the authored SSH session active through dependents of a named parent that
+    inherited the remote session in a later storyline group.

@@ -2411,8 +2411,6 @@ class StorylineMixin:
             for spec in following
             if spec.type == "process" and spec.process_ref is not None
         }
-        if not refs:
-            return required
         nominal = ensure_utc(self._parse_storyline_time(group.time))
         planner = StorylineTimingPlanner(self.activity_generator.timing_runtime)
         later_groups = sorted(
@@ -2434,7 +2432,13 @@ class StorylineMixin:
             for index, spec in enumerate(candidate.events):
                 if spec.type in {"ssh_session", "rdp_session", "logon"}:
                     return required
-                if spec.type != "process" or spec.parent_ref not in refs:
+                if spec.type != "process":
+                    continue
+                if spec.parent_ref is None and spec.process_ref is not None:
+                    # An unqualified process on this actor and host inherits the
+                    # live authored session and can become a later named parent.
+                    refs.add(spec.process_ref)
+                if spec.parent_ref not in refs:
                     continue
                 spacing = candidate.event_spacing
                 if spacing is not None and spacing.mode == "explicit_offsets":
