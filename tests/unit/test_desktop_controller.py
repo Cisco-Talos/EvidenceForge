@@ -401,14 +401,21 @@ def _fake_cli(tmp_path: Path) -> Path:
         "    progress = pathlib.Path(args[args.index('--progress-jsonl') + 1])\n"
         "    progress.parent.mkdir(parents=True, exist_ok=True)\n"
         "    (root / '.eforge-generation').mkdir(exist_ok=True)\n"
-        "    if '--resume' in args:\n"
-        "        (root / 'suspend-request').unlink(missing_ok=True)\n"
+        "    resumed = '--resume' in args\n"
+        "    request = root / 'suspend-request'\n"
+        "    if resumed:\n"
+        "        request.unlink(missing_ok=True)\n"
         "    for number in range(1, 9):\n"
         "        with progress.open('a') as stream:\n"
         "            stream.write(json.dumps({'schema_version': 1, 'event': 'hour_progress', "
         "'data': {'hour': number, 'total_hours': 8, 'completed_simulated_hours': number, "
         "'total_simulated_hours': 8}}) + '\\n')\n"
-        "        if (root / 'suspend-request').exists():\n"
+        "        if not resumed:\n"
+        "            deadline = time.monotonic() + 60\n"
+        "            while not request.is_file():\n"
+        "                if time.monotonic() >= deadline:\n"
+        "                    sys.exit('No suspension request reached the fake generator')\n"
+        "                time.sleep(.02)\n"
         "            checkpoint = root / '.eforge-generation'\n"
         "            (checkpoint / 'CURRENT.json').write_text(json.dumps({\n"
         "                'recoveries': [{'sequence': 1, 'manifest_sha256': '0' * 64}]}))\n"
@@ -418,20 +425,28 @@ def _fake_cli(tmp_path: Path) -> Path:
         "                'cursor': {'phase': 'tail', 'completed_simulated_hours': number,\n"
         "                           'next_hour': None}}))\n"
         "            sys.exit(0)\n"
-        "        time.sleep(.12)\n"
         "    (root / 'GENERATION_MANIFEST.json').write_text('{}')\n",
         encoding="utf-8",
     )
     return script
 
 
-def _wait_for(predicate: Callable[[], bool], *, timeout: float = 8) -> None:
+def _wait_for(predicate: Callable[[], bool], description: str, *, store: JobStore) -> None:
+    timeout = 30
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
         if predicate():
             return
         time.sleep(0.05)
-    raise AssertionError("Timed out waiting for desktop job state")
+    jobs = store.load_generations()
+    states = [(job.status, job.status_message) for job in jobs]
+    logs = [store.directory / "controller.log", *(job.log_file for job in jobs)]
+    tails = [
+        f"{log.name}: {log.read_text(encoding='utf-8', errors='replace')[-1000:]}"
+        for log in logs
+        if log.is_file()
+    ]
+    raise AssertionError(f"Timed out waiting for {description}. Jobs: {states}. Logs: {tails}")
 
 
 def test_background_controller_checkpoints_after_handoff(
@@ -450,18 +465,36 @@ def test_background_controller_checkpoints_after_handoff(
     jobs.save_generation(generation)
     jobs.write_control(ControlIntent(action="open"))
     controller.ensure_controller(directory)
-    _wait_for(lambda: jobs.load_generations()[0].status == "running")
-    intent = ControlIntent(action="pause", settings=AppSettings(close_action="pause"))
-    jobs.write_control(intent)
-    _wait_for(lambda: jobs.acknowledged(intent.id))
-    _wait_for(lambda: jobs.load_generations()[0].status == "paused")
-    paused = jobs.load_generations()[0]
-    assert paused.progress_file.is_file()
-    assert not (paused.output_root / "GENERATION_MANIFEST.json").exists()
-    jobs.write_control(ControlIntent(action="resume"))
-    controller.ensure_controller(directory)
-    _wait_for(lambda: jobs.load_generations()[0].status == "completed")
-    assert (paused.output_root / "GENERATION_MANIFEST.json").exists()
+    try:
+        _wait_for(
+            lambda: (
+                jobs.load_generations()[0].status == "running"
+                and generation.progress_file.is_file()
+            ),
+            "the detached generator to report progress",
+            store=jobs,
+        )
+        intent = ControlIntent(action="pause", settings=AppSettings(close_action="pause"))
+        jobs.write_control(intent)
+        _wait_for(lambda: jobs.acknowledged(intent.id), "the pause acknowledgment", store=jobs)
+        _wait_for(
+            lambda: jobs.load_generations()[0].status == "paused",
+            "the saved checkpoint",
+            store=jobs,
+        )
+        paused = jobs.load_generations()[0]
+        assert paused.progress_file.is_file()
+        assert not (paused.output_root / "GENERATION_MANIFEST.json").exists()
+        jobs.write_control(ControlIntent(action="resume"))
+        controller.ensure_controller(directory)
+        _wait_for(
+            lambda: jobs.load_generations()[0].status == "completed",
+            "the resumed generation to finish",
+            store=jobs,
+        )
+        assert (paused.output_root / "GENERATION_MANIFEST.json").exists()
+    finally:
+        jobs.write_control(ControlIntent(action="kill"))
 
 
 def test_failed_evaluation_preserves_cli_capacity_error_instead_of_empty_json(
