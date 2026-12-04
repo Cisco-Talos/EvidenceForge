@@ -158,10 +158,21 @@ def test_delayed_multipart_upload_keeps_its_foreground_client(
         formats=["ecar", "zeek"],
     )
     scenario.environment.systems[0].os = "Ubuntu 24.04"
-    # Include the foreground shell's scheduled start and the response close.
+    # Establish the foreground session before launching the delayed upload.
     scenario.time_window.duration = "6m"
     scenario.storyline[0].event_spacing = EventSpacingConfig(
         mode="explicit_offsets", offsets=["0s", "32s"]
+    )
+    scenario.storyline.insert(
+        0,
+        StorylineEvent(
+            id="local-session",
+            time="+5s",
+            actor="alice",
+            system="WS01",
+            activity="Open the local session for the upload",
+            events=[{"type": "logon", "logon_type": 2}],
+        ),
     )
     if explicit_proxy:
         scenario.environment.proxy = ProxyConfig(mode="explicit")
