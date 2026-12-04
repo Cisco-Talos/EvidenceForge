@@ -1,7 +1,7 @@
 # Copyright (c) 2026 Cisco Systems, Inc. and its affiliates
 # SPDX-License-Identifier: MIT
 
-"""Deterministic standards-valid public cryptographic material registry."""
+"""Deterministic public cryptographic material for generated evidence."""
 
 from __future__ import annotations
 
@@ -31,7 +31,10 @@ from evidenceforge.events.cryptography import (
     DkimKeyPlan,
     OcspCertificateStatus,
 )
-from evidenceforge.generation.rsa_material import deterministic_rsa_public_numbers
+from evidenceforge.generation.rsa_material import (
+    deterministic_rsa_public_numbers,
+    synthetic_tls_rsa_public_numbers,
+)
 from evidenceforge.models.exceptions import StateError
 from evidenceforge.utils.rng import _stable_seed
 
@@ -63,6 +66,9 @@ _TLS_PREPARATION_POINT_RETAINED_BYTES = 1_024 + (2 * _MAX_TLS_MATERIAL_POINT_RET
 _DEFAULT_TLS_MATERIAL_CAPACITY = 100_000
 _MAX_TLS_PREPARATION_ID = (1 << 64) - 1
 _MAX_TLS_MATERIAL_POINT_GENERATION = (1 << 64) - 1
+_LEGACY_TLS_RSA_DERIVATION = "factored"
+_SYNTHETIC_TLS_RSA_DERIVATION = "synthetic"
+_TLS_CERTIFICATE_KEY_PREFIXES = ("certificate:", "certificate_authority:")
 
 
 class CryptographicMaterialCapacityError(StateError):
@@ -708,6 +714,7 @@ class CryptographicMaterialRegistry:
         self._tls_material_lock = RLock()
         self._tls_preparation_secret = secrets.token_bytes(32)
         self._next_tls_preparation_id = 1
+        self._tls_rsa_derivation: Literal["factored", "synthetic"] = _SYNTHETIC_TLS_RSA_DERIVATION
         self._tls_point_generations: dict[_TlsMaterialPoint, int] = {}
         # Deletes are not part of today's public TLS registry contract.  The
         # separate tombstone map nevertheless preserves the last generation if
@@ -1888,8 +1895,8 @@ class CryptographicMaterialRegistry:
             self._publish_tls_material_locked("public_key", cache_key, spki)
             return spki
 
-    @staticmethod
     def _build_public_key_spki(
+        self,
         identity: str,
         *,
         normalized_type: CertificateKeyType,
@@ -1899,7 +1906,12 @@ class CryptographicMaterialRegistry:
 
         seed = f"cryptographic_public_key:{identity}:{normalized_type}:{normalized_size}"
         if normalized_type == "rsa":
-            public_key = deterministic_rsa_public_numbers(seed, normalized_size).public_key()
+            build_rsa_numbers = deterministic_rsa_public_numbers
+            if self._tls_rsa_derivation == _SYNTHETIC_TLS_RSA_DERIVATION and identity.startswith(
+                _TLS_CERTIFICATE_KEY_PREFIXES
+            ):
+                build_rsa_numbers = synthetic_tls_rsa_public_numbers
+            public_key = build_rsa_numbers(seed, normalized_size).public_key()
         else:
             order = _EC_ORDERS[normalized_size]
             scalar_bytes = hashlib.sha512(seed.encode()).digest()

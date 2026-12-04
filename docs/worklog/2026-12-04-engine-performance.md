@@ -1,0 +1,328 @@
+# EvidenceForge engine performance
+
+## Iteration-test evaluator baseline
+
+The `codex/engine-performance` branch starts from `dev` at `89b3157a`. The engine,
+iteration-test authored inputs, and dependency lock match `v3.0.0`. The first
+measurement uses the full canonical iteration-test workload with seed 42, two
+hours of warm-up, six hours of collection, and the default output target. Scenario
+validation found zero errors. Resolution captured the packaged
+`evidenceforge/technology@1.0.0` industry pack and the effective configuration.
+The resolved input was generated once on the primary Mac with Python 3.12.12.
+The bundle contains 166 hashed files and 159,949,246 logical bytes including the
+manifest. Its manifest SHA-256 is
+`d8da8b895b53b6f3df7ac74d7c3a4d6a333d9e3526c98333b033074ba0f9b81e`.
+
+The local evidence is under
+`.artifacts/performance/iteration-eval-2026-12-04.CSCw9w/`. The directory holds
+validation and generation metadata, the frozen authoritative bundle, the benchmark
+launcher, JSON reports and measurements, and the cProfile capture. The bundle
+and measurements are local ignored artifacts. The staged evaluation checkout
+on the dedicated benchmark Mac is pinned to the same commit on
+`codex/engine-performance`. It uses macOS 27.0.1 on Apple Silicon
+(MacBookPro18,2, 10 logical CPUs) and Python 3.12.16 with the locked dependencies.
+The launcher records the commit, manifest and resolved-input hashes, lockfile
+hash, evaluator path, process CPU time, and periodic system CPU and load samples.
+
+The protocol uses three fresh evaluator processes at the default 256 MiB
+working-state threshold, then one cProfile run for attribution. The evaluator
+verifies the same immutable bundle each time. Process RSS is sampled externally
+at 50 ms and scratch usage at 200 ms. The scratch and platform temporary paths
+are private to each run. Filesystem caches may be warm. cProfile elapsed times
+include tracing cost. Report comparisons ignore only the evaluation timestamp
+and workspace resource diagnostics.
+
+| Trial | Process wall | Evaluator CPU | Peak sampled RSS | Peak sampled scratch, allocated |
+| --- | ---: | ---: | ---: | ---: |
+| 1 | 118.324 s | 117.817 s | 484.1 MiB | 256.6 MiB |
+| 2 | 114.502 s | 114.482 s | 402.4 MiB | 256.0 MiB |
+| 3 | 114.799 s | 114.757 s | 402.7 MiB | 256.7 MiB |
+
+Median total wall time was 114.799 s. Median phase times were 42.883 s for
+Plausibility, 34.606 s for Causality, 31.309 s for ingestion, 2.457 s for Timing,
+and 0.534 s for bundle verification. The remaining time covered setup, scenario
+compilation, report writing, and cleanup. Paired with the first run, the other
+unprofiled reports matched. All three verified the authoritative manifest and
+passed acceptance at 98.2637/100 on 140,418 records across 24 populated sources.
+All used SQLite spill and removed the scratch files. The observation manifest
+was loaded.
+
+The interval ending at the Anomaly Rate sub-score callback took about 40.5 s
+and includes shared ground-truth agreement preparation inside Plausibility.
+The first Causality callback, Causal Ordering, arrived about 30.1 s after the
+pillar started, including setup before that sub-score. The later Ground Truth Agreement
+pillar reuses the cached result, so its own 0.01 s timer does not represent all
+of the agreement work. See `src/evidenceforge/evaluation/pillars/plausibility.py`
+and `src/evidenceforge/evaluation/pillars/ground_truth.py`.
+
+## Profile attribution
+
+The three timed runs were within 3.4% of one another on the research Mac.
+Evaluator CPU time was within 0.51 s of process wall in each. Median sampled
+host CPU utilization was 11.3% during the three runs on the 10-core host.
+
+The separate cProfile capture contains 240.509 profiled seconds. These are
+inclusive call-path timings where stated and can overlap. Use the unprofiled
+runs for the baseline wall-clock figure.
+
+- **Ground-truth candidate matching.** `evaluate_ground_truth` took 92.985 s
+  inclusive under Plausibility. `_fields_match` accounted for 56.519 s inclusive
+  over 4,908,054 calls, overwhelmingly in two candidate scans in
+  `ground_truth_agreement.py`. Reducing the candidate set before field matching
+  is the largest first experiment. Preserve selector alternatives, normalized
+  field comparisons, and exact match ordering.
+- **Causality email trace lookup.** Eight `_search_for_email_event` calls took
+  27.510 s inclusive, about 58% of the profiled Causality pillar. They scan
+  all source families even though each email event can match only a subset.
+  Restrict candidate sources before decoding, then measure an indexed lookup
+  while checking report equality. Preserve exact-identity fallback semantics.
+- **Repeated SQLite record hydration.** `EvaluationWorkspace.decode` took
+  43.131 s inclusive across all phases. The workspace issued 2,486,725 record
+  decompressions, or about 17.7 per input row in aggregate. Reducing repeated
+  retrieval and decoding addresses both time and scratch I/O without relying
+  on a larger memory budget. Benchmark ingestion in isolation if this remains
+  substantial after eliminating redundant scoring scans.
+
+The standalone cProfile command captured the complete call graph and quality
+report. Its script namespace caused Pydantic to reject the final benchmark
+metrics model, so that invocation has no metrics footer. An independent
+comparison confirmed the profile's complete quality report matched the timed
+reference with the documented exclusions. The local benchmark launcher now
+imports the benchmark as a normal module for profiling. Profiled measurement
+serialization passed a targeted smoke check on the research Mac.
+
+## Evaluation follow-ups
+
+Generation is the immediate focus. Keep the frozen bundle and the three
+evaluation reports as the reference for these later experiments.
+
+1. Narrow the candidate sets used by ground-truth field matching before
+   decoding or comparing full records. Preserve selector alternatives, exact
+   identity and field matching, and the current candidate ordering.
+2. Filter email trace searches to eligible source formats before iterating
+   their records. If needed, test an indexed lookup that preserves identity
+   matches outside the ordinary time window and the existing fallback order.
+3. After reducing scans, compare the original and optimized evaluator on the
+   same bundle at 256 MiB and at the first tested budget that avoids spill, if
+   feasible. Measure wall time, phase time, peak process RSS, scratch usage,
+   spill status, and record reloads. Require report equality with the baseline
+   apart from the evaluation timestamp and workspace resource diagnostics.
+4. If the larger workload still spills and repeat decoding remains material,
+   measure cache hits and reloads before testing a different allocation within
+   the memory budget. The threshold covers estimated retained working state.
+   The decoded-record cache is capped at 32 MiB at budgets of 256 MiB and above.
+
+The historical [256/512 MiB comparison](2026-11-11-streaming-evaluation.md#current-acceptance-measurements)
+observed 56.532 s and 401 MiB peak RSS at 256 MiB, versus 53.053 s and 637 MiB
+at 512 MiB. These runs overlapped routine tests. They motivate measuring the
+tradeoff on the frozen reference before changing the default.
+
+## Generation priorities
+
+The local bundle creation took 563.22 s on the primary Mac during normal desktop
+use. The subsequent research Mac measurements below establish the initial
+generation reference and phase attribution.
+
+- Start with the unchanged six-hour `iteration-test` and record whole-process
+  wall time, CPU, peak RSS, and working disk. Use a separate `--profile` run for
+  system traffic, canonical state and timing, emitter work, and finalization.
+  The [September profile](2026-09-07-generation-performance-optimization.md#all-source-runs)
+  spent 746 of 874 profiled seconds in system traffic on its all-source fixture.
+  Recheck the current hot paths before choosing an implementation.
+- Time the engine and CLI manifest passes and the staged swap separately. Both
+  manifest writes hash the registered bundle on the CLI path. Test consolidating
+  the hashing if it is material. Preserve the final inventory and digests,
+  CLI overrides, bundle verification, and direct engine callers.
+- Use a longer copy of `iteration-test` with only the collection duration changed
+  when investigating checkpoint cadence, retained-state growth, or sorting.
+  Use Talus to verify shortlisted changes on its larger topology. Its
+  [qualification run](2026-12-03-release-3.0.0.md#local-bundled-scenario-qualification)
+  spent 98m generating. An earlier [Talus run](2026-11-27-talus-acceptance-files.md#november-30-talus-checkpoint-recovery)
+  spent about 11m finalizing after resume. Profile source publication on current
+  builds before extending the proven Windows Security and Sysmon batching
+  approach to other output paths.
+
+## Generation measurements on the benchmark Mac
+
+The frozen six-hour workload with two hours of warm-up ran sequentially at
+`89b3157a` under CPython 3.12.16 on the research Mac. The input SHA-256 was
+`87134855ef76ad3b72b4b97e798524952387709cb4e2e206a8a9a424e730dacb`.
+The two full CLI runs used fresh output roots and the default 24-hour cadence.
+The second used the engine's 100 Hz sampler and local diagnostic wrappers for
+low-frequency stage boundaries. RSS was sampled every 50 ms and allocated
+working disk every 500 ms. Local metadata and scripts are in
+`.artifacts/performance/iteration-gen-2026-12-04.hTTjDx/`.
+
+| Run | Process wall | Process CPU | Peak sampled RSS | Peak sampled allocated working disk |
+| --- | ---: | ---: | ---: | ---: |
+| Plain | 766.227 s | 785.697 s | 642.4 MiB | 274.4 MiB |
+| Profiled | 772.347 s | 780.614 s | 693.7 MiB | 301.0 MiB |
+
+Both bundles independently passed authoritative integrity verification. All
+166 deterministic registered files, including 116 data files, matched by
+SHA-256. The manifest metadata also matched after excluding creation time and
+the optional profile. The single plain/profiled pair measures wall time and
+attribution. More plain repeats would quantify run-to-run variation.
+
+- **Baseline.** The profile measured 712.249 s of baseline work, including
+  603.705 s in system traffic. The 67,456 main-thread samples had no drops.
+  Deterministic RSA primality testing accounted for 45,431 exclusive samples
+  (67.35%). One modular exponentiation line accounted for 40,723 samples
+  (60.37%). Proxy CONNECT TLS response sizing accounted for 28,598 RSA samples
+  and canonical network certificate preparation for another 14,201. Benchmark
+  a portable big-integer modular exponentiation backend against Python's
+  current `pow`, keeping the RNG stream and public material unchanged. Measure
+  cache misses and unused speculative material before changing cache behavior.
+  An exact sizing shortcut must account for chain selection using the leaf
+  fingerprint.
+- **Ground-truth ledger.** `record` accounted for 11.4% of inclusive samples and
+  includes `_bind_dns_use`, which accounted for 6.8% exclusive. Most DNS binding
+  samples fell on an already-indexed presence check. Reduce statement round
+  trips while preserving occurrence identity, single-use requests, tie order,
+  and application transport reuse. Re-rank this after improving RSA.
+- **Finalization.** Windows Security sealing took 39.524 of 47.560 s. Jinja
+  template compilation appeared in 2,945 of 3,335 Windows seal samples.
+  Investigate reusing an immutable compilation artifact while preserving
+  renderer isolation, exact XML, and retry/recovery. Windows Security's batched
+  publish step took 0.117 s. The two full-bundle hash passes took about 0.102 s
+  each, and the fresh staged swap took 0.002 s. Both are low priority for this
+  fixture.
+
+### Checkpoint diagnostic
+
+The two full runs reached zero scheduled 24-hour checkpoints. A separate
+instrumented run requested cooperative suspension at simulated hour four,
+after the two warm-up hours and two collection hours. It exited successfully
+and read-only recovery selected the new collection cursor at hour four. This
+was the first checkpoint, with 30 participant heads totaling 28,348,672 bytes.
+
+| Measured span | Wall time |
+| --- | ---: |
+| Entire checkpoint boundary | 3.618 s |
+| State retirement and barrier preparation | 1.294 s |
+| Participant preparation and acknowledgment, excluding the store | 1.784 s |
+| Store publication, including hashing and durable I/O | 0.533 s |
+
+Checkpoint publication already consumes immutable participant drafts. In a
+future prototype, one bounded background publisher could overlap that part
+with generation. Foreground capture still needs the exact emitter and state
+boundary. Acknowledgments must apply to the sealed sequence so subsequent
+events stay dirty, and the previous durable checkpoint remains recoverable
+until the new index is published. A fork of the live engine would also inherit
+emitter, SQLite, and lock state and require a separate Windows approach.
+
+The measured store phase accounts for about 15% of this boundary. Prioritize
+the generation CPU hotspots. If a late Talus checkpoint takes materially
+longer, compare owner preparation and publication separately before designing
+an asynchronous path.
+
+## TLS RSA material
+
+The first optimization derives deterministic, RSA-shaped public material for
+modeled TLS leaves and issuers. The generator emits certificate metadata,
+fingerprints and issuer hashes. It keeps the synthetic modulus inside the
+registry. Every observation of the same identity in a run reuses the same
+material. A certificate renewal can retain that material while changing its
+fingerprint. DKIM DNS records and generic RSA callers keep factored RSA
+material.
+
+Cryptographic checkpoint heads now record the derivation used by the run.
+The new reader loads legacy heads with the original derivation and preserves
+it through later checkpoints. Version 2 heads reference version 1 identity
+segments. Generation behavior revision 639 records the output change. Fresh
+runs can produce different fingerprints, file IDs, chain selections, and
+OCSP observations relative to 3.0.0.
+
+The tests introduced before the implementation reproduced prime searches in
+certificate preparation, OCSP, and checkpoint generation. The focused suite
+then passed 254 tests, including the legacy digest fixture, stable seeded
+identity and renewal, SHA-1 and SHA-256 OCSP request agreement, and DKIM
+modulus validation.
+
+### Iteration-test result
+
+The revision 639 candidate ran on the benchmark Mac with the same frozen input,
+Python 3.12.16, measurement launcher, and 24-hour cadence as the plain
+baseline. The candidate was an isolated archive of `89b3157a` with the
+production patch applied. That patch has SHA-256
+`e8186a0f9fc269a60877f3eaba5c6a3c63b4f440427ab28b15d4f75ec1ab91c6`.
+
+| Run | Process wall | Process CPU | Peak sampled RSS | Peak sampled allocated working disk |
+| --- | ---: | ---: | ---: | ---: |
+| Original | 766.227 s | 785.697 s | 642.4 MiB | 274.4 MiB |
+| Synthetic TLS material | 253.329 s | 253.039 s | 641.6 MiB | 274.6 MiB |
+
+That saves 512.898 s of wall time, a 66.94% reduction or 3.02× speedup.
+Median sampled host utilization was 12.2% during each run. The single
+before-and-after pair provides little evidence about memory or disk savings.
+Local timing and verification metadata are in
+`.artifacts/performance/tls-rsa-2026-12-04.Qwmdur/`. The full candidate bundle
+is retained on the benchmark Mac.
+
+Deterministic evaluation verified the candidate bundle and passed all 13
+applicable hard criteria. Overall quality was 98.625 on 142,517 records,
+compared with 98.264 on 140,418 baseline records. The emitted DKIM, OCSP and
+TLS-chain checks agreed on all 922 scorable candidate cases. Eight partial
+OCSP responses were unscored. The equivalent baseline probe agreed on 928 of
+930 scorable cases and found two OCSP request-to-response mismatches. The
+quality check used a fresh candidate corpus alongside checkpoint testing, so
+its wall time is outside the evaluation-performance comparison.
+
+A fresh process resumed the optimized run from simulated hour four. Both
+bundles passed authoritative hash verification and all 169 deterministic
+files matched, including 119 data files. The existing smaller fresh-process
+SIGINT and moved-bundle test also passed.
+
+A separate field comparison of those same bundles matched all 1,501 X.509
+fingerprints and every MD5, SHA-1, and SHA-256 value across 1,603 certificate
+file records, including matching absent values. It also matched 790 TLS
+certificate-chain references and the issuer hashes and serial numbers in 132
+OCSP responses and 140 HTTP requests with decoded DER bodies. The field counts
+are in `resume-fingerprint-comparison.json` alongside the timing artifacts.
+
+### Checkpoint creation and restore after the change
+
+The same low-frequency instrumentation measured the first hour-four
+checkpoint on the research Mac. Both runs had 30 participant heads.
+
+| Span | Original | Optimized |
+| --- | ---: | ---: |
+| Entire checkpoint boundary | 3.618 s | 3.498 s |
+| State retirement and barrier preparation | 1.294 s | 1.005 s |
+| Participant preparation and acknowledgment, excluding the store | 1.784 s | 1.967 s |
+| Store publication | 0.533 s | 0.518 s |
+| Fresh-process `checkpoint verify` | approx. 296.04 s | 12.18 s |
+
+The creation measurements are close. The checkpoint writer seals existing
+material identities. The restore reader reconstructs public material from
+those identities, so synthetic TLS material reduced full verification time
+by about 24×. Both verifications used the candidate engine and hydrated all
+30 participants in scratch. The legacy estimate uses the report file's
+creation and last-write timestamps and overlapped other verification work.
+The optimized run used `/usr/bin/time` and verified exact compatibility.
+The legacy checkpoint verified as load-compatible with material behavior
+drift. Its TLS identities retain the original derivation and normal resume
+confirmation applies. These are single measurements at hour four of
+`iteration-test`.
+
+### Talus generation estimate
+
+The frozen Talus qualification took 98m 23s to generate. The hour counter
+reached 48 at 86m 05s, leaving about 12m 18s outside the hour-generation
+progress span. Talus uses transparent proxying. Explicit proxy CONNECT
+response sizing accounted for 28,598 of 67,456 samples in the original
+`iteration-test` baseline profile.
+
+- Removing those CONNECT prime-search samples leaves 16,833 of 38,858 samples
+  in other TLS prime searches. Applying that fraction to the Talus hour span
+  while holding other time fixed gives about 61m total and 37m saved.
+- The frozen Talus bundle has roughly eight times as many distinct emitted
+  RSA certificate fingerprints as the iteration bundle. Scaling the
+  iteration canonical-network RSA samples by this ratio gives about 19m of
+  avoided work, plus some issuer work. Emitted fingerprints approximate the
+  work performed. Cache reuse, speculative derivation and differences in
+  hardware and event mix affect this estimate.
+
+Use about 70m for a fresh Talus generation as a planning estimate, or roughly
+28m saved. The two estimates suggest about 60–80m. A paired run of the frozen
+Talus workload is needed to measure the actual improvement.

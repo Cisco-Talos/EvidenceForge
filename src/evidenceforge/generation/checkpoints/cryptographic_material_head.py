@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 from evidenceforge.generation.cryptographic_material import (
+    _LEGACY_TLS_RSA_DERIVATION,
+    _SYNTHETIC_TLS_RSA_DERIVATION,
     CryptographicMaterialRegistry,
     _tls_material_live_point_retained_bytes,
     _tls_material_tombstone_retained_bytes,
@@ -21,7 +23,10 @@ from .participants import ParticipantSeal
 from .state_values import decode_state_value, encode_state_value
 from .store import HeadDraft, SegmentDraft
 
-_SCHEMA_VERSION = "1"
+_HEAD_VERSION = "2"
+_LEGACY_HEAD_VERSION = "1"
+_SEGMENT_VERSION = "1"
+_LEGACY_HEAD_FIELDS = {"capacity", "next_preparation_id", "schema_version", "state_digest"}
 _FAMILIES = frozenset({"public_key", "authority", "certificate"})
 
 
@@ -222,7 +227,9 @@ class CryptographicMaterialParticipant:
 
     checkpoint_owner = "cryptographic-material"
     checkpoint_restore_priority = 10
-    checkpoint_schema_version = _SCHEMA_VERSION
+    checkpoint_schema_version = _HEAD_VERSION
+    checkpoint_compatible_head_versions = (_LEGACY_HEAD_VERSION,)
+    checkpoint_compatible_segment_versions = (_SEGMENT_VERSION,)
     checkpoint_state_fields = CRYPTOGRAPHIC_MATERIAL_CHECKPOINT_FIELDS
 
     def __init__(self, registry: CryptographicMaterialRegistry) -> None:
@@ -269,13 +276,13 @@ class CryptographicMaterialParticipant:
             {
                 "dkim": dkim,
                 "points": points,
-                "schema_version": _SCHEMA_VERSION,
+                "schema_version": _SEGMENT_VERSION,
             }
         )
         return (
             SegmentDraft(
                 owner=CryptographicMaterialParticipant.checkpoint_owner,
-                schema_version=_SCHEMA_VERSION,
+                schema_version=_SEGMENT_VERSION,
                 payload=payload,
                 record_count=len(points) + len(dkim),
             ),
@@ -307,6 +314,7 @@ class CryptographicMaterialParticipant:
                 "next_preparation_id": self.registry._next_tls_preparation_id,
                 "schema_version": self.checkpoint_schema_version,
                 "state_digest": self.registry.state_digest(),
+                "tls_rsa_derivation": self.registry._tls_rsa_derivation,
             }
             seal = ParticipantSeal(
                 head=HeadDraft(
@@ -343,11 +351,19 @@ class CryptographicMaterialParticipant:
         """Rebuild deterministic values from cumulative immutable identity segments."""
 
         document = loads(head)
+        if type(document) is not dict:
+            raise CheckpointCorruptionError("cryptographic checkpoint head is invalid")
+        version = document.get("schema_version")
+        if version == _LEGACY_HEAD_VERSION and set(document) == _LEGACY_HEAD_FIELDS:
+            derivation = _LEGACY_TLS_RSA_DERIVATION
+        elif version == _HEAD_VERSION and set(document) == _LEGACY_HEAD_FIELDS | {
+            "tls_rsa_derivation"
+        }:
+            derivation = document["tls_rsa_derivation"]
+        else:
+            raise CheckpointCorruptionError("cryptographic checkpoint head is invalid")
         if (
-            type(document) is not dict
-            or set(document)
-            != {"capacity", "next_preparation_id", "schema_version", "state_digest"}
-            or document.get("schema_version") != self.checkpoint_schema_version
+            derivation not in (_LEGACY_TLS_RSA_DERIVATION, _SYNTHETIC_TLS_RSA_DERIVATION)
             or document.get("capacity") != self.registry._tls_material_capacity
             or type(document.get("next_preparation_id")) is not int
             or document["next_preparation_id"] < 0
@@ -362,13 +378,14 @@ class CryptographicMaterialParticipant:
                 or self.registry._dkim_keys
             ):
                 raise ValueError("cryptographic checkpoint hydration requires a fresh registry")
+            self.registry._tls_rsa_derivation = derivation
             self.registry._checkpoint_incremental_recorder = None
             for payload in segments:
                 segment = loads(payload)
                 if (
                     type(segment) is not dict
                     or set(segment) != {"dkim", "points", "schema_version"}
-                    or segment.get("schema_version") != self.checkpoint_schema_version
+                    or segment.get("schema_version") != _SEGMENT_VERSION
                     or type(segment.get("points")) is not list
                     or type(segment.get("dkim")) is not list
                 ):

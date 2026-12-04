@@ -1,7 +1,7 @@
 schema_version: '1.0'
-current_revision: 638
+current_revision: 639
 history_start_revision: 1
-behavior_surface_sha256: 9de902f94b836a0ef38a1ec32a73559d1d71a73ec4c7f5a54ccc56eb83b0d5c0
+behavior_surface_sha256: 855f6ac202d57934510736c1ba05409f25b7a15f6933c0111150969c7dd88d32
 changes:
 - revision: 1
   id: initial-generation-behavior-contract
@@ -7333,3 +7333,21 @@ changes:
   - zeek_conn
   summary: Keep the authored SSH session active through dependents of a named parent that
     inherited the remote session in a later storyline group.
+- revision: 639
+  id: synthetic-tls-rsa-identities
+  impact: material
+  domains:
+  - certificate-identity
+  - certificate-status
+  - tls-wire-accounting
+  formats:
+  - cisco_asa
+  - proxy_access
+  - zeek_conn
+  - zeek_files
+  - zeek_http
+  - zeek_ocsp
+  - zeek_ssl
+  - zeek_x509
+  summary: Derive seeded RSA-shaped public material for modeled TLS certificates and issuers.
+    Preserve original TLS identities when resuming earlier checkpoints.

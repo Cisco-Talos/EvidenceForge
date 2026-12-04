@@ -5,6 +5,7 @@
 
 from __future__ import annotations
 
+import base64
 import hashlib
 import math
 import random
@@ -90,6 +91,29 @@ def test_selector_and_certificate_siblings_have_distinct_coprime_rsa_material() 
     assert all(math.gcd(first, second) == 1 for first, second in combinations(numbers, 2))
     fresh = CryptographicMaterialRegistry()
     assert fresh.resolve_dkim_key("ALPHA.EXAMPLE.", "MAIL.") == selector
+
+
+def test_dkim_registry_keeps_real_rsa_factors(monkeypatch: pytest.MonkeyPatch) -> None:
+    factors: list[int] = []
+    original = rsa_material._deterministic_rsa_prime
+
+    def capture_prime(identity: str, bits: int) -> int:
+        prime = original(identity, bits)
+        factors.append(prime)
+        return prime
+
+    monkeypatch.setattr(rsa_material, "_deterministic_rsa_prime", capture_prime)
+    registry = CryptographicMaterialRegistry()
+    plan = registry.resolve_dkim_key("prime-contract.example", "mail")
+    public_key = serialization.load_der_public_key(plan.public_key_spki_der)
+
+    assert isinstance(public_key, rsa.RSAPublicKey)
+    assert public_key.key_size == 2048
+    assert base64.b64decode(plan.public_key_base64, validate=True) == plan.public_key_spki_der
+    assert len(factors) == 2
+    assert public_key.public_numbers().n == math.prod(factors)
+    assert registry.resolve_dkim_key("PRIME-CONTRACT.EXAMPLE.", "MAIL.") == plan
+    assert len(factors) == 2
 
 
 @pytest.mark.parametrize("candidate", [0, 1, 4, 561, 1105, 1729, 3215031751, 3825123056546413051])

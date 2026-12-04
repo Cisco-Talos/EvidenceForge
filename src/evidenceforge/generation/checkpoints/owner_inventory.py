@@ -505,7 +505,7 @@ NETWORK_TRANSACTION_RUNTIME_CHECKPOINT_FIELDS = _fields(
 
 
 CRYPTOGRAPHIC_MATERIAL_CHECKPOINT_FIELDS = _fields(
-    live=("_next_tls_preparation_id",),
+    live=("_next_tls_preparation_id", "_tls_rsa_derivation"),
     incremental=(
         "_authorities",
         "_certificates",

@@ -12,7 +12,11 @@ import pytest
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric import ec, rsa
 
-from evidenceforge.events.cryptography import CertificateIdentityPlan
+import evidenceforge.generation.rsa_material as rsa_material
+from evidenceforge.events.cryptography import (
+    CertificateIdentityPlan,
+    TlsCertificatePresentationPlan,
+)
 from evidenceforge.generation.actions import tls_certificate as tls_certificate_module
 from evidenceforge.generation.actions.tls_certificate import TlsCertificatePlanner
 from evidenceforge.generation.activity.tls_realism import certificate_authority_profile
@@ -21,6 +25,7 @@ from evidenceforge.generation.cryptographic_material import (
     CryptographicMaterialRegistry,
 )
 from evidenceforge.models.exceptions import StateError
+from evidenceforge.utils.rng import generation_seed_scope
 
 _EVENT_TIME = datetime(2024, 10, 14, 12, 0, tzinfo=UTC)
 _ISSUER_CONFIG = {
@@ -32,10 +37,10 @@ _ISSUER_CONFIG = {
 
 
 def _presentation(
-    registry: CryptographicMaterialRegistry,
+    registry: CryptographicMaterialRegistry | CryptographicMaterialPreparation,
     *,
     connection: str,
-):
+) -> tuple[TlsCertificatePlanner, TlsCertificatePresentationPlan]:
     planner = TlsCertificatePlanner(registry)
     return planner, planner.plan(
         backend_identity="www.example.com",
@@ -104,6 +109,63 @@ def test_tls_presentation_is_stable_but_file_ids_are_connection_scoped() -> None
     planner.validate_projection(first, contexts)
     with pytest.raises(FrozenInstanceError):
         first.backend_identity = "mutated.example"  # type: ignore[misc]
+
+
+def test_rsa_tls_presentation_preserves_seed_and_commit_identity_without_prime_search(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def unexpected_prime_search(_identity: str, _bits: int) -> int:
+        pytest.fail("Synthetic TLS certificate material entered RSA prime search")
+
+    monkeypatch.setattr(rsa_material, "_deterministic_rsa_prime", unexpected_prime_search)
+
+    staged_registry = CryptographicMaterialRegistry()
+    direct_registry = CryptographicMaterialRegistry()
+    with generation_seed_scope(60042):
+        before = staged_registry.state_digest()
+        preparation = staged_registry.begin_tls_preparation()
+        _, staged = _presentation(preparation, connection="CTestTlsStaged")
+        assert staged_registry.state_digest() == before
+
+        token = preparation.seal()
+        with staged_registry.prepared_tls_material(token) as commit:
+            commit.commit_no_fail()
+
+        planner, direct = _presentation(direct_registry, connection="CTestTlsStaged")
+        _, repeated = _presentation(staged_registry, connection="CTestTlsRepeat")
+
+    assert staged == direct
+    assert repeated.certificates == staged.certificates
+    assert repeated.certificate_fuids != staged.certificate_fuids
+    assert staged_registry.state_digest() == direct_registry.state_digest()
+    contexts = planner.x509_contexts(direct)
+    planner.validate_projection(direct, contexts)
+    assert contexts[0].certificate_key_type == "rsa"
+    assert contexts[0].certificate_key_length == 2048
+
+    leaf = direct.leaf
+    with generation_seed_scope(60042):
+        renewed = direct_registry.resolve_certificate(
+            backend_identity=leaf.backend_identity,
+            subject_name=leaf.subject_name,
+            issuer_name=leaf.issuer_name,
+            not_valid_before=leaf.not_valid_before + 3600,
+            not_valid_after=leaf.not_valid_after + 3600,
+            key_type=leaf.key_type,
+            key_size=leaf.key_size,
+            signature_algorithm=leaf.signature_algorithm,
+            san_dns=leaf.san_dns,
+        )
+    assert renewed.public_key_spki_der == leaf.public_key_spki_der
+    assert renewed.fingerprint != leaf.fingerprint
+    public_key = serialization.load_der_public_key(renewed.public_key_spki_der)
+    assert isinstance(public_key, rsa.RSAPublicKey)
+    assert public_key.key_size == 2048
+
+    with generation_seed_scope(60043):
+        _, different = _presentation(CryptographicMaterialRegistry(), connection="CTestTlsStaged")
+    assert different.leaf.public_key_spki_der != leaf.public_key_spki_der
+    assert different.leaf.fingerprint != direct.leaf.fingerprint
 
 
 def test_leaf_issuer_bound_preserves_independent_issuance_seconds() -> None:

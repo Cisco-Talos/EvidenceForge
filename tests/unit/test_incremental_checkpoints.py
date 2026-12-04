@@ -28,6 +28,7 @@ from evidenceforge.events.application import (
     ApplicationTransportBinding,
 )
 from evidenceforge.events.contracts import OccurrenceRole, SemanticOccurrenceKey
+from evidenceforge.events.cryptography import CertificateAuthorityMaterial, CertificateIdentityPlan
 from evidenceforge.events.dispatcher import EventDispatcher
 from evidenceforge.events.identity import ProcessIdentity, SessionIdentity, ThreadIdentity
 from evidenceforge.events.ids_evaluation import IdsDigest
@@ -63,6 +64,7 @@ from evidenceforge.events.rdp import (
     RdpTransportPlan,
 )
 from evidenceforge.formats import load_format
+from evidenceforge.generation import rsa_material
 from evidenceforge.generation.activity import ActivityGenerator, bash_commands
 from evidenceforge.generation.activity.public_identity_profiles import PublicIdentityBinding
 from evidenceforge.generation.application_channels import ApplicationChannelRegistry
@@ -1395,6 +1397,125 @@ def test_cryptographic_material_uses_only_new_identity_segments() -> None:
     assert restored.resolve_dkim_key("example.test", "selector-a") == dkim
     unchanged = restored_participant.prepare_checkpoint(2)
     assert not unchanged.segments
+
+
+def test_tls_rsa_identities_round_trip_without_prime_search(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def prohibit_prime_search(_identity: str, _bits: int) -> int:
+        pytest.fail("modeled TLS should not search for RSA primes")
+
+    def resolve_material(
+        registry: CryptographicMaterialRegistry,
+    ) -> tuple[CertificateAuthorityMaterial, CertificateIdentityPlan]:
+        authority = registry.resolve_authority(
+            subject_name="CN=Metadata Checkpoint Root",
+            issuer_name="CN=Metadata Checkpoint Root",
+            key_type="rsa",
+            key_size=2048,
+        )
+        certificate = registry.resolve_certificate(
+            backend_identity="metadata-checkpoint-backend",
+            subject_name="CN=metadata-checkpoint.example.test",
+            issuer_name=authority.subject_name,
+            not_valid_before=1_700_000_000,
+            not_valid_after=1_800_000_000,
+            key_type="rsa",
+            key_size=4096,
+            signature_algorithm="sha256WithRSAEncryption",
+            san_dns=("metadata-checkpoint.example.test",),
+        )
+        return authority, certificate
+
+    monkeypatch.setattr(rsa_material, "_deterministic_rsa_prime", prohibit_prime_search)
+    registry = CryptographicMaterialRegistry()
+    participant = CryptographicMaterialParticipant(registry)
+    with generation_seed_scope(3246):
+        expected = resolve_material(registry)
+        seal = participant.prepare_checkpoint(0)
+        participant.checkpoint_committed(0)
+
+    restored = CryptographicMaterialRegistry()
+    restored_participant = CryptographicMaterialParticipant(restored)
+    with generation_seed_scope(3246):
+        restored_participant.restore_checkpoint(
+            seal.head.payload, tuple(segment.payload for segment in seal.segments)
+        )
+        assert resolve_material(restored) == expected
+        assert restored.state_digest() == registry.state_digest()
+        assert not restored_participant.prepare_checkpoint(1).segments
+
+
+def test_tls_rsa_checkpoint_without_derivation_field_continues_legacy() -> None:
+    # Captured from the schema-1 writer at 89b3157a with generation seed 3247.
+    old_head = dumps(
+        {
+            "capacity": 100_000,
+            "next_preparation_id": 1,
+            "schema_version": "1",
+            "state_digest": "cc4bf5e2e923fa933cd5b12e7a393b0266d223b988eb31f1498a399c9c3fae74",
+        }
+    )
+    public_key = ("certificate:old.example.test:CN=old.example.test", "rsa", 2048)
+    certificate = (
+        "old.example.test",
+        "CN=old.example.test",
+        "CN=Legacy Checkpoint Root",
+        1_700_000_000,
+        1_800_000_000,
+        "rsa",
+        2048,
+        "sha256WithRSAEncryption",
+        ("old.example.test",),
+        False,
+        True,
+        False,
+    )
+    old_segment = dumps(
+        {
+            "dkim": [],
+            "points": [
+                [encode_state_value(("public_key", public_key)), encode_state_value((1, True))],
+                [encode_state_value(("certificate", certificate)), encode_state_value((1, True))],
+            ],
+            "schema_version": "1",
+        }
+    )
+
+    def fingerprint(registry: CryptographicMaterialRegistry, hostname: str) -> str:
+        return registry.resolve_certificate(
+            backend_identity=hostname,
+            subject_name=f"CN={hostname}",
+            issuer_name="CN=Legacy Checkpoint Root",
+            not_valid_before=1_700_000_000,
+            not_valid_after=1_800_000_000,
+            key_type="rsa",
+            key_size=2048,
+            signature_algorithm="sha256WithRSAEncryption",
+            san_dns=(hostname,),
+        ).fingerprint
+
+    restored = CryptographicMaterialRegistry()
+    participant = CryptographicMaterialParticipant(restored)
+    with generation_seed_scope(3247):
+        participant.restore_checkpoint(old_head, (old_segment,))
+        assert (
+            fingerprint(restored, "old.example.test") == "bb754f2804ce89305c83bffd26218a9a9f5ea22a"
+        )
+        new_fingerprint = fingerprint(restored, "new.example.test")
+        assert new_fingerprint == "cc84c84c3ca984caa0efdfcf7a47d59e62c39f7a"
+        continued = participant.prepare_checkpoint(1)
+        participant.checkpoint_committed(1)
+
+    reopened = CryptographicMaterialRegistry()
+    reopened_participant = CryptographicMaterialParticipant(reopened)
+    with generation_seed_scope(3247):
+        reopened_participant.restore_checkpoint(
+            continued.head.payload,
+            (old_segment, *(segment.payload for segment in continued.segments)),
+        )
+        assert fingerprint(reopened, "new.example.test") == new_fingerprint
+        assert reopened.state_digest() == restored.state_digest()
 
 
 def test_cryptographic_material_rejects_prepared_overlay() -> None:
