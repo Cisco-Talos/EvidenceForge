@@ -75,7 +75,7 @@ systems and sensors.
   while the generation engine makes no LLM calls. The same scenario, seed, formats, and version
   reproduce the same dataset without API costs or model variability.
 
-## What's New in 3.0.0rc4 (Release Candidate)
+## What's New in EvidenceForge 3.0.0
 
 EvidenceForge 3.0 adds **macOS workstations as simulated hosts** and introduces
 **EvidenceForge Studio**, a desktop application for creating and reviewing synthetic security datasets.

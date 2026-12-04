@@ -1,6 +1,7 @@
 # EvidenceForge Implementation Plan
 
-**Status:** 3.0.0rc4 is the candidate for Studio and macOS simulation. Qualification and installer review precede publication. 3.0.0rc3 is the current published candidate. The stable target is 3.0.0.
+**Status:** [EvidenceForge 3.0.0](https://github.com/Cisco-Talos/EvidenceForge/releases/tag/v3.0.0)
+is the current stable release. It includes EvidenceForge Studio and simulated macOS workstations.
 **Started:** 2026-03-11
 **Last Roadmap Review:** 2026-10-21
 
@@ -79,8 +80,8 @@ candidate histories. The previous benchmark is preserved at
 
 ### Active and Near-Term
 
-- [ ] **P0 — Hash CI inputs per job (deferred until after 3.0.0):** Replace the
-  shared whole-repository hash with a fingerprint for each reusable check. Include
+- [ ] **P0 — Hash CI inputs per job:** Replace the shared whole-repository hash with a
+  fingerprint for each reusable check. Include
   the source, dependencies, fixtures, configuration, workflow policy, runner,
   toolchain, and coverage mode that affect the check. Verify that README and
   workflow-test edits preserve eligible results for unrelated suites, and that
@@ -148,14 +149,14 @@ candidate histories. The previous benchmark is preserved at
   finalization separately. Prioritize the largest opportunities and measure end-to-end
   gains while preserving evidence fidelity, deterministic output and exact resume.
 
-- [ ] **P1 — Reduce finalization I/O across output types (3.0.0 release blocker):**
+- [ ] **P1 — Reduce finalization I/O across output types:**
   Profile publication for every supported output family and layout. Review per-row
   opens and syncs, sorted scratch files, and durable journal commits for batching or
   streaming opportunities. Measure representative before/after runs and preserve
   exact output, partial-write retry, and checkpoint recovery. Start with the
   [Talus Windows and Sysmon findings](docs/worklog/2026-11-27-talus-acceptance-files.md#november-29-finalization-throughput).
 
-- [ ] **P1 — Recalibrate generator size estimates (3.0.0 release blocker):**
+- [ ] **P1 — Recalibrate generator size estimates:**
   Remeasure representative workloads on the current engine, including routed
   topologies, mixed log sources and Talus. Compare forecasts with actual output by
   source, final bundle size and peak working disk use with checkpoints. Update the
@@ -253,7 +254,7 @@ candidate histories. The previous benchmark is preserved at
   startup timing remains part of desktop acceptance. See the
   [Windows preview worklog](docs/worklog/2026-11-11-studio-windows-x86_64.md).
 
-- [ ] **P0 — Increase the Studio helper startup timeout (3.0.0 release blocker):**
+- [ ] **P0 — Increase the Studio helper startup timeout:**
   Give slow cold starts more time before Studio shows a failure and asks the user
   to retry. Verify that launches exceeding the current 24-second deadline on macOS
   can connect on the first attempt and that an exited helper is still reported

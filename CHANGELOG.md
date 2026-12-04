@@ -10,7 +10,10 @@ EvidenceForge 3.0 introduces EvidenceForge Studio and simulated macOS workstatio
 This major version marks the Studio and mixed-OS simulation milestone. Existing CLI,
 agent-skill, and legacy-scenario workflows remain supported.
 
-**EvidenceForge Studio**
+**3.0 release highlights**
+
+The stable release includes the Studio networking tools, routed examples, and evaluation
+improvements shipped in [3.0.0rc4](#v300rc4-2026-11-26) and the earlier prereleases.
 
 - Author, validate, generate, resume, and evaluate scenarios from a desktop workspace.
   Keep drafts, immutable releases, and their resolved dependencies together. Use the
@@ -20,9 +23,6 @@ agent-skill, and legacy-scenario workflows remain supported.
   scenario, or duplicate a scenario into a project for editing. Studio can review and
   apply exact pack changes and show their dependencies and validation findings
   (`05f28a36`, `99d1c3ee`, `a0bcc7ca`).
-
-**Simulation and evaluation**
-
 - Model macOS 27 arm64 workstations in mixed Windows and Linux environments. Supported
   workloads produce Endpoint Security, Unified Log, shell history, and eCAR evidence
   within the coverage described in the [macOS simulation guide](docs/macos.md).
@@ -30,6 +30,9 @@ agent-skill, and legacy-scenario workflows remain supported.
   adds Ground Truth Agreement and can spill intermediate data to disk under a configurable
   memory budget. Schema-3 and schema-4 bundles retain their four-pillar evaluation
   (`9d105bb5`, `8f0365cd`, `65fa5c73`, `73212f1e`, `8d412bd5`).
+
+**Simulation and evaluation changes since 3.0.0rc4**
+
 - Model endpoint file opens across platforms and correlate eCAR file lifetimes with stable
   object UUIDs. Preserve distinct source and destination file identities for SMB uploads
   (`800d9ad7`, `692fe014`, `25353f95`).
@@ -41,7 +44,7 @@ agent-skill, and legacy-scenario workflows remain supported.
   readiness regressions. Preserve frozen Cisco ASA format compatibility and distinguish
   nearby valid SMB and Kerberos source records in evaluation (`0af01c11`, `9e2513b7`).
 - Reduce evaluation disk usage by compressing parsed records in temporary spill storage
-  and restoring their original contents before scoring.
+  and restoring their original contents before scoring (`8034f375`).
 
 **Installers and qualification**
 
@@ -50,13 +53,14 @@ agent-skill, and legacy-scenario workflows remain supported.
   Codex is a separate install for assisted authoring. The macOS DMG is ad-hoc signed
   without Developer ID signing or notarization. The Windows installer is unsigned.
 - Release qualification checks the native builds and their installed applications,
-  including isolated startup and checkpoint resume. Runtime packaging excludes pytest,
-  and packaged verification uses private test state and local AppImage tooling
-  (`789ecb75`, `75e52418`, `6b9343d4`, `fc9e129d`).
-- Share the Windows native Studio service gate between routine CI and standalone installer
-  qualification, with the same job budget and independent recovery checks (`0af01c11`).
+  including isolated startup and checkpoint resume. Packaged verification uses private
+  test state and local AppImage tooling (`789ecb75`, `75e52418`, `6b9343d4`).
 - The qualification and CI evidence changes introduced in RC4 preserve exact snapshot
   identities and installer checksums (`9e03b0ef`, `ea99b23d`, `16b13103`, `71e62d1d`).
+- Since RC4, runtime packaging excludes pytest. Routine CI and standalone installer
+  qualification share the Windows native Studio service gate and retain independent
+  recovery checks. The Linux ARM64 checkpoint test now waits for a suspension request
+  before its simulated worker can complete (`fc9e129d`, `0af01c11`, `48496143`).
 
 The candidate and alpha entries below cover the intermediate changes since 2.1.2.
 

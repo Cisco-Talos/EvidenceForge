@@ -10,9 +10,10 @@ Automated release and packaged-installer checks remain required. See the
 [release worklog](worklog/2026-10-12-release-2.2.0a2.md).
 See [Studio installation](studio.md#macos-installation).
 
-**3.0.0rc3** adds simulated macOS workstations and introduces EvidenceForge Studio.
-The 2.2 alpha series led to this milestone. `3.0.0rc1` and `3.0.0rc2` were internal
-release candidates. Traditional CLI and legacy-scenario workflows remain supported.
+**[3.0.0](https://github.com/Cisco-Talos/EvidenceForge/releases/tag/v3.0.0)** is the
+stable release that adds simulated macOS workstations and introduces EvidenceForge Studio.
+The 2.2 alpha and 3.0.0 release-candidate series led to this milestone. Traditional CLI
+and legacy-scenario workflows remain supported.
 
 ## Source capabilities and release scope
 
