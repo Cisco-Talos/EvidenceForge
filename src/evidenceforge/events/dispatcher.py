@@ -18628,7 +18628,7 @@ class EventDispatcher:
             for target in targets
         ]
         base_source_timing = event.source_timing
-        planned_targets: list[_ProjectionTarget] = []
+        finalized_targets: list[_ProjectionTarget] = []
         for target in targets:
             envelope = target.envelope
             decision = target.decision
@@ -18639,7 +18639,7 @@ class EventDispatcher:
                 or decision is None
                 or decision.status == "dropped"
             ):
-                planned_targets.append(target)
+                finalized_targets.append(target)
                 continue
             planning_event = replace(
                 event,
@@ -18654,31 +18654,6 @@ class EventDispatcher:
                 projection_role=target.role.value,
                 output_end_time=self._projection_output_end(envelope),
             )
-            planned_targets.append(
-                replace(
-                    target,
-                    projected_timestamp=planned_event.timestamp,
-                    source_timing=(
-                        None
-                        if planned_event.source_timing is None
-                        else planned_event.source_timing._clone()
-                    ),
-                )
-            )
-
-        finalized_targets: list[_ProjectionTarget] = []
-        for target in planned_targets:
-            envelope = target.envelope
-            decision = target.decision
-            if (
-                envelope is None
-                or not envelope.admitted
-                or not target.topology_visible
-                or decision is None
-                or decision.status == "dropped"
-            ):
-                finalized_targets.append(target)
-                continue
             target_observations = event.network_observations
             if target.role is ProjectionRole.SENSOR:
                 sensor_identity = envelope.source.hostname
@@ -18688,12 +18663,12 @@ class EventDispatcher:
                     if observation.sensor_identity.casefold() == sensor_identity
                     and target.format_name in observation.visible_formats
                 )
-            timing_snapshot = target.source_timing
-            if timing_snapshot is None:
+            if planned_event.source_timing is None:
                 raise RuntimeError("projection timing must be frozen after source planning")
+            timing_snapshot = planned_event.source_timing._clone()
             projected_event = replace(
                 event,
-                timestamp=target.projected_timestamp or event.timestamp,
+                timestamp=planned_event.timestamp,
                 source_timing=timing_snapshot,
                 network_observations=target_observations,
             )
@@ -18702,6 +18677,7 @@ class EventDispatcher:
                 replace(
                     target,
                     envelope=envelope.with_observed_time(observed_time),
+                    projected_timestamp=planned_event.timestamp,
                     source_timing=timing_snapshot,
                     network_observations=target_observations,
                 )

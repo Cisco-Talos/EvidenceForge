@@ -39,6 +39,7 @@ from evidenceforge.events.identity import (
 from evidenceforge.events.lifecycle import ActionLifecycleContext
 from evidenceforge.events.network import NetworkTransactionPlan, NetworkTuple
 from evidenceforge.formats import load_format
+from evidenceforge.generation.activity.timing_profiles import EndpointClockTiming
 from evidenceforge.generation.emitters.ecar import EcarEmitter
 from evidenceforge.generation.emitters.sysmon import SysmonEventEmitter
 from evidenceforge.generation.emitters.windows import WindowsEventEmitter
@@ -1196,6 +1197,57 @@ def test_ecar_flow_uses_clock_of_rendering_endpoint() -> None:
         )
 
         assert enterprise_time - complete_time == expected_adjustment
+
+
+def test_ecar_flow_reuses_clock_parameters_for_one_endpoint_interval(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    source = _host_context()
+    start = _base_time()
+    original = OccurrenceBuilder(
+        timestamp=start,
+        event_type="connection",
+        src_host=source,
+        network=network_plan(
+            src_ip=source.ip,
+            src_port=49152,
+            dst_ip="10.0.0.53",
+            dst_port=53,
+            protocol="udp",
+            service="dns",
+            duration=0.050,
+            source_visible_start_time=start,
+            source_visible_close_time=start + timedelta(milliseconds=50),
+        ),
+    )
+    clock_timing = Mock(return_value=EndpointClockTiming(0, 0, 0, 0))
+    monkeypatch.setattr(
+        "evidenceforge.generation.source_timing.endpoint_clock_timing", clock_timing
+    )
+    key = ecar_flow_render_key("outbound", source.hostname)
+
+    reference = SourceTimingPlanner().plan_event(replace(original), "ecar")
+    assert reference.source_timing is not None
+    reference_time = reference.source_timing.finalized_times[key]
+
+    runtime = TimingRuntime(reference_time=start)
+    planner = SourceTimingPlanner(timing_runtime=runtime)
+    for interval, offset_ms in enumerate((125, -60), start=1):
+        clock_timing.reset_mock()
+        clock_timing.return_value = EndpointClockTiming(offset_ms, offset_ms, 0, 0)
+
+        planned = planner.plan_event(replace(original), "ecar")
+
+        assert planned.source_timing is not None
+        assert planned.source_timing.finalized_times[key] == reference_time + timedelta(
+            milliseconds=offset_ms
+        )
+        assert runtime.clocks.census().lookup_count == 2 * interval
+        audit = runtime.audit.snapshot()
+        assert audit.sample_counts["clock.offset_microseconds"] == 2 * interval
+        assert audit.sample_counts["clock.drift_ppm"] == 2 * interval
+        assert audit.sample_counts["clock.wander_microseconds"] == 4 * interval
+        clock_timing.assert_called_once_with("complete", "windows")
 
 
 def test_short_paired_ecar_flow_bounds_remain_in_each_endpoint_clock() -> None:

@@ -90,6 +90,8 @@ from evidenceforge.generation.network_observation import (
 from evidenceforge.generation.source_timing import SourceTimingPlanner
 from evidenceforge.generation.state_manager import StateManager
 from evidenceforge.generation.timing import (
+    SourceClockKey,
+    SourceClockSpec,
     TemporalConstraintGraph,
     TimingDistributionError,
     TimingRuntime,
@@ -591,6 +593,45 @@ def _planned_auxiliary_population(
             values = tuple(executor.map(plan_one, ordinals))
     assert runtime.clocks.cache_size <= cache_size
     return dict(values)
+
+
+def test_sensor_observation_reuses_clock_inputs_for_all_projections(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    event = _seal_test_occurrence(_protocol_event(23), 23)
+    runtime = TimingRuntime(
+        reference_time=T0,
+        namespace="shared-observation-clock",
+        generation_seed=73,
+    )
+    original_project = runtime.clocks.project
+    clock_inputs: list[tuple[SourceClockKey, SourceClockSpec]] = []
+
+    def record_project(
+        timestamp: datetime, *, key: SourceClockKey, spec: SourceClockSpec
+    ) -> datetime:
+        clock_inputs.append((key, spec))
+        return original_project(timestamp, key=key, spec=spec)
+
+    monkeypatch.setattr(runtime.clocks, "project", record_project)
+    (observation,) = NetworkObservationPlanner(None, timing_runtime=runtime).plan(
+        event, _MIGRATED_FORMATS
+    )
+
+    assert observation.observed_start_time == T0 + timedelta(microseconds=123_442)
+    assert observation.observed_close_time == T0 + timedelta(microseconds=3_123_650)
+    assert observation.source_time("zeek_http") == T0 + timedelta(microseconds=323_442)
+    file_key = network_source_timing_key("zeek_files", "FHttpTiming000023")
+    assert observation.source_time(file_key) == T0 + timedelta(microseconds=388_385)
+    assert observation.source_duration(file_key) == 0.2
+    census = runtime.clocks.census()
+    assert (census.lookup_count, census.cache_hit_count, census.cache_miss_count) == (8, 7, 1)
+    samples = runtime.audit.snapshot().sample_counts
+    assert samples["clock.offset_microseconds"] == samples["clock.drift_ppm"] == 8
+    assert samples["clock.wander_microseconds"] == 16
+    assert len(clock_inputs) == 8
+    shared_key, shared_spec = clock_inputs[0]
+    assert all(key is shared_key and spec is shared_spec for key, spec in clock_inputs)
 
 
 @pytest.mark.parametrize("cache_size", [0, 1, 7, 128])

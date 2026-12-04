@@ -1,7 +1,7 @@
 schema_version: '1.0'
-current_revision: 640
+current_revision: 641
 history_start_revision: 1
-behavior_surface_sha256: 2ec8e4020b74b3996c5aeac4d1151ffb8458378c4643b47211e2034aa6dbe2f0
+behavior_surface_sha256: 3a9c22717b7daef2e289474e468c64f537a75da86031de0873cfd265ad78b614
 changes:
 - revision: 1
   id: initial-generation-behavior-contract
@@ -7360,3 +7360,11 @@ changes:
   - windows_event_security
   summary: Reuse immutable compiled code for the built-in Windows Security exact projection.
     Render each event in a fresh sandbox.
+- revision: 641
+  id: source-projection-clock-input-reuse
+  impact: none
+  domains:
+  - source-projection-timing
+  formats: []
+  summary: Reuse clock inputs within endpoint intervals and sensor observations, and finalize each
+    target during the source planning pass. Preserve logical clock operations and source timestamps.

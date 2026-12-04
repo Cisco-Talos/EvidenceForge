@@ -355,3 +355,123 @@ Windows Security sealing stacks invoking Jinja `from_string` fell from
 2,974 samples to zero. The 261 focused exact projection, Windows and Sysmon
 finalization, and fresh-process resume tests passed. Raw profiles and the
 comparison are in `.artifacts/performance/post-tls-profile-2026-12-04.qHRbT2/`.
+
+### Next generation target
+
+In the 220.162 s profile with both optimizations, the ground-truth ledger's
+`record` appeared in 7,235 of 18,878 samples (38.33%). DNS-to-connection
+binding accounted for 4,384 exclusive samples (23.22% of the full profile).
+The indexed check for an existing connection binding accounted for 4,075
+of those samples. The sampler reports active stacks. Direct timings are
+needed to establish the cost of individual SQL calls.
+
+Use one targeted `iteration-test` run to count and time the existing-binding
+check and its hits, unused request matches, answer candidates read, transport
+reuse lookups, and writes. Measure time waiting for the ledger lock separately
+from work performed under it. Use these results to choose which calls to
+eliminate or combine. Preserve DNS answer selection, one-time request
+consumption, reuse of the transport's DNS relationship, and exact checkpoint
+replay. Verify bundle hashes on the small fixture before testing Talus.
+
+### Direct ledger measurements
+
+The diagnostic ran on `ea91bc12` on the benchmark Mac using the frozen input
+and normal checkpoint cadence. A temporary probe measured elapsed and
+calling-thread CPU time around ledger methods, lock acquisition and hold,
+SQLite execute/fetch calls, and occurrence-ID derivation. It ran without the
+stack sampler. Generation took 220.316 s. All 169 deterministic files matched
+the prior verified bundle. Raw counters and verification are in
+`.artifacts/performance/ledger-diagnostic-2026-12-04.6m10vz/`.
+
+| Operation | Calls | Elapsed | Calling-thread CPU |
+| --- | ---: | ---: | ---: |
+| Ledger `record`, including DNS linking | 61,579 | 11.751 s | 6.296 s |
+| Capture source expectations | 61,579 | 6.817 s | 6.354 s |
+| DNS linking within `record` | 61,579 | 3.023 s | 1.770 s |
+| Existing binding execute and fetch | 32,682 | 0.461 s | 0.364 s |
+| Unused request execute and fetch | 32,682 | 0.998 s | 0.355 s |
+| `record` lock acquisition | 61,579 | 0.031 s | 0.036 s |
+
+The existing-binding check found zero already-bound occurrences on this
+run. The subsequent request lookup found 4,586 requests, of which 3,964
+produced a direct binding. The fallback inherited 160 bindings across 1,600
+transport lookups. Exact recovery can revisit prior occurrences, so request
+consumption and duplicate protection still apply. The direct measurements
+put the potential savings from eliminating the hot lookup below half a
+second. Measure network publication preparation and commit directly before
+choosing a larger change.
+
+### Direct network publication measurements
+
+The follow-up timed network planning, source projection, and lifecycle
+materialization on the same build and frozen input. It took 223.635 s and its
+169 deterministic bundle files matched the verified ledger run. The raw
+counters and verification are in the diagnostic artifact's `network/`
+directory. These spans are inclusive and overlap.
+
+| Operation | Calls | Elapsed | Calling-thread CPU |
+| --- | ---: | ---: | ---: |
+| Network execution, excluding nested invocations | 19,920 | 150.724 s | 144.882 s |
+| Network publication preparation | 27,080 | 48.454 s | 48.279 s |
+| Dispatcher projection timing | 50,131 | 33.202 s | 33.105 s |
+| Lifecycle materialization | 27,045 | 29.418 s | 29.161 s |
+| Endpoint clock projection | 152,427 | 7.625 s | 7.595 s |
+| Constant clock wander cache access | 304,854 | 0.734 s | 0.747 s |
+
+About 27.8 s of dispatcher projection timing occurred inside network
+execution. The earlier sampled breakdown points to per-source `plan_event`
+and network sensor observation planning. Start there and look for work that
+can be shared across projections of the same event while retaining each
+source's clock, visibility, observation delay, and checkpoint guarantees.
+Lifecycle materialization is a separate candidate. The measured constant
+wander cache and DNS existence checks are both subsecond opportunities on
+this fixture.
+
+### Source projection clock input reuse
+
+The dispatcher now plans and finalizes each admitted target in one pass.
+Endpoint FLOW intervals and each sensor observation reuse an immutable
+clock key and specification across their timestamps. Each clock projection
+still runs in its original order, with the original lookup and audit counts.
+Behavior revision 641 declares the refactor.
+
+Before implementation, the added endpoint test reproduced two profile reads
+for one FLOW interval and the sensor test found multiple equal clock keys and
+specifications within one observation. The tests pin projected times, clock
+lookups, and logical audit samples. The extreme-skew SSH and RDP fixtures
+configure offsets through the actual clock projection path.
+
+The sequential unprofiled runs on the benchmark Mac used the same frozen
+input, Python interpreter and default 24-hour checkpoint cadence. The
+baseline was `ea91bc12`. The candidate production patch has SHA-256
+`ee8e181e3f1f2632a180ada1066d457f99fe4dbb421c13544f3fd960b4d8f7af`.
+
+| Iteration-test run | Wall time | Process CPU | Peak sampled RSS |
+| --- | ---: | ---: | ---: |
+| Baseline | 217.746 s | 217.313 s | 631.2 MiB |
+| Clock input reuse | 216.647 s | 216.196 s | 633.4 MiB |
+
+The observed wall reduction was 1.100 s (0.51%). A single pair leaves the
+steady-state speedup uncertain at this magnitude. Both uninterrupted
+bundles passed authoritative verification and all 169 deterministic files,
+including 119 data files, matched. Local benchmark metadata are in
+`.artifacts/performance/projection-optimization-2026-12-04.FXlDSg/`.
+
+A separate candidate run suspended at hour four and resumed in a fresh
+process with the exact resume policy. The completed manifest confirms
+exact classification and the hour-four cursor. The resumed bundle passed
+authoritative verification and all 169 deterministic files matched both
+uninterrupted bundles. The focused timing, projection, recovery, and
+SSH/RDP skew checks passed 593 tests in total.
+
+### Next target after source projection
+
+Network lifecycle materialization took 29.418 s across 27,045 calls in the
+direct `iteration-test` diagnostic. Start with the closed-transport path,
+which registers a simulated connection, closes it, and issues the receipt
+used by publication and recovery. Prior samples point to the registry
+commit, especially close processing and route-index work. Time the claimed
+commit's validation and lock acquisition, transport insertion and close,
+route updates, and receipt construction before selecting a change. Keep
+single-use admission, the canonical transition sequence, retry behavior,
+and exact checkpoint output.
