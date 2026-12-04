@@ -1,7 +1,7 @@
 schema_version: '1.0'
-current_revision: 639
+current_revision: 640
 history_start_revision: 1
-behavior_surface_sha256: 855f6ac202d57934510736c1ba05409f25b7a15f6933c0111150969c7dd88d32
+behavior_surface_sha256: 2ec8e4020b74b3996c5aeac4d1151ffb8458378c4643b47211e2034aa6dbe2f0
 changes:
 - revision: 1
   id: initial-generation-behavior-contract
@@ -7351,3 +7351,12 @@ changes:
   - zeek_x509
   summary: Derive seeded RSA-shaped public material for modeled TLS certificates and issuers.
     Preserve original TLS identities when resuming earlier checkpoints.
+- revision: 640
+  id: windows-security-template-compilation-reuse
+  impact: none
+  domains:
+  - windows-security-source-finalization
+  formats:
+  - windows_event_security
+  summary: Reuse immutable compiled code for the built-in Windows Security exact projection.
+    Render each event in a fresh sandbox.

@@ -47,6 +47,7 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from queue import Empty, Full
 from threading import Lock, get_ident, local
+from types import CodeType
 from typing import Any, cast
 from weakref import ReferenceType, ref
 
@@ -302,7 +303,10 @@ def _new_windows_exact_projection_binding_registry() -> tuple[
     canonical_snapshot = _exact_windows_format_snapshot(canonical_definition)
     canonical_header = canonical_definition.output.header_template or ""
     canonical_footer = canonical_definition.output.footer_template or ""
-    canonical_template_source = canonical_definition.output.template
+    canonical_template_code = cast(
+        CodeType,
+        SandboxedEnvironment(autoescape=False).compile(canonical_definition.output.template),
+    )
 
     bindings: dict[
         int,
@@ -398,11 +402,11 @@ def _new_windows_exact_projection_binding_registry() -> tuple[
             )
 
     def render(event_data: dict[str, Any]) -> str:
-        # A reusable Jinja Template or Environment would be mutable through this
-        # function's public closure cells.  Retain only the authoritative immutable
-        # source string and compile an unreachable sandboxed graph for this row.
+        # Share immutable compiled code and construct an isolated renderer for each row.
         environment = SandboxedEnvironment(autoescape=False)
-        template = environment.from_string(canonical_template_source)
+        template = environment.template_class.from_code(
+            environment, canonical_template_code, environment.make_globals(None), None
+        )
         return template.render(**event_data)
 
     return (

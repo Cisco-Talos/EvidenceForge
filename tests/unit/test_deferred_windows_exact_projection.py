@@ -11,9 +11,12 @@ from dataclasses import replace
 from datetime import datetime, timedelta
 from pathlib import Path
 from time import perf_counter
+from types import CodeType
+from typing import Never
 
 import pytest
 from jinja2.environment import Environment, Template
+from jinja2.sandbox import SandboxedEnvironment
 
 import evidenceforge.generation.emitters.windows as windows_emitter_module
 from evidenceforge.events.base import CanonicalOccurrence
@@ -867,7 +870,7 @@ def test_windows_terminal_uses_closure_renderer_after_root_function_mutation(
     _assert_deferred_dispatcher_reservations_released(publication.dispatcher)
 
 
-def test_windows_canonical_renderer_closure_retains_only_immutable_source(
+def test_windows_canonical_renderer_closure_retains_only_immutable_code(
     tmp_path: Path,
 ) -> None:
     """No reusable Jinja renderer reachable from the closure can forge exact XML."""
@@ -901,7 +904,7 @@ def test_windows_canonical_renderer_closure_retains_only_immutable_source(
             template.root_render_func = original_root_render
 
     rendered = _output_bytes(output, OutputTarget.DEFAULT).decode("utf-8")
-    assert retained and all(type(item) is str for item in retained)
+    assert len(retained) == 1 and type(retained[0]) is CodeType
     assert not any(isinstance(item, (Environment, Template)) for item in retained)
     assert callback_reads == 0
     assert "FORGED-CLOSURE-RENDER" not in rendered
@@ -909,6 +912,30 @@ def test_windows_canonical_renderer_closure_retains_only_immutable_source(
     assert coordinator.complete
     _assert_windows_zero(windows)
     _assert_deferred_dispatcher_reservations_released(publication.dispatcher)
+
+
+def test_windows_canonical_renderer_reuses_code_with_fresh_sandboxes(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    source = load_format("windows_event_security").output.template
+    reference = SandboxedEnvironment(autoescape=False).from_string(source)
+    events = [_ordinary_windows_event(ordinal) for ordinal in range(2)]
+    expected = [reference.render(**event) for event in events]
+    environments: list[SandboxedEnvironment] = []
+
+    class TrackedSandbox(SandboxedEnvironment):
+        def __init__(self, *, autoescape: bool) -> None:
+            super().__init__(autoescape=autoescape)
+            environments.append(self)
+
+        def compile(self, *args: object, **kwargs: object) -> Never:
+            pytest.fail("Built-in Windows Security template compiled during rendering")
+
+    monkeypatch.setattr(windows_emitter_module, "SandboxedEnvironment", TrackedSandbox)
+
+    assert [_render_windows_exact_projection(event) for event in events] == expected
+    assert len(environments) == 2
+    assert environments[0] is not environments[1]
 
 
 @pytest.mark.parametrize("threaded", (False, True), ids=("sync", "threaded"))

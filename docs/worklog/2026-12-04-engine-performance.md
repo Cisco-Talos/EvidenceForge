@@ -326,3 +326,32 @@ response sizing accounted for 28,598 of 67,456 samples in the original
 Use about 70m for a fresh Talus generation as a planning estimate, or roughly
 28m saved. The two estimates suggest about 60–80m. A paired run of the frozen
 Talus workload is needed to measure the actual improvement.
+
+## Generation profile after the TLS change
+
+Commit `5cf4a85c` landed on `dev`. A fresh profile of that commit on the
+benchmark Mac used the same frozen input, source set, and 24-hour checkpoint
+cadence. It ran in 260.850 s with 22,191 samples and zero drops. The
+ground-truth ledger's `record` accounted for 32.84% of inclusive samples.
+`_bind_dns_use` accounted for 19.82% of exclusive samples. That indexed
+SQLite lookup warrants separate call-count and elapsed-time measurements.
+Windows Security sealing took 39.703 s out of 47.798 s of finalization.
+
+The first branch experiment after the TLS change reuses immutable compiled
+code for the built-in Windows Security template. Each exact row still gets
+its own sandbox and template namespace. The tests require exact XML and
+fresh environments. They also verify finalization, retry, and checkpoint
+recovery through the normal entry points.
+
+| Profiled iteration-test span | Merged TLS build | Windows template experiment |
+| --- | ---: | ---: |
+| Total process wall time | 260.850 s | 220.162 s |
+| Finalization | 47.798 s | 10.366 s |
+| Windows Security sealing | 39.703 s | 2.276 s |
+
+The paired run saved 40.688 s of wall time (15.60%). All 169 deterministic
+bundle files matched after both bundles passed authoritative verification.
+Windows Security sealing stacks invoking Jinja `from_string` fell from
+2,974 samples to zero. The 261 focused exact projection, Windows and Sysmon
+finalization, and fresh-process resume tests passed. Raw profiles and the
+comparison are in `.artifacts/performance/post-tls-profile-2026-12-04.qHRbT2/`.
