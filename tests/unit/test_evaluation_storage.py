@@ -1,5 +1,6 @@
 """Exact spill, ordering, identity and ownership contracts for evaluation."""
 
+import pickle
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
@@ -73,6 +74,22 @@ def test_counter_get_keeps_missing_key_semantics(tmp_path: Path, budget: int) ->
             assert "missing" not in counts
             counts["present"] += 1
             assert counts.get("present") == 1
+    finally:
+        workspace.close()
+
+
+def test_spilled_native_record_is_compact_and_lossless(tmp_path: Path) -> None:
+    raw = "<Data Name='Image'>C:\\Program Files\\Example\\évidence.exe</Data>" * 80
+    workspace = EvaluationWorkspace(1, tmp_path)
+    try:
+        record = workspace.add_record(
+            ParsedRecord(source_format="windows_event_sysmon", raw=raw, fields={"EventID": 1})
+        )
+        with workspace.query("SELECT id, payload FROM records") as result:
+            identity, payload = result.fetchone()
+
+        assert len(payload) < len(pickle.dumps(record.__dict__, protocol=5)) // 2
+        assert workspace.decode(identity, payload) == record
     finally:
         workspace.close()
 

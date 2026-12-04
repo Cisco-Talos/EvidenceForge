@@ -79,7 +79,7 @@ candidate histories. The previous benchmark is preserved at
 
 ### Active and Near-Term
 
-- [ ] **P0 — Hash CI inputs per job (3.0.0 stable release blocker):** Replace the
+- [ ] **P0 — Hash CI inputs per job (deferred until after 3.0.0):** Replace the
   shared whole-repository hash with a fingerprint for each reusable check. Include
   the source, dependencies, fixtures, configuration, workflow policy, runner,
   toolchain, and coverage mode that affect the check. Verify that README and

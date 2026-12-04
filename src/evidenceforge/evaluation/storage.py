@@ -12,6 +12,7 @@ import struct
 import sys
 import tempfile
 import weakref
+import zlib
 from bisect import bisect_left, bisect_right
 from collections import OrderedDict, defaultdict
 from collections.abc import (
@@ -247,7 +248,8 @@ class EvaluationWorkspace:
 
     @staticmethod
     def _encode_record(record: ParsedRecord) -> bytes:
-        return pickle.dumps(record.__dict__, protocol=5)
+        """Keep repeated native text and field names compact in disposable spill storage."""
+        return zlib.compress(pickle.dumps(record.__dict__, protocol=5), level=1)
 
     @staticmethod
     def _encode_value(value: Any) -> tuple[int | None, bytes | None]:
@@ -292,7 +294,7 @@ class EvaluationWorkspace:
                 self._record_cache.move_to_end(rid)
                 return cached[0]
             assert payload is not None
-            record = ParsedRecord.model_validate(pickle.loads(payload))
+            record = ParsedRecord.model_validate(pickle.loads(zlib.decompress(payload)))
             size = _size(record) + 128
             if size <= self._record_cache_limit:
                 while self._record_cache_bytes + size > self._record_cache_limit:

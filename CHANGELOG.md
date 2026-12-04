@@ -37,6 +37,11 @@ agent-skill, and legacy-scenario workflows remain supported.
   sources. The assessment series covered Windows audit timing and identifier allocation,
   macOS process and filesystem telemetry, SSH and RDP lifecycles, and TLS, proxy, DNS, and
   SMTP transactions (`028f5fa1`, `51dc9b58`).
+- Correct macOS file publication, Kerberos audit ordering, authored SSH lifetime, and SMTP
+  readiness regressions. Preserve frozen Cisco ASA format compatibility and distinguish
+  nearby valid SMB and Kerberos source records in evaluation (`0af01c11`, `9e2513b7`).
+- Reduce evaluation disk usage by compressing parsed records in temporary spill storage
+  and restoring their original contents before scoring.
 
 **Installers and qualification**
 
@@ -48,6 +53,8 @@ agent-skill, and legacy-scenario workflows remain supported.
   including isolated startup and checkpoint resume. Runtime packaging excludes pytest,
   and packaged verification uses private test state and local AppImage tooling
   (`789ecb75`, `75e52418`, `6b9343d4`, `fc9e129d`).
+- Share the Windows native Studio service gate between routine CI and standalone installer
+  qualification, with the same job budget and independent recovery checks (`0af01c11`).
 - The qualification and CI evidence changes introduced in RC4 preserve exact snapshot
   identities and installer checksums (`9e03b0ef`, `ea99b23d`, `16b13103`, `71e62d1d`).
 
