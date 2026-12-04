@@ -6,12 +6,16 @@
 from __future__ import annotations
 
 import json
+import logging
+import zipfile
+from dataclasses import asdict
 from pathlib import Path
 from typing import Any, NoReturn
 
 import typer
 from rich.console import Console
 from rich.table import Table
+from rich.text import Text
 
 from evidenceforge.composition.compiler import resolve_management_project_root
 from evidenceforge.composition.models import PackReference, PackType
@@ -24,18 +28,21 @@ from evidenceforge.composition.publisher import (
     set_publisher,
 )
 from evidenceforge.composition.releases import (
+    EFPACK_MANIFEST,
     build_efpack,
     hydrate_release,
     import_efpack,
     list_release_library,
     validate_efpack,
 )
-from evidenceforge.models.exceptions import PackError
+from evidenceforge.models.exceptions import EvidenceForgeError, PackError
+from evidenceforge.validation.schema import legacy_firewall_routing_warning
 
 pack_app = typer.Typer(help="Create, inspect, copy, and validate scenario packs.")
 publisher_app = typer.Typer(help="Configure the publisher identity used for pack authoring.")
 pack_app.add_typer(publisher_app, name="publisher")
 console = Console()
+logger = logging.getLogger(__name__)
 
 
 def _repository(project_root: Path | None) -> PackRepository:
@@ -49,11 +56,18 @@ def _pack_payload(pack: LoadedPack) -> dict[str, Any]:
 
     return {
         "source": pack.source,
-        "publisher": pack.manifest.publisher,
+        "publisher": None if pack.source == "draft" else pack.manifest.publisher,
         "publisher_display_name": pack.manifest.publisher_display_name,
         "type": pack.manifest.type,
         "name": pack.manifest.name,
-        "version": pack.manifest.version,
+        "display_name": pack.manifest.display_name,
+        "pack_schema_version": pack.manifest.pack_schema_version,
+        "version": None if pack.source == "draft" else pack.manifest.version,
+        "reference": (
+            f"{pack.source}:{pack.manifest.publisher}:{pack.manifest.type}:{pack.manifest.name}@{pack.manifest.version}"
+            if pack.source in {"package", "project"}
+            else None
+        ),
         "description": pack.manifest.description,
         "requires_evidenceforge": pack.manifest.requires_evidenceforge,
         "digest": pack.digest,
@@ -218,21 +232,40 @@ def list_packs(
         )
     root = resolve_management_project_root(project_root)
     try:
-        packs = _repository(project_root).list() if scope in {"all", "package", "project"} else []
+        if scope == "user-release":
+            packs, native_issues = [], []
+        else:
+            sources = (
+                ("package",)
+                if scope == "package"
+                else ("project",)
+                if scope in {"project", "project-release"}
+                else ("package", "project")
+            )
+            packs, native_issues = _repository(project_root).inventory(sources=sources)
     except PackError as exc:
         _fail(exc, json_output=json_output, json_payload={"packs": [], "issues": []})
-    payload = [
-        {
-            **_pack_payload(pack),
-            "scope": pack.source,
-            "mutable": pack.source == "project",
-            "resolvable": True,
-            "hydration_state": "native",
-        }
-        for pack in packs
-        if scope == "all" or pack.source == scope
+    payload: list[dict[str, Any]] = []
+    for pack in packs:
+        managed = pack.source == "project" and pack.root.is_relative_to(
+            root / ".eforge/artifacts/releases"
+        )
+        if scope == "project-release" and not managed:
+            continue
+        payload.append(
+            {
+                **_pack_payload(pack),
+                "scope": "project-release" if managed else pack.source,
+                "mutable": pack.source == "project" and pack.manifest.status != "published",
+                "resolvable": True,
+                "hydration_state": "native",
+            }
+        )
+    issues: list[dict[str, str]] = [
+        issue.model_dump(mode="json")
+        for issue in native_issues
+        if scope != "project-release" or issue.scope == "project-release"
     ]
-    issues: list[dict[str, str]] = []
     for release_scope in ("project", "user"):
         public_scope = f"{release_scope}-release"
         if scope not in {"all", public_scope}:
@@ -327,13 +360,23 @@ def validate_pack(
         repository = _repository(project_root)
         pack = _resolve_cli_pack(reference, project_root)
         dependencies = repository.validate_semantics(pack)
+        warning = legacy_firewall_routing_warning(pack.environment.get("network"))
         payload = {
             "valid": True,
             "pack": _pack_payload(pack),
             "dependencies": [
                 dependency.selected().model_dump(mode="json") for dependency in dependencies
             ],
+            "warnings": [asdict(warning)] if warning else [],
         }
+        from evidenceforge.artifacts.properties import remember_validation, validation_signature
+
+        try:
+            source = pack.root / "pack.yaml"
+            before = validation_signature(source, repository.project_root)
+            remember_validation(source, repository.project_root, before, int(warning is not None))
+        except (EvidenceForgeError, OSError, ValueError) as exc:
+            logger.debug("Validation record is unavailable: %s", exc)
     except (PackError, ValueError) as exc:
         _fail(
             exc,
@@ -349,6 +392,9 @@ def validate_pack(
             f"[green]✓[/green] Valid {pack.manifest.type} pack "
             f"{pack.manifest.name}@{pack.manifest.version}"
         )
+        if warning:
+            console.print(Text(f"⚠ {warning.message}", style="yellow"))
+            console.print(Text(warning.suggestion or ""))
 
 
 @pack_app.command("init")
@@ -467,8 +513,16 @@ def build_pack(
 
     try:
         repository = _repository(project_root)
-        payload = build_efpack(repository, _resolve_cli_pack(reference, project_root), output)
-    except (PackError, ValueError) as exc:
+        pack = _resolve_cli_pack(reference, project_root)
+        if pack.manifest.status == "draft":
+            raise PackError("publish this draft before exporting a release")
+        if pack.manifest.status == "published":
+            from evidenceforge.artifacts.portable import export_release
+
+            payload = {"path": str(export_release(pack.root / "pack.yaml", output))}
+        else:
+            payload = build_efpack(repository, pack, output)
+    except (EvidenceForgeError, OSError, ValueError) as exc:
         _fail(exc, json_output=json_output, json_payload={"built": False})
     if json_output:
         _emit_json({"built": True, **payload})
@@ -490,17 +544,17 @@ def lock_pack(
     try:
         repository = _repository(project_root)
         pack = _resolve_cli_pack(reference, project_root)
-        if pack.source != "project":
-            raise PackError("pack lock requires an editable project pack reference")
+        if pack.source not in {"project", "draft"}:
+            raise PackError("pack lock requires an editable project pack or draft reference")
         proposed = repository.proposed_lock(pack)
         current = pack.lock.model_dump(mode="json")
         proposed_payload = proposed.model_dump(mode="json")
         current_by_identity = {
-            (item["publisher"], item["type"], item["name"]): item
+            (item.get("publisher", item.get("draft_id")), item["type"], item["name"]): item
             for item in current["dependencies"]
         }
         proposed_by_identity = {
-            (item["publisher"], item["type"], item["name"]): item
+            (item.get("publisher", item.get("draft_id")), item["type"], item["name"]): item
             for item in proposed_payload["dependencies"]
         }
         changes = [
@@ -534,6 +588,7 @@ def lock_pack(
 
 
 @pack_app.command("inspect")
+@pack_app.command("inspect-legacy")
 def inspect_pack_release(
     archive: Path = typer.Argument(..., help=".efpack archive"),
     json_output: bool = typer.Option(False, "--json", help="Emit stable JSON."),
@@ -541,16 +596,37 @@ def inspect_pack_release(
     """Validate an .efpack without modifying a library."""
 
     try:
-        payload = validate_efpack(archive)
-    except PackError as exc:
+        from evidenceforge.artifacts.lifecycle import RECEIPT
+
+        with zipfile.ZipFile(archive) as container:
+            names = container.namelist()
+            formal = RECEIPT in names and EFPACK_MANIFEST not in names
+        if formal:
+            from evidenceforge.artifacts.portable import read_archive
+
+            receipt, _files = read_archive(archive)
+            if receipt.kind == "scenario":
+                raise PackError("use scenario inspect for a scenario archive")
+            root = receipt.model_dump(mode="json")
+            result = {"valid": True, "root": root, "members": [root]}
+            publisher, name = receipt.lifecycle.publisher, receipt.name
+        else:
+            payload = validate_efpack(archive)
+            result = {"valid": True, "root": payload.root, "members": list(payload.members)}
+            publisher, name = payload.root["publisher"], payload.root["name"]
+    except zipfile.BadZipFile as exc:
+        _fail(
+            PackError(f"invalid .efpack ZIP archive: {exc}"),
+            json_output=json_output,
+            json_payload={"valid": False},
+            exit_code=2,
+        )
+    except (EvidenceForgeError, OSError, ValueError, RuntimeError) as exc:
         _fail(exc, json_output=json_output, json_payload={"valid": False}, exit_code=2)
-    result = {"valid": True, "root": payload.root, "members": list(payload.members)}
     if json_output:
         _emit_json(result)
     else:
-        console.print(
-            f"[green]✓[/green] Valid .efpack for {payload.root['publisher']}/{payload.root['name']}"
-        )
+        console.print(f"[green]✓[/green] Valid .efpack for {publisher}/{name}")
 
 
 @pack_app.command("import")
@@ -574,13 +650,40 @@ def import_pack_release(
             json_payload={"imported": False},
         )
     try:
-        payload = import_efpack(
-            archive,
-            scope=scope,  # type: ignore[arg-type]
-            project_root=resolve_management_project_root(project_root),
-            accepted_publishers=set(accept_publisher),
-        )
-    except (PackError, ValueError) as exc:
+        with zipfile.ZipFile(archive) as container:
+            formal = "release.json" in container.namelist()
+        if formal:
+            from evidenceforge.artifacts.portable import import_release, read_archive
+
+            receipt, _files = read_archive(archive)
+            if receipt.kind == "scenario":
+                raise PackError("use scenario import-release for a scenario archive")
+            missing = {str(receipt.lifecycle.publisher)} - set(accept_publisher)
+            if missing:
+                raise PackError(
+                    "publisher consent is required; repeat with --accept-publisher "
+                    + next(iter(missing))
+                )
+            target = import_release(
+                archive,
+                project_root=resolve_management_project_root(project_root)
+                if scope == "project"
+                else Path.home(),
+            )
+            payload = {
+                "scope": scope,
+                "path": str(target),
+                "root": receipt.model_dump(mode="json"),
+                "members": [receipt.model_dump(mode="json")],
+            }
+        else:
+            payload = import_efpack(
+                archive,
+                scope=scope,
+                project_root=resolve_management_project_root(project_root),
+                accepted_publishers=set(accept_publisher),
+            )
+    except (EvidenceForgeError, OSError, ValueError, zipfile.BadZipFile) as exc:
         _fail(exc, json_output=json_output, json_payload={"imported": False})
     if json_output:
         _emit_json({"imported": True, **payload})

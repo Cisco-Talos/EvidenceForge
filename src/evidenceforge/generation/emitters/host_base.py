@@ -36,11 +36,14 @@ import logging
 import os
 from collections.abc import Callable
 from copy import deepcopy
+from dataclasses import dataclass
+from functools import partial
 from pathlib import Path
 from queue import Empty
 from threading import Condition, Lock, get_ident
 from typing import Any
 
+from evidenceforge._windows_paths import filesystem_path
 from evidenceforge.formats.format_def import FormatDefinition
 from evidenceforge.generation.emitters.base import (
     ExactPublicationError,
@@ -55,6 +58,7 @@ from evidenceforge.generation.emitters.base import (
     stage_exact_publication_row,
 )
 from evidenceforge.generation.emitters.sorted_writer import ExternalSortedLineWriter
+from evidenceforge.generation.file_io import open_generated_file
 from evidenceforge.utils.paths import sanitize_path_component
 
 logger = logging.getLogger(__name__)
@@ -62,6 +66,14 @@ logger = logging.getLogger(__name__)
 
 # Backward-compat alias so existing imports (tests, etc.) still work.
 sanitize_host_routing_key = sanitize_path_component
+
+
+@dataclass(frozen=True, slots=True)
+class _ExactFileAppend:
+    digest: str
+    offset: int
+    length: int
+    created_file: bool = False
 
 
 class _SingleHostWriter:
@@ -103,7 +115,7 @@ class _SingleHostWriter:
             else None
         )
         self._exact_publication_receipts: dict[ExactPublicationKey, str] = {}
-        self._exact_file_pending: dict[ExactPublicationKey, tuple[str, int, int]] = {}
+        self._exact_file_pending: dict[ExactPublicationKey, _ExactFileAppend] = {}
         self._exact_publication_condition = Condition(Lock())
         self._active_exact_publication_keys: set[ExactPublicationParticipantKey] = set()
         self._close_state = "open"
@@ -160,17 +172,21 @@ class _SingleHostWriter:
                     return
                 self._flush_unlocked()
                 self._write_header_unlocked()
-                self.output_path.parent.mkdir(parents=True, exist_ok=True)
+                filesystem_path(self.output_path.parent).mkdir(parents=True, exist_ok=True)
                 pending = self._exact_file_pending.get(key)
                 if pending is None:
-                    offset = self.output_path.stat().st_size if self.output_path.exists() else 0
-                    pending = (digest, offset, len(payload))
+                    offset = (
+                        filesystem_path(self.output_path).stat().st_size
+                        if filesystem_path(self.output_path).exists()
+                        else 0
+                    )
+                    pending = _ExactFileAppend(digest, offset, len(payload))
                     self._exact_file_pending[key] = pending
-                pending_digest, offset, payload_length = pending
-                if pending_digest != digest or payload_length != len(payload):
+                offset, payload_length = pending.offset, pending.length
+                if pending.digest != digest or payload_length != len(payload):
                     raise ExactPublicationError("Exact host admission changed on retry")
-                mode = "r+b" if self.output_path.exists() else "w+b"
-                with open(self.output_path, mode) as output:
+                mode = "r+b" if filesystem_path(self.output_path).exists() else "w+b"
+                with open_generated_file(self.output_path, mode) as output:
                     output.seek(offset)
                     retained_payload = output.read(payload_length)
                     if retained_payload == payload:
@@ -199,6 +215,80 @@ class _SingleHostWriter:
                             )
                 fsync_directory(self.output_path.parent)
                 self.event_count += 1
+                self._exact_publication_receipts[key] = digest
+
+    def stage_finalization_block(self, rows: list[str]) -> None:
+        """Stage one per-file block of already ordered terminal rows."""
+
+        if not rows or self._sort_on_flush:
+            raise ExactPublicationError(
+                "Exact finalization requires ordered rows on a direct writer"
+            )
+        content = "".join(row if row.endswith("\n") else f"{row}\n" for row in rows)
+        if not stage_exact_publication_row(
+            self,
+            content,
+            publish=partial(self._commit_finalization_block, row_count=len(rows)),
+            release=self._release_exact_row,
+        ):
+            raise ExactPublicationError("An exact finalization block requires an active batch")
+
+    def _commit_finalization_block(
+        self,
+        key: ExactPublicationKey,
+        digest: str,
+        frozen: object,
+        *,
+        row_count: int,
+    ) -> None:
+        if type(frozen) is not str:
+            raise ExactPublicationError("Exact finalization block must retain one exact str")
+        payload = frozen.encode("utf-8")
+        with self._exact_publication_condition:
+            if key[:2] not in self._active_exact_publication_keys:
+                raise ExactPublicationError("Exact finalization block lost its writer fence")
+            with self._lock:
+                retained = self._exact_publication_receipts.get(key)
+                if retained is not None:
+                    if retained != digest:
+                        raise ExactPublicationError("Exact finalization block changed on retry")
+                    return
+
+                path = filesystem_path(self.output_path)
+                pending = self._exact_file_pending.get(key)
+                if pending is None:
+                    created_file = not path.exists()
+                    self._flush_unlocked()
+                    self._write_header_unlocked()
+                    path.parent.mkdir(parents=True, exist_ok=True)
+                    offset = path.stat().st_size if path.exists() else 0
+                    pending = _ExactFileAppend(digest, offset, len(payload), created_file)
+                    self._exact_file_pending[key] = pending
+                if pending.digest != digest or pending.length != len(payload):
+                    raise ExactPublicationError("Exact finalization admission changed on retry")
+
+                mode = "x+b" if pending.created_file and not path.exists() else "r+b"
+                with open_generated_file(self.output_path, mode) as output:
+                    end = output.seek(0, os.SEEK_END)
+                    written = end - pending.offset
+                    if not 0 <= written <= pending.length:
+                        raise ExactPublicationError("Exact finalization block offset changed")
+                    if written:
+                        # A prior attempt may have written a prefix or lost a sync return.
+                        output.seek(pending.offset)
+                        if output.read(written) != payload[:written]:
+                            raise ExactPublicationError(
+                                "Exact finalization found conflicting bytes"
+                            )
+                    if written < pending.length:
+                        remaining = memoryview(payload)[written:]
+                        if output.write(remaining) != len(remaining):
+                            raise OSError("Short write while publishing exact finalization block")
+                    output.flush()
+                    os.fsync(output.fileno())
+                if pending.created_file:
+                    fsync_directory(self.output_path.parent)
+                self.event_count += row_count
                 self._exact_publication_receipts[key] = digest
 
     def _release_exact_row(self, key: ExactPublicationKey) -> None:
@@ -254,15 +344,18 @@ class _SingleHostWriter:
             return
         header = self._header if self._header.endswith("\n") else f"{self._header}\n"
         payload = header.encode("utf-8")
-        self.output_path.parent.mkdir(parents=True, exist_ok=True)
-        if self.output_path.exists() and self.output_path.stat().st_size:
-            with self.output_path.open("rb") as stream:
+        filesystem_path(self.output_path.parent).mkdir(parents=True, exist_ok=True)
+        if (
+            filesystem_path(self.output_path).exists()
+            and filesystem_path(self.output_path).stat().st_size
+        ):
+            with open_generated_file(self.output_path, "rb") as stream:
                 retained = stream.read(len(payload))
             if retained != payload:
                 raise ExactPublicationError("Host writer found a conflicting existing header")
             self._header_written = True
             return
-        with self.output_path.open("wb") as stream:
+        with open_generated_file(self.output_path, "wb") as stream:
             stream.write(payload)
             stream.flush()
             os.fsync(stream.fileno())
@@ -331,8 +424,8 @@ class _SingleHostWriter:
         if self._sort_on_flush:
             self.buffer.sort(key=self._sort_key)
         self._write_header_unlocked()
-        self.output_path.parent.mkdir(parents=True, exist_ok=True)
-        with open(self.output_path, "a", encoding="utf-8", newline="\n") as f:
+        filesystem_path(self.output_path.parent).mkdir(parents=True, exist_ok=True)
+        with open_generated_file(self.output_path, "a", encoding="utf-8", newline="\n") as f:
             for entry in self.buffer:
                 f.write(entry)
                 if not entry.endswith("\n"):
@@ -349,15 +442,19 @@ class _SingleHostWriter:
             encoded = footer if footer.endswith("\n") else f"{footer}\n"
             payload = encoded.encode()
             digest = hashlib.sha256(payload).hexdigest()
-            self.output_path.parent.mkdir(parents=True, exist_ok=True)
+            filesystem_path(self.output_path.parent).mkdir(parents=True, exist_ok=True)
             if self._footer_pending is None:
-                offset = self.output_path.stat().st_size if self.output_path.exists() else 0
+                offset = (
+                    filesystem_path(self.output_path).stat().st_size
+                    if filesystem_path(self.output_path).exists()
+                    else 0
+                )
                 self._footer_pending = (digest, offset, len(payload))
             pending_digest, offset, payload_length = self._footer_pending
             if pending_digest != digest or payload_length != len(payload):
                 raise ExactPublicationError("Host writer footer changed during retry")
-            mode = "r+b" if self.output_path.exists() else "w+b"
-            with self.output_path.open(mode) as output:
+            mode = "r+b" if filesystem_path(self.output_path).exists() else "w+b"
+            with open_generated_file(self.output_path, mode) as output:
                 output.seek(offset)
                 retained = output.read(payload_length)
                 if retained == payload:
@@ -456,7 +553,9 @@ class HostMultiplexEmitter(LogEmitter):
                     )
                 ),
                 checkpoint_mode=self._incremental_checkpointing,
-                defer_publication=self._defer_sorted_publication,
+                defer_publication=(
+                    self._defer_sorted_publication or self._defer_sorted_flush_until_close
+                ),
             )
             header_template = self.format_def.output.header_template
             if header_template:

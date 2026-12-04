@@ -130,14 +130,33 @@ Use `uv` for all dependency management (never `pip`). `pyproject.toml` is the so
 
 ### Versioning (Semantic Versioning)
 
-The version is declared in three places that must always match:
-- `pyproject.toml` → `version = "X.Y.Z"` or the PEP 440 release-candidate form `"X.Y.ZrcN"`
+`pyproject.toml` is the authoritative EvidenceForge product version. Studio and its bundled engine
+share the same release. The Python version is declared in three places that must always match:
+- `pyproject.toml` → `version = "X.Y.Z"` or a canonical PEP 440 prerelease
+  (`"X.Y.ZaN"`, `"X.Y.ZbN"`, or `"X.Y.ZrcN"`)
 - `src/evidenceforge/__init__.py` → the same exact version
 - `uv.lock` → updated automatically by `uv sync` after editing `pyproject.toml`
 
-For a release candidate, use Python's canonical PEP 440 spelling (for example,
-`2.0.0rc1`) and the matching tag `v2.0.0rc1`. Do not use `2.0.0-rc1`; build
-tooling normalizes that spelling and would make the three source declarations disagree.
+After updating these, run `uv run python scripts/sync_studio_version.py` to synchronize Studio's
+`desktop-ui/package.json`, `package-lock.json`, `src-tauri/tauri.conf.json`, `Cargo.toml` and
+`Cargo.lock`. Include these derived artifacts in the same release bump commit. Source launches
+and app builds synchronize automatically; Studio CI and release publishing reject mismatches via
+`uv run python scripts/sync_studio_version.py --check`. Compatible features and fixes in Studio
+also count toward the product's minor/patch bump under the rules below.
+
+For prereleases, use Python's canonical PEP 440 spelling and a tag with the same version:
+
+| Stage | Python version / About | Git tag | Studio npm/Cargo/Tauri version |
+|-------|------------------------|---------|-------------------------------|
+| Alpha | `2.2.0a1` | `v2.2.0a1` | `2.2.0-alpha.1` |
+| Beta | `2.2.0b1` | `v2.2.0b1` | `2.2.0-beta.1` |
+| Release candidate | `2.2.0rc1` | `v2.2.0rc1` | `2.2.0-rc.1` |
+
+Always include the prerelease number. Do not use bare `2.2.0a`, alternate Python spellings such
+as `2.2.0-alpha.1` or `2.2.0-rc1`, or leading zeroes in version components or prerelease numbers;
+build tooling normalizes those spellings and would make the source declarations disagree.
+The synchronizer owns the SemVer conversion. Storage schema versions and private runtime
+identities remain independent of the product release version.
 
 **Bump rules (SemVer):**
 
@@ -147,151 +166,89 @@ tooling normalizes that spelling and would make the three source declarations di
 | Any non-breaking `feat:` commit | MINOR (`x.y+1.0`) |
 | Only `fix:` / `docs:` / `test:` / `refactor:` / `chore:` | PATCH (`x.y.z+1`) |
 
-**When to bump:** Once per PR from `dev` to `main`, on the `dev` branch, as the last commit before opening that PR. Do not bump on feature branches or per-commit.
+A user-approved product-generation milestone may deliberately advance the major
+version while preserving compatibility. Record the rationale and compatibility
+scope in `CHANGELOG.md`; agents must not infer this exception from feature size.
+The user selected 3.0 on November 10 for Studio and mixed-OS simulation support.
 
-**How:** Before running `gh pr create` targeting `main`, inspect `git log main..dev --oneline`, determine the correct bump, update both version files, run `uv sync` to regenerate `uv.lock`, and commit all four (three version artifacts + CHANGELOG.md, see below) with:
+**When to bump:** For a stable release, once per PR from `dev` to `main`, on the `dev` branch,
+as the last commit before opening that PR. Prereleases are an explicit exception: alpha, beta,
+and RC versions may be prepared and published from `dev` without merging into `main`.
+Make one version/changelog commit for each prerelease snapshot. Do not bump on feature branches
+or per implementation commit. Preparing guards or packaging does not itself authorize a version
+bump or publication; wait for an explicit release request.
+
+**Prerelease flow:** Choose the upcoming stable version using the SemVer bump rules, then append
+`aN`, `bN`, or `rcN`. Keep that base version through the prerelease series unless scope changes
+require a different SemVer target. Increment the stage number for each new published snapshot;
+never overwrite a published tag or replace its build. Synchronize all Python and Studio versions,
+and commit the changelog with the version bump on `dev` (for example,
+`chore: bump version to 2.2.0a1`). Push the versioned source to `dev`. Dispatch Release from
+`dev` with `source-sha` set to the full candidate commit to qualify it. The workflow validates
+the version and remote `dev` ancestry, runs release gates alongside native installer
+builds, and records the qualified installer artifacts. Release checks reuse verified results
+for matching source and execution profiles. After explicit publication authorization,
+dispatch Release from `dev` with `qualification-run` set to the successful run ID. The publisher
+verifies the receipt and publishes those installers as a **pre-release** with **latest** disabled.
+Document supported platforms, external requirements, signing/notarization status, known
+limitations, and validation evidence. Retain the applicable release and native acceptance gates;
+alpha status does not close outstanding gates.
+Use the workflow to create prerelease tags. A normal push to `dev` does not publish a release.
+When the stable release is ready, remove the prerelease suffix (for example, `2.2.0rc1` → `2.2.0`)
+on `dev` and follow the normal `dev` → `main` release path. Do not increase the base version again
+solely because prereleases were published.
+
+**How:** Before running `gh pr create` targeting `main`, inspect `git log main..dev --oneline`, determine the correct bump, update both Python version files, run `uv sync` to regenerate `uv.lock`, then run `uv run python scripts/sync_studio_version.py`. Commit the Python and derived Studio version artifacts together with CHANGELOG.md (see below) with:
 ```
 chore: bump version to X.Y.Z
 ```
 
 **Changelog update (required with every version bump):** as part of the same bump commit, prepend a new `## vX.Y.Z (YYYY-MM-DD)` section to `CHANGELOG.md` summarizing every commit since the previous version entry. Drive the summary from `git log main..dev --oneline` (or `git log vPREV..HEAD --oneline` if tagged). Group related commits into themed subsections (e.g., "Explicit proxy path modeling", "TLS & X.509 realism", "CLI & config"), cite the short SHAs inline in parentheses, and skip pure merge commits and unrelated dependabot bumps. Version-bump-only releases (no code changes) still get an entry noting that. The changelog entry and the version bump land in the same commit.
 
-**Release automation:** `.github/workflows/release.yml` enforces release hygiene
-for every PR to `main` and every push to `main`. On PRs targeting `main`, it
-verifies that `pyproject.toml`, `src/evidenceforge/__init__.py`, and `uv.lock`
-all declare the same `X.Y.Z` or `X.Y.ZrcN` version, then checks that the matching remote tag does
-not already exist. On pushes to `main`, it repeats those checks, creates an
-annotated tag on the merged commit, pushes the tag, and creates the GitHub
-Release entry so it appears under Releases. Remote tags are immutable release
-history; never use `git tag -f`, `git push --force`, or delete/recreate a
-release tag to repair a missed bump. If the tag already exists, bump to the next
-correct SemVer version before merging to `main`.
+**Release automation:** `.github/workflows/release.yml` checks stable release PRs to `main`.
+It rejects prerelease versions on that entry point and reused tags. On pushes to `main`, it
+publishes the stable version from the exact merged commit, creating its annotated tag after the
+build succeeds. A prerelease qualification dispatch from `dev` runs the same gates.
+A separate authorized dispatch publishes the qualified commit and derives the annotated
+`vX.Y.ZaN`, `vX.Y.ZbN`, or `vX.Y.ZrcN` tag from the canonical product version.
+Both paths require synchronized Python/Studio metadata and a nonempty versioned changelog entry.
 
-**Manual release tag guard (fallback only):** if the release workflow is
-unavailable and a maintainer must validate a `main` PR by hand, run:
+The workflow calls the existing CI and slow/portability workflows on the exact snapshot, with
+70% Linux routine coverage, native macOS, both Linux architectures' and Windows Studio/state-recovery
+gates, and slow tests without coverage. It builds the Apple Silicon DMG, native Ubuntu 24.04
+ARM64/x86_64 AppImages and the unsigned Windows x86_64 NSIS setup, each with a checksum. It verifies
+isolated packaged CLI/resources, app and helper startup and checkpoint resume on every target.
+It also checks AppImage GStreamer plugins, DMG integrity and both Windows install scopes with
+uninstall, then publishes only after every required job succeeds.
+Publication uses the qualified installer artifacts, creates/resumes a commit-bound draft, downloads
+and verifies uploaded bytes, and publishes the complete release. Only publication jobs have
+repository write permission. Existing published releases are verified and left unchanged.
 
-```
-VERSION=$(python - <<'PY'
-import ast
-import re
-import tomllib
-from pathlib import Path
+Remote tags are immutable release history. Never force, delete/recreate, or move a release tag,
+or replace published binaries. If publication fails, rerun **failed jobs** in the original Actions
+run to reuse the verified build. A partial draft is retained and matching assets are reused;
+differing draft assets fail rather than being overwritten. If a published version needs a change,
+use the next prerelease number or correct stable SemVer bump. Existing historical releases not
+created by this pipeline are not adopted automatically. If a failure before asset upload requires
+a workflow correction, the manual recovery entry point can use the corrected dev workflow against
+the existing annotated prerelease tag. Every gate, build and publisher checks out its validated
+original commit; tags remain immutable. See [release instructions](docs/releases.md).
+Stable releases build and publish in one run. Prereleases reuse the successful qualification's
+installer artifacts and receipt, retained for 14 days. Publication requires
+the macOS DMG, both Linux AppImages, the Windows setup EXE and all four SHA256 files. Each release
+snapshot's own `scripts/release_pipeline.py` defines its required set. Snapshots made before
+Windows releases keep their three-installer contract. The read-only Installer Builds workflow
+also creates preview artifacts for every platform, including Windows, without tagging or publishing. Windows 11
+desktop acceptance remains a user gate before declaring Windows release testing complete.
 
-pyproject_version = tomllib.loads(
-    Path("pyproject.toml").read_text(encoding="utf-8")
-)["project"]["version"]
+**Manual recovery (fallback only):** inspect the failed run and draft before taking any action.
+Prefer rerunning failed jobs. If Actions is unavailable, build and verify from the exact intended
+release commit, retain all required gates and immutable tags, and attach every verified installer
+before publishing a draft. Do not create a release containing only source archives as a shortcut.
 
-init_tree = ast.parse(Path("src/evidenceforge/__init__.py").read_text(encoding="utf-8"))
-init_version = None
-for node in init_tree.body:
-    if not isinstance(node, ast.Assign):
-        continue
-    for target in node.targets:
-        if isinstance(target, ast.Name) and target.id == "__version__":
-            if isinstance(node.value, ast.Constant) and isinstance(node.value.value, str):
-                init_version = node.value.value
-
-lock = tomllib.loads(Path("uv.lock").read_text(encoding="utf-8"))
-lock_version = None
-for package in lock.get("package", []):
-    if package.get("name") == "evidence-forge":
-        lock_version = package.get("version")
-        break
-
-if not re.fullmatch(r"\d+\.\d+\.\d+(?:rc\d+)?", pyproject_version):
-    raise SystemExit(
-        "pyproject.toml version must be X.Y.Z or X.Y.ZrcN, "
-        f"got {pyproject_version!r}"
-    )
-if init_version != pyproject_version:
-    raise SystemExit(
-        "src/evidenceforge/__init__.py __version__ "
-        f"({init_version!r}) does not match pyproject.toml ({pyproject_version!r})"
-    )
-if lock_version != pyproject_version:
-    raise SystemExit(
-        f"uv.lock evidence-forge version ({lock_version!r}) "
-        f"does not match pyproject.toml ({pyproject_version!r})"
-    )
-print(pyproject_version)
-PY
-)
-TAG="v${VERSION}"
-git ls-remote --exit-code --tags origin "$TAG" && {
-  echo "Remote release tag $TAG already exists; bump the version before opening the main PR."
-  exit 1
-}
-```
-
-**Manual release tagging (fallback only):** if the release workflow did not run
-after a `dev` → `main` PR was merged, create an annotated tag on the merge commit
-that landed on `main`, push it, and create the GitHub Release entry from that tag
-so it appears under Releases.
-
-```
-git fetch origin main:refs/remotes/origin/main --tags
-VERSION=$(python - <<'PY'
-import ast
-import re
-import tomllib
-from pathlib import Path
-
-pyproject_version = tomllib.loads(
-    Path("pyproject.toml").read_text(encoding="utf-8")
-)["project"]["version"]
-
-init_tree = ast.parse(Path("src/evidenceforge/__init__.py").read_text(encoding="utf-8"))
-init_version = None
-for node in init_tree.body:
-    if not isinstance(node, ast.Assign):
-        continue
-    for target in node.targets:
-        if isinstance(target, ast.Name) and target.id == "__version__":
-            if isinstance(node.value, ast.Constant) and isinstance(node.value.value, str):
-                init_version = node.value.value
-
-lock = tomllib.loads(Path("uv.lock").read_text(encoding="utf-8"))
-lock_version = None
-for package in lock.get("package", []):
-    if package.get("name") == "evidence-forge":
-        lock_version = package.get("version")
-        break
-
-if not re.fullmatch(r"\d+\.\d+\.\d+(?:rc\d+)?", pyproject_version):
-    raise SystemExit(
-        "pyproject.toml version must be X.Y.Z or X.Y.ZrcN, "
-        f"got {pyproject_version!r}"
-    )
-if init_version != pyproject_version:
-    raise SystemExit(
-        "src/evidenceforge/__init__.py __version__ "
-        f"({init_version!r}) does not match pyproject.toml ({pyproject_version!r})"
-    )
-if lock_version != pyproject_version:
-    raise SystemExit(
-        f"uv.lock evidence-forge version ({lock_version!r}) "
-        f"does not match pyproject.toml ({pyproject_version!r})"
-    )
-print(pyproject_version)
-PY
-)
-TAG="v${VERSION}"
-MERGE_SHA=$(git rev-parse origin/main)
-test -z "$(git tag --list "$TAG")" || {
-  echo "Local tag $TAG already exists; inspect it instead of overwriting it."
-  exit 1
-}
-git ls-remote --exit-code --tags origin "$TAG" && {
-  echo "Remote tag $TAG already exists; inspect it instead of overwriting it."
-  exit 1
-}
-git tag -a "$TAG" "$MERGE_SHA" -m "EvidenceForge $TAG"
-git push origin "$TAG"
-gh release create "$TAG" --repo Cisco-Talos/EvidenceForge --title "EvidenceForge $TAG" \
-  --verify-tag --fail-on-no-commits --generate-notes
-```
-
-The version on `dev` between releases will be ahead of `main` by one unreleased bump — this is expected and correct. Feature branches never touch the version.
+The version on `dev` between stable releases may represent an unreleased bump or a published
+prerelease of the next stable version. `main` remains at the previous stable release until the
+stable release PR lands. Feature branches never touch the version.
 
 ### Linting
 - **Before committing:** always run `uv run ruff check .` and `uv run ruff format --check .` and fix any errors. A `pre-commit` hook enforces this, but verify manually when in doubt.
@@ -625,10 +582,15 @@ For process execution, route canonical process create/terminate lifecycle and
 process-owned side effects through the process-execution action bundle. The
 bundle owns the boundary between modeled execution intent and `SecurityEvent`
 evidence: session/parent ownership, source-visible create/terminate timing,
-command-owned network effects, guaranteed process-image file evidence, and
-probabilistic file/module/registry endpoint side effects. Other bundles may call
-the public process entrypoints, but they should not duplicate process lifecycle
-or side-effect generation locally.
+command-owned network effects, and probabilistic file/module/registry endpoint
+side effects. Other bundles may call the public process entrypoints, but they
+should not duplicate process lifecycle or side-effect generation locally.
+Lifetime classification for Linux and macOS foreground commands comes from the
+shared data table in `config/activity/process_lifetimes.yaml`; do not add
+per-platform lifetime lists. A process never writes its own image: a storyline
+executable that is not installed and was not created earlier (download,
+redirect, copy, transfer) receives one implied creation by its launching parent
+before launch, owned by the storyline process handler as a prerequisite.
 
 For authentication and session lifecycle, route successful logons, failed
 logons, logoffs, service logons, machine-account logons, anonymous logons, NTLM
@@ -737,6 +699,15 @@ When adding or significantly modifying event types, emitters, or the event schem
 6. **Causal expansion** — `src/evidenceforge/generation/causal/rules.py` (if the new event type needs auto-generated prerequisites), `src/evidenceforge/generation/causal/registry.py` (register new rules)
 7. **Coverage test prompt** — `scenarios/COVERAGE-TEST-PROMPT.md` (event type count, storyline steps, format-specific verification sections)
 
+**Evaluator independence:** Ground-truth agreement deliberately keeps its own implementation of
+sensor placement (`evaluation/routed_placement.py` and the segment rules in
+`evaluation/ground_truth_agreement.py`) and of source-capability decisions, so it can catch
+generator defects. Do not import the generator's routing or visibility code there. When engine
+routing, sensor placement, NAT, firewall forwarding or capability rules change, update the
+evaluator counterpart in the same change and add a case to the hand-written fixtures in
+`tests/fixtures/visibility/`. `tests/unit/test_visibility_parity.py` holds both implementations
+to those expectations.
+
 ## CLI Design Patterns
 
 - Use Typer with `Annotated` type hints for all options/arguments
@@ -753,6 +724,150 @@ When adding or significantly modifying event types, emitters, or the event schem
 | 21 | Generation Error | Invalid state or unrecoverable generation failure |
 | 22 | Format Error | Format definition loading/validation error |
 | 130 | SIGINT | User interrupted (Ctrl+C) |
+
+## Studio UI Design Patterns
+
+Studio (`desktop-ui/`, Tauri + React) is migrating to the **"Forge" design system**: graphite
+neutrals, an ember-orange accent taken from the logo, teal for success, and light and dark themes.
+All new or modified Studio UI must follow these rules. When you touch a screen that still uses the
+older patterns, migrate the code you change instead of extending the old pattern. Do not start a
+Studio-wide rewrite unless the task asks for it.
+
+### Visual tokens
+- Every color, font size, radius, spacing value and shadow comes from CSS custom properties in the
+  token block at the top of `App.css`. Never add a raw hex/rgb color, pixel font size or one-off
+  radius outside that block. If a value you need does not exist, add a token; do not inline it.
+- Color tokens: `--bg`, `--sidebar`, `--surface-1/2/3`, `--border`, `--border-strong`,
+  `--text-1/2/3`, `--accent`, `--accent-hover`, `--accent-fg`, `--accent-soft`, plus semantic
+  `--ok`, `--warn`, `--err`, `--info`, each with a `-soft` variant. Define every token for both
+  themes. A component must look correct in light and dark without per-theme overrides.
+- The theme follows `prefers-color-scheme` by default. `src/theme.ts` sets `data-theme` on the root
+  element and will also apply a user override (System / Light / Dark). Do not branch on the theme
+  in TypeScript; theme-specific artwork goes through `useResolvedTheme()` (as `BrandLogo` does).
+- Type scale: 11 / 12 / 13 (base) / 15 / 20 / 26 px. Nothing smaller than 11px. Use
+  `font-variant-numeric: tabular-nums` for sizes, counts, durations and times.
+- Spacing (padding, margin, gap) is in multiples of 4px; only 0–2px hairline offsets are exempt. Radii: 6 (controls), 10 (cards), 14 (dialogs). Use two shadows
+  (popover, dialog).
+- The accent marks the single primary action on a surface and the current selection. The one other
+  use is the small badge that flags unpublished drafts on a collapsed library family row. Do not use
+  it for decoration. Warning and error colors are only for real warnings and errors.
+
+### Layout and information hierarchy
+- Each page has one compact title row (title, optional count, page actions). Do not add eyebrow
+  labels, marketing taglines or a second page-sized `h1` that repeats the titlebar.
+- Projects are navigated from the sidebar. Libraries (scenarios, packs, bundles, assets) render as a
+  sortable table that shows items immediately. Scenarios open grouped by project, packs by
+  publisher and bundles by scenario; flat orderings remain `Views` options. Group headings are
+  collapsible but always start expanded; collapsing is a session-only reading choice.
+- Libraries show one row per artifact family (`artifactFamilies` in `src/artifactGrouping.ts`):
+  the newest published release, else the newest versioned file, else the latest draft, with a
+  `FamilyToggle` expander for other versions. Do not list each version as its own top-level row.
+  Families always nest inside whichever group holds them, so grouped views expand in two levels.
+- Hide views with the `hidden` attribute; a global `[hidden] { display: none !important }` rule
+  keeps component display rules from overriding it.
+- Every library uses one toolbar pattern: `Search` · `Filter ▾` (a popover holding all facets,
+  including hidden items and previous versions) · `Views ▾` · result count, with page-specific
+  actions at the far right. Build it from `LibraryToolbar`, `LibraryFilters` and `ViewsMenu`
+  (`src/LibraryToolbar.tsx`), and render rows inside `LibraryTable` (`src/LibraryTable.tsx`) with
+  column widths in CSS on the table class. Do not add inline filter selects or new toggle buttons to
+  the toolbar.
+- Page titles live in the top bar as the page's `h1`; primary page actions (New scenario, New pack)
+  sit beside it. Libraries refresh automatically on entry and focus; do not add manual refresh
+  buttons.
+- The scenario workspace shows readiness as a labeled pipeline (Author → Validate → Visualize →
+  Generate → Evaluate) via `ReadinessPipeline` (`src/ReadinessPipeline.tsx`). Environment is a
+  reference section considered by `nextStep`. Visualize is an optional review with a neutral
+  status. Section headers use the same verbs as the tabs. The pipeline promotes one next
+  action (`nextStep`) as the surface's only primary button, and section headers omit that action.
+  Derive operation status from the existing `scenarioStates` and `environmentState` helpers.
+- Workspace sections are tabs over an Overview: Overview shows each `WorkspaceSection` header as an
+  equal-height card, and a tab or card shows that one section expanded. Keep hidden sections mounted
+  (`hidden`) so in-progress inspection survives tab switches. Chat focus remains the dedicated
+  conversation view; its top-bar breadcrumb title returns to the workspace. Job and run history
+  lives in **Activity**, grouped by job type in collapsible sections by default, with the dated
+  newest-first timeline as a `Views` layout, filtered by a segmented control. **Clear finished**
+  removes only jobs that cannot continue (`cannotContinue`/`job_cannot_continue`); paused and
+  resumable jobs stay. Activity counts exclude history removed from Studio.
+- Workspace section headers show labeled `StatusPill`s built from the same readiness steps as
+  the strip; never reintroduce icon-only status there.
+- Appearance (System/Light/Dark) is a per-Mac view preference in `src/theme.ts` web storage, not a
+  service setting; keep cosmetic preferences out of the versioned settings schema.
+- **Progressive disclosure:**
+  - Technical identifiers live in Properties → Technical or in a collapsed "Technical details"
+    disclosure, never in headers, rows or titles. This covers file paths, digests, UUIDs, run
+    hashes, schema versions, pack reference strings and raw JSON.
+  - Give runs human names (for example "Run 4 · Nov 14 10:22") and keep the ID in a tooltip and in
+    Properties.
+  - Help text is at most one sentence, plus a "Learn more" link to `docs/studio.md` when more is
+    needed. Do not add paragraphs of instructions to dialogs, tooltips or panels.
+- Never show the same fact twice on one surface. If a row, header and action label would all show
+  the forecast size, keep one.
+
+### Shared components (one way to do each thing)
+- **Dialogs:**
+  - Use the shared Radix-based `Modal` (`src/Modal.tsx`) with the `form`, `confirm` or `review`
+    variant, or `ConfirmModal` for a single decision. Do not import Radix `Dialog` elsewhere.
+  - Do not add `.modal-backdrop` markup, hand-rolled overlays or `window.confirm`.
+  - Destructive dialogs use the `review` layout: what is affected, then "Can't be undone", then the
+    danger button.
+- **Status:**
+  - Use the shared `StatusPill` (`src/StatusPill.tsx`): an icon plus a 1–3 word label such as
+    "Passed · 91", "2 warnings" or "Running 42%". Use `JobStatusPill` for job states, and
+    `summarizeStates` to collapse validation, generation and evaluation into one row status.
+  - Icon-only status is allowed only in a table cell under a labeled column header, and must still
+    carry an accessible label.
+  - Do not invent new badge or chip styles.
+- **Feedback:**
+  - Use the shared `EmptyState` and `ErrorBanner` (`src/Feedback.tsx`) and the inline
+    `RequestSpinner`/`RequestFeedback`.
+  - Errors offer a retry when one is possible.
+  - Success goes to a toast, never through an `onError` callback.
+  - "Checked at" feedback uses relative times.
+- **Rows:** library-style lists use the shared table/row component. Do not create a new row layout
+  for a new object type.
+- If a required shared component does not exist yet, create it once in `desktop-ui/src/` with tests
+  and use it, rather than writing a local one-off.
+
+### Actions, menus and vocabulary
+- Use these verbs, and only these, for these meanings:
+
+  | Verb | Meaning | Confirmation |
+  |---|---|---|
+  | `Rename…` | Change a display title (inline on titles, `Rename…` in menus) | None |
+  | `Duplicate…` | Independent copy with a new identity (replaces "Clone…") | Form |
+  | `New draft` | Editable version of a published release (lifecycle only) | None |
+  | `Export…` | Write a file outside Studio; confirm with a toast action or `SavedPath`, both offering **Reveal in Finder** | Save panel |
+  | `Remove from Studio…` | Forget a registration, conversation or history entry; files are kept | Confirm |
+  | `Delete…` | Permanently delete files (name the object: `Delete scenario…`, `Delete version…`) | Review dialog |
+
+- Object menus (`ObjectMenu`/`ObjectAction`) keep one order everywhere. Assign each action the
+  matching `ActionGroup`; the menu renders the groups in this order:
+  - `inspect`: Open, View source, Open details.
+  - `work`: task actions such as Validate, Generate or New conversation.
+  - `manage`: Rename…, Duplicate…, Move to project, Export…, New draft.
+  - `locate`: Properties…, Reveal in Finder (`revealAction()` in `src/RevealInFinder.tsx`), Copy path.
+  - `organize`: Hide from library.
+  - `remove`: Remove from Studio…, Delete….
+- Use a `•••` menu only when there are at least two secondary actions. An action is either a visible
+  button or a menu item, not both, and never appears twice on one screen.
+- Hide actions that can never apply to an object, such as Validate or Generate on an unauthored
+  draft. Disable an action only when it is temporarily blocked, and always give a `reason`.
+- Icon meanings are fixed: `FolderOpen` = Reveal in Finder, `ArrowUpRight` = navigate to an object,
+  `Copy` = copy, `MoreHorizontal` = menu. Do not reuse an icon for a different meaning.
+- The UI wording and `docs/studio.md` must use the same verbs and labels. Update the guide in the
+  same change when you rename a user-visible action.
+
+### Studio UI change checklist
+1. No raw colors or sizes outside the token block; check the result in both light and dark themes.
+2. Reuse shared components (`Modal`, `StatusPill`, empty/loading/error, table rows,
+   `ObjectMenu`).
+3. Use the standard verbs and menu order; no single-item or duplicated menus; no permanently
+   disabled actions.
+4. Keep identifiers, paths and raw data behind disclosure.
+5. Meet keyboard and focus behavior, WCAG AA contrast in both themes, and
+   `prefers-reduced-motion`.
+6. Run `npm test` and `npm run build` in `desktop-ui/`, and update tests that assert renamed labels.
+7. Update `docs/studio.md` when user-visible labels or workflows change.
 
 ## Testing Requirements
 

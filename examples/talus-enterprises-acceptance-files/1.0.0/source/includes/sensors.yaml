@@ -1,0 +1,420 @@
+# Sensor lists replace the pack list. Preserve Talus 1.0.0 placements and policies here.
+# The manufacturing local-services uplink adds SMB share and file observations.
+environment:
+  network:
+    sensors:
+    - type: network
+      name: zeek-hq-edge
+      hostname: ZEEK-HQ-EDGE
+      link_tap:
+        link: hq-edge-transit
+      placement: tap
+      description: TAP between the HQ core and Internet firewall.
+    - type: ids
+      name: ids-hq-edge
+      hostname: IDS-HQ-EDGE
+      link_tap:
+        link: hq-edge-transit
+      placement: tap
+      log_formats:
+      - snort_alert
+      description: TAP between the HQ core and Internet firewall.
+    - type: network
+      name: zeek-hq-wan
+      hostname: ZEEK-HQ-WAN
+      link_tap:
+        link: hq-vpn-lan
+      placement: tap
+      description: TAP on the HQ VPN concentrator LAN side after decryption.
+    - type: ids
+      name: ids-hq-wan
+      hostname: IDS-HQ-WAN
+      link_tap:
+        link: hq-vpn-lan
+      placement: tap
+      log_formats:
+      - snort_alert
+      description: TAP on the HQ VPN concentrator LAN side after decryption.
+    - type: network
+      name: zeek-hq-engineering
+      hostname: ZEEK-HQ-ENGINEERING
+      monitoring_segments:
+      - hq-engineering
+      placement: tap
+      description: Engineering aggregation uplink; same-subnet traffic is conservatively
+        missed.
+    - type: ids
+      name: ids-hq-engineering
+      hostname: IDS-HQ-ENGINEERING
+      monitoring_segments:
+      - hq-engineering
+      placement: tap
+      log_formats:
+      - snort_alert
+      description: Engineering aggregation uplink; same-subnet traffic is conservatively
+        missed.
+    - type: network
+      name: zeek-hq-prototype
+      hostname: ZEEK-HQ-PROTOTYPE
+      monitoring_segments:
+      - hq-prototype
+      placement: tap
+      description: Prototype lab aggregation uplink; same-subnet traffic is conservatively
+        missed.
+    - type: ids
+      name: ids-hq-prototype
+      hostname: IDS-HQ-PROTOTYPE
+      monitoring_segments:
+      - hq-prototype
+      placement: tap
+      log_formats:
+      - snort_alert
+      description: Prototype lab aggregation uplink; same-subnet traffic is conservatively
+        missed.
+    - type: network
+      name: zeek-hq-dmz
+      hostname: ZEEK-HQ-DMZ
+      monitoring_segments:
+      - hq-dmz
+      description: Dedicated DMZ switch SPAN, including eligible intra-DMZ traffic.
+    - type: ids
+      name: ids-hq-dmz
+      hostname: IDS-HQ-DMZ
+      monitoring_segments:
+      - hq-dmz
+      log_formats:
+      - snort_alert
+      description: Dedicated DMZ switch SPAN, including eligible intra-DMZ traffic.
+    - type: network
+      name: zeek-hq-corporate
+      hostname: ZEEK-HQ-CORPORATE
+      monitoring_segments:
+      - hq-corporate
+      placement: tap
+      log_formats:
+      - zeek_conn
+      description: Connection-only logging at subnet uplink. Same-subnet traffic is
+        not captured by this coarse boundary model.
+    - type: network
+      name: zeek-hq-ai-compute
+      hostname: ZEEK-HQ-AI-COMPUTE
+      monitoring_segments:
+      - hq-ai-compute
+      placement: tap
+      log_formats:
+      - zeek_conn
+      description: Connection-only logging at subnet uplink. Same-subnet traffic is
+        not captured by this coarse boundary model.
+    - type: network
+      name: zeek-hq-shared-services
+      hostname: ZEEK-HQ-SHARED-SERVICES
+      monitoring_segments:
+      - hq-shared-services
+      placement: tap
+      log_formats:
+      - zeek_conn
+      description: Connection-only logging at subnet uplink. Same-subnet traffic is
+        not captured by this coarse boundary model.
+    - type: network
+      name: zeek-hq-management
+      hostname: ZEEK-HQ-MANAGEMENT
+      monitoring_segments:
+      - hq-management
+      placement: tap
+      log_formats:
+      - zeek_conn
+      description: Connection-only logging at subnet uplink. Same-subnet traffic is
+        not captured by this coarse boundary model.
+    - type: network
+      name: zeek-hq-guest
+      hostname: ZEEK-HQ-GUEST
+      link_tap:
+        link: hq-guest
+      placement: tap
+      description: Zeek TAP between the HQ guest subnet and its firewall gateway.
+    - type: network
+      name: zeek-mfg-operations
+      hostname: ZEEK-MFG-OPERATIONS
+      monitoring_segments:
+      - mfg-operations
+      placement: tap
+      log_formats:
+      - zeek_conn
+      description: Connection-only logging at subnet uplink. Same-subnet traffic is
+        not captured by this coarse boundary model.
+    - type: network
+      name: zeek-mfg-production
+      hostname: ZEEK-MFG-PRODUCTION
+      monitoring_segments:
+      - mfg-production
+      placement: tap
+      log_formats:
+      - zeek_conn
+      description: Connection-only logging at subnet uplink. Same-subnet traffic is
+        not captured by this coarse boundary model.
+    - type: network
+      name: zeek-mfg-quality
+      hostname: ZEEK-MFG-QUALITY
+      monitoring_segments:
+      - mfg-quality
+      placement: tap
+      log_formats:
+      - zeek_conn
+      description: Connection-only logging at subnet uplink. Same-subnet traffic is
+        not captured by this coarse boundary model.
+    - type: network
+      name: zeek-mfg-local-services
+      hostname: ZEEK-MFG-LOCAL-SERVICES
+      monitoring_segments:
+      - mfg-local-services
+      placement: tap
+      log_formats:
+      - zeek_conn
+      - zeek_smb_mapping
+      - zeek_smb_files
+      description: Manufacturing server uplink. Collects connection and visible SMB
+        share and file activity.
+    - type: network
+      name: zeek-mfg-management
+      hostname: ZEEK-MFG-MANAGEMENT
+      monitoring_segments:
+      - mfg-management
+      placement: tap
+      log_formats:
+      - zeek_conn
+      description: Connection-only logging at subnet uplink. Same-subnet traffic is
+        not captured by this coarse boundary model.
+    - type: network
+      name: zeek-mfg-guest
+      hostname: ZEEK-MFG-GUEST
+      link_tap:
+        link: mfg-guest
+      placement: tap
+      description: Zeek TAP between the manufacturing guest subnet and its firewall
+        gateway.
+    - type: firewall
+      name: hq-internet-firewall
+      hostname: HQ-EDGE-01
+      monitoring_segments:
+      - hq-corporate
+      - hq-engineering
+      - hq-ai-compute
+      - hq-shared-services
+      - hq-prototype
+      - hq-management
+      - hq-guest
+      - mfg-operations
+      - mfg-production
+      - mfg-quality
+      - mfg-local-services
+      - mfg-management
+      - mfg-guest
+      - hq-dmz
+      - hq-edge-transit
+      placement: tap
+      log_formats:
+      - cisco_asa
+      interfaces:
+        hq-ai-compute: inside
+        hq-corporate: inside
+        hq-dmz: dmz
+        hq-edge-transit: inside
+        hq-engineering: inside
+        hq-guest: guest
+        hq-management: inside
+        hq-prototype: inside
+        hq-shared-services: inside
+        mfg-guest: inside
+        mfg-local-services: inside
+        mfg-management: inside
+        mfg-operations: inside
+        mfg-production: inside
+        mfg-quality: inside
+      interface_security_levels:
+        dmz: 50
+        guest: 10
+        inside: 100
+        outside: 0
+      policy:
+      - src: external
+        dst: 10.40.60.10
+        ports:
+        - 443
+      - src: 10.40.60.10
+        dst: 10.40.40.26
+        ports:
+        - 8069
+      - src: hq-guest
+        dst: hq-dmz
+        ports:
+        - 443
+      - src: mfg-guest
+        dst: hq-dmz
+        ports:
+        - 443
+      - src: hq-corporate
+        dst: external
+        ports:
+        - 53
+        - 80
+        - 443
+        - 123
+      - src: hq-engineering
+        dst: external
+        ports:
+        - 53
+        - 80
+        - 443
+        - 123
+      - src: hq-ai-compute
+        dst: external
+        ports:
+        - 53
+        - 80
+        - 443
+        - 123
+      - src: hq-shared-services
+        dst: external
+        ports:
+        - 53
+        - 80
+        - 443
+        - 123
+      - src: hq-prototype
+        dst: external
+        ports:
+        - 53
+        - 80
+        - 443
+        - 123
+      - src: hq-dmz
+        dst: external
+        ports:
+        - 53
+        - 80
+        - 443
+        - 123
+      - src: hq-management
+        dst: external
+        ports:
+        - 53
+        - 80
+        - 443
+        - 123
+      - src: hq-guest
+        dst: external
+        ports:
+        - 53
+        - 80
+        - 443
+        - 123
+      - src: mfg-operations
+        dst: external
+        ports:
+        - 53
+        - 80
+        - 443
+        - 123
+      - src: mfg-production
+        dst: external
+        ports:
+        - 53
+        - 80
+        - 443
+        - 123
+      - src: mfg-quality
+        dst: external
+        ports:
+        - 53
+        - 80
+        - 443
+        - 123
+      - src: mfg-local-services
+        dst: external
+        ports:
+        - 53
+        - 80
+        - 443
+        - 123
+      - src: mfg-management
+        dst: external
+        ports:
+        - 53
+        - 80
+        - 443
+        - 123
+      - src: mfg-guest
+        dst: external
+        ports:
+        - 53
+        - 80
+        - 443
+        - 123
+      - src: hq-guest
+        dst: any
+        action: deny
+      - src: mfg-guest
+        dst: any
+        action: deny
+      - src: 10.40.0.0/16
+        dst: hq-dmz
+      - src: 10.50.0.0/16
+        dst: hq-dmz
+      deny_ratio: 0.15
+      threat_detection_rate: 0
+      nat_rules:
+      - type: static
+        src:
+        - hq-dmz
+        mapped_ip: 203.0.113.10
+        real_ip: 10.40.60.10
+      - type: dynamic_pat
+        src:
+        - hq-corporate
+        - hq-engineering
+        - hq-ai-compute
+        - hq-shared-services
+        - hq-prototype
+        - hq-management
+        - hq-guest
+        - mfg-operations
+        - mfg-production
+        - mfg-quality
+        - mfg-local-services
+        - mfg-management
+        - mfg-guest
+        - hq-dmz
+        mapped_ip: 203.0.113.9
+      description: Internet edge for both sites, with separate HQ guest and DMZ interfaces.
+    - type: firewall
+      name: mfg-guest-firewall
+      hostname: MFG-GUEST-FW-01
+      monitoring_segments:
+      - mfg-guest
+      - mfg-guest-transit
+      placement: tap
+      log_formats:
+      - cisco_asa
+      interfaces:
+        _default: uplink
+        mfg-guest: guest
+        mfg-guest-transit: uplink
+      interface_security_levels:
+        guest: 10
+        uplink: 0
+      policy:
+      - src: mfg-guest
+        dst: hq-dmz
+        ports:
+        - 443
+      - src: mfg-guest
+        dst: external
+        ports:
+        - 53
+        - 80
+        - 443
+        - 123
+      deny_ratio: 0.0
+      threat_detection_rate: 0
+      description: Enforces manufacturing guest isolation before traffic reaches the
+        manufacturing core.

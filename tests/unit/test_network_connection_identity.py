@@ -224,6 +224,7 @@ def test_network_request_identity_field_census_matches_current_public_model() ->
         "kerberos_audit_service_name",
         "suppress_source_pid_inference",
         "preserve_explicit_payload",
+        "completed_tcp_exchange",
         "suppress_prereq_dns",
         "packet_overhead_bytes",
         "responding_pid",
@@ -265,7 +266,24 @@ def test_network_request_identity_field_census_matches_current_public_model() ->
     )
     assert tuple(
         name for name, _value in _network_request_identity_fields(request, NetworkConnectionRequest)
-    ) == (expected_semantic_fields)
+    ) == tuple(name for name in expected_semantic_fields if name != "completed_tcp_exchange")
+
+
+def test_completed_tcp_exchange_adds_identity_only_when_enabled() -> None:
+    request = NetworkConnectionRequest(
+        src_ip="10.0.0.10",
+        dst_ip="203.0.113.10",
+        time=datetime(2026, 7, 14, 12, 0, tzinfo=UTC),
+        conn_state="RSTR",
+        orig_bytes=420,
+        resp_bytes=440,
+        duration=0.5,
+    )
+    completed = replace(request, completed_tcp_exchange=True)
+    assert completed.stable_id != request.stable_id
+    assert "completed_tcp_exchange" in dict(
+        _network_request_identity_fields(completed, NetworkConnectionRequest)
+    )
 
 
 def test_network_request_identity_uses_full_width_collision_resistance() -> None:

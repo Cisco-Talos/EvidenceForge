@@ -1,0 +1,60 @@
+{
+  "groups": [
+    [
+      true,
+      false,
+      "S0",
+      315
+    ],
+    [
+      true,
+      true,
+      "OTH",
+      3
+    ],
+    [
+      true,
+      true,
+      "SF",
+      5938
+    ]
+  ],
+  "mismatches": [
+    {
+      "uid": "CRffOpbnU7o7unSJ3f",
+      "ts": 1793639104.005837,
+      "orig_pkts": 1,
+      "resp_pkts": 1,
+      "orig_bytes": 399,
+      "resp_bytes": 153,
+      "missed_bytes": 0,
+      "conn_state": "OTH",
+      "source": "zeek-core",
+      "expected": "SF"
+    },
+    {
+      "uid": "CG92wTt2VPy0eaRkGW",
+      "ts": 1793636341.954166,
+      "orig_pkts": 2,
+      "resp_pkts": 1,
+      "orig_bytes": 1963,
+      "resp_bytes": 514,
+      "missed_bytes": 0,
+      "conn_state": "OTH",
+      "source": "zeek-dmz",
+      "expected": "SF"
+    },
+    {
+      "uid": "CcxCAngBI7WfmNNfEm",
+      "ts": 1793645065.085544,
+      "orig_pkts": 2,
+      "resp_pkts": 1,
+      "orig_bytes": 1750,
+      "resp_bytes": 305,
+      "missed_bytes": 0,
+      "conn_state": "OTH",
+      "source": "zeek-dmz",
+      "expected": "SF"
+    }
+  ]
+}

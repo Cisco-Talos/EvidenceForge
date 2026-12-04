@@ -25,6 +25,7 @@
 import json
 import re
 from datetime import UTC, datetime, timedelta
+from pathlib import Path
 from unittest.mock import Mock
 
 import pytest
@@ -38,7 +39,7 @@ from evidenceforge.events.contexts import (
     ProcessContext,
     ProcessTargetSecurityContext,
 )
-from evidenceforge.formats import load_format
+from evidenceforge.formats import FormatDefinition, load_format
 from evidenceforge.generation.activity.windows_auth_realism import min_unlock_gap_seconds
 from evidenceforge.generation.emitters import WindowsEventEmitter, ZeekEmitter
 from evidenceforge.generation.emitters.host_base import sanitize_host_routing_key
@@ -57,6 +58,7 @@ from evidenceforge.generation.source_timing import (
 )
 from evidenceforge.generation.state_manager import StateManager
 from evidenceforge.utils import generate_zeek_uid
+from evidenceforge.utils.rng import generation_seed_scope
 from tests.network_factories import network_plan
 
 
@@ -129,6 +131,16 @@ class TestWindowsEventEmitter:
         assert re.search(r"2024-01-15T10:30:45\.123456\dZ", content)
         assert "<Computer>WIN-TEST-01.corp.local</Computer>" in content
         assert '<Data Name="TargetUserName">jsmith</Data>' in content
+        names = re.findall(r'<Data Name="([^"]+)">', content)
+        first = names.index("LogonType")
+        assert names[first : first + 6] == [
+            "LogonType",
+            "LogonProcessName",
+            "AuthenticationPackageName",
+            "WorkstationName",
+            "LogonGuid",
+            "TransmittedServices",
+        ]
 
     def test_spool_database_uses_local_runtime_directory(self, format_def, tmp_path, monkeypatch):
         """Windows Security spool state should stay out of the final output directory."""
@@ -781,10 +793,10 @@ class TestWindowsEventEmitter:
         )
         assert emitter._event_dicts[0]["TimeCreated"] == child_time + expected_delta
 
-    def test_browser_process_termination_is_not_rendered_as_security_4689(
+    def test_browser_process_termination_renders_security_4689_like_other_processes(
         self, format_def, temp_output
     ):
-        """Long-lived browser exits should not create brittle Security/Sysmon death conflicts."""
+        """Source eligibility is owned by declared policy, not a hidden browser-name exclusion."""
         emitter = WindowsEventEmitter(format_def, temp_output, buffer_size=1)
         host = HostContext(
             hostname="WS-01",
@@ -813,7 +825,9 @@ class TestWindowsEventEmitter:
         emitter.emit(event)
         emitter.close()
 
-        assert not temp_output.exists() or "<EventID>4689</EventID>" not in temp_output.read_text()
+        rendered = temp_output.read_text()
+        assert "<EventID>4689</EventID>" in rendered
+        assert "msedge.exe" in rendered
 
     def test_non_browser_process_termination_still_renders_security_4689(
         self, format_def, temp_output
@@ -1895,8 +1909,8 @@ class TestWindowsEventEmitter:
         assert unlock["TimeCreated"] == lock_time + timedelta(seconds=min_unlock_gap_seconds())
         assert not rendered_locks
 
-    def test_finalized_lock_lifecycle_repairs_reauth_order_and_dwell(self):
-        """Frozen cross-batch timing must still retain 4800 -> Type 7 -> 4801 order."""
+    def test_raw_lock_lifecycle_repairs_reauth_order_and_dwell(self):
+        """Raw compatibility timing must still retain 4800 -> Type 7 -> 4801 order."""
         computer = "WIN-TEST-01.corp.local"
         lock_time = datetime(2024, 1, 15, 10, 0, 0, tzinfo=UTC)
         rows = [
@@ -1908,7 +1922,6 @@ class TestWindowsEventEmitter:
                     "Computer": computer,
                     "TargetLogonId": "0x4f2a1b",
                     "SessionId": 2,
-                    "_TimingFinalized": "source-timing-v1",
                 },
             ),
             (
@@ -1919,7 +1932,6 @@ class TestWindowsEventEmitter:
                     "TimeCreated": lock_time - timedelta(seconds=29),
                     "Computer": computer,
                     "TargetLogonId": "0x4f2a1b",
-                    "_TimingFinalized": "source-timing-v1",
                 },
             ),
             (
@@ -1930,7 +1942,6 @@ class TestWindowsEventEmitter:
                     "Computer": computer,
                     "TargetLogonId": "0x4f2a1b",
                     "SessionId": 2,
-                    "_TimingFinalized": "source-timing-v1",
                 },
             ),
         ]
@@ -2525,6 +2536,41 @@ class TestWindowsEventEmitter:
         assert "LogonAccount" not in content
         assert "SourceWorkstation" not in content
 
+    @pytest.mark.parametrize(
+        ("result", "status", "keyword"),
+        [
+            ("success", "0x0", "0x8020000000000000"),
+            ("success", "0X00000000", "0x8020000000000000"),
+            ("failure", "0xc000006a", "0x8010000000000000"),
+            ("failure", "0xc0000072", "0x8010000000000000"),
+        ],
+    )
+    def test_ntlm_keywords_match_validation_outcome(
+        self, format_def, temp_output, result: str, status: str, keyword: str
+    ) -> None:
+        emitter = WindowsEventEmitter(format_def, temp_output, buffer_size=1)
+        event = OccurrenceBuilder(
+            timestamp=datetime(2024, 1, 15, 10, 30, tzinfo=UTC),
+            event_type="ntlm_validation",
+            dst_host=HostContext(
+                hostname="DC-01",
+                fqdn="DC-01.corp.local",
+                ip="10.0.0.1",
+                os="Windows Server 2022",
+                os_category="windows",
+                system_type="server",
+            ),
+            auth=AuthContext(
+                username="jsmith", source_ip="WKS-01", result=result, failure_status=status
+            ),
+        )
+        emitter.emit(event)
+        emitter.close()
+
+        xml = temp_output.read_text()
+        assert f'<Data Name="Status">{status}</Data>' in xml
+        assert f"<Keywords>{keyword}</Keywords>" in xml
+
     def test_privilege_order(self, format_def, temp_output):
         """Test that 4672 privilege list matches standard Windows order."""
         emitter = WindowsEventEmitter(format_def, temp_output, buffer_size=1)
@@ -2876,6 +2922,45 @@ class TestWindowsEventEmitter:
         assert filter_ids[2] != filter_ids[0]
         assert len(set(filter_ids)) == 2
 
+    def test_wfp_filter_id_is_bound_to_one_layer(
+        self, format_def: FormatDefinition, temp_output: Path
+    ) -> None:
+        emitter = WindowsEventEmitter(format_def, temp_output, buffer_size=10)
+        event_time = datetime(2024, 1, 15, 10, 31, 0, tzinfo=UTC)
+        host = HostContext(
+            hostname="DC-02",
+            ip="10.0.0.50",
+            os="Windows Server 2022",
+            os_category="windows",
+            system_type="server",
+            fqdn="DC-02.corp.local",
+        )
+        peer_ip = "10.0.0.23"
+        with generation_seed_scope(42):
+            for outbound, ephemeral_port in [(False, 49000), (True, 49100), (False, 49001)]:
+                source_ip, destination_ip = (host.ip, peer_ip) if outbound else (peer_ip, host.ip)
+                emitter.emit(
+                    OccurrenceBuilder(
+                        timestamp=event_time,
+                        event_type="wfp_connection",
+                        src_host=host,
+                        network=network_plan(
+                            src_ip=source_ip,
+                            src_port=ephemeral_port,
+                            dst_ip=destination_ip,
+                            dst_port=88,
+                            protocol="tcp",
+                            initiating_pid=4,
+                            responding_pid=4,
+                        ),
+                    )
+                )
+        rows = emitter._event_dicts
+        assert [row["LayerRTID"] for row in rows] == [44, 48, 44]
+        assert rows[0]["FilterRTID"] == rows[2]["FilterRTID"]
+        assert rows[0]["FilterRTID"] != rows[1]["FilterRTID"]
+        emitter.close()
+
     def test_wfp_connection_pid4_renders_system_application(self, format_def, temp_output):
         """WFP 5156 for PID 4 should render System, not a synthetic svchost path."""
         emitter = WindowsEventEmitter(format_def, temp_output, buffer_size=1)
@@ -3185,8 +3270,19 @@ class TestWindowsEventEmitter:
         assert len(timestamps) == 20
         assert len({fraction[-1] for fraction in timestamps}) > 1
 
-    def test_kerberos_service_ticket_target_username_is_account_name(self, format_def, temp_output):
-        """4769 renders account/domain fields separately instead of UPN-style TargetUserName."""
+    @pytest.mark.parametrize(
+        ("principal", "realm", "expected"),
+        [
+            ("alice@alternate.example", "CORP.LOCAL", "alice@CORP.LOCAL"),
+            ("CLIENT-01$", "CORP.LOCAL", "CLIENT-01$@CORP.LOCAL"),
+            ("alice@CORP.LOCAL", "-", "alice@CORP.LOCAL"),
+            ("-", "CORP.LOCAL", "-"),
+        ],
+    )
+    def test_kerberos_service_ticket_renders_implicit_upn(
+        self, format_def, temp_output, principal, realm, expected
+    ):
+        """4769 writes the SAM account with its native Kerberos realm."""
         emitter = WindowsEventEmitter(format_def, temp_output, buffer_size=1)
         host = HostContext(
             hostname="DC-01",
@@ -3202,8 +3298,8 @@ class TestWindowsEventEmitter:
             event_type="kerberos_service",
             dst_host=host,
             kerberos=KerberosContext(
-                target_username="alice@CORP.LOCAL",
-                target_domain="CORP.LOCAL",
+                target_username=principal,
+                target_domain=realm,
                 service_name="cifs/FILE-01",
                 service_account_name="FILE-01$",
                 service_sid="S-1-5-21-123-456-789-1104",
@@ -3221,11 +3317,10 @@ class TestWindowsEventEmitter:
 
         content = temp_output.read_text()
         assert "<EventID>4769</EventID>" in content
-        assert '<Data Name="TargetUserName">alice</Data>' in content
-        assert '<Data Name="TargetDomainName">CORP.LOCAL</Data>' in content
+        assert f'<Data Name="TargetUserName">{expected}</Data>' in content
+        assert f'<Data Name="TargetDomainName">{realm}</Data>' in content
         assert '<Data Name="ServiceName">FILE-01$</Data>' in content
         assert "cifs/FILE-01" not in content
-        assert "alice@CORP.LOCAL" not in content
 
     def test_emit_kerberos_preauth_failed(self, format_def, temp_output):
         """Test emitting 4771 (Kerberos pre-auth failed)."""
@@ -4208,8 +4303,8 @@ class TestZeekEmitter:
         assert conn["proto"] == "icmp"
         assert conn["id.orig_p"] == 8
         assert conn["id.resp_p"] == 0
-        assert conn["conn_state"] == "SF"
-        assert conn["history"] == "Dd"
+        assert conn["conn_state"] == "OTH"
+        assert "history" not in conn
 
     def test_dhcp_discover_renders_unassigned_client_tuple(self, format_def, temp_output):
         """Initial DHCP acquisition should not render the assigned lease as originator."""

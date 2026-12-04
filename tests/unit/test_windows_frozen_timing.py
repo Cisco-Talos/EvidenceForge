@@ -5,6 +5,7 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from unittest.mock import patch
@@ -13,6 +14,7 @@ import pytest
 
 from evidenceforge.events.base import OccurrenceBuilder
 from evidenceforge.events.contexts import AuthContext, HostContext, ProcessContext, SmbContext
+from evidenceforge.events.lifecycle import ActionLifecycleContext
 from evidenceforge.formats import load_format
 from evidenceforge.generation.emitters import windows as windows_module
 from evidenceforge.generation.emitters.windows import WindowsEventEmitter
@@ -176,6 +178,46 @@ def test_windows_security_consumes_frozen_logon_and_smb_phases(tmp_path: Path) -
         row["_TimingFinalized"] == windows_module._FROZEN_TIMING_MARKER for row in rows.values()
     )
     emitter.close()
+
+
+def test_smb_handle_audit_order_preserves_adjacent_phases_and_collector_scope() -> None:
+    """A fast access and close stay behind the matching 4656 on each source."""
+    opening = _smb_open_event()
+    assert opening.smb is not None
+    opening.lifecycle = ActionLifecycleContext("smb-action", T0, "dependent")
+    access = replace(
+        opening,
+        event_type="smb_file_read",
+        timestamp=T0 + timedelta(microseconds=100),
+        smb=replace(opening.smb, phase="read"),
+    )
+    closure = replace(
+        access,
+        event_type="smb_file_close",
+        timestamp=T0 + timedelta(microseconds=200),
+        smb=replace(opening.smb, phase="close"),
+    )
+    planner = SourceTimingPlanner(
+        timing_runtime=TimingRuntime(reference_time=T0, namespace="windows-smb-handle")
+    )
+    with planner.prepared_planning() as staged:
+        other_source = replace(access)
+        staged.plan_event(other_source, "windows_event_security", source_instance="other-security")
+        staged.plan_event(opening, "windows_event_security", source_instance="primary-security")
+        isolated_access = replace(access)
+        staged.plan_event(
+            isolated_access, "windows_event_security", source_instance="other-security"
+        )
+        staged.plan_event(access, "windows_event_security", source_instance="primary-security")
+        staged.plan_event(closure, "windows_event_security", source_instance="primary-security")
+
+    assert _render_time(isolated_access, "base") == _render_time(other_source, "base")
+    assert (
+        _render_time(opening, "base")
+        < _render_time(opening, "smb_object_open")
+        < _render_time(access, "base")
+        < _render_time(closure, "base")
+    )
 
 
 def test_windows_security_consumes_frozen_process_termination(tmp_path: Path) -> None:

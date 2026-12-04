@@ -48,6 +48,13 @@ from queue import Empty
 from threading import Condition, Lock, get_ident
 from typing import Any
 
+from evidenceforge._windows_paths import filesystem_path
+from evidenceforge.events.evidence_source_rules import (
+    native_zeek_connection_history as native_zeek_connection_history,
+)
+from evidenceforge.events.evidence_source_rules import (
+    native_zeek_connection_state as native_zeek_connection_state,
+)
 from evidenceforge.events.network import NetworkSensorObservation
 from evidenceforge.formats.format_def import FormatDefinition
 from evidenceforge.generation.emitters.base import (
@@ -63,6 +70,7 @@ from evidenceforge.generation.emitters.base import (
     stage_exact_publication_row,
 )
 from evidenceforge.generation.emitters.sorted_writer import ExternalSortedLineWriter
+from evidenceforge.generation.file_io import open_generated_file
 from evidenceforge.generation.network_observation import (
     compatibility_network_source_duration,
     compatibility_network_source_time,
@@ -71,6 +79,13 @@ from evidenceforge.models.exceptions import EventContractError
 from evidenceforge.utils.paths import sanitize_path_component
 
 logger = logging.getLogger(__name__)
+
+
+def native_zeek_file_sender_locality(
+    is_orig: bool, local_orig: bool | None, local_resp: bool | None
+) -> bool | None:
+    """Project Files::Info.local_orig from the actual file sender endpoint."""
+    return local_orig if is_orig else local_resp
 
 
 def direct_zeek_source_time(event: Any, key: str) -> datetime:
@@ -157,12 +172,12 @@ def _enforce_http_body_invariants(render_data: dict[str, Any]) -> None:
 
 
 def _enforce_ip_byte_invariants(render_data: dict[str, Any]) -> None:
-    """Keep projected Zeek IP-byte counters physically possible."""
+    """Check captured packet budgets independently of TCP sequence-space extent."""
     proto = str(render_data.get("proto") or "").lower()
     header_bytes = {"tcp": 40, "udp": 28, "icmp": 28}.get(proto, 20)
     max_header_bytes = {"udp": 68}.get(proto)
     for side in ("orig", "resp"):
-        payload = render_data.get(f"{side}_bytes")
+        payload = render_data.pop(f"_captured_{side}_bytes", render_data.get(f"{side}_bytes"))
         ip_bytes = render_data.get(f"{side}_ip_bytes")
         packets = render_data.get(f"{side}_pkts")
         if not isinstance(payload, int) or not isinstance(ip_bytes, int):
@@ -174,7 +189,8 @@ def _enforce_ip_byte_invariants(render_data: dict[str, Any]) -> None:
             continue
         packet_count = packets if isinstance(packets, int) and packets > 0 else 1
         if proto == "udp":
-            render_data[f"{side}_ip_bytes"] = payload + (header_bytes * packet_count)
+            # Canonical UDP budgets are finalized before observation/rendering.
+            # Keep a mismatch visible instead of silently rewriting shared truth.
             continue
         minimum_ip_bytes = payload + (header_bytes * packet_count)
         if ip_bytes < minimum_ip_bytes:
@@ -276,17 +292,21 @@ class _SingleZeekWriter:
                         raise ExactPublicationError("Exact sensor publication row changed on retry")
                     return
                 self._flush_unlocked()
-                self.output_path.parent.mkdir(parents=True, exist_ok=True)
+                filesystem_path(self.output_path.parent).mkdir(parents=True, exist_ok=True)
                 pending = self._exact_file_pending.get(key)
                 if pending is None:
-                    offset = self.output_path.stat().st_size if self.output_path.exists() else 0
+                    offset = (
+                        filesystem_path(self.output_path).stat().st_size
+                        if filesystem_path(self.output_path).exists()
+                        else 0
+                    )
                     pending = (digest, offset, len(payload))
                     self._exact_file_pending[key] = pending
                 pending_digest, offset, payload_length = pending
                 if pending_digest != digest or payload_length != len(payload):
                     raise ExactPublicationError("Exact sensor admission changed on retry")
-                mode = "r+b" if self.output_path.exists() else "w+b"
-                with open(self.output_path, mode) as output:
+                mode = "r+b" if filesystem_path(self.output_path).exists() else "w+b"
+                with open_generated_file(self.output_path, mode) as output:
                     output.seek(offset)
                     retained_payload = output.read(payload_length)
                     if retained_payload == payload:
@@ -368,11 +388,14 @@ class _SingleZeekWriter:
             self._require_open_locked()
             with self._lock:
                 self._flush_unlocked()
-                if not self._sort_before_flush or not self.output_path.exists():
+                if not self._sort_before_flush or not filesystem_path(self.output_path).exists():
                     return
-                lines = self.output_path.read_text(encoding="utf-8").splitlines()
+                with open_generated_file(self.output_path, "r", encoding="utf-8") as stream:
+                    lines = stream.read().splitlines()
                 lines.sort(key=self._sort_key or (lambda line: line))
-                with self.output_path.open("w", encoding="utf-8", newline="\n") as stream:
+                with open_generated_file(
+                    self.output_path, "w", encoding="utf-8", newline="\n"
+                ) as stream:
                     for line in lines:
                         stream.write(line)
                         stream.write("\n")
@@ -385,8 +408,8 @@ class _SingleZeekWriter:
                 self.buffer.sort(key=self._sort_key)
             else:
                 self.buffer.sort()
-        self.output_path.parent.mkdir(parents=True, exist_ok=True)
-        with open(self.output_path, "a", encoding="utf-8") as f:
+        filesystem_path(self.output_path.parent).mkdir(parents=True, exist_ok=True)
+        with open_generated_file(self.output_path, "a", encoding="utf-8") as f:
             for entry in self.buffer:
                 f.write(entry)
                 if not entry.endswith("\n"):
@@ -623,7 +646,13 @@ class SensorMultiplexEmitter(LogEmitter):
             if field in render_data:
                 render_data[field] = value
         if "local_orig" in render_data:
-            render_data["local_orig"] = observation.local_orig
+            render_data["local_orig"] = (
+                native_zeek_file_sender_locality(
+                    render_data["is_orig"], observation.local_orig, observation.local_resp
+                )
+                if self.format_def.name == "zeek_files" and "is_orig" in render_data
+                else observation.local_orig
+            )
         if "local_resp" in render_data:
             render_data["local_resp"] = observation.local_resp
         if "tx_hosts" in render_data:
@@ -717,6 +746,7 @@ class SensorMultiplexEmitter(LogEmitter):
 
         if self.format_def.name == "zeek_conn":
             ledger = observation.traffic
+            stream = observation.tcp_stream
             packet_observed_duration = (
                 frozen_duration
                 if source_duration_key is not None
@@ -724,17 +754,40 @@ class SensorMultiplexEmitter(LogEmitter):
             )
             if ledger.orig.packets + ledger.resp.packets <= 1:
                 packet_observed_duration = None
+            canonical_state = str(render_data.get("conn_state", "OTH"))
+            if observation.path_role == "forward_only":
+                canonical_state = "S0"
+            elif observation.path_role == "return_only":
+                canonical_state = "SHR" if str(render_data.get("proto")) == "tcp" else "OTH"
             render_data.update(
                 {
                     "duration": packet_observed_duration,
-                    "orig_bytes": ledger.orig.payload_bytes,
-                    "resp_bytes": ledger.resp.payload_bytes,
+                    "orig_bytes": (
+                        stream.orig_bytes
+                        if stream is not None and stream.orig_bytes is not None
+                        else ledger.orig.payload_bytes
+                    ),
+                    "resp_bytes": (
+                        stream.resp_bytes
+                        if stream is not None and stream.resp_bytes is not None
+                        else ledger.resp.payload_bytes
+                    ),
+                    "_captured_orig_bytes": ledger.orig.payload_bytes,
+                    "_captured_resp_bytes": ledger.resp.payload_bytes,
                     "orig_pkts": ledger.orig.packets,
                     "resp_pkts": ledger.resp.packets,
                     "orig_ip_bytes": ledger.orig.ip_bytes,
                     "resp_ip_bytes": ledger.resp.ip_bytes,
                     "missed_bytes": ledger.missed_bytes,
-                    "history": observation.history,
+                    "conn_state": native_zeek_connection_state(
+                        str(render_data.get("proto", "")),
+                        canonical_state,
+                        orig_packets=ledger.orig.packets,
+                        resp_packets=ledger.resp.packets,
+                    ),
+                    "history": native_zeek_connection_history(
+                        str(render_data.get("proto", "")), observation.history
+                    ),
                 }
             )
         elif self.format_def.name == "zeek_http":

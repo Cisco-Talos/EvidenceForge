@@ -20,7 +20,7 @@ from .participants import ParticipantSeal
 from .state_values import decode_state_value, encode_state_value
 from .store import HeadDraft, SegmentDraft
 
-_SCHEMA_VERSION = "3"
+_SCHEMA_VERSION = "5"
 
 
 class _SourceTimingHead(BaseModel):
@@ -285,6 +285,8 @@ class SourceTimingPlannerParticipant:
         if len(segments) != document.segment_count:
             raise CheckpointCorruptionError("source timing checkpoint segment count changed")
         expected = {name for name, _cache in self.planner._bounded_indexes()}
+        # Older compatible bases predate the Windows SMB audit index.
+        required = expected - {"windows_smb_handle_audit"}
         assert_transient_owner_state_empty(
             self.planner,
             self.checkpoint_state_fields,
@@ -303,7 +305,7 @@ class SourceTimingPlannerParticipant:
             if (index == 0) != (segment.kind == "base"):
                 raise CheckpointCorruptionError("source timing checkpoint segment order is invalid")
             if not set(segment.families).issubset(expected) or (
-                index == 0 and set(segment.families) != expected
+                index == 0 and not required.issubset(segment.families)
             ):
                 raise CheckpointCorruptionError("source timing checkpoint family set changed")
             for name, cache in self.planner._bounded_indexes():

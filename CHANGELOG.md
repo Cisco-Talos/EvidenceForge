@@ -4,7 +4,718 @@ Detailed development history for the EvidenceForge project. Transferred from TOD
 
 ---
 
-## Unreleased
+## v3.0.0 (2026-12-03)
+
+EvidenceForge 3.0 introduces EvidenceForge Studio and simulated macOS workstations.
+This major version marks the Studio and mixed-OS simulation milestone. Existing CLI,
+agent-skill, and legacy-scenario workflows remain supported.
+
+**EvidenceForge Studio**
+
+- Author, validate, generate, resume, and evaluate scenarios from a desktop workspace.
+  Keep drafts, immutable releases, and their resolved dependencies together. Use the
+  network visualizer to inspect routes, sensors, firewall policy, and NAT in scenarios
+  and organization packs (`1a0bea4e`, `8dca987b`, `70aab625`, `8b985d37`).
+- Use the bundled routed examples, including the Talus Enterprises Acceptance Files
+  scenario, or duplicate a scenario into a project for editing. Studio can review and
+  apply exact pack changes and show their dependencies and validation findings
+  (`05f28a36`, `99d1c3ee`, `a0bcc7ca`).
+
+**Simulation and evaluation**
+
+- Model macOS 27 arm64 workstations in mixed Windows and Linux environments. Supported
+  workloads produce Endpoint Security, Unified Log, shell history, and eCAR evidence
+  within the coverage described in the [macOS simulation guide](docs/macos.md).
+- Schema-5 bundles record authored occurrences and source expectations. Evaluation
+  adds Ground Truth Agreement and can spill intermediate data to disk under a configurable
+  memory budget. Schema-3 and schema-4 bundles retain their four-pillar evaluation
+  (`9d105bb5`, `8f0365cd`, `65fa5c73`, `73212f1e`, `8d412bd5`).
+- Model endpoint file opens across platforms and correlate eCAR file lifetimes with stable
+  object UUIDs. Preserve distinct source and destination file identities for SMB uploads
+  (`800d9ad7`, `692fe014`, `25353f95`).
+- Improve synthetic record consistency across endpoint, authentication, network, and mail
+  sources. The assessment series covered Windows audit timing and identifier allocation,
+  macOS process and filesystem telemetry, SSH and RDP lifecycles, and TLS, proxy, DNS, and
+  SMTP transactions (`028f5fa1`, `51dc9b58`).
+- Correct macOS file publication, Kerberos audit ordering, authored SSH lifetime, and SMTP
+  readiness regressions. Preserve frozen Cisco ASA format compatibility and distinguish
+  nearby valid SMB and Kerberos source records in evaluation (`0af01c11`, `9e2513b7`).
+- Reduce evaluation disk usage by compressing parsed records in temporary spill storage
+  and restoring their original contents before scoring.
+
+**Installers and qualification**
+
+- Studio installers target Apple Silicon macOS, Ubuntu 24.04 ARM64 and x86_64, and
+  Windows 11 x86_64. They include Python, the engine, and the bundled resources.
+  Codex is a separate install for assisted authoring. The macOS DMG is ad-hoc signed
+  without Developer ID signing or notarization. The Windows installer is unsigned.
+- Release qualification checks the native builds and their installed applications,
+  including isolated startup and checkpoint resume. Runtime packaging excludes pytest,
+  and packaged verification uses private test state and local AppImage tooling
+  (`789ecb75`, `75e52418`, `6b9343d4`, `fc9e129d`).
+- Share the Windows native Studio service gate between routine CI and standalone installer
+  qualification, with the same job budget and independent recovery checks (`0af01c11`).
+- The qualification and CI evidence changes introduced in RC4 preserve exact snapshot
+  identities and installer checksums (`9e03b0ef`, `ea99b23d`, `16b13103`, `71e62d1d`).
+
+The candidate and alpha entries below cover the intermediate changes since 2.1.2.
+
+## v3.0.0rc4 (2026-11-26)
+
+Studio can now visualize networks in scenarios and organization packs. The bundled packs and
+example scenarios include network configuration fixes found while using the visualizer.
+
+**Studio**
+
+- Inspect authored routing, network coverage, firewall policy and NAT in interactive network
+  diagrams. Search and focus on devices, inspect findings, and save or copy the current view
+  (`70aab625`, `e2864953`, `4b11a673`, `27425d8e`, `ed472cf7`).
+- Review and apply exact scenario pack changes, including locked organization dependencies,
+  authored overrides and validation findings. Duplicate scenarios across projects and review
+  the destination's default pack after moving or copying a scenario. Studio chat accepts
+  explicit pack changes on editable drafts (`99d1c3ee`).
+- Keep chat table columns readable and correct packaged-path handling for bundled pack drafts
+  on Windows (`4660db4a`, `99d1c3ee`).
+- Apply the same diagram export filename rules on every host OS.
+- Open **Visualize** directly on published scenarios, including the bundled examples. Studio
+  verifies the installed entrypoint and the frozen scenario together before drawing the diagram.
+
+**Bundled content**
+
+- Ship routed 1.1.0 editions of all five bundled scenarios. Add Northstar Health 1.2.0,
+  MetroLink Specialty Care 1.1.0 and Talus Enterprises 1.0.0 as official organization packs
+  (`05f28a36`, `087bc7c1`, `8c33c3e4`).
+- Add the Talus Enterprises Acceptance Files example and its companion case materials (`a0bcc7ca`).
+- Promote official packs with their dependency identities and ancestry intact. Keep them
+  draftable and remap their storage presets when copied (`74a39457`, `c3f11599`).
+
+**Generation and evaluation**
+
+- Evaluate authored network paths independently and retain routed visibility across checkpoint
+  resume. Ground-truth Zeek expectations use the sensor's translated ports and require a
+  completed TCP connection for X.509 coverage
+  (`73212f1e`, `5a270787`, `039cad07`, `b28d3986`).
+- Keep deferred macOS shell commands within the owning GUI session and qualify macOS SSH
+  receivers before routing. Preserve observed network attempts on denied mailbox reads and
+  render standard HTTP reason phrases (`039cad07`, `bcc97830`).
+
+**Qualification and installers**
+
+- Qualify the exact prerelease commit before tagging. Qualification reuses eligible CI results and
+  records the verified installers for a separate publication dispatch after review
+  (`9e03b0ef`, `ea99b23d`).
+- Balance slow release tests across six runners using observed costs for the routed examples.
+  Give the checkpoint test harness time to reach its existing interruption point on shared runners.
+- The Apple Silicon macOS installer is ad-hoc signed and ships without Developer ID signing or
+  notarization. The Windows 11 x86_64 installer is unsigned. Linux AppImages target Ubuntu
+  24.04 on ARM64 and x86_64. Codex is a separate install for assisted authoring.
+
+## v3.0.0rc3 (2026-11-21)
+
+EvidenceForge 3.0 adds support for simulated macOS workstations and introduces EvidenceForge Studio.
+This release candidate includes the work from the 2.2 alpha series. Existing CLI, agent-skill,
+and legacy-scenario workflows remain supported.
+
+**Simulated macOS workstations**
+
+- Model macOS 27 arm64 workstations in the same scenario as Windows and Linux hosts, with
+  correlated activity across endpoints, servers, and network sensors.
+- Generate Endpoint Security events for modeled process starts, execution, known exits, and
+  selected file operations. Mac hosts can also produce selected Unified Log messages,
+  interactive shell history, and eCAR evidence.
+- Model supported Terminal, iTerm2, Finder, browser, and SSH activity. The macOS simulation
+  guide documents the supported workloads and coverage limits.
+  [Read the macOS simulation guide](https://github.com/Cisco-Talos/EvidenceForge/blob/v3.0.0rc3/docs/macos.md).
+
+**Introducing EvidenceForge Studio**
+
+- Author scenarios and reusable environment packs, validate inputs, run and resume generation,
+  and inspect log bundles and evaluation scorecards from a desktop workspace.
+- Version and share scenarios and packs with frozen dependencies. Organize work by project,
+  retain authoring conversations, and compare runs with the scenario inputs that produced them
+  (`1a0bea4e`, `8dca987b`). A project can suggest an exact released pack for new scenarios
+  (`1126448d`).
+- Start with five bundled example scenarios. Run them as supplied or duplicate one into a
+  project and make it your own. Settings can install or update the examples in any workspace
+  (`86d74702`, `f50a520b`, `78db6f84`).
+- Install Studio on Apple Silicon macOS, Ubuntu 24.04 ARM64 or x86_64, or Windows 11 x86_64.
+  Each installer includes Python, the engine, resources, and authoring skills. Codex is a
+  separate install for assisted authoring.
+
+**Ground truth and evaluation**
+
+- New schema-5 bundles include `GROUND_TRUTH_EVENTS.jsonl`, a deterministic record of authored
+  occurrences, their consequences and what each log source is expected to show. Evaluation
+  adds a fifth, equally weighted **Ground Truth Agreement** pillar with a 95% acceptance
+  threshold. Studio scorecards show agreement diagnostics, and schema-3 and schema-4 bundles
+  retain four-pillar evaluation (`9d105bb5`, `8f0365cd`, `394eeb80`, `447a7087`, `f4e9f812`,
+  `0da82b66`).
+- `eforge eval` reads complete datasets and can spill to disk to honor a configurable
+  working-memory budget. Use `--memory-budget-mib` and `--scratch-dir` to control it. Matching
+  improvements cover typed fields, DNS TXT, HTTP transactions, IDS thresholds and which
+  observations qualify for cadence and anomaly scoring (`65fa5c73`, `e2b7593b`, `394eeb80`).
+- Ground-truth checks recognize native Samba close messages and distinguish web requests
+  from different clients in the same second. Windows process agreement compares the
+  4688 target account with the eCAR process principal when the target account is present
+  (`dc2c28ea`).
+
+**Generation correctness**
+
+- Linux and macOS share a foreground process lifetime model. Executable launches reuse installed
+  or previously produced files. When the scenario implies a file creation, ground truth
+  attributes it to the launching parent before execution, and validation reports it as
+  informational (`a503e96b`).
+- Authored logoffs now fail validation when no earlier storyline action can own the session.
+  Deferred SSH and RDP sessions that cross the collection-window start can publish their evidence
+  without aborting the run (`38337de6`, `eb3d85fc`).
+- Storyline commands now run inside RDP sessions when eCAR output is disabled, and each network
+  sensor uses one consistent identity regardless of hostname capitalization. Sensor UIDs,
+  capture settings, ground truth and evaluation all use that identity (`7b2c539e`, `ae8bff6e`).
+- Improved Windows process creator and authentication evidence, Linux console session ownership,
+  macOS execution and filesystem metadata, HTTP and TLS observations, mail sessions, and SMB file
+  and storage behavior. The realism assessment also prompted a broader mixed-OS benchmark
+  (`c44d7a72`, `394eeb80`, `51629cd7`, `6e486fec`, `8404cfcd`, `887367c7`, `15b85996`,
+  `3a01cbea`, `66e8e5f4`, `3db5af45`).
+
+**Installers and known limits**
+
+- The Apple Silicon DMG contains a fully ad-hoc-signed app bundle, fixing the “damaged” message
+  seen after downloading and installing rc1. macOS may still require **Open Anyway** because the
+  app ships without Developer ID signing or notarization (`40ec4c92`, `c0abf0f5`).
+- The unsigned Windows 11 x86_64 NSIS installer offers **Just me** and **Everyone** scopes and
+  uses private per-account Studio state. Uninstall preserves data by default and offers three
+  opt-in cleanup choices with review and progress (`602ab2ec`, `9ccfeeb3`, `8eacd6c6`,
+  `f650f283`, `12d0e75e`, `eac59e9b`, `922129e4`, `a5d5ff98`, `c6b15412`).
+- Native Windows Codex authoring uses MXC and PowerShell. Improvements cover Codex discovery,
+  helper startup and shutdown, long-path artifact and SQLite access, and checkpoint publication
+  inside MXC (`7e3cf951`, `18fbee49`, `5eb4edd3`, `b99cb31e`, `d15127cd`, `d77aeaef`,
+  `40aab0c8`, `5daed0fe`, `031c77ad`, `718af5db`, `c1186030`, `e021a95f`, `34c3b675`,
+  `b1e5eea7`, `e4f23d35`, `d7e138fa`).
+- Windows generation finalization can be slow. One packaged 24-hour example took about
+  1 hour 40 minutes inside the Windows authoring sandbox, with roughly 88 minutes spent after
+  the simulated hours completed.
+- Studio uses its reviewed backup and upgrade process for existing workspaces.
+
+**Release checks and dependencies**
+
+- Release checks cover native Studio recovery, both Windows installation scopes, evaluator memory
+  use, and draft generation of all five bundled examples. The slow suite now runs in five
+  balanced shards, and reusable CI evidence is tied to the shard layout (`eb83f6b4`, `4534aba0`,
+  `11a74d5e`, `c11c2176`, `eb3d85fc`, `a8344c6c`, `95982c2a`, `a130c3f8`, `5f1df2fd`).
+- Updated runtime and development dependencies, including Pydantic, FastAPI and Typer. Fixed
+  the CLI’s incomplete-generation choice for Typer 0.29 and streamlined checks on docs-only
+  pull requests (`36bef307`, `b3708e1a`, `ec1a2f8e`, `a171976b`, `64242b4f`, `729bd3aa`,
+  `3af251db`, `2433daae`).
+- Restored navigation in two packaged configuration references and shortened the Studio test
+  fixture's warm-up while retaining its frozen-input generation checks (`b0a9d426`).
+- Release-mode installers can be built and verified before tagging. Refreshed slow-test
+  shard costs and pinned the RDP boundary and macOS shell fixtures to the cases they validate
+  (`dc2c28ea`).
+- Windows packaging selects the setup file for the synchronized Studio version, even when
+  the Rust build cache contains installers from earlier versions.
+
+## v3.0.0rc2 (2026-11-21)
+
+Internal-only release candidate. The tag was created for testing, and release validation
+blocked publication. Superseded by `3.0.0rc3`.
+
+## v3.0.0rc1 (2026-11-18)
+
+Internal-only release candidate for EvidenceForge 3.0. It was never announced and was
+superseded by `3.0.0rc3`.
+
+## v2.2.0a6 (2026-11-09)
+
+Sixth alpha of the planned 2.2.0 release and the first published snapshot with
+experimental **macOS 27 workstation simulation**, alongside existing Windows and
+Linux support. Scenarios can model mixed environments containing all three
+operating systems. Simulated-host support is independent of the computer running
+EvidenceForge. This release includes the capabilities prepared for a5, which was
+not published, plus the determinism corrections and CI improvements below.
+Source-launched Studio testing has been accepted; installer checks remain enforced
+by the release workflow.
+
+**Release determinism corrections**
+
+- Preserve seeded ambient file actions across publication and import by sampling
+  action/weight pairs in canonical order. Equivalent configuration mappings now
+  produce identical canonical file activity and source-local metadata (`a70ca8c5`).
+- Restore the complete checkpoint, including incremental allocator segments, in SSH
+  compatibility resume tests. Retain exact output comparisons and explicitly verify
+  the used-session-ID ledger (`a70ca8c5`).
+
+**CI execution and release checks**
+
+- Balance eight routine shards per OS and four Linux slow shards using retained
+  timings. Verify complete, disjoint selections and combine all Linux coverage
+  shards before enforcing the unchanged 70% threshold (`7b1e5421`).
+- Reuse recent successful results across equivalent PR, dev and release inputs only
+  after verifying source, job/artifact provenance, runtime/toolchain, runner image
+  and coverage mode. Queue matching consumers and retain fresh-run controls
+  (`7b1e5421`, `0470fc13`).
+- Share native recovery gates, overlap read-only installer builds with release tests,
+  and preserve older-tag recovery and every publication gate (`7b1e5421`).
+- Verify workflow contracts through parsed YAML and command arguments (`144b4ec8`).
+- Allow cold AssetBrowser category resolution time to complete in CI while retaining
+  pagination, lazy-detail and search assertions (`0c4f7168`).
+
+**Introducing simulated macOS hosts**
+
+- Add Mac application catalogs, persona defaults, deployment rules, SSH receivers
+  and network visibility (`d76c7e77`, `43d52356`, `af6a355d`, `e07bbe4a`).
+- Model supported Terminal, iTerm2, Finder, browser/helper, SSH and selected system-job
+  process lifecycles (`f529e12a`, `bf03e53e`, `b32fb552`, `bec1e3c9`, `28e66791`,
+  `84c9864a`, `dda966ac`, `e928bf5d`, `23705907`, `56452271`).
+- Preserve process ancestry, arguments, environment, credentials, terminal ownership,
+  executable metadata, signing facts and known exit results across correlated evidence
+  (`5f2d4c16`, `01800dd8`, `120a0231`, `913c1932`, `a3f5781f`, `9f8c619c`).
+- Add native Endpoint Security observations for process fork, execution, known exit
+  and selected file operations (`33372a78`, `239b0041`, `74e87fdb`, `4586fcb2`,
+  `74907aa9`, `09acf964`, `1d4a0351`, `4cf5ac22`, `acbaf51f`).
+- Add selected Unified Log messages for workspace entry, application-policy refusal
+  and accepted SSH authentication (`a592c0cf`, `d28f1f8c`, `87f677aa`, `352bc159`).
+- Add interactive zsh history and explicitly modeled interactive Bash history
+  (`acbaf51f` and preceding Mac implementation commits).
+- Support bounded file creation, modified-close, rename/replacement and deletion,
+  including a VS Code document-save workload (`acbaf51f`).
+- Add native process-coverage accounting, output filtering and checkpoint recovery.
+  Distinguish complete process starts, known exits and unknown outcomes (`acbaf51f`
+  and preceding Mac implementation commits).
+
+**Generation realism and correctness**
+
+- Improve interactive developer activity pacing and browser-instance ownership
+  (`cc97f09f`, `acbaf51f`).
+- Bind generated Windows browser User-Agent versions to modeled application versions
+  while preserving explicitly authored headers (`cc97f09f`).
+- Give Windows interactive sessions their own session-specific SMSS process ancestry
+  and corresponding lifecycle handling (`cc97f09f`).
+- Replace clock-derived Linux logind session numbering with modeled allocation
+  ownership (`cc97f09f`).
+- Correct Debian sysstat collection to its ten-minute schedule (`cc97f09f`).
+- Expand typed Linux shell pipelines into their constituent processes and retain
+  parent lifetimes through dependent child activity (`cc97f09f`).
+- Model UDP firewall-state expiration separately from application completion
+  (`cc97f09f`).
+- Improve mixed-fleet identity and protocol consistency, network attribution, command
+  completion and interactive-only shell-history eligibility (`42d6440a`, `e30c1875`,
+  `54e5a8ab`, `7e4396e0`, `00809d33`, `cc0247f5`).
+
+**Studio workflow improvements**
+
+- Make authoring chat use the same selected engine and configuration as GUI
+  validation, including source-launched Studio sessions (`d256ad6f`).
+- Add spinners, updated check times and persistent inline failure messages across
+  validation, environment inspection, library refresh, resource forecasts, import
+  checks and log previews (`d256ad6f`).
+- Temporarily hide superseded validation findings during a check; retain previous
+  forecasts and log previews with clear labels during refreshes and failures (`d256ad6f`).
+- Show **Ready to import** or **Needs attention** for import reviews. Prevent
+  confirmation of an expired review after refresh failure (`d256ad6f`).
+- Retain Environment inspection when its section is collapsed and reopened. Changed
+  inputs and explicit refresh still trigger inspection (`d256ad6f`).
+- Put Environment progress and check time in its header (`d256ad6f`).
+- Expose Mac assets, native previews and process coverage in Studio; correct
+  platform-specific application editing and scorecard presentation (`6b543989`, `acbaf51f`).
+
+**Validation and recovery fixes**
+
+- Prevent Cisco IOS XE/XR labels from being misclassified as macOS (`d256ad6f`).
+- Preserve native entitlement object and array types during serialization (`acbaf51f`).
+- Correct historical process/network attribution without modifying already-ended
+  process state (`acbaf51f`).
+- Preserve SSH lifecycle construction and publication when endpoint output is
+  omitted; reject checkpoint capture when retained process authority is invalid (`acbaf51f`).
+- Correct bounded command lifetimes, environment-carrier quoting and Snare calendar
+  timestamp validation (`acbaf51f`).
+- Improve test portability and packaged Mac generation/evaluation checks (`acbaf51f`).
+- Revise platform/log-format mappings, Mac capability/limitations documentation,
+  configuration references, parser quickstarts and release guidance. Preserve
+  bounded acceptance evidence and private-reference collection/review workflows
+  (`d0e97a8a`, `1bf7be99`, `acbaf51f`, `d256ad6f`).
+
+**CI and dependency maintenance**
+
+- Give Linux and Windows full test suites a 120-minute budget, including release
+  coverage checks (`7186f6e9`). Run CI on dev pushes and support manual CI runs
+  (`9a5f7df6`).
+- Update the proxy population and Linux daemon test fixtures to reflect the supported
+  User-Agent catalog and canonical pipeline timing/process ownership (`fb101f9c`).
+- Integrate dependency updates, including Pydantic 2.14.1, FastAPI 0.143.0,
+  Typer 0.27.3, Ruff 0.17.0, filelock 4.2.1 and the reviewed GitHub Actions pins
+  (`c922fffb`, `af14962d`).
+
+**Scope and limitations**
+
+- Mac simulation currently targets macOS 27 workstations and the documented supported
+  launch families.
+- Unified Log coverage includes selected messages; general launchd logging remains
+  unavailable.
+- Filesystem coverage is limited to qualified operations. Complete application helper
+  graphs, including Docker Desktop's full helper population, remain outside scope.
+- Some desktop-application metadata remains provisional pending the broader
+  installation audit.
+- Mac source parsing does not establish external SIEM normalization compatibility.
+- Studio installers remain available for Apple Silicon macOS and supported Ubuntu
+  24.04 architectures. The macOS installer has no Developer ID signature or notarization.
+
+## v2.2.0a5 (2026-11-09)
+
+Prepared but not published: slow determinism checks failed before installer builds.
+Its immutable source tag is retained; the fixes are included in a6.
+
+Fifth alpha of the planned 2.2.0 release. This alpha introduces experimental
+**macOS 27 workstation simulation**, alongside existing Windows and Linux support.
+Scenarios can now model mixed environments containing all three operating systems.
+Simulated-host support is independent of the computer running EvidenceForge.
+Source-launched Studio testing has been accepted.
+
+**Introducing simulated macOS hosts**
+
+- Add Mac application catalogs, persona defaults, deployment rules, SSH receivers
+  and network visibility (`d76c7e77`, `43d52356`, `af6a355d`, `e07bbe4a`).
+- Model supported Terminal, iTerm2, Finder, browser/helper, SSH and selected system-job
+  process lifecycles (`f529e12a`, `bf03e53e`, `b32fb552`, `bec1e3c9`, `28e66791`,
+  `84c9864a`, `dda966ac`, `e928bf5d`, `23705907`, `56452271`).
+- Preserve process ancestry, arguments, environment, credentials, terminal ownership,
+  executable metadata, signing facts and known exit results across correlated evidence
+  (`5f2d4c16`, `01800dd8`, `120a0231`, `913c1932`, `a3f5781f`, `9f8c619c`).
+- Add native Endpoint Security observations for process fork, execution, known exit
+  and selected file operations (`33372a78`, `239b0041`, `74e87fdb`, `4586fcb2`,
+  `74907aa9`, `09acf964`, `1d4a0351`, `4cf5ac22`, `acbaf51f`).
+- Add selected Unified Log messages for workspace entry, application-policy refusal
+  and accepted SSH authentication (`a592c0cf`, `d28f1f8c`, `87f677aa`, `352bc159`).
+- Add interactive zsh history and explicitly modeled interactive Bash history
+  (`acbaf51f` and preceding Mac implementation commits).
+- Support bounded file creation, modified-close, rename/replacement and deletion,
+  including a VS Code document-save workload (`acbaf51f`).
+- Add native process-coverage accounting, output filtering and checkpoint recovery.
+  Distinguish complete process starts, known exits and unknown outcomes (`acbaf51f`
+  and preceding Mac implementation commits).
+
+**Generation realism and correctness**
+
+- Improve interactive developer activity pacing and browser-instance ownership
+  (`cc97f09f`, `acbaf51f`).
+- Bind generated Windows browser User-Agent versions to modeled application versions
+  while preserving explicitly authored headers (`cc97f09f`).
+- Give Windows interactive sessions their own session-specific SMSS process ancestry
+  and corresponding lifecycle handling (`cc97f09f`).
+- Replace clock-derived Linux logind session numbering with modeled allocation
+  ownership (`cc97f09f`).
+- Correct Debian sysstat collection to its ten-minute schedule (`cc97f09f`).
+- Expand typed Linux shell pipelines into their constituent processes and retain
+  parent lifetimes through dependent child activity (`cc97f09f`).
+- Model UDP firewall-state expiration separately from application completion
+  (`cc97f09f`).
+- Improve mixed-fleet identity and protocol consistency, network attribution, command
+  completion and interactive-only shell-history eligibility (`42d6440a`, `e30c1875`,
+  `54e5a8ab`, `7e4396e0`, `00809d33`, `cc0247f5`).
+
+**Studio workflow improvements**
+
+- Make authoring chat use the same selected engine and configuration as GUI
+  validation, including source-launched Studio sessions (`d256ad6f`).
+- Add spinners, updated check times and persistent inline failure messages across
+  validation, environment inspection, library refresh, resource forecasts, import
+  checks and log previews (`d256ad6f`).
+- Temporarily hide superseded validation findings during a check; retain previous
+  forecasts and log previews with clear labels during refreshes and failures (`d256ad6f`).
+- Show **Ready to import** or **Needs attention** for import reviews. Prevent
+  confirmation of an expired review after refresh failure (`d256ad6f`).
+- Retain Environment inspection when its section is collapsed and reopened. Changed
+  inputs and explicit refresh still trigger inspection (`d256ad6f`).
+- Put Environment progress and check time in its header (`d256ad6f`).
+- Expose Mac assets, native previews and process coverage in Studio; correct
+  platform-specific application editing and scorecard presentation (`6b543989`, `acbaf51f`).
+
+**Validation and recovery fixes**
+
+- Prevent Cisco IOS XE/XR labels from being misclassified as macOS (`d256ad6f`).
+- Preserve native entitlement object and array types during serialization (`acbaf51f`).
+- Correct historical process/network attribution without modifying already-ended
+  process state (`acbaf51f`).
+- Preserve SSH lifecycle construction and publication when endpoint output is
+  omitted; reject checkpoint capture when retained process authority is invalid (`acbaf51f`).
+- Correct bounded command lifetimes, environment-carrier quoting and Snare calendar
+  timestamp validation (`acbaf51f`).
+- Improve test portability and packaged Mac generation/evaluation checks (`acbaf51f`).
+- Revise platform/log-format mappings, Mac capability/limitations documentation,
+  configuration references, parser quickstarts and release guidance. Preserve
+  bounded acceptance evidence and private-reference collection/review workflows
+  (`d0e97a8a`, `1bf7be99`, `acbaf51f`, `d256ad6f`).
+
+**CI and dependency maintenance**
+
+- Give Linux and Windows full test suites a 120-minute budget, including release
+  coverage checks (`7186f6e9`). Run CI on dev pushes and support manual CI runs
+  (`9a5f7df6`).
+- Update the proxy population and Linux daemon test fixtures to reflect the supported
+  User-Agent catalog and canonical pipeline timing/process ownership (`fb101f9c`).
+- Integrate dependency updates, including Pydantic 2.14.1, FastAPI 0.143.0,
+  Typer 0.27.3, Ruff 0.17.0, filelock 4.2.1 and the reviewed GitHub Actions pins
+  (`c922fffb`, `af14962d`).
+
+**Scope and limitations**
+
+- Mac simulation currently targets macOS 27 workstations and the documented supported
+  launch families.
+- Unified Log coverage includes selected messages; general launchd logging remains
+  unavailable.
+- Filesystem coverage is limited to qualified operations. Complete application helper
+  graphs, including Docker Desktop's full helper population, remain outside scope.
+- Some desktop-application metadata remains provisional pending the broader
+  installation audit.
+- Mac source parsing does not establish external SIEM normalization compatibility.
+- Studio installers remain available for Apple Silicon macOS and supported Ubuntu
+  24.04 architectures. The macOS installer has no Developer ID signature or notarization.
+
+## v2.2.0a4 (2026-10-14)
+
+Fourth alpha of the planned 2.2.0 release. Includes the Studio chat, file-summary and published
+pack-discovery improvements prepared for a3, plus the missing-pack diagnostic correction that
+unblocks release CI. The a3 snapshot was not published.
+
+**Studio conversations**
+
+- Fix Stop and stop-on-quit requests by retaining the actual Codex turn ID. Add Queue and Steer
+  follow-ups with a configurable default, an accessible send menu and Cmd/Ctrl+Enter for the
+  opposite mode. Queues retain separate editable messages, pause after interruption, failure,
+  uncertain delivery or leaving the workspace, and require explicit resumption. Stable client
+  IDs and serialized dispatch prevent duplicate submissions (`bca61b03`).
+- Render commentary, partial answers and tools chronologically, retaining interim text after
+  the final answer. Add readable expandable tool entries, live "Working for" and completed
+  "Worked for" durations, bottom following with Jump to latest, saved drafts and anchored
+  reading positions, and message/code copying (`bca61b03`).
+- Add structured clarification cards with independent answers, option descriptions and a
+  UI-provided Other text field. Retire resolved requests and preserve secret-input masking.
+  Collapse the conversation list completely and remove fixed message-width caps while keeping
+  compact short messages and proportional bubble widths (`bca61b03`).
+- Group affected files by created, edited, removed and renamed/moved operations. Show relative
+  paths, rename origins, recorded line additions/removals and explicitly current file sizes.
+  Preserve completed deletions and recorded patches without inferring changes from answer prose.
+  Remove Open source, View changes and Validate shortcuts from chat; workspace actions and copy
+  controls remain available (`52464e46`).
+- Append database version 3 and settings version 2 through Studio's reviewed upgrade,
+  verified-backup and recovery flow. Preserve released migration declarations and source files;
+  chat UI state stays in Studio's private storage (`bca61b03`).
+
+**Published pack discovery**
+
+- Include verified Schema 3 industry and organization publications in CLI inventory, exposing
+  their exact references, display names, dependencies and resolvability. Align discovery and
+  dependency locking with exact-reference lookup, preserving legacy imported-release hydration.
+  Deduplicate identical project identities, reject conflicting contents and report damaged
+  entries individually while retaining valid peers (`bca61b03`).
+- Record the composition change as generation behavior revision 164 with its matching surface
+  digest, fixing the generation guard failure. Equivalent resolved-input rendering remains
+  unchanged (`bca61b03`).
+- Preserve the established missing-project-pack diagnostic when neither repository contains the
+  requested pack, and reject dangling publication links before falling back to legacy copies.
+  Record the matching behavior revision 165; equivalent resolved-input rendering remains
+  unchanged (`5a4aadd7`).
+
+**Repository and release maintenance**
+
+- Untrack project-local EvidenceForge state and prevent state-cleanup-only changes from
+  publishing a release (`d29874a6`). Make the iteration benchmark self-contained and independent
+  of local project packs and configuration (`5a775300`).
+- Record the verified 2.2.0a2 publication and its installer checksums (`38f49f87`).
+- Record the failed a3 release checks and recovery, preserving its original tag while preparing
+  the corrected source for a new alpha (`7e04752b`, `4063f496`, `2e0b2867`).
+
+**Alpha availability**
+
+Installers target Apple Silicon macOS and Ubuntu 24.04/glibc 2.39 on ARM64/x86_64. Intel macOS
+and Windows installers are not included. The macOS app remains unsigned and not notarized;
+Codex is installed separately for authoring. Other Linux distributions, clean-machine deployment
+and separate OS-account acceptance remain outstanding.
+
+## v2.2.0a3 (2026-10-14)
+
+Prepared but not published. The tagged snapshot (`cca6c071`) contained the Studio chat and
+published-pack discovery changes (`bca61b03`, `52464e46`). Release CI found a changed diagnostic
+for a missing project pack and blocked installer builds and publication. The original tag is
+retained; the correction (`5a4aadd7`) ships in a4. See the
+[alpha release worklog](docs/worklog/2026-10-14-release-2.2.0a3.md) for the checks and recovery.
+
+## v2.2.0a2 (2026-10-12)
+
+Second alpha of the planned 2.2.0 release. Adds native Ubuntu ARM64/x86_64 AppImages alongside
+the Apple Silicon macOS DMG, a consistent Studio action interface and Codex account readiness.
+Studio usability, lifecycle, and Linux implementation changes are in `3c6ac0d7`.
+
+**Generation scheduling**
+
+- Fix issue #444: index storyline and red-herring events relative to the scenario's
+  start, including minutes and seconds. Non-hour-aligned runs now execute authored
+  activity during its generation pass before lifecycle cleanup; hour-aligned output
+  remains unchanged. Cover both reported start dates and checkpoint/resume equivalence
+  (`f452a4be`).
+
+**Studio usability and recovery**
+
+- Unify object menus across libraries, workspaces, conversations, assets, runs and bundles.
+  Keep selected text shortcuts and collapsed status summaries; use stable action ordering,
+  disabled reasons and explicit destructive-action confirmations. Preserve sized generation
+  forecasts and live job pause/resume/stop controls (`27ccd099`).
+- Scope section menus to their own objects, group runs from related scenario drafts and releases,
+  and show each run's captured version. Remove duplicated expanded-run actions and improve the
+  conversation creation shortcut (`bf6ae31f`). Validate packs inline without opening Properties,
+  restore scenario publication after bundle-metadata inspection, and collapse individual bundle
+  runs while keeping the list open (`431c9e95`, `2a29953d`).
+- Show Codex as red when disconnected, yellow when connected but unavailable for work, and green
+  when signed in and ready. Open connection/account details and the shared Login flow from the
+  indicator; update open conversations after account changes without losing drafts (`48c564ca`).
+- Keep existing and new chats on published scenarios and packs as read-only discussions.
+  Require New draft and a new conversation for revisions; enforce and verify Codex sandbox
+  restrictions on every turn, refuse escalation and external mutation tools, and exercise
+  native permission checks on macOS and both Linux architectures (`a06d5dbc`, `fdc57c5c`).
+- Complete scenario and pack drafts after successful publication, preserving their
+  conversations, project assignment and run history. Revise releases through a new
+  draft; show the latest published version by default with older versions available
+  through Show previous versions (21014fc1, 96642857).
+- Preserve managed scenario sources and conversation identities, reconnect moved drafts,
+  and provide explicit recovery for missing source registrations.
+- Recognize untouched starter drafts, defer forecasts and runnable actions until authoring,
+  and keep readable publication errors within their review dialog.
+- Show saved generation diagnostics for stopped runs; improve publisher setup/editing and
+  prefill publication with the next suggested version.
+- Explicitly notify the shared helper on app exit, let background jobs drain before shutdown,
+  and cancel pending exit when Studio reconnects. Retain crash/heartbeat fallback protection.
+- Use the branded About window across platforms and add Linux File → Quit / Ctrl+Q.
+- Keep the window responsive while connecting to the helper and installing its runtime;
+  show Retry only when connection fails.
+- Correct runtime cleanup process inspection on Linux and macOS, retain genuine runtime users,
+  and group persistent cleanup warnings with the retry schedule.
+
+**Linux preparation**
+
+- Improve native Linux selector readability, install missing bundled skills using the saved
+  scope, and document Ubuntu sandbox prerequisites with a lightweight Linux-only advisory.
+- Add repeatable source synchronization to the build VM with replacement backups.
+- Prepare native Linux and AppImage builds alongside the macOS DMG. Platform build evidence
+  and remaining acceptance are recorded in the installer worklog.
+- Bundle GStreamer plugins in the Linux AppImage so WebKitGTK can find `appsink` at startup.
+- Exclude macOS transfer metadata from Python wheels and verify packaged generation behavior
+  before bundling, fixing an AppImage generation failure caused by an extra `._publisher.py` file.
+- Register the Linux AppImage as EvidenceForge Studio with its logo in the application menu
+  and dock, retaining a per-user launcher outside the temporary mount.
+
+**Release automation history since the first alpha**
+
+- Build and verify native macOS Apple Silicon and Ubuntu ARM64/x86_64 installers,
+  require all three installer/checksum pairs before publication, and provide build-only
+  previews (`a21b7272`). Recognize Tauri's native `amd64` bundle name while retaining
+  `x86_64` in public AppImage filenames (`52918e62`).
+- Recover tagged release publication after CI workflow failures (`99a0b5e1`).
+- Declare the captured-source cache registration as behavior revision 163 with no rendering
+  impact, keeping checkpoint fingerprints current. Preserve Unicode Windows durability failure
+  reports without masking the child process's exit code (`6a43f56c`).
+- Record successful first-alpha publication and installer acceptance (`3f31c0d1`, `0aa8a2ae`).
+
+**Alpha availability and acceptance**
+
+- Installers target Apple Silicon macOS and Ubuntu 24.04/glibc 2.39 on ARM64/x86_64. Intel macOS
+  and Windows installers are not included. The macOS app remains unsigned and not notarized;
+  Codex is installed separately for authoring.
+- The user accepted recent smoke tests on all systems, including the most recent macOS build,
+  and explicitly waived repeating interactive tests for this release. Automated release and
+  packaged-installer checks remain required. Other Linux distributions, clean-machine deployment
+  and separate OS-account acceptance remain outstanding.
+
+## v2.2.0a1 (2026-10-09)
+
+First alpha of the planned 2.2.0 release. Introduces EvidenceForge Studio,
+a standalone macOS application, and portable scenario and pack releases.
+Existing CLI and native chat-skill workflows remain available. Log generation
+remains deterministic and makes no LLM calls.
+
+**EvidenceForge Studio**
+
+- Introduce a desktop workspace for authoring scenarios and packs, validating
+  inputs, running generation, inspecting bundles, and reviewing evaluations.
+  Studio uses a Tauri/React interface with a durable local service
+  (`a271102f`, `75d09d0d`).
+- Add project-aware libraries, folders, filters, saved views, contextual
+  search, cloning, and remembered disclosure states. Keep authoring conversations
+  attached to their scenarios (`3a76eac7`, `eaf3666b`, `f900abab`, `36b67ffc`,
+  `a2586655`, `656bb749`).
+- Add environment inspection, exact pack-version selection, guided asset
+  editing, and optional project/scenario configuration contexts
+  (`d81719fc`, `d61fb65c`, `388ac686`, `5ce4338f`).
+- Import scenarios and portable packs with dependency review, and discover
+  existing generation bundles produced outside Studio
+  (`0d7bacc7`, `8c4e4e7d`, `46d9ab70`).
+- Improve authoring controls, model selection, validation feedback, native file
+  dialogs, source navigation, and visibility of chat failures
+  (`e2d0b0a6`, `53c89678`, `87dd6258`, `53d0681a`, `f52d3f8f`).
+
+**Generation and evaluation**
+
+- Freeze generation inputs when jobs are queued and maintain durable job
+  histories, keeping run outcomes separate from subsequent input changes
+  (`85c25f43`, `75d09d0d`, `c33f6f93`).
+- Bring runs, bundles, and evaluation results together in scenario workspaces.
+  Link scores to saved evaluation details and show recent outcomes without
+  requiring every run to be expanded (`1e7ececd`, `973b5996`, `b21ab793`,
+  `111947dd`, `c27c5b24`).
+- Predict generation resource requirements and reuse cached forecasts. Show
+  recorded generation sizes and the specific log types present in bundles
+  (`d5fbae3c`, `46cccbd1`).
+
+**Portable scenario and pack releases**
+
+- Introduce Schema 3 lifecycle metadata, editable drafts, immutable local
+  releases, exact ancestry, release notes, and linked upgrades. Earlier
+  scenario schemas 1/2 and pack schema 2 remain readable (`46cccbd1`).
+- Freeze source files, supporting assets, pack dependencies, and effective
+  configuration when publishing authored releases. Verify imported contents
+  and reject conflicting or modified releases (`46cccbd1`).
+- Export and import portable `.efscenario` and lifecycle `.efpack` archives.
+  These archives carry authored content and dependencies; generated logs and
+  checkpoints remain separate (`46cccbd1`).
+- Expose lifecycle operations through the CLI, native chat skills, and Studio.
+  Add optional display titles and a Properties interface for metadata, release
+  history, lineage, and validation provenance (`46cccbd1`).
+- Add reviewed scenario and pack deletion with dependency warnings and
+  protections for active work. Preserve portable paths in deletion receipts
+  (`4555ee68`, `46cccbd1`, `cf0afd1b`).
+
+**Standalone macOS application**
+
+- Package Studio with a private Python runtime, the EvidenceForge engine,
+  supporting resources, and native authoring skills. Using the packaged app
+  does not require a separate Python installation (`105f1478`).
+- Add backed-up Studio state upgrades and recovery, account isolation, and
+  configurable retention and cleanup of installed runtimes
+  (`86d5f6f0`, `77b2d51b`).
+- Preserve bundled pack identity across runtime upgrades and share the product
+  version between Studio and its engine (`7a8a0fb8`, `17364e8f`).
+
+**Release automation and fixes**
+
+- Build and attach the macOS DMG and SHA256 checksum automatically through
+  GitHub Actions. Require release checks and installer verification before
+  publishing the complete GitHub Release.
+- Support numbered alpha, beta, and release-candidate versions. Prereleases
+  can publish from annotated tags on dev while main retains the previous
+  stable release (`1b991359`).
+- Fix same-host deferred SSH process endpoint resolution and restore the
+  portable pack archive inspection contract (`5fc5d751`, `ab09dbcf`).
+- Improve platform-specific permission and Windows path tests, desktop
+  presentation, and authoring-skill guidance
+  (`c0e5c5c3`, `7bc56cea`, `9072839b`, `90ccbd80`, `46849810`).
+
+**Alpha availability and limitations**
+
+- The standalone installer targets Apple Silicon macOS. Intel macOS, Linux,
+  and Windows installers are not included in this alpha.
+- The macOS application is unsigned and has not been notarized.
+- Codex must be installed separately to use Codex-assisted authoring.
+- Studio GUI platform support is separate from existing engine/CLI support.
+- Clean-machine installation and testing under separate OS accounts remain
+  outstanding acceptance checks.
 
 ## v2.1.2 (2026-09-24)
 

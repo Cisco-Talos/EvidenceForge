@@ -1,0 +1,24 @@
+{
+  "version_2_records": 878,
+  "by_logon_type": {
+    "10": 16,
+    "2": 14,
+    "3": 404,
+    "5": 435,
+    "7": 7,
+    "9": 2
+  },
+  "changed_records_by_host": {
+    "DC-01.meridianhcs.local": 306,
+    "DC-02.meridianhcs.local": 275,
+    "FILE-SRV-01.meridianhcs.local": 136,
+    "MAIL-FIN-01.meridianhcs.local": 68,
+    "WS-AJOHNSON-01.meridianhcs.local": 19,
+    "WS-DRAMIREZ-01.meridianhcs.local": 11,
+    "WS-EBROOKS-01.meridianhcs.local": 10,
+    "WS-MCHEN-01.meridianhcs.local": 26,
+    "WS-PPATEL-01.meridianhcs.local": 15,
+    "WS-SMARTINEZ-01.meridianhcs.local": 12
+  },
+  "all_other_bytes_and_record_order_equal": true
+}

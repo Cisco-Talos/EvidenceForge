@@ -32,10 +32,13 @@ Sub-scores (weights sum to 1.0):
 """
 
 import ipaddress
+import itertools
 import logging
 import ntpath
 import re
+import shlex
 from collections import defaultdict
+from collections.abc import Iterator, Mapping, MutableMapping, Sequence
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from typing import Any, ClassVar
@@ -49,9 +52,21 @@ from evidenceforge.evaluation.dimensions import (
     _noop_callback,
     aggregate_sub_scores,
 )
+from evidenceforge.evaluation.indexes import HostTimeIndex
 from evidenceforge.evaluation.models import PillarScore, SubScore
-from evidenceforge.evaluation.parsers import ParsedRecord
+from evidenceforge.evaluation.parsers import ParsedRecord, RecordCorpus
 from evidenceforge.evaluation.rules import load_rules_file
+from evidenceforge.evaluation.storage import (
+    PayloadSearch,
+    SpillSequence,
+    append_group,
+    bounded_groups,
+    bounded_list,
+    bounded_map,
+    bounded_set,
+    current_workspace,
+    record_identity,
+)
 from evidenceforge.evaluation.storyline import (
     _DURATION_EVENT_TYPES,
     TIME_TOLERANCE,
@@ -74,7 +89,7 @@ logger = logging.getLogger(__name__)
 class CausalityScorer(DimensionScorer):
     number = 3
     name = "Causality"
-    weight = 0.25
+    weight = 0.20
 
     _NETWORK_ONLY_PIVOT_TYPES: ClassVar[frozenset[str]] = frozenset(
         {
@@ -92,7 +107,7 @@ class CausalityScorer(DimensionScorer):
 
     def score(
         self,
-        records: dict[str, list[ParsedRecord]],
+        records: RecordCorpus,
         scenario: Scenario,
         context: EvaluationContext | None = None,
         progress: ProgressCallback = _noop_callback,
@@ -109,6 +124,27 @@ class CausalityScorer(DimensionScorer):
         self._spillage_gt = context.spillage_ground_truth or {}
         self._email_gt = context.email_ground_truth or {}
         self._smb_gt: dict[str, dict[str, Any]] = {}
+        self._macos_launch_gt: dict[str, list[dict[str, Any]]] = {}
+        self._macos_process_gt: dict[str, list[dict[str, Any]]] = {}
+        self._macos_trace_times: dict[tuple[str, str], list[datetime]] = {}
+        if context.ground_truth is not None:
+            for record in context.ground_truth.events:
+                if not record.storyline_id or not record.emitted:
+                    continue
+                facts = record.attributes.model_dump(mode="python")
+                if record.kind == "macos_launch_item":
+                    self._macos_launch_gt.setdefault(record.storyline_id, []).append(
+                        {**facts, "_canonical_time": record.time}
+                    )
+                elif record.kind == "process" and facts.get("native_process_model"):
+                    self._macos_process_gt.setdefault(record.storyline_id, []).append(
+                        {**facts, "_canonical_time": record.time}
+                    )
+                else:
+                    continue
+                self._macos_trace_times.setdefault((record.storyline_id, record.kind), []).append(
+                    record.time
+                )
         storage = scenario.environment.storage
         self._smb_mapping_principals = {
             mapping.id.casefold(): mapping.principal
@@ -202,8 +238,11 @@ class CausalityScorer(DimensionScorer):
                 }
             self._initialize_pivot_identity(scenario)
             # Build host-time index and find traces
-            host_time_index = self._build_host_time_index(records)
-            self._find_traces(resolved, records, host_time_index)
+            if context.ground_truth is not None and context.ground_truth.schema_version == 5:
+                host_time_index = {}
+            else:
+                host_time_index = self._build_host_time_index(records)
+                self._find_traces(resolved, records, host_time_index)
         else:
             self._proxy_mode = "transparent"
             self._proxy_listener_port = 8080
@@ -212,9 +251,32 @@ class CausalityScorer(DimensionScorer):
             self._email_server_ips = {}
             self._email_server_hosts = {}
             self._initialize_pivot_identity(scenario)
-            host_time_index = self._build_host_time_index(records)
+            host_time_index = {}
 
         enabled = {log_spec["format"] for log_spec in scenario.output.logs if "format" in log_spec}
+        self._canonical_agreement = None
+        if context.ground_truth is not None and context.ground_truth.schema_version == 5:
+            from evidenceforge.evaluation.pillars.ground_truth import prepare_ground_truth_agreement
+
+            self._canonical_agreement = prepare_ground_truth_agreement(context, records, scenario)
+            bindings = context.ground_truth_agreement["bindings"]
+            by_step = bounded_groups()
+            for action in self._canonical_agreement.actions:
+                by_step[action.storyline_id].extend(bindings.get(action.intent_id, []))
+            for event in resolved:
+                email_traces = (
+                    self._search_for_email_event(event, "email_message", records)
+                    if "email_message" in event.event_types
+                    else ()
+                )
+                event.traces = bounded_list(
+                    bounded_map(
+                        (record_identity(record), record)
+                        for record in itertools.chain(
+                            by_step.get(event.storyline_id, []), email_traces
+                        )
+                    ).values()
+                )
         vis = VisibilityModel(scenario, enabled)
 
         progress("sub_score_start", {"name": "Causal Ordering", "step": 1, "total": 8})
@@ -242,7 +304,7 @@ class CausalityScorer(DimensionScorer):
         progress("sub_score_done", {"name": "Storyline Trace Coverage", "score": s6.score})
 
         progress("sub_score_start", {"name": "Intent Reconciliation", "step": 7, "total": 8})
-        s7 = self._score_intent_reconciliation(scenario, context)
+        s7 = self._score_intent_reconciliation(scenario, context, records)
         progress("sub_score_done", {"name": "Intent Reconciliation", "score": s7.score})
 
         progress("sub_score_start", {"name": "Effect Reconciliation", "step": 8, "total": 8})
@@ -254,19 +316,21 @@ class CausalityScorer(DimensionScorer):
 
         host_log_profile = _build_host_log_profile(records, vis, scenario)
 
+        supplementary = {"host_log_profile": host_log_profile}
         return PillarScore(
             number=self.number,
             name=self.name,
             weight=self.weight,
             score=dim_score,
             sub_scores=sub_scores,
-            supplementary={"host_log_profile": host_log_profile},
+            supplementary=supplementary,
         )
 
     @staticmethod
     def _score_intent_reconciliation(
         scenario: Scenario,
         context: EvaluationContext,
+        records: RecordCorpus | None = None,
     ) -> SubScore:
         """Require every authored typed intent to survive planning reconciliation."""
 
@@ -353,8 +417,42 @@ class CausalityScorer(DimensionScorer):
             f"Reconciliation missing-intent summary differs from rows: {value}"
             for value in missing_summary_drift
         )
-        invalid_ids = expected_missing | mismatched_metadata | missing_summary_drift
-        total_assertions = len(expected_ids) + len(unexpected_ids)
+        invalid_processes = [
+            event
+            for event in ground_truth.events
+            if event.kind == "process"
+            and event.emitted
+            and event.attributes.pid is not None
+            and event.attributes.pid <= 0
+            and event.attributes.outcome in {None, "success"}
+        ]
+        failures.extend(
+            f"Process reported successful emission with invalid PID {event.attributes.pid}: "
+            f"{event.record_id}"
+            for event in invalid_processes
+        )
+        invalid_process_ids = {event.intent_id for event in invalid_processes} & expected_ids
+        unlinked_invalid_processes = sum(
+            event.intent_id not in expected_ids for event in invalid_processes
+        )
+        canonical_invalid: set[str] = set()
+        if ground_truth.schema_version == 4 and context.ground_truth_root is not None:
+            from evidenceforge.evaluation.ground_truth import reconcile_canonical_ground_truth
+
+            canonical_invalid, canonical_failures = reconcile_canonical_ground_truth(
+                context.ground_truth_root,
+                ground_truth,
+                records or {},
+            )
+            failures.extend(canonical_failures)
+        invalid_ids = (
+            expected_missing
+            | mismatched_metadata
+            | missing_summary_drift
+            | invalid_process_ids
+            | canonical_invalid
+        )
+        total_assertions = len(expected_ids) + len(unexpected_ids) + unlinked_invalid_processes
         correct = max(0, len(expected_ids) - len(invalid_ids))
         score = 100.0 * correct / total_assertions if total_assertions else 0.0
         return SubScore(
@@ -452,9 +550,19 @@ class CausalityScorer(DimensionScorer):
 
     @staticmethod
     def _build_host_time_index(
-        records: dict[str, list[ParsedRecord]],
-    ) -> dict[str, dict[str, list[ParsedRecord]]]:
-        index: dict[str, dict[str, list[ParsedRecord]]] = defaultdict(lambda: defaultdict(list))
+        records: RecordCorpus,
+    ) -> dict[str, RecordCorpus]:
+        workspace = current_workspace()
+        if workspace is not None and "host_time_index" in workspace.shared:
+            return workspace.shared["host_time_index"]
+        index = HostTimeIndex(workspace) if workspace else defaultdict(lambda: defaultdict(list))
+
+        def add(key: str, format_name: str, record: ParsedRecord) -> None:
+            if isinstance(index, HostTimeIndex):
+                index.append(key, format_name, record)
+            else:
+                index[key][format_name].append(record)
+
         for format_name, record_list in records.items():
             for rec in record_list:
                 if rec.timestamp is None:
@@ -473,10 +581,10 @@ class CausalityScorer(DimensionScorer):
                 bucket = int(ts.timestamp()) // 60
                 if hostname:
                     hn_lower = hostname.lower()
-                    index[f"{hn_lower}|{bucket}"][format_name].append(rec)
+                    add(f"{hn_lower}|{bucket}", format_name, rec)
                     if "." in hn_lower:
                         bare = hn_lower.split(".")[0]
-                        index[f"{bare}|{bucket}"][format_name].append(rec)
+                        add(f"{bare}|{bucket}", format_name, rec)
                 for ip_field in (
                     "id.orig_h",
                     "id.resp_h",
@@ -493,11 +601,13 @@ class CausalityScorer(DimensionScorer):
                     if ip_val and ip_val not in (hostname, ""):
                         normalized = CausalityScorer._normalize_index_value(ip_val)
                         if normalized:
-                            index[f"{normalized}|{bucket}"][format_name].append(rec)
+                            add(f"{normalized}|{bucket}", format_name, rec)
                 target_username = rec.fields.get("TargetUserName")
                 for alias in CausalityScorer._username_match_aliases(target_username):
-                    index[f"{alias}|{bucket}"][format_name].append(rec)
-        return dict(index)
+                    add(f"{alias}|{bucket}", format_name, rec)
+        if workspace is not None:
+            workspace.shared["host_time_index"] = index
+        return index
 
     @classmethod
     def _normalize_index_value(cls, value: Any) -> str:
@@ -520,10 +630,11 @@ class CausalityScorer(DimensionScorer):
     def _find_traces(
         self,
         resolved: list[ResolvedEvent],
-        records: dict[str, list[ParsedRecord]],
-        host_time_index: dict[str, dict[str, list[ParsedRecord]]],
+        records: RecordCorpus,
+        host_time_index: Mapping[str, RecordCorpus],
     ) -> None:
         for event in resolved:
+            event.traces = bounded_list()
             for event_type in event.event_types:
                 if event_type in {"email_message", "email_read"}:
                     traces = self._search_for_email_event(event, event_type, records)
@@ -535,7 +646,7 @@ class CausalityScorer(DimensionScorer):
         self,
         event: ResolvedEvent,
         event_type: str,
-        records: dict[str, list[ParsedRecord]],
+        records: RecordCorpus,
     ) -> list[ParsedRecord]:
         """Search email storyline traces without relying on the actor host index.
 
@@ -543,11 +654,11 @@ class CausalityScorer(DimensionScorer):
         artifact manifest rather than the storyline actor's workstation. Mailbox reads
         are opaque TLS sessions keyed by the reader host and mailbox server.
         """
-        found: list[ParsedRecord] = []
-        seen: set[int] = set()
+        found = bounded_list()
+        seen = bounded_set()
         for format_name, record_list in records.items():
             for record in record_list:
-                if id(record) in seen:
+                if record_identity(record) in seen:
                     continue
                 matches = self._record_matches(record, format_name, event, event_type)
                 if matches and (
@@ -555,7 +666,7 @@ class CausalityScorer(DimensionScorer):
                     or self._email_record_has_ground_truth_identity(record, event)
                 ):
                     found.append(record)
-                    seen.add(id(record))
+                    seen.add(record_identity(record))
         return found
 
     def _email_record_has_ground_truth_identity(
@@ -600,6 +711,14 @@ class CausalityScorer(DimensionScorer):
         event: ResolvedEvent,
         context: EvaluationContext,
     ) -> bool:
+        audit = context.ground_truth_agreement.get("result")
+        if audit is not None:
+            matching = [
+                action for action in audit.actions if action.storyline_id == event.storyline_id
+            ]
+            return bool(matching) and all(
+                action.correct + action.incorrect == 0 for action in matching
+            )
         if cls._event_generation_exempt(event, context):
             return True
         manifest_event = cls._manifest_event(event, context)
@@ -672,12 +791,27 @@ class CausalityScorer(DimensionScorer):
         self,
         event: ResolvedEvent,
         event_type: str,
-        host_time_index: dict[str, dict[str, list[ParsedRecord]]],
+        host_time_index: Mapping[str, RecordCorpus],
+        *,
+        _canonical_anchor: datetime | None = None,
     ) -> list[ParsedRecord]:
-        found: list[ParsedRecord] = []
+        if _canonical_anchor is None and (
+            anchors := getattr(self, "_macos_trace_times", {}).get((event.storyline_id, event_type))
+        ):
+            # Search actual occurrences without changing authored timing assessment.
+            unique = bounded_map()
+            for anchor in anchors:
+                for record in self._search_for_event_indexed(
+                    event, event_type, host_time_index, _canonical_anchor=anchor
+                ):
+                    unique[record_identity(record)] = record
+            return bounded_list(unique.values())
+        found = bounded_list()
         # Prefer a per-type anchor time when set (a step carrying both spillage and
         # adversarial_payload anchors each type to its own emitted time); else event.time.
-        evt_time = event.details.get(f"_anchor_time_{event_type}") or event.time
+        evt_time = (
+            _canonical_anchor or event.details.get(f"_anchor_time_{event_type}") or event.time
+        )
         if evt_time.tzinfo is None:
             evt_time = evt_time.replace(tzinfo=UTC)
         evt_bucket = int(evt_time.timestamp()) // 60
@@ -729,27 +863,34 @@ class CausalityScorer(DimensionScorer):
             for username in self._expected_usernames_for_event(event):
                 lookup_keys.extend(self._username_match_aliases(username))
 
-        seen: set[int] = set()
-        for hostname_key in lookup_keys:
-            for b in bucket_range:
-                key = f"{hostname_key}|{b}"
-                if key not in host_time_index:
-                    continue
-                for format_name, recs in host_time_index[key].items():
-                    for record in recs:
-                        if id(record) in seen:
-                            continue
-                        ts = record.timestamp
-                        if ts is None:
-                            continue
-                        if ts.tzinfo is None:
-                            ts = ts.replace(tzinfo=UTC)
-                        delta = (ts - evt_time).total_seconds()
-                        if delta < -bwd_secs or delta > total_fwd_secs:
-                            continue
-                        if self._record_matches(record, format_name, event, event_type):
-                            found.append(record)
-                            seen.add(id(record))
+        seen = bounded_set()
+        keys = [
+            f"{hostname_key}|{bucket}" for hostname_key in lookup_keys for bucket in bucket_range
+        ]
+        if isinstance(host_time_index, HostTimeIndex):
+            candidates = host_time_index.candidates(keys)
+        else:
+            candidates = (
+                (format_name, record)
+                for key in keys
+                for format_name, records in host_time_index.get(key, {}).items()
+                for record in records
+            )
+        for format_name, record in candidates:
+            if record_identity(record) in seen:
+                continue
+            ts = record.timestamp
+            if ts is None:
+                continue
+            if ts.tzinfo is None:
+                ts = ts.replace(tzinfo=UTC)
+            delta = (ts - evt_time).total_seconds()
+            if delta < -bwd_secs or delta > total_fwd_secs:
+                continue
+            if self._record_matches(record, format_name, event, event_type):
+                found.append(record)
+                seen.add(record_identity(record))
+
         return found
 
     @staticmethod
@@ -802,6 +943,75 @@ class CausalityScorer(DimensionScorer):
                 continue
         return False
 
+    def _macos_native_process_trace_matches(
+        self, record: ParsedRecord, event: ResolvedEvent, event_type: str
+    ) -> bool:
+        """Match native execution roles against exact canonical occurrence facts."""
+        if record.parse_errors or not self._host_matches(record.source_host, event.system):
+            return False
+        facts_list = (
+            getattr(self, "_macos_process_gt", {}).get(event.storyline_id, [])
+            if event_type == "process"
+            else getattr(self, "_macos_launch_gt", {}).get(event.storyline_id, [])
+        )
+        fields = record.fields
+        for facts in facts_list:
+            operation = facts.get("launchd_operation", "activate")
+            expected_type = 9 if operation == "activate" else 15
+            if (
+                operation not in {"activate", "exit", "unload"}
+                or fields.get("event_type") != expected_type
+            ):
+                continue
+            expected = facts
+            if operation in {"exit", "unload"}:
+                object_ids = set(facts.get("process_object_ids", []))
+                expected = next(
+                    (
+                        item
+                        for item in facts_list
+                        if item.get("launchd_operation") == "activate"
+                        and object_ids.intersection(item.get("process_object_ids", []))
+                    ),
+                    {},
+                )
+            pid = expected.get("pid")
+            image = expected.get("process_name")
+            if type(pid) is not int or not image:
+                continue
+            native_process = (
+                fields.get("event", {}).get("exec", {}).get("target", {})
+                if expected_type == 9
+                else fields.get("process", {})
+            )
+            if (
+                native_process.get("audit_token", {}).get("pid") != pid
+                or native_process.get("executable", {}).get("path") != image
+            ):
+                continue
+            canonical_time = facts.get("_canonical_time")
+            if (
+                canonical_time is None
+                or record.timestamp is None
+                or abs(
+                    (
+                        _normalize_ts(record.timestamp) - _normalize_ts(canonical_time)
+                    ).total_seconds()
+                )
+                > TIME_TOLERANCE.total_seconds()
+            ):
+                continue
+            command = expected.get("command_line")
+            if expected_type == 9 and command:
+                try:
+                    arguments = shlex.split(command)
+                except ValueError:
+                    continue
+                if fields.get("event", {}).get("exec", {}).get("args") != arguments:
+                    continue
+            return True
+        return False
+
     def _record_matches(
         self,
         record: ParsedRecord,
@@ -829,6 +1039,26 @@ class CausalityScorer(DimensionScorer):
                     and self._host_matches(f.get("hostname"), event.system)
                 )
         elif event_type == "process":
+            if event.details.get("outcome") == "policy_refused":
+                message = re.fullmatch(
+                    r"ASP: Security policy would not allow process: ([1-9][0-9]*), (.+)\n",
+                    str(f.get("eventMessage", "")),
+                )
+                return bool(
+                    format_name == "macos_unified_log"
+                    and not record.parse_errors
+                    and message
+                    and int(message.group(1)) < 100000
+                    and message.group(2) == event.details.get("process_name")
+                    and f.get("formatString")
+                    == "ASP: Security policy would not allow process: %d, %s\n"
+                    and type(f.get("processID")) is int
+                    and f["processID"] == 0
+                    and str(f.get("senderImagePath", "")).endswith("/AppleSystemPolicy")
+                    and self._host_matches(_extract_hostname(record), event.system)
+                )
+            if format_name == "macos_endpoint_security":
+                return self._macos_native_process_trace_matches(record, event, event_type)
             if format_name == "windows_event_security":
                 return (
                     f.get("EventID") == 4688
@@ -839,7 +1069,7 @@ class CausalityScorer(DimensionScorer):
                         or self._user_matches(f.get("TargetUserName"), event.actor)
                     )
                 )
-            if format_name == "bash_history":
+            if format_name in {"bash_history", "zsh_history"}:
                 return (
                     self._host_matches(f.get("hostname"), event.system)
                     and self._user_matches(f.get("username"), event.actor)
@@ -848,7 +1078,10 @@ class CausalityScorer(DimensionScorer):
             if format_name == "ecar":
                 return (
                     f.get("object") == "PROCESS"
-                    and f.get("action") == "CREATE"
+                    and (
+                        f.get("action") == "CREATE"
+                        or (f.get("action") == "MODIFY" and f.get("operation") == "exec")
+                    )
                     and self._host_matches(f.get("hostname"), event.system)
                     and self._process_detail_matches(f, event)
                     and self._user_matches(f.get("principal"), event.actor)
@@ -916,6 +1149,31 @@ class CausalityScorer(DimensionScorer):
                     and self._process_detail_matches(f, event)
                     and self._user_matches(f.get("principal"), event.actor)
                 )
+        elif event_type == "macos_launch_item":
+            if format_name == "macos_endpoint_security":
+                return self._macos_native_process_trace_matches(record, event, event_type)
+            if format_name != "ecar" or not self._host_matches(f.get("hostname"), event.system):
+                return False
+            for facts in getattr(self, "_macos_launch_gt", {}).get(event.storyline_id, []):
+                operation = facts["launchd_operation"]
+                if operation in {"write", "remove"}:
+                    if (
+                        f.get("object") == "FILE"
+                        and f.get("action", "").lower() == facts.get("action")
+                        and f.get("file_path") == facts.get("file_path")
+                        and facts.get("actor_object_id") is not None
+                        and f.get("actorID") == facts["actor_object_id"]
+                    ):
+                        return True
+                elif operation in {"activate", "exit", "unload"}:
+                    if (
+                        f.get("object") == "PROCESS"
+                        and f.get("objectID") in facts.get("process_object_ids", [])
+                        and f.get("action")
+                        == ("CREATE" if operation == "activate" else "TERMINATE")
+                    ):
+                        return True
+            return False
         elif event_type == "service_installed":
             if format_name == "windows_event_security":
                 return f.get("EventID") in (4697, 7045) and self._host_matches(
@@ -1023,7 +1281,9 @@ class CausalityScorer(DimensionScorer):
             if format_name == "cisco_asa":
                 msg_id = f.get("msg_id")
                 if msg_id == 733100:
-                    return True
+                    # Generic appliance scan alarms do not identify every nearby
+                    # authored scanner. Only an attributable source can prove this scan.
+                    return f.get("src_ip") == scan_src
                 return (
                     msg_id in (302013, 302014, 106023)
                     and f.get("src_ip") == scan_src
@@ -1508,6 +1768,7 @@ class CausalityScorer(DimensionScorer):
     # carries the URL surface in `path` and the Referer surface in `referer`.
     _SPILLAGE_TEXT_FIELD = {
         "bash_history": ("command",),
+        "zsh_history": ("command",),
         "syslog": ("message",),
         "ecar": ("command_line",),
         "web_access": ("path", "referer"),
@@ -1535,7 +1796,7 @@ class CausalityScorer(DimensionScorer):
         if format_name not in self._SPILLAGE_HOST_AGNOSTIC:
             if not self._host_matches(f.get("hostname"), event.system):
                 return False
-            if format_name == "bash_history" and not self._user_matches(
+            if format_name in {"bash_history", "zsh_history"} and not self._user_matches(
                 f.get("username"), event.actor
             ):
                 return False
@@ -1577,16 +1838,30 @@ class CausalityScorer(DimensionScorer):
             expected = gt.get("values", [])
             if not expected:
                 return bool(event.traces)
-            observed: list[str] = []
-            for record in event.traces:
-                for field in self._SPILLAGE_TEXT_FIELD.get(record.source_format, ()):
-                    value = record.fields.get(field)
-                    if value:
-                        observed.append(str(value))
-            blob = "\n".join(observed)
-            return all(value and value in blob for value in expected)
+            parts = (
+                str(record.fields[field])
+                for record in event.traces
+                for field in self._SPILLAGE_TEXT_FIELD.get(record.source_format, ())
+                if record.fields.get(field)
+            )
+            # This historical fallback does not normalize newlines.
+            found = bounded_set()
+            remaining_values = [value for value in expected if value]
+            if len(remaining_values) != len(expected):
+                return False
+            overlap = max((len(value) - 1 for value in remaining_values), default=0)
+            tail = ""
+            first = True
+            for part in parts:
+                text = tail + ("" if first else "\n") + part
+                first = False
+                for value in remaining_values:
+                    if value in text:
+                        found.add(value)
+                tail = text[-overlap:] if overlap else ""
+            return all(value in found for value in expected)
 
-        remaining = list(event.traces)
+        remaining = bounded_list(event.traces)
         for rec in records:
             wanted = rec.get("value")
             allowed = set(rec.get("expected_sources") or ())
@@ -1634,7 +1909,7 @@ class CausalityScorer(DimensionScorer):
         """Collapse CRLF/CR to LF so a forged-line split matches its source text."""
         return text.replace("\r\n", "\n").replace("\r", "\n")
 
-    def _build_ap_search_text(self, records: dict[str, list[ParsedRecord]]) -> dict[str, str]:
+    def _build_ap_search_text(self, records: RecordCorpus) -> dict[str, PayloadSearch]:
         """Build a per-format, newline-normalized search blob for payload presence.
 
         Concatenates each record's parsed text field(s) AND its raw line, in file
@@ -1644,18 +1919,30 @@ class CausalityScorer(DimensionScorer):
         no ``message`` field) — be found as a single contiguous substring even though
         no single parsed record contains it.
         """
-        blobs: dict[str, str] = {}
+        patterns = {
+            self._normalize_nl(item["value"])
+            for group in getattr(self, "_adversarial_payload_gt", {}).values()
+            for item in group.get("records", [])
+            if item.get("value")
+        }
+        if not patterns:
+            return {}
+        blobs = {}
         for fmt, recs in records.items():
             text_fields = self._ADVERSARIAL_TEXT_FIELD.get(fmt, ())
-            parts: list[str] = []
-            for rec in recs:
-                for field in text_fields:
-                    val = rec.fields.get(field)
-                    if val:
-                        parts.append(str(val))
-                if rec.raw:
-                    parts.append(rec.raw)
-            blobs[fmt] = self._normalize_nl("\n".join(parts))
+
+            def parts(
+                recs: Sequence[ParsedRecord] = recs, text_fields: tuple[str, ...] = text_fields
+            ) -> Iterator[str]:
+                for rec in recs:
+                    for field in text_fields:
+                        value = rec.fields.get(field)
+                        if value:
+                            yield str(value)
+                    if rec.raw:
+                        yield rec.raw
+
+            blobs[fmt] = PayloadSearch(parts(), patterns)
         return blobs
 
     def _adversarial_payload_record_matches(
@@ -1788,9 +2075,14 @@ class CausalityScorer(DimensionScorer):
             or fields.get("SourceImage")
             or fields.get("image_path")
             or fields.get("process_name")
-            or fields.get("command")
             or ""
         ).lower()
+        if not record_image and isinstance(fields.get("command"), str):
+            try:
+                arguments = shlex.split(fields["command"])
+            except ValueError:
+                return False
+            record_image = arguments[0].lower() if arguments else ""
         record_command = str(
             fields.get("CommandLine") or fields.get("command_line") or fields.get("command") or ""
         ).lower()
@@ -1799,6 +2091,11 @@ class CausalityScorer(DimensionScorer):
             command_line = str(details.get("command_line") or "").lower()
             image_ok = not process_name or record_image.endswith(process_name.rsplit("\\", 1)[-1])
             command_ok = not command_line or command_line in record_command
+            if not command_ok:
+                try:
+                    command_ok = shlex.split(command_line) == shlex.split(record_command)
+                except ValueError:
+                    command_ok = False
             if image_ok and command_ok:
                 return True
         return False
@@ -2099,7 +2396,7 @@ class CausalityScorer(DimensionScorer):
 
     def _score_causal_ordering(
         self,
-        records: dict[str, list[ParsedRecord]],
+        records: RecordCorpus,
         scenario: Scenario,
     ) -> SubScore:
         causal_rules = load_rules_file("causal_pairs.yaml")
@@ -2146,7 +2443,16 @@ class CausalityScorer(DimensionScorer):
             match_mode = rule.get("match_mode", "exact")
             exclude_ports = rule.get("exclude_ports", [])
 
-            before_index: dict[str, list[ParsedRecord]] = defaultdict(list)
+            before_index = bounded_map()
+
+            def retain_earliest(
+                key: str, record: ParsedRecord, index: MutableMapping[str, datetime] = before_index
+            ) -> None:
+                time = _normalize_ts(record.timestamp)
+                previous = index.get(key)
+                if previous is None or time < previous:
+                    index[key] = time
+
             for rec in before_records:
                 if rec.timestamp is None:
                     continue
@@ -2163,12 +2469,12 @@ class CausalityScorer(DimensionScorer):
                                 idx_key = str(item)
                                 if extra_match:
                                     idx_key = f"{idx_key}|{rec.fields.get(extra_match, '')}"
-                                before_index[idx_key].append(rec)
+                                retain_earliest(idx_key, rec)
                         else:
                             idx_key = str(key_val)
                             if extra_match:
                                 idx_key = f"{idx_key}|{rec.fields.get(extra_match, '')}"
-                            before_index[idx_key].append(rec)
+                            retain_earliest(idx_key, rec)
 
             exclude_accounts = rule.get("exclude_accounts", [])
             tolerance = rule.get("tolerance", 0.0)
@@ -2211,15 +2517,11 @@ class CausalityScorer(DimensionScorer):
                     idx_key = str(key_val)
                     if extra_match:
                         idx_key = f"{idx_key}|{rec.fields.get(extra_match, '')}"
-                    matching_befores = before_index.get(idx_key, [])
-                    if not matching_befores:
+                    earliest = before_index.get(idx_key)
+                    if earliest is None:
                         continue
                     rec_ts_norm = _normalize_ts(rec.timestamp)
-                    any_before_earlier = any(
-                        _normalize_ts(b.timestamp) <= rec_ts_norm
-                        for b in matching_befores
-                        if b.timestamp is not None
-                    )
+                    any_before_earlier = earliest <= rec_ts_norm
                     if any_before_earlier:
                         rule_total += 1
                         rule_correct += 1
@@ -2291,7 +2593,7 @@ class CausalityScorer(DimensionScorer):
     ) -> tuple[int, int, list[str]]:
         """Score exact-tuple remote logins after the closest visible inbound FLOW."""
 
-        flows: dict[tuple[str, ...], list[ParsedRecord]] = defaultdict(list)
+        flows = bounded_groups()
         for record in records:
             fields = record.fields
             if (
@@ -2322,20 +2624,22 @@ class CausalityScorer(DimensionScorer):
             if not matching_flows:
                 continue
             login_time = _normalize_ts(record.timestamp)
-            bounded_flows = [
-                flow
-                for flow in matching_flows
-                if flow.timestamp is not None
-                and abs((_normalize_ts(flow.timestamp) - login_time).total_seconds()) <= 5.0
-            ]
-            if not bounded_flows:
-                continue
             nearest_flow = min(
-                bounded_flows,
+                (
+                    flow
+                    for flow in matching_flows
+                    if flow.timestamp is not None
+                    and abs((_normalize_ts(flow.timestamp) - login_time).total_seconds()) <= 5.0
+                ),
                 key=lambda flow: abs((_normalize_ts(flow.timestamp) - login_time).total_seconds()),
+                default=None,
             )
+            if nearest_flow is None:
+                continue
             total += 1
-            if _normalize_ts(nearest_flow.timestamp) < login_time:
+            # eCAR timestamps serialize at millisecond precision; equal timestamps
+            # cannot establish which observation occurred first.
+            if _normalize_ts(nearest_flow.timestamp) <= login_time:
                 correct += 1
             elif len(failures) < 10:
                 failures.append(
@@ -2347,14 +2651,12 @@ class CausalityScorer(DimensionScorer):
     @classmethod
     def _score_process_parent_integrity(
         cls,
-        records: dict[str, list[ParsedRecord]],
+        records: RecordCorpus,
     ) -> tuple[int, int, list[str]]:
         """Reject only parents proven terminated before a child without PID reuse."""
 
-        lifecycles: dict[tuple[str, str, int], dict[str, list[datetime]]] = defaultdict(
-            lambda: {"create": [], "terminate": []}
-        )
-        children: list[tuple[str, str, int, datetime, int | None]] = []
+        lifecycles = bounded_groups(ordered=True)
+        children = bounded_list()
         for format_name in ("ecar", "windows_event_sysmon"):
             for record in records.get(format_name, []):
                 if record.timestamp is None:
@@ -2382,7 +2684,12 @@ class CausalityScorer(DimensionScorer):
                     continue
                 timestamp = _normalize_ts(record.timestamp)
                 key = (format_name, host, pid)
-                lifecycles[key]["create" if is_create else "terminate"].append(timestamp)
+                append_group(
+                    lifecycles,
+                    (*key, "create" if is_create else "terminate"),
+                    timestamp,
+                    sort=timestamp,
+                )
                 if is_create:
                     parent = cls._coerce_pid(fields.get("ppid") or fields.get("ParentProcessId"))
                     children.append((format_name, host, pid, timestamp, parent))
@@ -2393,16 +2700,21 @@ class CausalityScorer(DimensionScorer):
         for format_name, host, child_pid, child_time, parent_pid in children:
             if parent_pid in {None, 0, 4}:
                 continue
-            lifecycle = lifecycles.get((format_name, host, parent_pid))
-            if lifecycle is None or not lifecycle["create"] or not lifecycle["terminate"]:
-                continue
-            prior_creates = [time for time in lifecycle["create"] if time <= child_time]
-            prior_terminations = [time for time in lifecycle["terminate"] if time < child_time]
-            if not prior_creates or not prior_terminations:
+            creates = lifecycles.get((format_name, host, parent_pid, "create"), ())
+            terminations = lifecycles.get((format_name, host, parent_pid, "terminate"), ())
+            last_create = (
+                creates.latest_before(child_time)
+                if isinstance(creates, SpillSequence)
+                else max((time for time in creates if time <= child_time), default=None)
+            )
+            last_terminate = (
+                terminations.latest_before(child_time, strict=True)
+                if isinstance(terminations, SpillSequence)
+                else max((time for time in terminations if time < child_time), default=None)
+            )
+            if last_create is None or last_terminate is None:
                 continue
             total += 1
-            last_create = max(prior_creates)
-            last_terminate = max(prior_terminations)
             if last_create > last_terminate:
                 correct += 1
             elif len(failures) < 10:
@@ -2513,6 +2825,17 @@ class CausalityScorer(DimensionScorer):
     # --- Sub-score 3: Indicator Accuracy ---
 
     def _score_indicator_accuracy(self, resolved: list[ResolvedEvent]) -> SubScore:
+        if getattr(self, "_canonical_agreement", None) is not None:
+            actions = self._canonical_agreement.actions
+            total = sum(action.fact_checks for action in actions)
+            wrong = sum(action.fact_errors for action in actions)
+            return SubScore(
+                name="Indicator Accuracy",
+                key="indicator_accuracy",
+                weight=0.15,
+                score=100 * (total - wrong) / total if total else 100,
+                details=f"{total - wrong}/{total} canonical source projections agree on required facts; expected gaps excluded",
+            )
         if not resolved:
             return SubScore(
                 name="Indicator Accuracy",
@@ -2702,7 +3025,11 @@ class CausalityScorer(DimensionScorer):
     @staticmethod
     def _is_process_indicator_trace(fields: dict[str, Any]) -> bool:
         return fields.get("EventID") == 4688 or (
-            fields.get("object") == "PROCESS" and fields.get("action") == "CREATE"
+            fields.get("object") == "PROCESS"
+            and (
+                fields.get("action") == "CREATE"
+                or (fields.get("action") == "MODIFY" and fields.get("operation") == "exec")
+            )
         )
 
     def _is_explicit_proxy_client_trace(self, fields: dict, event: ResolvedEvent) -> bool:
@@ -2968,6 +3295,8 @@ class CausalityScorer(DimensionScorer):
     def _observed_indicator_values(self, event: ResolvedEvent) -> set[str]:
         values: set[str] = set()
         for trace in event.traces:
+            if trace.source_format in {"macos_endpoint_security", "macos_unified_log"}:
+                self._add_pivot_value(values, "host", trace.source_host)
             field_namespaces = {
                 "TargetUserName": "user",
                 "SubjectUserName": "user",
@@ -3108,6 +3437,17 @@ class CausalityScorer(DimensionScorer):
         resolved: list[ResolvedEvent],
         context: EvaluationContext,
     ) -> SubScore:
+        if getattr(self, "_canonical_agreement", None) is not None:
+            actions = self._canonical_agreement.actions
+            total = sum(action.timing_checks for action in actions)
+            wrong = sum(action.timing_errors for action in actions)
+            return SubScore(
+                name="Temporal Integrity",
+                key="temporal_integrity",
+                weight=0.15,
+                score=100 * (total - wrong) / total if total else 100,
+                details=f"{total - wrong}/{total} source projections respect canonical source timing; expected gaps excluded",
+            )
         if not resolved:
             return SubScore(
                 name="Temporal Integrity",
@@ -3125,7 +3465,10 @@ class CausalityScorer(DimensionScorer):
         failures: list[str] = []
         prev_expected: datetime | None = None
 
-        for event in resolved:
+        # Authors may group lifecycle steps in the YAML independently of their
+        # timestamps. Compare chronological neighbors, retaining original indices
+        # in diagnostics and leaving the resolved list available to other scorers.
+        for event in sorted(resolved, key=lambda item: _normalize_ts(item.time)):
             if not event.traces:
                 if self._event_observation_exempt(event, context):
                     excluded += 1
@@ -3137,7 +3480,7 @@ class CausalityScorer(DimensionScorer):
                 prev_expected = event.time
                 continue
 
-            trace_times = []
+            trace_times = bounded_list()
             for t in event.traces:
                 if t.timestamp:
                     ts = t.timestamp
@@ -3207,9 +3550,25 @@ class CausalityScorer(DimensionScorer):
         self,
         resolved: list[ResolvedEvent],
         vis: VisibilityModel,
-        host_time_index: dict[str, dict[str, list[ParsedRecord]]],
+        host_time_index: Mapping[str, RecordCorpus],
         context: EvaluationContext,
     ) -> SubScore:
+        if getattr(self, "_canonical_agreement", None) is not None:
+            actions = self._canonical_agreement.actions
+            delegated = sum(action.policy_only_checks for action in actions)
+            total = sum(action.fact_checks for action in actions) - delegated
+            found = sum(action.found for action in actions)
+            return SubScore(
+                name="Storyline Trace Coverage",
+                key="storyline_trace_coverage",
+                weight=0.10,
+                score=100 * found / total if total else None,
+                skipped=total == 0,
+                details=(
+                    f"{found}/{total} canonical source projections have evidence; expected gaps "
+                    f"and {delegated} verified policy-filtered candidate projections excluded"
+                ),
+            )
         if not resolved:
             return SubScore(
                 name="Storyline Trace Coverage",
@@ -3334,7 +3693,7 @@ class CausalityScorer(DimensionScorer):
 
 
 def _build_host_log_profile(
-    records: dict[str, list[ParsedRecord]],
+    records: RecordCorpus,
     vis: VisibilityModel,
     scenario: Scenario | None = None,
 ) -> dict[str, dict]:
@@ -3344,8 +3703,16 @@ def _build_host_log_profile(
     for format_name, record_list in records.items():
         for rec in record_list:
             hostname = _extract_hostname(rec)
+            if (
+                hostname is None
+                and format_name in {"macos_endpoint_security", "macos_unified_log"}
+                and rec.source_instance is not None
+            ):
+                # Native rows carry no hostname. Attribute this informational
+                # inventory only through the known host directory provenance.
+                hostname = vis.resolve_hostname(rec.source_instance)
             if hostname:
-                h = hostname.lower()
+                h = (vis.resolve_hostname(hostname) or hostname).lower()
                 present[h].add(format_name)
                 counts[h][format_name] += 1
 
@@ -3359,27 +3726,25 @@ def _build_host_log_profile(
             if canonical:
                 all_hosts.add(canonical.lower())
 
-    shell_hosts = {
-        event.system.lower()
-        for event in (
-            *((scenario.storyline or []) if scenario is not None else []),
-            *((scenario.red_herrings or []) if scenario is not None else []),
-        )
-        if any(spec.type in {"process", "ssh_session"} for spec in event.events)
-    }
-
     for hostname in sorted(all_hosts):
         expected = set(vis.get_expected_formats(hostname))
         if not expected:
             continue
         present_fmts = present.get(hostname, set())
-        if "bash_history" not in present_fmts and hostname not in shell_hosts:
-            expected.discard("bash_history")
-        missing = sorted(expected - present_fmts)
+        conditional = expected & {
+            "bash_history",
+            "zsh_history",
+            "macos_unified_log",
+            "macos_endpoint_security",
+        }
+        missing = sorted(expected - present_fmts - conditional)
         profile[hostname] = {
             "expected_formats": sorted(expected),
             "present_formats": sorted(present_fmts),
             "missing_formats": missing,
+            "conditional_formats": sorted(conditional),
+            "inactive_conditional_formats": sorted(conditional - present_fmts),
+            "deployment_verified": vis.deployment_verified,
             "volume_by_format": dict(counts.get(hostname, {})),
         }
 

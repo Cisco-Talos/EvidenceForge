@@ -1,22 +1,24 @@
 ---
 name: eforge-scenario
 description: >
-  Create, revise, or repair authored EvidenceForge Scenario 1.0/2.0 YAML and attack-free
-  ENVIRONMENT.md briefings. Use when the user wants a threat-hunting exercise, attack simulation,
-  synthetic security dataset, or security training scenario. Do not run generation or edit
-  generated artifacts, reusable packs, or project configuration.
+  Create, revise, or repair authored EvidenceForge Scenario 1.0/2.0/3.0 YAML and attack-free ENVIRONMENT.md briefings. Use when the user wants a threat-hunting exercise, attack simulation, synthetic security dataset, or security training scenario. Do not run generation or edit generated artifacts, reusable packs, or project configuration.
 ---
 
 # EvidenceForge Scenario Author
 
-Create or change scenario inputs for deterministic `eforge generate`. Default new work to Scenario
-2.0, including monolithic no-pack scenarios. Preserve Scenario 1.0 when
-editing an existing V1 document unless the user requests migration.
+Default new work to Schema 3 drafts. Read `/eforge:references:artifact-lifecycle` and use file
+Properties for metadata and exact validation provenance.
+Preserve Scenario 1.0/2.0 unless the user requests adoption or upgrade.
 
-In an EvidenceForge source checkout, use `uv run eforge` so authoring exercises that checkout's
-code. Outside a source checkout, use the installed `eforge` command. Read
+In an EvidenceForge source checkout, use `uv run eforge`.
+Outside a source checkout, use the installed `eforge` command. Read
 `/eforge:references:project-context` before selecting project context. Run from the intended working
 directory and omit `--project-root` unless the user explicitly selects a different root.
+
+Offer optional `display_name` at creation or when missing; respect refusal.
+Suggest editable titles on request, preserving `name` (`/eforge:references:artifact-lifecycle`).
+For Mac source capabilities, read `/eforge:references:evidence-endpoint-macos`.
+Do not author internal `process_audit_bind` events or raw ULF; the SSH bundle owns authentication.
 
 ## Maintain the trust boundary
 
@@ -27,8 +29,7 @@ execute authored commands or payloads; generation renders them as synthetic evid
 
 ## Establish industry, organization, and content ownership
 
-Before writing artifacts, complete both checkpoints. The prompt or a referenced file may satisfy
-either; do not ask again.
+Before writing artifacts, complete both checkpoints. Use supplied answers without asking again.
 
 1. Establish a named industry, industry pack, or generic/industry-neutral decision. Never infer
    generic.
@@ -62,8 +63,8 @@ Never load every scenario reference by default. Read these direct references con
   baseline, formats, or observation behavior changes.
 - `/eforge:references:scenario-environment-identities` — when users, systems, groups, platform
   accounts, stale accounts, or network identities change.
-- `/eforge:references:scenario-environment-network` — when segments, sensors, firewall policy,
-  NAT, or public reachability changes.
+- `/eforge:references:scenario-environment-network` — when segments, routed links (including WAN
+  and VPN), sensor placement, firewall policy, NAT, or public reachability changes.
 - `/eforge:references:scenario-environment-overrides` — only for exact Scenario 2.0 deployment or
   source-observation overrides.
 - `/eforge:references:scenario-baseline-output` — when time, baseline shaping, observation profile,
@@ -80,10 +81,7 @@ Never load every scenario reference by default. Read these direct references con
 - `/eforge:references:scenario-payloads` — only for spillage, adversarial, or encoded content.
 - `/eforge:references:scenario-briefing` — only when creating or updating `ENVIRONMENT.md`.
 
-Load only the focused schema references needed for the fields being changed. They contain the
-supported structures, defaults, constraints, and authoring semantics.
-
-For exact expected evidence, conditionally read only the matching compact reference:
+For exact expected evidence, read only the matching reference:
 
 - `/eforge:references:evidence-windows` — Windows Security or Sysmon.
 - `/eforge:references:evidence-network-ids` — Zeek, ASA, DHCP, DNS, TLS, or IDS.
@@ -159,4 +157,4 @@ generated output.
 If the user wants logs, hand off to `/eforge generate`. If they want a focused validation or repair
 explanation, hand off to `/eforge validate`. Do not silently generate logs as part of authoring.
 
-Read `/eforge:references:record-validation` for validation policy and compatibility.
+Read `/eforge:references:record-validation` for validation policy; `process_exec` is internal-only.

@@ -24,6 +24,7 @@
 
 import random
 from datetime import UTC, datetime, timedelta
+from typing import Any
 from unittest.mock import Mock
 
 import pytest
@@ -34,6 +35,7 @@ from evidenceforge.events.observation import ObservationPolicy
 from evidenceforge.generation.actions.rdp_session import RdpSessionActionBundle, RdpSessionRequest
 from evidenceforge.generation.activity import ActivityGenerator
 from evidenceforge.generation.activity.timing_profiles import get_timing_window
+from evidenceforge.generation.deployment_compiler import compile_deployment_registry
 from evidenceforge.generation.source_timing import SourceTimingPlanner
 from evidenceforge.generation.state_manager import StateManager
 from evidenceforge.generation.world_model import HostCapability, WorldModel, WorldPlanner
@@ -835,6 +837,22 @@ def test_world_planner_bootstraps_ssh_session(
     assert len(source_terminate_events) == 1
     assert connection.close_time < source_terminate_events[0].timestamp
     assert source_terminate_events[0].timestamp <= connection.close_time + timedelta(seconds=2)
+
+    # Repeated caller RNG state must not turn an automatic port candidate into
+    # an exact overlapping tuple. The existing transport remains open here.
+    second = planner.bootstrap_user_session(
+        user=users["alice.admin"],
+        target_system=systems["DB-01"],
+        time=datetime(2024, 1, 15, 10, 16, 0, tzinfo=UTC),
+        rng=random.Random(9),
+        session_kind="ssh",
+        source_system=systems["WKS-01"],
+        allow_existing=False,
+        required_until=datetime(2024, 1, 15, 10, 45, 0, tzinfo=UTC),
+    )
+    assert second.session.logon_id != session.logon_id
+    assert second.session.source_port != session.source_port
+    assert second.network_uid != result.network_uid
 
     activity_generator.finalize_ssh_session_lifecycles(datetime(2024, 1, 15, 12, 0, 0, tzinfo=UTC))
 
@@ -1720,6 +1738,8 @@ def test_exact_custom_application_without_system_types_is_eligible(
     assert process.command_line == "case-client.exe --review"
 
 
+@pytest.mark.parametrize("defer_minutes", [0, 30])
+@pytest.mark.parametrize("compiled", [False, True])
 def test_ldapsearch_connection_process_uses_scenario_base_dn_and_short_lifetime(
     monkeypatch: pytest.MonkeyPatch,
     scenario: Scenario,
@@ -1727,10 +1747,19 @@ def test_ldapsearch_connection_process_uses_scenario_base_dn_and_short_lifetime(
     users: dict[str, User],
     state_manager: StateManager,
     mock_emitters: dict[str, Mock],
+    defer_minutes: int,
+    compiled: bool,
 ) -> None:
     """Server-side LDAP helper processes should not leak corp.local or stay open forever."""
+    users["alice.admin"].primary_system = systems["DB-01"].hostname
     world_model = WorldModel(scenario, "meridianhcs.local")
-    dispatcher = EventDispatcher(state_manager=state_manager, emitters=mock_emitters)
+    dispatcher = EventDispatcher(
+        state_manager=state_manager,
+        emitters=mock_emitters,
+        deployment_registry=(
+            compile_deployment_registry(scenario, world_model) if compiled else None
+        ),
+    )
     activity_generator = ActivityGenerator(state_manager, mock_emitters, dispatcher=dispatcher)
     activity_generator._ad_domain = world_model.ad_domain
     activity_generator._ip_to_system = dict(world_model.systems_by_ip)
@@ -1754,6 +1783,26 @@ def test_ldapsearch_connection_process_uses_scenario_base_dn_and_short_lifetime(
         lambda: {"ldap": ["ldapsearch"]},
     )
 
+    original_generate = activity_generator.generate_process
+    execution_closes: dict[int, datetime] = {}
+
+    def generate_with_delayed_launch(**kwargs: Any) -> int:
+        # The execution owner may defer launch for a busy parent/shell. The
+        # traffic consumer must preserve that owner's close, not reschedule it
+        # against the earlier socket request.
+        if not kwargs["process_name"].endswith("/ldapsearch"):
+            return original_generate(**kwargs)
+        kwargs["time"] += timedelta(minutes=defer_minutes)
+        pid = original_generate(**kwargs)
+        close = activity_generator.foreground_process_termination_time(
+            kwargs["system"].hostname, pid
+        )
+        assert close is not None
+        execution_closes[pid] = close
+        return pid
+
+    monkeypatch.setattr(activity_generator, "generate_process", generate_with_delayed_launch)
+
     pid = planner.ensure_connection_process(
         user=users["alice.admin"],
         system=systems["DB-01"],
@@ -1764,10 +1813,14 @@ def test_ldapsearch_connection_process_uses_scenario_base_dn_and_short_lifetime(
     )
     proc = state_manager.get_process(systems["DB-01"].hostname, pid)
     assert proc is not None
+    close = activity_generator.foreground_process_termination_time(proc.system, pid)
+    assert close == execution_closes[pid]
+    assert close > proc.start_time
+    assert proc.start_time >= session_time + timedelta(minutes=defer_minutes)
     assert "dc=meridianhcs,dc=local" in proc.command_line
     assert "dc=corp,dc=local" not in proc.command_line
 
-    activity_generator.finalize_foreground_process_lifetimes(session_time + timedelta(minutes=1))
+    activity_generator.finalize_foreground_process_lifetimes(close + timedelta(minutes=1))
     events = [call.args[0] for call in mock_emitters["windows_event_security"].emit.call_args_list]
     creates = [event for event in events if event.event_type == "process_create"]
     terminates = [event for event in events if event.event_type == "process_terminate"]
@@ -1776,7 +1829,9 @@ def test_ldapsearch_connection_process_uses_scenario_base_dn_and_short_lifetime(
     terminate = next(event for event in terminates if event.process and event.process.pid == pid)
     create = next(event for event in creates if event.process and event.process.pid == pid)
     assert create.timestamp < terminate.timestamp
-    assert (terminate.timestamp - session_time).total_seconds() < 10
+    assert (terminate.timestamp - create.timestamp).total_seconds() < 10
+    assert state_manager.get_process(proc.system, pid) is None
+    assert sum(event.process is not None and event.process.pid == pid for event in terminates) == 1
 
 
 def test_connection_owner_process_does_not_reuse_linux_shell(
@@ -2053,6 +2108,7 @@ def test_ssh_bootstrap_does_not_attach_to_historical_ended_owner(
     historical_activity = historical.last_activity_time
 
     activity_generator = Mock()
+    activity_generator._network_transaction_runtime = None
 
     def execute_ssh_session_bundle(**kwargs):
         replacement_logon_id = state_manager.create_session(
@@ -2110,3 +2166,68 @@ def test_align_rdp_source_after_future_session_preserves_naive_time_awareness(
     )
 
     assert aligned.tzinfo is None
+
+
+@pytest.mark.parametrize("seconds", [1, 10, 30])
+def test_automatic_ssh_bootstrap_keeps_prerequisite_inside_runtime_fence(
+    planner: WorldPlanner,
+    activity_generator: ActivityGenerator,
+    systems: dict[str, System],
+    users: dict[str, User],
+    monkeypatch: pytest.MonkeyPatch,
+    seconds: int,
+) -> None:
+    from types import SimpleNamespace
+
+    fence = datetime(2024, 1, 15, 10, tzinfo=UTC)
+    activity_generator._network_transaction_runtime = SimpleNamespace(watermark=fence)
+    bootstrap = Mock(return_value=None)
+    monkeypatch.setattr(planner, "_bootstrap_ssh_session", bootstrap)
+    command_time = fence + timedelta(seconds=seconds)
+    seed = 9
+    lead = random.Random(seed).uniform(6.0, 12.0)
+
+    planner.bootstrap_user_session(
+        user=users["alice.admin"],
+        target_system=systems["DB-01"],
+        time=command_time,
+        rng=random.Random(seed),
+        session_kind="ssh",
+        source_system=systems["WKS-01"],
+        allow_existing=False,
+    )
+
+    assert bootstrap.call_args.args[2] == max(fence, command_time - timedelta(seconds=lead))
+    assert bootstrap.call_args.args[3] == command_time
+
+
+@pytest.mark.parametrize("servers_only", [False, True])
+def test_native_windows_management_targets_respect_platform_and_scope(
+    world_model: WorldModel, systems: dict[str, System], servers_only: bool
+) -> None:
+    candidates = world_model.windows_management_targets(
+        systems["WKS-01"], servers_only=servers_only
+    )
+    expected = {"APP-01", "DC-01"}
+    if not servers_only:
+        expected.add("WKS-02")
+    assert {host.hostname for host in candidates} == expected
+
+
+def test_native_windows_management_has_no_linux_samba_fallback() -> None:
+    scenario = _make_scenario()
+    source = scenario.environment.systems[0]
+    scenario.environment.systems = [
+        source,
+        System(
+            hostname="SAMBA",
+            ip="10.10.20.99",
+            os="Ubuntu 24.04",
+            type="server",
+            services=["samba"],
+        ),
+        System(hostname="MAC", ip="10.10.20.98", os="macOS 15", type="workstation"),
+    ]
+    world = WorldModel(scenario, "corp.local")
+    assert world.windows_management_targets(source) == []
+    assert world.hosts["SAMBA"].supports(HostCapability.SMB_SERVER)

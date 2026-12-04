@@ -1,0 +1,76 @@
+# Threat Hunter — Authenticity Assessment
+
+## Verdict
+
+**Assessment:** Synthetic  
+**Verdict Confidence:** 87  
+**Synthetic-Confidence Score:** 70
+
+## Executive Summary
+
+The records support credible hunts across a 23-host Windows, Linux, and macOS environment, including SSH session attribution, a Samba file modification, and suspicious Windows service and directory activity. The strongest authenticity indicators came from the records themselves. Both Macs repeatedly place separate shell forks on the exact same subsecond clock phase, and the public web host's filtered SYNs reuse the same three TCP window sizes across ten source IPs.
+
+## Evidence For Synthetic
+
+- [distribution_texture] On MAC-MROSS-01, Endpoint Security fork records at 13:48:41, 13:49:08, 13:49:43, and 13:50:02 all end in `.198588000Z`. Three more forks between 14:37 and 14:39 all end in `.487145000Z`. MAC-MROSS-02 repeats the pattern with three forks ending in `.965208000Z` between 15:30 and 15:32. Within each group the Mach counter also advances by exact multiples of 24,000,000 ticks per second, and each fork matches the integer second of a distinct shell-history entry. The following exec timestamps vary normally at microsecond precision. This looks like a shared fractional offset applied to whole-second command history. Timestamp reconstruction during an export could also explain it, but would still leave these Endpoint Security times unsuitable as independent corroboration of shell timing.
+- [distribution_texture] All 787 `[UFW BLOCK]` rows on WEB-EXT-01 are SYN-only and use only `WINDOW=1024`, `14600`, or `65535`. Each of the ten source IPs has a fixed `TTL` and IP `LEN`. The four most frequent IPs account for 686 rows and each uses the same three window values in broadly similar proportions. For example, `45.33.26.161` contributes 189 SYNs with TTL 55 and length 52, split 61/67/61 across those windows. `185.220.163.140` contributes 163 with TTL 113 and length 52, split 58/53/52. A shared scanner fleet or a sender intentionally varying window sizes could produce this, but the combination of per-source constants and the same small window distribution across the baseline is unusually regular.
+- [weak_signal] Both Zeek views of the 16:33:04 HTTP request from DB-PROD-01 to MAC-MROSS-02 show `Wget/1.21.3` as the user agent. The matching source eCAR flow attributes the connection to root's `/usr/bin/java`. The port and tuple establish that the rows describe the same request. User agents can be set explicitly, and the eCAR flow has no process identifier to check the image attribution, so this receives little weight.
+
+## Evidence For Real
+
+- Both Mac-to-Mac SSH pivots recover the exact client source port from Zeek, an inbound eCAR flow, the Unified Log authentication message, and an eCAR session. Session-open ordering works in both directions. In the first direction, native process telemetry also shows the authenticated user's shell and its exit close to the transport teardown.
+- The clinical share activity separates directory access, a file read and a later write. The read and write have different SMB UIDs, different byte counts and the appropriate transfer direction. The later write is reported as successful by Samba even though Zeek reports an incomplete file observation. A different user's later `sharing_violation` shows a distinct application failure on the same file.
+- WEB-EXT-01's first blocked SYN is traceable from the ASA's inbound connection build to Zeek's `S0` and the host's UFW block, then back to the ASA's SYN timeout. The rows agree on the private destination, source port and lack of reply. The ASA also retains the translated outside address.
+- The background includes service logons, Windows password failures, DNS failures, explicit proxy failures, cron, Postfix, and media and patch traffic. The Windows logs contain 26 Event 4625 records, including 22 wrong-password and four disabled-account substatuses. Core DNS contains 206 NXDOMAIN, 12 SERVFAIL and five REFUSED records. These are distinct outcomes that produce plausible hunting noise, alongside legitimate software with the same broad behaviors as suspicious activity.
+
+## Detailed Analysis
+
+### Scope and method
+
+I parsed the supplied records for 2026-11-02, approximately 13:00–19:00 UTC. There are 23 endpoint directories with normalized eCAR data, including ten with Windows Security and Sysmon, eleven with Linux syslog, and two with macOS Endpoint Security, Unified Log and zsh history. Zeek core, DMZ and DB sensors cover parts of the four visible internal segments, `10.10.1.x` through `10.10.4.x`. The data also include ASA, Snort, proxy access and web access. I counted 37,433 eCAR records, 23,141 Zeek connection rows across the three sensors, 25,529 ASA rows, 17,780 Windows Security events, 11,606 Sysmon events, 4,089 Linux syslog rows, and 320 Mac Endpoint Security rows. The Windows successful-logon subset alone contains nine human-style usernames plus a distinct `marcus.chen-admin` principal, alongside computer and service identities. Counts describe the captured interval and include overlapping sensor observations. All times below are UTC.
+
+### Mac, Linux and file-share pivots
+
+- **Download and execution:** On MAC-MROSS-01, the native Endpoint Security exec for the curl process appears at 13:48:41 and eCAR assigns PID 29678 to creation of the downloaded script. Proxy lines 496–497 show an authenticated CONNECT and an inspected HTTP GET under tunnel `PT-11d43c38d27ab81c` on client port `59614`, returning HTTP 200 and 9,439 bytes. Zeek core's corresponding connection UID is `Cfoh9rZeKN8PEemszL`. A separate Endpoint Security exec at 13:49:08 records bash interpreting the downloaded file under the local user. This establishes download and execution separately. It does not establish the script's contents or any later privilege gain.
+- **Mac-to-Mac remote access:** Core Zeek UID `C6JcJlZfxTkxlW7llU` starts at 14:24:26.141893 on `10.10.1.41:62772` to `10.10.1.42:22`. MAC-MROSS-02's eCAR inbound flow appears at 14:24:26.553, Unified Log reports keyboard-interactive/PAM acceptance by `sshd-session` PID 99697 at 14:24:35.206464, and eCAR reports session `0x138a19e0` at 14:24:36.023. Endpoint Security lines 62–76 show the post-authentication process tree, the UID 501 zsh shell and its exit at 14:34:59.759. Zeek transport ends about 14:34:59.535. The reverse connection, UID `C1B9QD95DnS1WFK2XsO`, starts at 16:02:02.087110 from `10.10.1.42:54545`. MAC-MROSS-01 reports the public-key acceptance at 16:02:08.243284 and eCAR names session `0x8947b3f` at 16:02:10.018. These observations establish two sessions with different authentication methods. They do not establish credential theft.
+- **Mac-to-Linux remote access:** At 14:28:24 Zeek sees `10.10.1.41:62103` connect to DB-PROD-01 on TCP/22 on both the core and DB sensors. DB-PROD-01 syslog lines 90–93 show connection, public-key acceptance at 14:28:33.105583, PAM open and systemd session 366. The normalized server shell is linked to that same session. At 17:02:17 core UID `CPiUKA3ZBeEM1YcrZz` identifies a connection from `10.10.1.41:57774` to APP-INT-01. Syslog lines 179–183 record password acceptance at 17:02:27.657460 and session 323, and lines 185–186 record its close. The Linux PAM UID 2176 and the Mac local UID 501 are separate identity namespaces.
+- **Share activity:** On FILE-LNX-01, syslog lines 224–229 record successful NTLMSSP authentication and a read of `pipeline-manifest.json`. The exact share-relative file occurs on core SMB UID `CQpuDCQRSvG9ly6EF7` with 73,841 bytes observed and server-to-client direction. Syslog lines 236–241 later record successful write and close. Core SMB UID `C4hboNaclDXMGunsUf` and files row 193 identify that write in client-to-server direction at 15:13:14. The file record reports 71,502 bytes seen of 71,993, with 491 missing. Together with MAC-MROSS-01 eCAR line 242, this supports a file modification. It cannot identify the resulting file contents from the partial network capture. At 15:26 the same server records another user's write and a separate open that fails with `sharing_violation`.
+- **Policy and launch items:** MAC-MROSS-01 Unified Log line 2 records an Apple security-policy refusal at 15:42:09.009673 for MeetingAssist PID 42008. I found no successful MeetingAssist execution to attribute to that refusal. Both Macs record a root shell creating an endpoint-inventory LaunchDaemon plist in eCAR and later deleting it. For example, MAC-MROSS-01 lines 57 and 536 identify the same actor UUID at 13:21:47 and 18:40:53. Subsequent root execution records mention that daemon's label separately. A plist write establishes placement. It cannot independently establish registration or activation, and the evidence does not link these records to the MeetingAssist refusal.
+
+### Windows authentication and directory pivots
+
+At 16:01:18.641065, core Zeek UID `CD2Ae4MMzp1GQsM1Xb` records a successful RDP transport from `10.10.1.99:57338` to `10.10.1.35:3389`. WS-AJOHNSON-01 eCAR line 568 records the same inbound flow, and its Security Event 4624 record 130566 shows the matching remote IP and port and a Type 10 logon for `aisha.johnson` at 16:01:25.7620463.
+
+At 17:00:10.9145635, DC-01's Security record 28256057 shows a separate Type 3 logon for `aisha.johnson` from `10.10.1.35:58820`. Its logon ID `0x555493f` is reused by Event 4697 for PSEXESVC installation. Sysmon records the executable's file creation and subsequent start by services.exe under SYSTEM, and eCAR independently records both. The identity and source address support a follow-up pivot. The records do not demonstrate that the earlier RDP session directly issued the service operation.
+
+Later on DC-01, Security events 4720, 4724, 4738 and 4728 show `svc_dirsync` being created, updated and added to Domain Admins between 17:15:05 and 17:15:14, with RID 2188 consistent across the account events. The Security log records a SYSTEM service installation and task registration at 17:19:44 and 17:19:47, and Sysmon shows the service process start at 17:29:17. At 18:42:16 Sysmon shows `wevtutil.exe`, followed by Security Event 1102 and a restart of the Security channel's record numbering at EventRecordID 1. Event 4726 records the account's deletion at 18:50:30. These are credible directory and service investigation leads. I did not find exact Zeek tuple matches for two selected domain-controller Type 3 logons, so the service-side evidence establishes more than the available network trail for those operations.
+
+### Texture checks and alternative explanations
+
+For the Mac timing signal, I grouped native `fork` rows by their entire fractional timestamp. MAC-MROSS-01 has 46 fork events and exactly two groups of repeated fractions, covering lines 35/38/41/44 and 55/58/61. MAC-MROSS-02 has 51 fork events and one such group, lines 86/89/92. Each group belongs to its host's existing user shell and has corresponding whole-second history entries. No exact fractional value repeats among the 115 exec or 95 exit events within either host's respective event class. The repeated phase therefore concentrates in the native-looking fork records that map to history. Whole-second shell-history timestamps are expected. The oddity is the independent-looking subsecond values on just those fork groups.
+
+For the UFW check, I grouped all block rows by source IP and tabulated `WINDOW`, `TTL` and `LEN`. The next two most frequent sources after the examples above reinforce the pattern. `185.220.88.13` uses TTL 45 and length 60 for 176 rows and a 65/57/54 window split. `185.220.233.25` uses TTL 117 and length 52 for 158 rows and a 41/62/55 split. For a concrete pivot, UFW line 3 at 13:01:26.677228 matches Zeek DMZ UID `C9BPqP9z7XQ8CxHHM6s` and ASA connection 1681565, from build to SYN timeout. The role of the web host and placement of the firewall records are plausible. The packet-header distribution across the full cohort is what lowers the score.
+
+I also tested three alternative sources of error. For Sysmon Events 1, 5 and 10 across the ten Windows hosts, I found no Event 10 GUID appearing before its visible Event 1 or after its visible Event 5, and no conflicting PID or case-normalized image path for those shared GUIDs. For Zeek HTTP, I found no logged positive body lengths for HTTP 204, 304 or HEAD and no request or response body length exceeding the matching connection's corresponding byte count. On macOS I found no invocation of an already-exited process for the exact PID and PID version in the Endpoint Security records I joined. These checks leave the principal indicators concentrated in timing and packet texture, with few demonstrated lifecycle or parsing defects.
+
+## Synthetic Indicator Summary
+
+| Category | Affected source family | Scope | Effect on score |
+| --- | --- | --- | --- |
+| `distribution_texture` | macOS Endpoint Security with zsh history comparison | Three repeated subsecond phase groups, ten forks across two hosts | High. The same native-looking clock phase persists across distinct commands and the Mach counter advances in exact whole-second steps. |
+| `distribution_texture` | Linux UFW traffic on WEB-EXT-01 | 787 public-source SYN blocks, ten IPs; the top four account for 686 | Moderate. Every source has fixed TTL and length while the high-volume sources all use the same narrow, similarly distributed TCP window set. |
+| `weak_signal` | eCAR and Zeek HTTP | One DB-to-workstation request observed on two sensors | Low. The image and user-agent labels disagree at the identity level, with ordinary implementation or attribution explanations possible. |
+
+## Realism Score by Category
+
+- **Field format accuracy:** 9 — The parsed Windows, Zeek, Linux and Mac formats carry useful source-specific fields and survived the checks described above.
+- **Temporal patterns:** 6 — Cross-source lifecycle windows were generally coherent, with three groups of second-aligned Mac forks that stand out.
+- **Cross-source correlation:** 9 — SSH, RDP, proxy and Samba pivots connect by tuple or identifier while preserving source-specific timing.
+- **Behavioral realism:** 7 — Host and account behavior is generally plausible, with a conspicuous repeated packet-window distribution in the perimeter baseline.
+- **Environmental consistency:** 8 — Roles and identity namespaces fit observed operations, although the isolated DB-to-workstation Java/Wget attribution remains ambiguous.
+
+## Recommendations
+
+- If this were synthetic, give each independently occurring macOS fork its own subsecond timestamp. Derive its child start time and Mach clock reading from that occurrence, and retain the normal whole-second granularity of shell history.
+- If this were synthetic, model TCP window choice together with a sender's SYN options, packet length and stack behavior. A shared scanner population can reuse a profile, but the same near-uniform three-value pool across the visible scanners leaves a recognizable pattern.
+- If this were synthetic, tie the DB host's HTTP request to the process that owns the socket. Where a caller deliberately sets another client's user agent, carry enough process identity in the flow to support that distinction.

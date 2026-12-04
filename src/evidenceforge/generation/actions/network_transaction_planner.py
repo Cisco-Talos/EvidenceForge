@@ -40,6 +40,7 @@ from evidenceforge.events.contexts import (
     AuthContext,
     DnsContext,
     FileContext,
+    FirewallContext,
     HttpContext,
     NetworkTransactionDraft,
     ProcessContext,
@@ -71,6 +72,7 @@ from evidenceforge.generation.activity.helpers import (
     _get_os_category,
     _get_rng,
 )
+from evidenceforge.generation.activity.host_activity_profiles import firewall_deny_hash_values
 from evidenceforge.generation.activity.network import (
     REVERSE_DNS,
     _generate_internal_hostname,
@@ -118,23 +120,27 @@ from evidenceforge.generation.activity.network_proxy import (
 )
 from evidenceforge.generation.activity.network_transport import (
     _AUTO_WEIRD_ENABLED,
-    _TCP_CONN_ENTRIES,
-    _TCP_CONN_WEIGHTS,
     _TCP_OVERHEAD_VALUES,
     _TCP_OVERHEAD_WEIGHTS,
-    _UDP_CONN_ENTRIES,
-    _UDP_CONN_WEIGHTS,
     _UDP_OVERHEAD_VALUES,
     _UDP_OVERHEAD_WEIGHTS,
     _align_tcp_network_payload_with_history,
+    _apply_smtp_delivery_packet_floor,
     _ephemeral_port,
     _icmp_echo_duration,
     _icmp_echo_payload_size,
+    _ordered_tcp_greeting_history,
     _preserve_explicit_tcp_payload_overrides,
+    _tcp_application_exchange_eligible,
+    _tcp_history_consistent_with_payload,
+    _tcp_history_with_application_payload,
     _tcp_ip_byte_count,
     _tcp_packet_counts_from_payload_and_history,
     _tcp_payload_bytes_consistent_with_history,
+    _tcp_state_supports_application_payload,
     _tcp_success_history,
+    connection_state_distribution,
+    native_connection_history,
 )
 from evidenceforge.generation.http_channels import HttpChannelAffinity
 from evidenceforge.generation.lifecycle_authority import (
@@ -230,9 +236,6 @@ _DNS_TRANSPORT_CLOSE_SLACK_MAXIMUM_US = 12_001
 _TLS_COMPLETED_EXTENSION_MAXIMUM_US = 8_000_000
 _TLS_GENERATED_CERTIFICATE_CHAIN_MAXIMUM_LENGTH = 3
 _TLS_CERTIFICATE_CLOSE_SLACK_SECONDS = 0.005
-_TLS_CERTIFICATE_MINIMUM_BASE_SECONDS = 1.05
-_TLS_CERTIFICATE_MINIMUM_PER_CERTIFICATE_SECONDS = 0.075
-_HTTP_DURATION_FLOOR_SLACK_MAXIMUM_US = 25_001
 _NETWORK_PACKET_OBSERVATION_MAX_SUFFIX_US = 997
 _NTP_RTT_MAXIMUM_US = 300_001
 _NTP_PROCESSING_MAXIMUM_US = 10_001
@@ -284,16 +287,13 @@ def _tls_certificate_duration_floor_bound_seconds() -> float:
         certificate_analyzer_delay_bound_ms(maximum_position=maximum_position) / 1_000
         + _TLS_CERTIFICATE_CLOSE_SLACK_SECONDS
     )
-    chain_floor_seconds = _TLS_CERTIFICATE_MINIMUM_BASE_SECONDS + (
-        _TLS_CERTIFICATE_MINIMUM_PER_CERTIFICATE_SECONDS
-        * _TLS_GENERATED_CERTIFICATE_CHAIN_MAXIMUM_LENGTH
-    )
-    return max(analyzer_floor_seconds, chain_floor_seconds)
+    return analyzer_floor_seconds
 
 
 def _http_completed_duration_floor_bounds_seconds() -> tuple[float, float]:
     """Return the configured HTTP minimum and sampled floor slack maximum."""
 
+    from evidenceforge.generation.activity.network_params import http_transport_floor_slack_config
     from evidenceforge.generation.activity.timing_profiles import get_timing_window
 
     timing_window = get_timing_window(
@@ -304,7 +304,7 @@ def _http_completed_duration_floor_bounds_seconds() -> tuple[float, float]:
         default_class="same_observation",
     )
     minimum_seconds = (timing_window.max_ms + 5) / 1_000
-    return minimum_seconds, _HTTP_DURATION_FLOOR_SLACK_MAXIMUM_US / 1_000_000
+    return minimum_seconds, http_transport_floor_slack_config().maximum_ms / 1_000
 
 
 def http_completed_transport_close_bound_seconds(
@@ -1114,13 +1114,16 @@ class NetworkTransactionPlanner:
         if not specs:
             return ()
         batch = root.state_plan.batch
-        if batch is None:
+        if batch is None and (
+            authority.strict_state_authority is None
+            or not authority.strict_state_authority.allocation_free_rdp_reconnect
+        ):
             raise StateError("Deferred session dependent specifications lost their State batch")
         if batch is not authority.state_batch:
             raise StateError("Deferred session dependent specifications changed their State owner")
         members = (
-            *((batch.session,) if batch.session is not None else ()),
-            *batch.processes,
+            *((batch.session,) if batch is not None and batch.session is not None else ()),
+            *(batch.processes if batch is not None else ()),
             *(
                 (root.state_plan.existing_session_patch,)
                 if root.state_plan.existing_session_patch is not None
@@ -1217,10 +1220,14 @@ class NetworkTransactionPlanner:
                     ),
                 )
             elif type(member) is ProcessMaterializationPlan:
+                # One host can own both transport roles (for example SSH to itself).
+                # Resolve the process by distinct canonical hosts, not role count.
                 candidate_hosts = tuple(
-                    host
-                    for host in (event.src_host, event.dst_host)
-                    if host is not None and identity.hostname in {host.hostname, host.fqdn}
+                    {
+                        (host.hostname, host.fqdn, host.ip): host
+                        for host in (event.src_host, event.dst_host)
+                        if host is not None and identity.hostname in {host.hostname, host.fqdn}
+                    }.values()
                 )
                 if len(candidate_hosts) != 1:
                     raise StateError(
@@ -1303,6 +1310,7 @@ class NetworkTransactionPlanner:
                     identity_plan=EventIdentityPlan(
                         subject=identity,
                         actor=member.parent_identity,
+                        session=owning_session if member.forked else None,
                     ),
                     lifecycle=ActionLifecycleContext(
                         group_id=identity.lifecycle_group_id,
@@ -1454,15 +1462,79 @@ class NetworkTransactionPlanner:
             )
         return duration + self._tls_completed_extension_seconds(request)
 
+    def _tls_detection_time(
+        self,
+        request: NetworkConnectionRequest,
+        event: _NetworkOccurrenceDraft,
+        canonical_start: datetime,
+        canonical_close: datetime | None,
+    ) -> datetime | None:
+        """Own one physical TLS detection phase before sensor clocks and source delay."""
+        if not any((event.ssl, event.x509, event.x509_chain)):
+            return None
+        if event.network.application_layer_only:
+            parent = self._executor.state_manager.get_connection(event.network.conn_id)
+            captured = parent.http_capture_transaction if parent is not None else None
+            return dict(captured.phase_times).get("tls_detected") if captured is not None else None
+        from evidenceforge.generation.activity.network_params import tls_detection_phase_config
+
+        profile = tls_detection_phase_config()
+        if profile is None:
+            return None
+        upper = canonical_close
+        if event.http is not None and event.http.canonical_request_time is not None:
+            http_upper = event.http.canonical_request_time
+            upper = min(upper, http_upper) if upper is not None else http_upper
+        maximum_us = round(profile.maximum_ms * 1000)
+        if upper is not None:
+            maximum_us = min(
+                maximum_us, round((upper - canonical_start).total_seconds() * 1_000_000) - 1
+            )
+        if maximum_us <= 0:
+            return canonical_start
+        minimum_us = min(profile.minimum_ms * 1000, maximum_us / 4)
+        median_us = min(profile.median_ms * 1000, (minimum_us + maximum_us) / 2)
+        return canonical_start + self._timing_runtime.sampler.sample_timedelta(
+            TruncatedLognormalDistribution(
+                median=median_us, sigma=profile.sigma, minimum=minimum_us, maximum=maximum_us
+            ),
+            relationship_key="network.tls.first_detection_after_transport",
+            scope=self._timing_scope(request),
+            sample_key="tls_first_detection",
+        )
+
+    def _http_request_phase_delay(self, request: NetworkConnectionRequest) -> timedelta:
+        """Sample one canonical first-request delay without millisecond quantization."""
+        from evidenceforge.generation.activity.network_params import http_request_phase_config
+
+        profile = http_request_phase_config()
+        return self._timing_runtime.sampler.sample_timedelta(
+            TruncatedLognormalDistribution(
+                median=profile.median_ms * 1_000,
+                sigma=profile.sigma,
+                minimum=profile.minimum_ms * 1_000,
+                maximum=profile.maximum_ms * 1_000,
+            ),
+            relationship_key="network.http.first_request_after_transport",
+            scope=self._timing_scope(request),
+            sample_key="request_phase",
+        )
+
     def _http_floor_slack_seconds(self, request: NetworkConnectionRequest) -> float:
         """Sample positive source-admission slack above an HTTP duration floor."""
 
+        from evidenceforge.generation.activity.network_params import (
+            http_transport_floor_slack_config,
+        )
+
+        profile = http_transport_floor_slack_config()
+
         return self._timing_runtime.sampler.sample_timedelta(
             TruncatedLognormalDistribution(
-                median=3_600.0,
-                sigma=0.88,
-                minimum=0.0,
-                maximum=float(_HTTP_DURATION_FLOOR_SLACK_MAXIMUM_US),
+                median=profile.median_ms * 1_000,
+                sigma=profile.sigma,
+                minimum=profile.minimum_ms * 1_000,
+                maximum=profile.maximum_ms * 1_000,
             ),
             relationship_key="network.http.duration_floor_slack",
             scope=self._timing_scope(request),
@@ -1719,6 +1791,55 @@ class NetworkTransactionPlanner:
             sigma=0.88,
         )
 
+    def _account_for_rsyslog_syn_retries(
+        self, request: NetworkConnectionRequest, event: _NetworkOccurrenceDraft
+    ) -> None:
+        """Record repeated unanswered SYNs inside the relay's finite attempt window."""
+
+        network = event.network
+        if (
+            request.service != "syslog"
+            or request.conn_state is not None
+            or network.protocol != "tcp"
+            or network.dst_port != 514
+            or network.conn_state != "S0"
+            or event.src_host is None
+            or event.src_host.os_category != "linux"
+            or event.process is None
+            or event.process.image != "/usr/sbin/rsyslogd"
+            or network.orig_pkts != 1
+        ):
+            return
+        available = min(request.duration or 0.0, network.duration or 0.0)
+        if available < 1.0:
+            return
+        relationship = "network.syslog.initial_syn_retry"
+        window = get_timing_window(
+            relationship,
+            default_min_ms=1000,
+            default_max_ms=1075,
+            default_position="after",
+            default_class="causal_prerequisite",
+        )
+        interval = self._sample_duration_seconds(
+            request,
+            relationship_key=relationship,
+            sample_key="retry",
+            minimum_us=max(1_000_000, window.min_ms * 1000),
+            median_us=max(1_015_000, window.min_ms * 1000),
+            maximum_us=max(1_000_000, window.min_ms * 1000, window.max_ms * 1000) + 3,
+            sigma=0.36,
+        )
+        close = 0.0
+        packet_bytes = network.orig_ip_bytes or 0
+        while network.orig_pkts < 7 and close + interval <= available:
+            close += interval
+            interval *= 2
+            network.orig_pkts += 1
+        if network.orig_pkts > 1:
+            network.orig_ip_bytes = packet_bytes * network.orig_pkts
+            network.duration = close
+
     def _ntp_timing_components(
         self,
         request: NetworkConnectionRequest,
@@ -1836,11 +1957,11 @@ class NetworkTransactionPlanner:
 
         if source_system is None or pid <= 0:
             return duration
-        end_plan = self._executor.state_manager.process_session_end_plan(
+        end_plan = self._executor.state_manager.process_network_activity_deadline(
             source_system.hostname,
             pid,
         )
-        if end_plan is None or not end_plan.is_hard_deadline:
+        if end_plan is None:
             return duration
         relationship_key = (
             "network.action_bundle_session_close_gap"
@@ -1902,15 +2023,39 @@ class NetworkTransactionPlanner:
     def _reconcile_application_payload(
         self,
         event: _NetworkOccurrenceDraft,
+        *,
+        response_payload_floor: int = 0,
     ) -> bool:
         """Fit canonical application objects and framing inside transport payload."""
 
         network = event.network
-        if network is None or network.protocol != "tcp" or network.conn_state != "SF":
+        if network is None or network.protocol != "tcp":
+            return False
+        dns_payload_state = event.dns is not None and network.conn_state in {
+            "SF",
+            "S2",
+            "S3",
+            "RSTO",
+            "RSTR",
+            "OTH",
+        }
+        application_payload_state = (
+            event.http is not None or event.ssl is not None
+        ) and _tcp_state_supports_application_payload(network.conn_state)
+        if network.conn_state != "SF" and not dns_payload_state and not application_payload_state:
             return False
 
         orig_floor = 0
-        resp_floor = 0
+        resp_floor = response_payload_floor
+        if dns_payload_state:
+            _duration, orig_floor, dns_resp_floor = _dns_payload_accounting(
+                dns=event.dns,
+                duration=network.duration,
+                orig_bytes=network.orig_bytes,
+                resp_bytes=network.resp_bytes,
+                proto="tcp",
+            )
+            resp_floor = max(resp_floor, dns_resp_floor)
         if event.http is not None:
             http_orig, http_resp = _http_flow_payload_bytes(event.http)
             orig_floor = max(orig_floor, http_orig)
@@ -1945,7 +2090,15 @@ class NetworkTransactionPlanner:
         previous = (network.orig_bytes or 0, network.resp_bytes or 0)
         network.orig_bytes = max(previous[0], orig_floor)
         network.resp_bytes = max(previous[1], resp_floor)
-        if (network.orig_bytes, network.resp_bytes) == previous:
+        previous_history = network.history
+        if application_payload_state:
+            network.history = _tcp_history_with_application_payload(
+                network.history, network.orig_bytes, network.resp_bytes
+            )
+        if (
+            network.orig_bytes,
+            network.resp_bytes,
+        ) == previous and network.history == previous_history:
             return False
 
         accounting_rng = random.Random(
@@ -1965,11 +2118,13 @@ class NetworkTransactionPlanner:
             network.orig_bytes,
             network.orig_pkts,
             accounting_rng,
+            retransmitted="T" in (network.history or ""),
         )
         network.resp_ip_bytes = _tcp_ip_byte_count(
             network.resp_bytes,
             network.resp_pkts,
             accounting_rng,
+            retransmitted="t" in (network.history or ""),
         )
         return True
 
@@ -2608,6 +2763,7 @@ class NetworkTransactionPlanner:
         time: datetime,
         dst_ip: str,
         dst_port: int,
+        http: HttpContext | None,
         caller_supplied_pid: bool,
         suppress_source_pid_inference: bool,
     ) -> tuple[int, RunningProcess | None, bool]:
@@ -2617,7 +2773,9 @@ class NetworkTransactionPlanner:
         this decision neither creates nor releases a process reservation.
         """
         executor = self._executor
-        resolved_process = executor.state_manager.get_process(resolved_source_system.hostname, pid)
+        resolved_process = executor.state_manager.get_process_at(
+            resolved_source_system.hostname, pid, time
+        )
         drop_explicit_pid_without_inference = False
         if resolved_process and resolved_process.start_time and time < resolved_process.start_time:
             logger.debug(
@@ -2633,7 +2791,7 @@ class NetworkTransactionPlanner:
             pid = -1
             resolved_process = None
             drop_explicit_pid_without_inference = caller_supplied_pid
-        elif executor._process_termination_recorded(
+        elif resolved_process is None and executor._process_termination_recorded(
             resolved_source_system.hostname,
             pid,
             resolved_process.start_time if resolved_process is not None else None,
@@ -2649,15 +2807,10 @@ class NetworkTransactionPlanner:
             resolved_process = None
             drop_explicit_pid_without_inference = caller_supplied_pid
         elif (
-            (
-                owning_end_plan := executor.state_manager.process_session_end_plan(
-                    resolved_source_system.hostname, pid
-                )
+            owning_end_plan := executor.state_manager.process_network_activity_deadline(
+                resolved_source_system.hostname, pid
             )
-            is not None
-            and owning_end_plan.is_hard_deadline
-            and ensure_utc(time) >= ensure_utc(owning_end_plan.canonical_end)
-        ):
+        ) is not None and ensure_utc(time) >= ensure_utc(owning_end_plan.canonical_end):
             logger.debug(
                 "Dropping connection PID after its owning session ended: "
                 "host=%s pid=%s session_end=%s connection_time=%s dst=%s:%s",
@@ -2678,6 +2831,18 @@ class NetworkTransactionPlanner:
                 resolved_source_system,
                 resolved_process,
                 time,
+            )
+            # A live authored multipart owner is held for its typed connection.
+            # Its command identifies the dependent use beyond the generic age.
+            and not (
+                caller_supplied_pid
+                and resolved_process.story_created
+                and resolved_process.end_time is None
+                and executor._process_owns_multipart_http_request(
+                    process=resolved_process,
+                    candidate_image=resolved_process.image,
+                    http=http,
+                )
             )
         ):
             logger.debug(
@@ -2873,6 +3038,19 @@ class NetworkTransactionPlanner:
         ocsp = request.ocsp
         proxy = request.proxy
         firewall = request.firewall
+        if firewall is not None and not firewall.enforcing_entities:
+            visibility = getattr(executor.dispatcher, "visibility_engine", None)
+            enforcing = (
+                [
+                    str(sensor.hostname or sensor.name)
+                    for sensor in visibility.get_observing_sensors(src_ip, dst_ip)
+                    if sensor.type == "firewall"
+                ]
+                if visibility is not None
+                else []
+            )
+            if len(enforcing) == 1:
+                firewall = replace(firewall, enforcing_entities=tuple(enforcing))
         hostname = request.hostname
         proxy_bypass = request.proxy_bypass
         process_image = request.process_image
@@ -3149,6 +3327,7 @@ class NetworkTransactionPlanner:
                     event=attribution,
                     source_system=source_system,
                     hostname=hostname or http.host,
+                    request_header_finalized=proxy is not None,
                 )
                 http = attribution.http
             if command_http_needs_response_size and http is not None:
@@ -3230,6 +3409,55 @@ class NetworkTransactionPlanner:
                 reason,
             )
             return ""
+
+        visibility = getattr(executor.dispatcher, "visibility_engine", None)
+        route_unreachable = False
+        if visibility is not None and visibility.routing is not None:
+            forced = (
+                firewall.enforcing_entities
+                if firewall is not None and firewall.action == "deny"
+                else None
+            )
+            flow = visibility.routed_connection(src_ip, dst_ip, dst_port, denied_entities=forced)
+            route_unreachable = not flow.reachable
+            if flow.denied_by is not None:
+                sensor = flow.denied_by
+                name = sensor.hostname or sensor.name
+                src_interface, dst_interface = visibility.forwarding_interfaces(
+                    name, src_ip, dst_ip
+                )
+                access_group = f"{src_interface}_access_in"
+                deny_hash_a, deny_hash_b = firewall_deny_hash_values(
+                    name, access_group, flow.denying_rule
+                )
+                firewall = FirewallContext(
+                    action="deny",
+                    msg_id=106023,
+                    connection_id=0,
+                    src_interface=src_interface,
+                    dst_interface=dst_interface,
+                    access_group=access_group,
+                    deny_hash_a=deny_hash_a,
+                    deny_hash_b=deny_hash_b,
+                    enforcing_entities=(name,),
+                )
+            elif forced is not None:
+                firewall = None
+            if route_unreachable:
+                rejected = flow.denied_by is not None and flow.denied_by.drop_mode == "reject"
+                conn_state = "REJ" if rejected and proto == "tcp" else "S0"
+                caller_provided_conn_state = True
+                caller_provided_payload = False
+                orig_bytes = resp_bytes = 0
+                emit_dns = False
+                force_visible_prereq_dns = False
+                suppress_application_side_effects = True
+                service = ""
+                http = dns = email = smtp = proxy = x509 = ocsp = pe = file_transfer = None
+                x509_chain = file_transfers = ()
+                ntp_timing = deferred_kerberos_duration_proto = None
+                ssh_attempted_username = None
+                responding_pid = -1
 
         is_fw_deny = firewall is not None and firewall.action == "deny"
 
@@ -3351,6 +3579,8 @@ class NetworkTransactionPlanner:
                         http,
                         trans_depth=reuse.trans_depth,
                         canonical_request_time=reuse.canonical_request_time,
+                        request_stream_offset=reuse.request_stream_offset,
+                        response_stream_offset=reuse.response_stream_offset,
                     )
                 if not http_application_layer_only:
                     http = replace(http, trans_depth=1)
@@ -3411,6 +3641,7 @@ class NetworkTransactionPlanner:
                     time=time,
                     dst_ip=dst_ip,
                     dst_port=dst_port,
+                    http=http,
                     caller_supplied_pid=caller_supplied_pid,
                     suppress_source_pid_inference=suppress_source_pid_inference,
                 )
@@ -3460,6 +3691,7 @@ class NetworkTransactionPlanner:
                 event=attribution,
                 source_system=resolved_source_system,
                 hostname=hostname or http.host,
+                request_header_finalized=proxy is not None,
             )
             if attribution.network.initiating_pid != pid:
                 pid = attribution.network.initiating_pid
@@ -3588,6 +3820,7 @@ class NetworkTransactionPlanner:
                 stable_id=stable_id,
                 local_only=local_only,
                 http_application_layer_only=http_application_layer_only,
+                route_unreachable=route_unreachable,
                 is_fw_deny=is_fw_deny,
                 is_tcp_probe=is_tcp_probe,
                 dns_server_ips=dns_server_ips,
@@ -3738,7 +3971,7 @@ class NetworkTransactionPlanner:
                 )
             if resp_bytes:
                 resp_bytes = int(resp_bytes * rng.uniform(0.2, 0.7))
-        elif conn_state in ("RSTO", "RSTR"):
+        elif conn_state in ("RSTO", "RSTR") and not request.completed_tcp_exchange:
             if duration is not None:
                 duration = self._failed_transport_duration_seconds(
                     request,
@@ -3786,11 +4019,8 @@ class NetworkTransactionPlanner:
         elif service == "ntp" and resp_bytes and resp_bytes > 0:
             conn_state, history = "SF", "Dd"
         else:
-            entry = rng.choices(
-                _UDP_CONN_ENTRIES,
-                weights=_UDP_CONN_WEIGHTS,
-                k=1,
-            )[0]
+            entries = connection_state_distribution("udp")
+            entry = rng.choices(entries, weights=[row[1] for row in entries], k=1)[0]
             conn_state, _, history = entry
         if conn_state == "S0":
             duration = None
@@ -3809,12 +4039,12 @@ class NetworkTransactionPlanner:
     ) -> tuple[str, str, float | None, int | None, int | None]:
         """Choose an observation state and reconcile its payload and finite attempt interval."""
         if duration is not None:
-            tcp_entries = _TCP_CONN_ENTRIES
-            tcp_weights = _TCP_CONN_WEIGHTS
+            tcp_entries = connection_state_distribution("tcp")
+            tcp_weights = [row[1] for row in tcp_entries]
             if caller_provided_payload:
                 candidates = [
                     entry
-                    for entry in _TCP_CONN_ENTRIES
+                    for entry in tcp_entries
                     if entry[0] not in {"S0", "S1", "SH", "SHR", "REJ"}
                 ]
                 if candidates:
@@ -3871,8 +4101,20 @@ class NetworkTransactionPlanner:
                 resp_bytes = int(resp_bytes * rng.uniform(0.1, 0.5))
         elif conn_state == "OTH":
             # OTH/Cc = midstream capture fragment — minimal data visible
-            orig_bytes = rng.randint(0, 200)
-            resp_bytes = rng.randint(0, 200)
+            sampled_orig_bytes = rng.randint(0, 200)
+            sampled_resp_bytes = rng.randint(0, 200)
+            # A capture fragment cannot invent data in a direction whose
+            # application owner supplied a zero (or smaller known) budget.
+            orig_bytes = (
+                min(orig_bytes, sampled_orig_bytes)
+                if request.orig_bytes is not None and orig_bytes is not None
+                else sampled_orig_bytes
+            )
+            resp_bytes = (
+                min(resp_bytes, sampled_resp_bytes)
+                if request.resp_bytes is not None and resp_bytes is not None
+                else sampled_resp_bytes
+            )
             if duration is not None:
                 duration = self._failed_transport_duration_seconds(
                     request,
@@ -4041,6 +4283,7 @@ class NetworkTransactionPlanner:
                     duration=duration,
                     orig_bytes=orig_bytes,
                     resp_bytes=resp_bytes,
+                    proto=protocol_evidence.proto,
                 )
                 if protocol_evidence.dns.rtt is not None:
                     duration = self._dns_transport_duration_seconds(
@@ -4068,6 +4311,7 @@ class NetworkTransactionPlanner:
                     duration=duration,
                     orig_bytes=orig_bytes,
                     resp_bytes=resp_bytes,
+                    proto=protocol_evidence.proto,
                 )
             else:
                 duration = self._sample_duration_seconds(
@@ -4167,10 +4411,8 @@ class NetworkTransactionPlanner:
 
         # Protocol-aware connection state selection
 
-        # REJ/S0 are source-native observations with no rendered duration, but the
-        # canonical physical transaction still needs a terminal interval for State
-        # and lifecycle authority. Preserve the already planned attempt budget so
-        # finalization can close internal truth without inventing a second draw.
+        # Failed attempts retain their budget for terminal State and lifecycle
+        # ownership even when the source recorded only the initial packet.
         canonical_terminal_duration = duration
 
         dns_has_response = (
@@ -4242,7 +4484,9 @@ class NetworkTransactionPlanner:
             and not facts.http_application_layer_only
             and protocol_evidence.proto == "tcp"
             and dst_port == 443
-            and conn_state == "SF"
+            and _tcp_application_exchange_eligible(
+                protocol_evidence.proto, conn_state, orig_bytes, resp_bytes
+            )
         ):
             # A completed TLS session with ssl.log/SNI evidence must include
             # at least a ClientHello and server handshake payload at conn.log
@@ -4261,11 +4505,20 @@ class NetworkTransactionPlanner:
                     + response_records * rng.randint(22, 38)
                 )
             else:
-                orig_bytes = max(orig_bytes or 0, rng.randint(180, 900))
-                resp_bytes = max(resp_bytes or 0, rng.randint(900, 4500))
+                sampled_orig = rng.randint(180, 900)
+                sampled_resp = rng.randint(900, 4500)
+                proxy_open = request.explicit_proxy_open_preparation
+                if proxy_open is None or not proxy_open.owns_opaque_relay_payload:
+                    orig_bytes = max(orig_bytes or 0, sampled_orig)
+                    resp_bytes = max(resp_bytes or 0, sampled_resp)
             duration = self._completed_tls_duration_seconds(request, duration)
 
-        if not facts.suppress_application_side_effects and http is not None and conn_state == "SF":
+        if (
+            not facts.suppress_application_side_effects
+            and http is not None
+            and conn_state == "SF"
+            and not facts.http_application_layer_only
+        ):
             duration = self._completed_http_duration_seconds(request, duration)
 
         dns_owns_duration = (
@@ -4327,6 +4580,10 @@ class NetworkTransactionPlanner:
                     history = _tcp_success_history(rng)
 
         if protocol_evidence.proto == "tcp":
+            if request.resp_bytes is not None and _tcp_state_supports_application_payload(
+                conn_state
+            ):
+                history = _tcp_history_with_application_payload(history, orig_bytes, resp_bytes)
             orig_bytes, resp_bytes = _tcp_payload_bytes_consistent_with_history(
                 orig_bytes,
                 resp_bytes,
@@ -4425,12 +4682,14 @@ class NetworkTransactionPlanner:
                 orig_pkts,
                 rng,
                 overhead_override=facts.packet_overhead_bytes,
+                retransmitted="T" in (history or ""),
             )
             resp_ip_bytes = _tcp_ip_byte_count(
                 resp_bytes,
                 resp_pkts,
                 rng,
                 overhead_override=facts.packet_overhead_bytes,
+                retransmitted="t" in (history or ""),
             )
         else:
             orig_ip_bytes = (orig_bytes or 0) + orig_pkts * overhead
@@ -4473,14 +4732,12 @@ class NetworkTransactionPlanner:
             )
         else:
             if pid > 0 and endpoints.resolved_source_system is not None:
-                final_end_plan = executor.state_manager.process_session_end_plan(
+                final_end_plan = executor.state_manager.process_network_activity_deadline(
                     endpoints.resolved_source_system.hostname,
                     pid,
                 )
-                if (
-                    final_end_plan is not None
-                    and final_end_plan.is_hard_deadline
-                    and ensure_utc(time) >= ensure_utc(final_end_plan.canonical_end)
+                if final_end_plan is not None and ensure_utc(time) >= ensure_utc(
+                    final_end_plan.canonical_end
                 ):
                     logger.debug(
                         "Dropping connection PID after source timing crossed its session end: "
@@ -4547,7 +4804,9 @@ class NetworkTransactionPlanner:
 
         # Resolve destination system for dst_host
         dst_host_ctx = None
-        if hasattr(executor, "_ip_to_system") and endpoints.dst_ip in executor._ip_to_system:
+        if facts.route_unreachable:
+            pass
+        elif hasattr(executor, "_ip_to_system") and endpoints.dst_ip in executor._ip_to_system:
             dst_host_ctx = executor._build_host_context(executor._ip_to_system[endpoints.dst_ip])
         elif executor.dispatcher and executor.dispatcher.visibility_engine:
             real_dst_ip = executor.dispatcher.visibility_engine._vip_to_real_ip.get(
@@ -4647,6 +4906,12 @@ class NetworkTransactionPlanner:
             and service in {"", "smb"}
         ):
             prepare_generic_smb_responder = True
+
+        if protocol_evidence.proto == "tcp":
+            # Zeek history collapses repeated ACK/data flags. Removing a data
+            # flag does not remove an observed packet: retain its already
+            # sampled physical budget, compatible with another pure ACK.
+            history = _tcp_history_consistent_with_payload(history, orig_bytes, resp_bytes)
 
         event = _NetworkOccurrenceDraft(
             timestamp=time,
@@ -4857,11 +5122,13 @@ class NetworkTransactionPlanner:
                         event.network.orig_bytes,
                         event.network.orig_pkts,
                         rng,
+                        retransmitted="T" in (event.network.history or ""),
                     )
                     event.network.resp_ip_bytes = _tcp_ip_byte_count(
                         event.network.resp_bytes,
                         event.network.resp_pkts,
                         rng,
+                        retransmitted="t" in (event.network.history or ""),
                     )
             event.network.duration = self._dns_transport_duration_seconds(
                 request,
@@ -4967,25 +5234,8 @@ class NetworkTransactionPlanner:
         domain_tags: list[str],
     ) -> str:
         """Return the stable browser identity for one canonical process PID."""
-        process = self._executor.state_manager.get_process(
-            source_system.hostname,
-            pid,
-        )
-        if process is None:
-            return ""
-        from evidenceforge.generation.activity.proxy_user_agents import (
-            stable_browser_user_agent_for_process,
-        )
-
-        process_identity = process.ecar_object_id or (
-            f"{process.pid}:{process.start_time.isoformat()}"
-        )
-        return stable_browser_user_agent_for_process(
-            source_system,
-            process.image,
-            process_identity,
-            hostname=hostname,
-            domain_tags=domain_tags,
+        return self._executor.browser_user_agent_for_process(
+            source_system, pid, hostname=hostname, domain_tags=domain_tags
         )
 
     def _bind_browser_user_agent_to_process(
@@ -4994,9 +5244,17 @@ class NetworkTransactionPlanner:
         event: _NetworkOccurrenceDraft,
         source_system: System | None,
         hostname: str,
+        request_header_finalized: bool = False,
     ) -> None:
-        """Project one browser process identity onto its canonical HTTP request."""
-        if source_system is None or event.http is None or event.network.initiating_pid <= 0:
+        """Apply a process default before an action freezes its request header."""
+        if (
+            source_system is None
+            or event.http is None
+            or event.network.initiating_pid <= 0
+            or (request_header_finalized and not event.http.user_agent_is_generated_default)
+            or event.http.user_agent_known_absent
+            or (event.http.user_agent and not event.http.user_agent_is_generated_default)
+        ):
             return
         from evidenceforge.generation.activity.dns_registry import get_domain_tags
 
@@ -5006,8 +5264,26 @@ class NetworkTransactionPlanner:
             hostname=hostname,
             domain_tags=get_domain_tags(hostname),
         )
-        if process_ua:
-            event.http = replace(event.http, user_agent=process_ua)
+        self._apply_browser_process_user_agent(event, process_ua)
+
+    @staticmethod
+    def _apply_browser_process_user_agent(
+        event: _NetworkOccurrenceDraft,
+        process_user_agent: str,
+    ) -> None:
+        """Bind a generated default HTTP header to its owning browser process."""
+        if (
+            not process_user_agent
+            or event.http is None
+            or event.http.user_agent_known_absent
+            or (event.http.user_agent and not event.http.user_agent_is_generated_default)
+        ):
+            return
+        event.http = replace(
+            event.http,
+            user_agent=process_user_agent,
+            user_agent_is_generated_default=False,
+        )
 
     def _prepare_transparent_proxy_evidence(
         self,
@@ -5055,8 +5331,7 @@ class NetworkTransactionPlanner:
                 hostname=proxy_hostname,
                 domain_tags=domain_tags,
             )
-            if process_ua and event.http is not None:
-                event.http = replace(event.http, user_agent=process_ua)
+            self._apply_browser_process_user_agent(event, process_ua)
             proxy_method, url, proxy_content_type, proxy_ua_override, user_agent, proxy_referrer = (
                 self._proxy_request_presentation(
                     event.http,
@@ -5085,6 +5360,10 @@ class NetworkTransactionPlanner:
                 apply_domain_override=apply_domain_user_agent,
                 source_identity=endpoints.src_ip,
             )
+            if event.http is not None:
+                # The existing request owns its actual wire header, including
+                # intentional absence or an application-selected/spoofed value.
+                user_agent = event.http.user_agent
             proxy_referrer = _source_native_http_referrer(
                 user_agent,
                 proxy_referrer,
@@ -5309,6 +5588,7 @@ class NetworkTransactionPlanner:
             uri=uri,
             version="1.1",
             user_agent=ua,
+            user_agent_is_generated_default=not bool(process_ua),
             request_body_len=rng.randint(50, 2000) if http_method == "POST" else 0,
             response_body_len=resp_body_len,
             status_code=status_code,
@@ -5448,14 +5728,14 @@ class NetworkTransactionPlanner:
         rng: random.Random,
     ) -> None:
         """Reconcile body, packet and duration facts before source visibility fixes the interval."""
-        # Enforce conn_state/HTTP consistency: if HTTP context exists,
-        # the connection must have completed successfully (SF). A connection
-        # with a handshake-only, reset, or half-close state cannot have served
-        # a Zeek HTTP transaction with request/response body accounting.
+        # HTTP progress and TCP teardown are independent. Preserve resets,
+        # one-sided closes and explicit midstream observations that can contain
+        # a transaction. Only incompatible pre-establishment states need the
+        # existing compatibility conversion for caller-supplied HTTP intent.
         if (
             event.http is not None
             and event.network.protocol == "tcp"
-            and event.network.conn_state != "SF"
+            and not _tcp_state_supports_application_payload(event.network.conn_state)
         ):
             event.network.conn_state = "SF"
             event.network.history = _tcp_success_history(rng)
@@ -5465,14 +5745,21 @@ class NetworkTransactionPlanner:
         if (
             event.http is not None
             and event.network.protocol == "tcp"
-            and event.network.conn_state == "SF"
+            and _tcp_state_supports_application_payload(event.network.conn_state)
+            and not event.network.application_layer_only
         ):
             event.network.duration = self._completed_http_duration_seconds(
                 request,
                 event.network.duration,
             )
 
-        if event.network.protocol == "tcp" and event.network.conn_state == "SF":
+        if event.network.protocol == "tcp" and (
+            event.network.conn_state == "SF"
+            or (
+                _tcp_state_supports_application_payload(event.network.conn_state)
+                and (event.http is not None or (event.ssl is not None and event.ssl.established))
+            )
+        ):
             if event.http is not None:
                 method = (event.http.method or "GET").upper()
                 if event.network.service == "http" and method != "CONNECT":
@@ -5501,10 +5788,12 @@ class NetworkTransactionPlanner:
                 and not facts.suppress_application_side_effects
                 and not facts.http_application_layer_only
             ):
-                event.network.orig_bytes = max(event.network.orig_bytes or 0, rng.randint(180, 900))
-                event.network.resp_bytes = max(
-                    event.network.resp_bytes or 0, rng.randint(900, 4500)
-                )
+                sampled_orig = rng.randint(180, 900)
+                sampled_resp = rng.randint(900, 4500)
+                proxy_open = request.explicit_proxy_open_preparation
+                if proxy_open is None or not proxy_open.owns_opaque_relay_payload:
+                    event.network.orig_bytes = max(event.network.orig_bytes or 0, sampled_orig)
+                    event.network.resp_bytes = max(event.network.resp_bytes or 0, sampled_resp)
             event.network.orig_pkts, event.network.resp_pkts = (
                 _tcp_packet_counts_from_payload_and_history(
                     event.network.orig_bytes,
@@ -5532,11 +5821,13 @@ class NetworkTransactionPlanner:
                 event.network.orig_bytes,
                 event.network.orig_pkts,
                 rng,
+                retransmitted="T" in (event.network.history or ""),
             )
             event.network.resp_ip_bytes = _tcp_ip_byte_count(
                 event.network.resp_bytes,
                 event.network.resp_pkts,
                 rng,
+                retransmitted="t" in (event.network.history or ""),
             )
 
     def _plan_network_protocol_evidence(
@@ -5575,13 +5866,17 @@ class NetworkTransactionPlanner:
             event.email = protocol_evidence.email
         if protocol_evidence.smtp is not None:
             event.smtp = protocol_evidence.smtp
-        if request.ssl is not None and not facts.http_application_layer_only:
+        if request.ssl is not None and not (
+            facts.route_unreachable or facts.http_application_layer_only
+        ):
             event.ssl = request.ssl
         if protocol_evidence.x509 is not None and not facts.http_application_layer_only:
             event.x509 = protocol_evidence.x509
         if protocol_evidence.x509_chain and not facts.http_application_layer_only:
             event.x509_chain = list(protocol_evidence.x509_chain)
-        if request.tls_presentation is not None and not facts.http_application_layer_only:
+        if request.tls_presentation is not None and not (
+            facts.route_unreachable or facts.http_application_layer_only
+        ):
             event.tls_presentation = request.tls_presentation
             if not event.x509_chain:
                 event.x509_chain = executor._tls_certificate_planner.x509_contexts(
@@ -5605,11 +5900,11 @@ class NetworkTransactionPlanner:
             event.file_transfers = list(protocol_evidence.file_transfers)
         if protocol_evidence.pe is not None:
             event.pe = protocol_evidence.pe
-        if request.pe_analyses:
+        if request.pe_analyses and not facts.route_unreachable:
             event.pe_analyses = list(request.pe_analyses)
         if protocol_evidence.ocsp is not None:
             event.ocsp = protocol_evidence.ocsp
-        if request.ocsp_transaction is not None:
+        if request.ocsp_transaction is not None and not facts.route_unreachable:
             event.ocsp_transaction = request.ocsp_transaction
         if protocol_evidence.proxy is not None:
             event.proxy = protocol_evidence.proxy
@@ -5656,7 +5951,12 @@ class NetworkTransactionPlanner:
             and not facts.local_only
             and protocol_evidence.service == "ssl"
             and protocol_evidence.proto == "tcp"
-            and protocol_evidence.conn_state == "SF"
+            and _tcp_application_exchange_eligible(
+                event.network.protocol,
+                event.network.conn_state,
+                event.network.orig_bytes,
+                event.network.resp_bytes,
+            )
         ):
             executor._attach_ssl_context(
                 event,
@@ -5664,7 +5964,9 @@ class NetworkTransactionPlanner:
                 dns=protocol_evidence.dns,
                 dst_ip=endpoints.dst_ip,
                 rng=rng,
-                allow_failure=not facts.caller_provided_conn_state,
+                allow_failure=(
+                    not facts.caller_provided_conn_state and event.network.conn_state == "SF"
+                ),
                 timing_stable_id=facts.stable_id,
                 network_preparation=network_preparation,
                 timing_runtime=self._timing_runtime,
@@ -5684,7 +5986,12 @@ class NetworkTransactionPlanner:
             and not facts.suppress_application_side_effects
             and protocol_evidence.service == "http"
             and protocol_evidence.proto == "tcp"
-            and protocol_evidence.conn_state == "SF"
+            and _tcp_application_exchange_eligible(
+                event.network.protocol,
+                event.network.conn_state,
+                event.network.orig_bytes,
+                event.network.resp_bytes,
+            )
             and event.http is None  # Skip auto-generation if caller provided HttpContext
         ):
             self._prepare_automatic_http_evidence(
@@ -5692,6 +5999,16 @@ class NetworkTransactionPlanner:
                 endpoints=endpoints,
                 response_bytes=protocol_evidence.resp_bytes,
                 rng=rng,
+            )
+
+        # Automatic HTTP evidence may be assembled after process attribution and
+        # after proxy planning. Rebind its generated profile default now that the
+        # final canonical process owner is available, before source fan-out.
+        if event.http is not None and endpoints.source_system is not None:
+            self._bind_browser_user_agent_to_process(
+                event=event,
+                source_system=endpoints.source_system,
+                hostname=event.http.host or endpoints.hostname or "",
             )
 
         if not facts.suppress_application_side_effects:
@@ -5731,7 +6048,12 @@ class NetworkTransactionPlanner:
             and not facts.http_application_layer_only
             and not facts.local_only
             and event.network.service == "ssl"
-            and event.network.conn_state == "SF"
+            and _tcp_application_exchange_eligible(
+                event.network.protocol,
+                event.network.conn_state,
+                event.network.orig_bytes,
+                event.network.resp_bytes,
+            )
             and event.ssl is None
         ):
             executor._attach_ssl_context(
@@ -5747,7 +6069,9 @@ class NetworkTransactionPlanner:
                 network_point_expires_at=boundary.network_runtime.window_end,
             )
 
+        event.network.history = native_connection_history(event.network.history or "")
         _align_tcp_network_payload_with_history(event.network, rng)
+        event.network.history = native_connection_history(event.network.history or "")
         if facts.preserve_explicit_payload:
             _preserve_explicit_tcp_payload_overrides(
                 event.network,
@@ -5764,7 +6088,30 @@ class NetworkTransactionPlanner:
         ):
             pass
 
-        self._reconcile_application_payload(event)
+        proxy_open = request.explicit_proxy_open_preparation
+        if proxy_open is not None:
+            from evidenceforge.generation.actions.proxy_transaction import (
+                ExplicitProxyOpenPreparation,
+            )
+
+            if not isinstance(proxy_open, ExplicitProxyOpenPreparation):
+                raise StateError("Network request has an invalid explicit-proxy open preparation")
+        self._reconcile_application_payload(
+            event,
+            response_payload_floor=proxy_open.opaque_response_payload_floor if proxy_open else 0,
+        )
+        event.network.history = _ordered_tcp_greeting_history(event.network)
+        if (
+            event.smtp is not None
+            and event.email is not None
+            and event.email.outcome == "delivered"
+        ):
+            _apply_smtp_delivery_packet_floor(
+                event.network,
+                established_starttls=(
+                    event.smtp.tls and event.ssl is not None and event.ssl.established
+                ),
+            )
 
         scenario_end = getattr(executor, "_scenario_end_time", None)
         if scenario_end is not None and ensure_utc(request.time) == ensure_utc(scenario_end):
@@ -5807,6 +6154,21 @@ class NetworkTransactionPlanner:
         # payload, and process-visibility adjustment has settled. Dispatch creates
         # source-local event copies with collection delay, so the immutable interval
         # must live on the finalized transaction rather than be re-derived from those copies.
+        if pid > 0 and endpoints.resolved_source_system is not None:
+            end_plan = executor.state_manager.process_network_activity_deadline(
+                endpoints.resolved_source_system.hostname,
+                pid,
+            )
+            if end_plan is not None and ensure_utc(event.timestamp) >= ensure_utc(
+                end_plan.canonical_end
+            ):
+                executor._set_connection_process_context(
+                    event,
+                    source_system=endpoints.resolved_source_system,
+                    pid=-1,
+                )
+                pid = -1
+                process_ctx = None
         canonical_duration = event.network.duration
         if canonical_duration is None and event.network.conn_state in {"REJ", "S0"}:
             canonical_duration = max(0.000001, stage_input.canonical_terminal_duration or 0.000001)
@@ -5817,22 +6179,27 @@ class NetworkTransactionPlanner:
             pid=pid,
             stable_id=facts.stable_id,
         )
+        self._account_for_rsyslog_syn_retries(request, event)
         event.network.source_visible_start_time = event.timestamp
         event.network.source_visible_close_time = (
             event.timestamp + timedelta(seconds=max(0.0, event.network.duration))
             if event.network.duration is not None
             else None
         )
-        if (
-            event.network.service
-            and event.network.protocol != "icmp"
-            and (event.network.orig_bytes or 0) + (event.network.resp_bytes or 0) == 0
-        ):
-            # Zeek's conn.log service field records a protocol analyzer that
-            # confirmed payload parsing, not a well-known-port guess. Retain
-            # the requested service while planning children, then clear it at
-            # the canonical boundary when no application bytes were observed.
-            event.network.service = ""
+        from evidenceforge.generation.activity.network_transport import (
+            confirmed_service_for_payload,
+        )
+
+        # Preserve service intent throughout construction, then publish only
+        # confirmation supported by the settled canonical payload/history facts.
+        event.network.service = confirmed_service_for_payload(
+            event.network.service,
+            protocol=event.network.protocol,
+            history=event.network.history,
+            orig_bytes=event.network.orig_bytes or 0,
+            resp_bytes=event.network.resp_bytes or 0,
+            missed_bytes=event.network.missed_bytes,
+        )
         canonical_start = event.network.source_visible_start_time
         canonical_close = event.network.source_visible_close_time
         if event.network.protocol in {"tcp", "udp"} and not event.network.application_layer_only:
@@ -5919,16 +6286,9 @@ class NetworkTransactionPlanner:
                         canonical_start + minimum_request_gap,
                     )
                 else:
-                    delay_ms = 12 + (
-                        _stable_seed(
-                            "http_request_after_transport:"
-                            f"{event.network.src_ip}:{event.network.src_port}:"
-                            f"{event.network.dst_ip}:{event.network.dst_port}:"
-                            f"{canonical_start.isoformat()}"
-                        )
-                        % 74
+                    application_request_time = canonical_start + self._http_request_phase_delay(
+                        request
                     )
-                    application_request_time = canonical_start + timedelta(milliseconds=delay_ms)
                 if canonical_close is not None:
                     available = canonical_close - canonical_start
                     application_request_time = min(
@@ -5945,6 +6305,38 @@ class NetworkTransactionPlanner:
                 )
             else:
                 application_request_time = canonical_start
+
+        tls_detected_at = self._tls_detection_time(request, event, canonical_start, canonical_close)
+        if tls_detected_at is not None and event.http is None and event.smtp is None:
+            application_request_time = tls_detected_at
+
+        if event.http is not None and event.network.application_layer_only:
+            parent = executor.state_manager.get_connection(event.network.conn_id)
+            if parent is None:
+                raise StateError("HTTP application child has no canonical capture transport")
+            capture = parent.http_capture_transaction
+            if capture is None:
+                raise StateError("HTTP application child lost its frozen physical capture basis")
+            request_offset = event.http.request_stream_offset
+            response_offset = event.http.response_stream_offset
+            if request.explicit_proxy_request_preparation is not None:
+                snapshot = request.explicit_proxy_request_preparation.snapshot.application_snapshot
+                request_offset = snapshot.reserved_initiator_bytes
+                response_offset = snapshot.reserved_responder_bytes
+            elif request.prepared_application_token is not None:
+                snapshot = request.prepared_application_token.application_token._expected_snapshot
+                if snapshot is None:
+                    raise StateError("Prepared HTTP child lost its authenticated byte offsets")
+                request_offset = snapshot.reserved_initiator_bytes
+                response_offset = snapshot.reserved_responder_bytes
+            event.http = replace(
+                event.http,
+                capture_traffic=capture.traffic,
+                capture_history=capture.history,
+                capture_transaction_id=capture.stable_id,
+                request_stream_offset=request_offset,
+                response_stream_offset=response_offset,
+            )
 
         phase_times: list[tuple[str, datetime]] = [("transport_start", canonical_start)]
         if any((event.dns, event.http, event.ssl, event.smtp, event.proxy)) and not (
@@ -5963,8 +6355,11 @@ class NetworkTransactionPlanner:
             if application_request_time is not None:
                 response_time = max(response_time, application_request_time)
             phase_times.append(("application_response", response_time))
+        if tls_detected_at is not None:
+            phase_times.append(("tls_detected", tls_detected_at))
         if canonical_close is not None:
             phase_times.append(("transport_close", canonical_close))
+        phase_times.sort(key=lambda item: item[1])
         if event.firewall is not None and event.firewall.action == "deny":
             transaction_outcome = "denied"
         elif event.network.conn_state in {"SF", "S1", "S2", "S3", "OTH"}:
@@ -6074,8 +6469,6 @@ class NetworkTransactionPlanner:
         stage_input: PlannedNetworkEvidence,
     ) -> PreparedNetworkPublication | str:
         """Assemble and validate state, lifecycle, and source publication capabilities."""
-        from evidenceforge.generation.actions.proxy_transaction import ExplicitProxyOpenPreparation
-
         executor = self._executor
         publication_inputs = stage_input.publication
         applications = stage_input.applications
@@ -6134,8 +6527,6 @@ class NetworkTransactionPlanner:
 
         explicit_proxy_open = request.explicit_proxy_open_preparation
         if explicit_proxy_open is not None:
-            if not isinstance(explicit_proxy_open, ExplicitProxyOpenPreparation):
-                raise StateError("Network request has an invalid explicit-proxy open preparation")
             if publication_inputs.event.network.application_layer_only:
                 raise StateError("Explicit-proxy open requires a physical origin transport")
             client_root = explicit_proxy_open.client_root
@@ -6201,10 +6592,32 @@ class NetworkTransactionPlanner:
                 SessionActivityPatch,
             )
 
-            process_identity = executor.state_manager.get_process_identity(
-                endpoints.resolved_source_system.hostname,
+            source_host = endpoints.resolved_source_system.hostname
+            occurrence_owner = executor.state_manager.get_process_identity_at(
+                source_host,
                 publication_inputs.pid,
+                publication_inputs.event.network.started_at,
             )
+            live = executor.state_manager.get_process(source_host, publication_inputs.pid)
+            latest_identity = (
+                executor.state_manager.get_process_identity(source_host, publication_inputs.pid)
+                if live is not None
+                else None
+            )
+            process_identity = (
+                latest_identity
+                if latest_identity is not None
+                and occurrence_owner is not None
+                and latest_identity.object_id == occurrence_owner.object_id
+                and (
+                    publication_inputs.process_ctx is None
+                    or publication_inputs.process_ctx.start_time is None
+                    or publication_inputs.process_ctx.start_time == occurrence_owner.started_at
+                )
+                else None
+            )
+            # Retained historical attribution describes past evidence. It cannot
+            # mutate an ended owner or a later lifetime that reused the PID.
             activity_time = (
                 publication_inputs.event.network.closed_at
                 or publication_inputs.event.network.started_at
@@ -7025,7 +7438,7 @@ class NetworkTransactionPlanner:
             publication_inputs.generic_ssh_preauth_pid is not None
             and endpoints.target_system is not None
         ):
-            executor._emit_generic_ssh_preauth_failure_syslog(
+            executor._emit_generic_ssh_preauth_syslog(
                 target_system=endpoints.target_system,
                 target_host=endpoints.dst_host_ctx,
                 time=publication_inputs.event.timestamp,

@@ -332,6 +332,7 @@ def _validate_proxy_phase_profiles(result: ValidationResult, data: dict[str, Any
         "policy_decision_after_request_ms",
         "dns_query_after_decision_ms",
         "tls_after_origin_connect_ms",
+        "origin_request_after_setup_ms",
         "origin_service_ms",
         "client_flush_after_response_ms",
         "terminal_response_after_decision_ms",
@@ -354,6 +355,8 @@ def _validate_storage_catalog(result: ValidationResult, data: dict[str, Any]) ->
     """Validate project storage-catalog overlays with the public vocabulary schema."""
 
     from evidenceforge.composition.models import StorageCatalogData
+    from evidenceforge.generation.activity.storage_file_sizes import StorageFileSizePolicy
+    from evidenceforge.generation.activity.storage_policy_repository import PolicyRepositoryLayout
 
     file_name = "storage_catalog.yaml"
     counts = data.get("population_counts")
@@ -396,6 +399,18 @@ def _validate_storage_catalog(result: ValidationResult, data: dict[str, Any]) ->
                     "population_counts.auto must map non-empty names to positive integers",
                 )
             )
+
+    if "policy_repository" in data:
+        try:
+            PolicyRepositoryLayout.model_validate(data["policy_repository"])
+        except ValidationError as exc:
+            result.issues.append(Issue("ERROR", file_name, f"invalid policy_repository: {exc}"))
+
+    if "file_size_policy" in data:
+        try:
+            StorageFileSizePolicy.model_validate(data["file_size_policy"])
+        except ValidationError as exc:
+            result.issues.append(Issue("ERROR", file_name, f"invalid file_size_policy: {exc}"))
 
     profiles = data.get("profiles")
     if not isinstance(profiles, dict) or not profiles:
@@ -681,14 +696,24 @@ def _validate_raw_overlays(result: ValidationResult) -> tuple[list[Path], bool]:
     # Overlay files must parse cleanly before merged loaders use them.
     # If an overlay file has bad YAML, report it as an error rather than
     # letting it crash the merged loaders.
-    from evidenceforge.config.overlay import get_overlay_directory, retired_overlay_errors
+    from evidenceforge.config.overlay import (
+        get_overlay_directories,
+        get_overlay_directory,
+        retired_overlay_errors,
+    )
 
-    overlay_dir = get_overlay_directory()
-    overlay_yaml_files: list[Path] = []
-    if overlay_dir and overlay_dir.is_dir():
-        overlay_yaml_files = sorted(overlay_dir.rglob("*.yaml"))
-    for relative_path, message in retired_overlay_errors(overlay_dir):
-        result.issues.append(Issue("ERROR", f"overlay/{relative_path}", message))
+    overlay_dirs = get_overlay_directories()
+    base_overlay_dir = get_overlay_directory()
+    overlay_entries = [
+        (directory, path)
+        for directory in overlay_dirs
+        for path in sorted(directory.rglob("*.yaml"))
+    ]
+    overlay_yaml_files = [path for _, path in overlay_entries]
+    for directory in overlay_dirs:
+        prefix = "overlay" if directory == base_overlay_dir else str(directory)
+        for relative_path, message in retired_overlay_errors(directory):
+            result.issues.append(Issue("ERROR", f"{prefix}/{relative_path}", message))
 
     from .configuration_overlay_shapes import OVERLAY_FILE_SCHEMAS
 
@@ -712,20 +737,22 @@ def _validate_raw_overlays(result: ValidationResult) -> tuple[list[Path], bool]:
         )
         overlay_errors = True
 
-    for path in overlay_yaml_files:
+    for overlay_dir, path in overlay_entries:
         data, err = _safe_load_yaml(path)
         rel_path = logical_path(path.relative_to(overlay_dir))
+        prefix = "overlay" if overlay_dir == base_overlay_dir else str(overlay_dir)
+        overlay_label = f"{prefix}/{rel_path}"
         if err:
-            result.issues.append(Issue("ERROR", f"overlay/{rel_path}", f"YAML parse error: {err}"))
+            result.issues.append(Issue("ERROR", overlay_label, f"YAML parse error: {err}"))
             overlay_errors = True
         elif data is None:
-            result.issues.append(Issue("ERROR", f"overlay/{rel_path}", "File is empty"))
+            result.issues.append(Issue("ERROR", overlay_label, "File is empty"))
             overlay_errors = True
         elif not isinstance(data, dict):
             result.issues.append(
                 Issue(
                     "ERROR",
-                    f"overlay/{rel_path}",
+                    overlay_label,
                     f"Expected a YAML mapping at root, got {type(data).__name__}",
                 )
             )
@@ -739,7 +766,7 @@ def _validate_raw_overlays(result: ValidationResult) -> tuple[list[Path], bool]:
                 result.issues.append(
                     Issue(
                         "ERROR",
-                        f"overlay/{rel_path}",
+                        overlay_label,
                         "Unknown overlay file — not a recognized config path. Check filename for typos.",
                     )
                 )
@@ -777,7 +804,7 @@ def _validate_raw_overlays(result: ValidationResult) -> tuple[list[Path], bool]:
                         result.issues.append(
                             Issue(
                                 "ERROR",
-                                f"overlay/{rel_path}",
+                                overlay_label,
                                 f'Unexpected top-level key "{key}" — this will be ignored by the engine. Check for typos.',
                             )
                         )
@@ -791,7 +818,7 @@ def _validate_raw_overlays(result: ValidationResult) -> tuple[list[Path], bool]:
                         result.issues.append(
                             Issue(
                                 "ERROR",
-                                f"overlay/{rel_path}",
+                                overlay_label,
                                 f'Field "{field_name}" should be a list, got {type(value).__name__}',
                             )
                         )
@@ -802,7 +829,7 @@ def _validate_raw_overlays(result: ValidationResult) -> tuple[list[Path], bool]:
                                 result.issues.append(
                                     Issue(
                                         "ERROR",
-                                        f"overlay/{rel_path}",
+                                        overlay_label,
                                         f'"{field_name}" entry #{i + 1} should be a mapping, got {type(item).__name__}',
                                     )
                                 )
@@ -811,7 +838,7 @@ def _validate_raw_overlays(result: ValidationResult) -> tuple[list[Path], bool]:
                                 result.issues.append(
                                     Issue(
                                         "ERROR",
-                                        f"overlay/{rel_path}",
+                                        overlay_label,
                                         f'"{field_name}" entry #{i + 1} missing required "{key_field}" field',
                                     )
                                 )
@@ -827,7 +854,7 @@ def _validate_raw_overlays(result: ValidationResult) -> tuple[list[Path], bool]:
                                         result.issues.append(
                                             Issue(
                                                 "ERROR",
-                                                f"overlay/{rel_path}",
+                                                overlay_label,
                                                 f'Duplicate {key_field}="{k}" in "{field_name}" (entries #{seen_overlay_keys[k]} and #{j + 1}) — last entry wins, first is lost',
                                             )
                                         )
@@ -840,7 +867,7 @@ def _validate_raw_overlays(result: ValidationResult) -> tuple[list[Path], bool]:
                     result.issues.append(
                         Issue(
                             "ERROR",
-                            f"overlay/{rel_path}",
+                            overlay_label,
                             f'Field "{field_name}" should be a mapping, got {type(data[field_name]).__name__}',
                         )
                     )
@@ -854,7 +881,7 @@ def _validate_raw_overlays(result: ValidationResult) -> tuple[list[Path], bool]:
                     result.issues.append(
                         Issue(
                             "ERROR",
-                            f"overlay/{rel_path}",
+                            overlay_label,
                             f'Field "{field_name}" should be a mapping, got {type(value).__name__}',
                         )
                     )
@@ -870,7 +897,7 @@ def _validate_raw_overlays(result: ValidationResult) -> tuple[list[Path], bool]:
                         result.issues.append(
                             Issue(
                                 "ERROR",
-                                f"overlay/{rel_path}",
+                                overlay_label,
                                 f'Field "{field_name}" must map non-empty strings to '
                                 "non-empty strings",
                             )
@@ -886,7 +913,7 @@ def _validate_raw_overlays(result: ValidationResult) -> tuple[list[Path], bool]:
                         result.issues.append(
                             Issue(
                                 "ERROR",
-                                f"overlay/{rel_path}",
+                                overlay_label,
                                 f'Field "{field_name}" should be a list, got {type(value).__name__}',
                             )
                         )
@@ -897,7 +924,7 @@ def _validate_raw_overlays(result: ValidationResult) -> tuple[list[Path], bool]:
                                 result.issues.append(
                                     Issue(
                                         "ERROR",
-                                        f"overlay/{rel_path}",
+                                        overlay_label,
                                         f'"{field_name}" entry #{i + 1} should be a string, got {type(item).__name__}',
                                     )
                                 )
@@ -909,7 +936,7 @@ def _validate_raw_overlays(result: ValidationResult) -> tuple[list[Path], bool]:
                     result.issues.append(
                         Issue(
                             "ERROR",
-                            f"overlay/{rel_path}",
+                            overlay_label,
                             f'Field "{field_name}" should be a '
                             f"{expected_type.__name__}, got {type(data[field_name]).__name__}",
                         )
@@ -922,7 +949,7 @@ def _validate_raw_overlays(result: ValidationResult) -> tuple[list[Path], bool]:
                     result.issues.append(
                         Issue(
                             "ERROR",
-                            f"overlay/{rel_path}",
+                            overlay_label,
                             f'Field "{field_name}" should be a list, got '
                             f"{type(data[field_name]).__name__}",
                         )
@@ -938,7 +965,7 @@ def _validate_raw_overlays(result: ValidationResult) -> tuple[list[Path], bool]:
                     result.issues.append(
                         Issue(
                             "ERROR",
-                            f"overlay/{rel_path}",
+                            overlay_label,
                             f'Field "{field_name}" should be a list, got {type(value).__name__}',
                         )
                     )
@@ -953,7 +980,7 @@ def _validate_raw_overlays(result: ValidationResult) -> tuple[list[Path], bool]:
                         result.issues.append(
                             Issue(
                                 "ERROR",
-                                f"overlay/{rel_path}",
+                                overlay_label,
                                 f'"{field_name}" entry #{i + 1} should contain exactly '
                                 f"{required_length} non-empty strings",
                             )
@@ -965,7 +992,7 @@ def _validate_raw_overlays(result: ValidationResult) -> tuple[list[Path], bool]:
                     result.issues.append(
                         Issue(
                             "ERROR",
-                            f"overlay/{rel_path}",
+                            overlay_label,
                             f'Field "{field_name}" should be a string, got '
                             f"{type(data[field_name]).__name__}",
                         )
@@ -980,7 +1007,7 @@ def _validate_raw_overlays(result: ValidationResult) -> tuple[list[Path], bool]:
                     result.issues.append(
                         Issue(
                             "ERROR",
-                            f"overlay/{rel_path}",
+                            overlay_label,
                             f'Field "{field_name}" should be a number, got '
                             f"{type(data[field_name]).__name__}",
                         )
@@ -1015,11 +1042,13 @@ def _validate_raw_overlays(result: ValidationResult) -> tuple[list[Path], bool]:
                             overlay_errors = True
 
     # Validate overlay persona files specifically (one-file-per-persona pattern)
-    if overlay_dir:
+    for overlay_dir in overlay_dirs:
         overlay_personas_dir = overlay_dir / "personas"
         if overlay_personas_dir.is_dir():
             for persona_file in sorted(overlay_personas_dir.glob("*.yaml")):
                 rel_path = logical_path(persona_file.relative_to(overlay_dir))
+                prefix = "overlay" if overlay_dir == base_overlay_dir else str(overlay_dir)
+                overlay_label = f"{prefix}/{rel_path}"
                 pdata, perr = _safe_load_yaml(persona_file)
                 if perr:
                     continue  # Already caught in YAML health check above
@@ -1029,7 +1058,7 @@ def _validate_raw_overlays(result: ValidationResult) -> tuple[list[Path], bool]:
                     result.issues.append(
                         Issue(
                             "ERROR",
-                            f"overlay/{rel_path}",
+                            overlay_label,
                             f"Persona file should be a mapping, got {type(pdata).__name__}",
                         )
                     )
@@ -1038,7 +1067,7 @@ def _validate_raw_overlays(result: ValidationResult) -> tuple[list[Path], bool]:
                     result.issues.append(
                         Issue(
                             "ERROR",
-                            f"overlay/{rel_path}",
+                            overlay_label,
                             'Persona file missing required "name" field — it will be silently ignored by the loader',
                         )
                     )
@@ -1047,7 +1076,7 @@ def _validate_raw_overlays(result: ValidationResult) -> tuple[list[Path], bool]:
                     result.issues.append(
                         Issue(
                             "ERROR",
-                            f"overlay/{rel_path}",
+                            overlay_label,
                             f'Persona name "{pdata["name"]}" does not match filename "{persona_file.stem}" — filename must match the name field',
                         )
                     )
@@ -1086,6 +1115,9 @@ def _validate_effective_configuration(
     from evidenceforge.generation.activity.dns_registry import load_dns_registry
     from evidenceforge.generation.activity.email_background import load_email_background
     from evidenceforge.generation.activity.endpoint_noise import load_endpoint_noise
+    from evidenceforge.generation.activity.executable_provenance import (
+        load_executable_provenance,
+    )
     from evidenceforge.generation.activity.external_actor_profiles import (
         load_external_actor_profiles,
     )
@@ -1099,13 +1131,20 @@ def _validate_effective_configuration(
     from evidenceforge.generation.activity.process_access_patterns import (
         load_process_access_patterns,
     )
+    from evidenceforge.generation.activity.process_lifetimes import load_process_lifetimes
     from evidenceforge.generation.activity.process_network import load_process_network_map
+    from evidenceforge.generation.activity.process_output_profiles import (
+        load_process_output_profiles,
+    )
     from evidenceforge.generation.activity.proxy_phase_profiles import load_proxy_phase_profiles
     from evidenceforge.generation.activity.proxy_uri import load_proxy_uri_templates
     from evidenceforge.generation.activity.proxy_user_agents import load_proxy_user_agents
     from evidenceforge.generation.activity.public_dns_profiles import load_public_dns_profiles
     from evidenceforge.generation.activity.public_identity_profiles import (
         load_public_identity_profiles,
+    )
+    from evidenceforge.generation.activity.runtime_executable_profiles import (
+        load_runtime_executable_profiles,
     )
     from evidenceforge.generation.activity.site_maps import load_site_maps
     from evidenceforge.generation.activity.smb_profiles import load_smb_profiles
@@ -1157,6 +1196,47 @@ def _validate_effective_configuration(
     windows_auth_data = load_windows_auth_realism()
     timing_profiles_data = deepcopy(load_timing_profiles())
     web_session_profiles_data = load_web_session_profiles()
+    from evidenceforge.generation.activity.macos_endpoint_security_profiles import (
+        load_macos_endpoint_security_profile,
+    )
+    from evidenceforge.generation.activity.macos_execution_metadata import (
+        load_macos_execution_metadata_profile,
+    )
+    from evidenceforge.generation.activity.macos_installed_files import (
+        load_macos_installed_file_profile,
+    )
+    from evidenceforge.generation.activity.macos_unified_log_profiles import (
+        load_macos_unified_log_profiles,
+    )
+
+    try:
+        load_macos_endpoint_security_profile()
+    except ValidationError as exc:
+        result.issues.append(
+            Issue("ERROR", "macos_endpoint_security_profiles.yaml", f"invalid ES profile: {exc}")
+        )
+    try:
+        load_macos_execution_metadata_profile()
+    except ValidationError as exc:
+        result.issues.append(
+            Issue(
+                "ERROR",
+                "macos_execution_metadata.yaml",
+                f"invalid execution metadata profile: {exc}",
+            )
+        )
+    try:
+        load_macos_installed_file_profile()
+    except ValidationError as exc:
+        result.issues.append(
+            Issue("ERROR", "macos_installed_files.yaml", f"invalid installed-file profile: {exc}")
+        )
+    try:
+        load_macos_unified_log_profiles()
+    except ValidationError as exc:
+        result.issues.append(
+            Issue("ERROR", "macos_unified_log_profiles.yaml", f"invalid native log profile: {exc}")
+        )
     try:
         load_smb_profiles()
     except ValidationError as exc:
@@ -1165,6 +1245,46 @@ def _validate_effective_configuration(
                 "ERROR",
                 "smb_profiles.yaml",
                 f"invalid SMB profiles config: {exc}",
+            )
+        )
+    try:
+        load_process_output_profiles()
+    except ValidationError as exc:
+        result.issues.append(
+            Issue(
+                "ERROR",
+                "process_output_profiles.yaml",
+                f"invalid process output profile: {exc}",
+            )
+        )
+    try:
+        load_executable_provenance()
+    except ValidationError as exc:
+        result.issues.append(
+            Issue(
+                "ERROR",
+                "executable_provenance.yaml",
+                f"invalid executable provenance policy: {exc}",
+            )
+        )
+    try:
+        load_process_lifetimes()
+    except ValidationError as exc:
+        result.issues.append(
+            Issue(
+                "ERROR",
+                "process_lifetimes.yaml",
+                f"invalid process lifetime table: {exc}",
+            )
+        )
+    try:
+        load_runtime_executable_profiles()
+    except ValidationError as exc:
+        result.issues.append(
+            Issue(
+                "ERROR",
+                "runtime_executable_profiles.yaml",
+                f"invalid runtime executable profile: {exc}",
             )
         )
     storage_catalog_data = _load_catalog_config()
@@ -1354,6 +1474,22 @@ class _DnsValidationState:
     proxy_domains: set[str]
     site_domains: set[str]
     site_referenced_hosts: set[str]
+
+
+def _validate_unknown_source_user_agents(result: ValidationResult, data: dict[str, Any]) -> None:
+    """Validate the optional unmodeled-client presentation policy."""
+    if "unknown_source" not in data:
+        return
+    from evidenceforge.config.schemas import UnknownSourceUserAgentProfile
+
+    try:
+        UnknownSourceUserAgentProfile.model_validate(data["unknown_source"])
+    except ValidationError:
+        result.issues.append(
+            Issue(
+                "ERROR", "proxy_user_agents.yaml", "unknown_source must contain valid user_agents"
+            )
+        )
 
 
 def _validate_dns_and_ids(
@@ -1759,6 +1895,50 @@ def _validate_dns_and_ids(
                             f'Domain "{domain}" class "{domain_class}" uses browser-like path "{path}"',
                         )
                     )
+    _validate_unknown_source_user_agents(result, proxy_ua_data)
+    browser_families = proxy_ua_data.get("browser_process_families", {})
+    from evidenceforge.config.schemas import BrowserProfileRoots
+
+    browser_roots = proxy_ua_data.get("browser_profile_roots", {})
+    if not isinstance(browser_roots, dict):
+        result.issues.append(
+            Issue("ERROR", "proxy_user_agents.yaml", "Browser profile roots must be a mapping")
+        )
+    else:
+        for family, roots in browser_roots.items():
+            try:
+                BrowserProfileRoots.model_validate(roots)
+            except ValidationError:
+                result.issues.append(
+                    Issue(
+                        "ERROR",
+                        "proxy_user_agents.yaml",
+                        f"Invalid browser profile roots for {family}",
+                    )
+                )
+    if not isinstance(browser_families, dict):
+        result.issues.append(
+            Issue("ERROR", "proxy_user_agents.yaml", "Browser process families must be a mapping")
+        )
+        browser_families = {}
+    seen_executables: set[str] = set()
+    for family, executables in browser_families.items():
+        if (
+            family not in {"chrome", "edge", "firefox", "safari", "opera"}
+            or not isinstance(executables, list)
+            or not executables
+            or any(type(exe) is not str or not exe.strip() for exe in executables)
+        ):
+            result.issues.append(
+                Issue("ERROR", "proxy_user_agents.yaml", "Invalid browser process family aliases")
+            )
+            continue
+        aliases = {exe.casefold() for exe in executables}
+        if len(aliases) != len(executables) or seen_executables.intersection(aliases):
+            result.issues.append(
+                Issue("ERROR", "proxy_user_agents.yaml", "Browser process aliases must be unique")
+            )
+        seen_executables.update(aliases)
     proxy_ua_hosts: set[str] = set()
     if isinstance(proxy_ua_data.get("domain_overrides"), dict):
         for override in proxy_ua_data.get("domain_overrides", {}).values():
@@ -1870,6 +2050,16 @@ def _validate_timing_profiles(
                         "ERROR",
                         "timing_profiles.yaml",
                         f'Relationship "{rel_name}" max_ms must be a non-negative integer',
+                    )
+                )
+            if rel_name == "posix.foreground_shell_resume" and (
+                type(min_ms) is not int or min_ms <= 0
+            ):
+                result.issues.append(
+                    Issue(
+                        "ERROR",
+                        "timing_profiles.yaml",
+                        "posix.foreground_shell_resume requires a positive min_ms",
                     )
                 )
             if isinstance(min_ms, int) and isinstance(max_ms, int) and max_ms < min_ms:
@@ -2133,7 +2323,10 @@ def _validate_timing_profiles(
                         )
                     )
                     continue
-                for os_name in ("windows", "linux"):
+                for os_name in ("windows", "linux", "macos"):
+                    # Existing two-platform overlays retain their zero-clock Mac fallback.
+                    if os_name == "macos" and os_name not in profile_data:
+                        continue
                     os_profile = profile_data.get(os_name)
                     if not isinstance(os_profile, dict):
                         result.issues.append(
@@ -2161,7 +2354,7 @@ def _validate_timing_profiles(
                             continue
                         min_value = bounds.get("min")
                         max_value = bounds.get("max")
-                        if not isinstance(min_value, int) or min_value < minimum:
+                        if type(min_value) is not int or min_value < minimum:
                             result.issues.append(
                                 Issue(
                                     "ERROR",
@@ -2170,7 +2363,7 @@ def _validate_timing_profiles(
                                     f"{profile_name}.{os_name}.{field_name}.min must be an integer >= {minimum}",
                                 )
                             )
-                        if not isinstance(max_value, int) or max_value > maximum:
+                        if type(max_value) is not int or max_value > maximum:
                             result.issues.append(
                                 Issue(
                                     "ERROR",
@@ -2180,8 +2373,8 @@ def _validate_timing_profiles(
                                 )
                             )
                         if (
-                            isinstance(min_value, int)
-                            and isinstance(max_value, int)
+                            type(min_value) is int
+                            and type(max_value) is int
                             and max_value < min_value
                         ):
                             result.issues.append(
@@ -2810,10 +3003,12 @@ def _validate_process_chains(
     sys_proc_data: dict[str, Any],
 ) -> None:
     """Validate process chains in the established diagnostic order."""
+    from evidenceforge.generation.activity.application_catalog import child_image_from_command
+
     # --- Checks 18-20: Process Chain ---
     # Collect all exe basenames from spawn rules
     spawn_children: set[str] = set()
-    for os_rules in [spawn_data.get("windows", {}), spawn_data.get("linux", {})]:
+    for os_rules in [spawn_data.get(platform, {}) for platform in ("windows", "linux", "macos")]:
         for _parent, parent_data in os_rules.items():
             if isinstance(parent_data, dict):
                 for child in parent_data.get("children", []):
@@ -2821,12 +3016,19 @@ def _validate_process_chains(
 
     # Collect all exe basenames from app catalog
     catalog_exes: set[str] = set()
+    persona_exes: set[str] = set()
     for app in apps:
-        for platform in app.get("platforms", {}).values():
+        for platform_name, platform in app.get("platforms", {}).items():
             image_path = platform.get("image_path", "")
             if image_path:
                 basename = image_path.rsplit("\\", 1)[-1].rsplit("/", 1)[-1]
                 catalog_exes.add(basename)
+                if app.get("personas"):
+                    persona_exes.add(basename)
+                for command in platform.get("children", ()):
+                    child_image = child_image_from_command(platform_name, command, image_path)
+                    basename = child_image.rsplit("\\", 1)[-1].rsplit("/", 1)[-1]
+                    catalog_exes.add(basename)
 
     # sys_proc_data loaded above via overlay-aware loader
     system_exes: set[str] = set()
@@ -2866,14 +3068,16 @@ def _validate_process_chains(
 
     # Check 19: Missing spawn rules (apps not in any spawn rule, case-insensitive)
     spawn_all_entries: set[str] = set()
-    for os_rules in [spawn_data.get("windows", {}), spawn_data.get("linux", {})]:
+    for os_rules in [spawn_data.get(platform, {}) for platform in ("windows", "linux", "macos")]:
         spawn_all_entries.update(os_rules.keys())
         for parent_data in os_rules.values():
             if isinstance(parent_data, dict):
                 spawn_all_entries.update(parent_data.get("children", []))
     spawn_all_entries_lower = {e.lower() for e in spawn_all_entries}
 
-    for exe in catalog_exes:
+    # Catalog-only service identities are available for reference validation,
+    # but empty persona eligibility does not promise baseline spawning.
+    for exe in sorted(persona_exes):
         if exe.lower() not in spawn_all_entries_lower:
             result.issues.append(
                 Issue(
@@ -3033,6 +3237,7 @@ def _validate_reachability(
         "dba",
         "webadmin",
         "security",
+        "help_desk_server",
     }
     from evidenceforge.generation.activity.bash_commands import load_bash_commands
 
@@ -3276,7 +3481,12 @@ def _validate_evaluation_rules(
         if err or not eval_data:
             continue
 
-        if eval_file.stem in {"thresholds", "timing_bounds", "cross_source_pairs"}:
+        if eval_file.stem in {
+            "thresholds",
+            "timing_bounds",
+            "cross_source_pairs",
+            "ground_truth_contracts",
+        }:
             # These files use non-format-keyed schemas; skip format-key validation
             continue
 
@@ -3485,7 +3695,7 @@ def _validate_merged_schemas(
 
     # spawn_rules.yaml: spawn rule entries
     all_spawn_entries = []
-    for os_rules in [spawn_data.get("windows", {}), spawn_data.get("linux", {})]:
+    for os_rules in [spawn_data.get(platform, {}) for platform in ("windows", "linux", "macos")]:
         for _parent, parent_data in os_rules.items():
             if isinstance(parent_data, dict):
                 all_spawn_entries.append(parent_data)
@@ -3653,6 +3863,7 @@ def _collect_system_process_schema_checks(
 ) -> None:
     """Check platform policy now and append entry schemas for the later ordered validation pass."""
     from evidenceforge.config.schemas import (
+        LinuxConsolePolicy,
         LoadedModuleEntry,
         ScheduledTaskEntry,
         SystemBinaryEntry,
@@ -3661,6 +3872,14 @@ def _collect_system_process_schema_checks(
 
     # system_processes.yaml: scheduled_tasks, system_services, system_binaries
     if sys_proc_data:
+        if sys_proc_data.get("linux_console") is not None:
+            schema_checks.append(
+                (
+                    [sys_proc_data["linux_console"]],
+                    LinuxConsolePolicy,
+                    "system_processes.yaml (linux_console)",
+                )
+            )
         schema_checks.append(
             (
                 sys_proc_data.get("scheduled_tasks", []),
@@ -3952,11 +4171,19 @@ def _collect_network_parameter_schema_checks(
 ) -> None:
     """Validate network parameter families at the original loader and diagnostic boundary."""
     from evidenceforge.config.schemas import (
+        DatabasePayloadProfile,
         DnsTunnelRttConfig,
+        HttpRequestPhaseConfig,
+        HttpTransportFloorSlackConfig,
         NmapCommandProbeConfig,
         OuiEntry,
+        ProtocolConfirmationConfig,
         PublicDnsResolverEntry,
         PublicNtpServerEntry,
+        RdpPayloadBounds,
+        SslHistoryEntry,
+        TlsDetectionPhaseConfig,
+        TransportHistoryEntry,
         validate_entry,
     )
 
@@ -3965,6 +4192,71 @@ def _collect_network_parameter_schema_checks(
 
     net_params = load_network_params()
     if net_params:
+        for family, names, model in (
+            ("transport_histories", ("tcp", "udp"), TransportHistoryEntry),
+            (
+                "ssl_histories",
+                ("tls12_full", "tls12_resumed", "tls13_full", "tls13_resumed", "failure"),
+                SslHistoryEntry,
+            ),
+        ):
+            profiles = net_params.get(family, {})
+            for name in names:
+                rows = profiles.get(name) if isinstance(profiles, dict) else None
+                if not isinstance(rows, list) or not rows:
+                    result.issues.append(
+                        Issue(
+                            "ERROR",
+                            f"network_params.yaml ({family}.{name})",
+                            "expected a nonempty weighted history list",
+                        )
+                    )
+                else:
+                    schema_checks.append((rows, model, f"network_params.yaml ({family}.{name})"))
+        err = validate_entry(
+            net_params.get("http_transport_floor_slack", {}),
+            HttpTransportFloorSlackConfig,
+            "network_params.yaml (http_transport_floor_slack)",
+        )
+        if err:
+            result.issues.append(
+                Issue("ERROR", "network_params.yaml (http_transport_floor_slack)", err)
+            )
+        err = validate_entry(
+            net_params.get("http_request_phase", {}),
+            HttpRequestPhaseConfig,
+            "network_params.yaml (http_request_phase)",
+        )
+        if err:
+            result.issues.append(Issue("ERROR", "network_params.yaml (http_request_phase)", err))
+        if "database_payload" in net_params:
+            err = validate_entry(
+                net_params["database_payload"],
+                DatabasePayloadProfile,
+                "network_params.yaml (database_payload)",
+            )
+            if err:
+                result.issues.append(Issue("ERROR", "network_params.yaml (database_payload)", err))
+        if "rdp_payload_bounds" in net_params:
+            err = validate_entry(
+                net_params["rdp_payload_bounds"],
+                RdpPayloadBounds,
+                "network_params.yaml (rdp_payload_bounds)",
+            )
+            if err:
+                result.issues.append(
+                    Issue("ERROR", "network_params.yaml (rdp_payload_bounds)", err)
+                )
+        if "tls_detection_phase" in net_params:
+            err = validate_entry(
+                net_params["tls_detection_phase"],
+                TlsDetectionPhaseConfig,
+                "network_params.yaml (tls_detection_phase)",
+            )
+            if err:
+                result.issues.append(
+                    Issue("ERROR", "network_params.yaml (tls_detection_phase)", err)
+                )
         schema_checks.append((net_params.get("oui_prefixes", []), OuiEntry, "network_params.yaml"))
         schema_checks.append(
             (
@@ -3994,6 +4286,13 @@ def _collect_network_parameter_schema_checks(
         )
         if err:
             result.issues.append(Issue("ERROR", "network_params.yaml (nmap_command_probe)", err))
+        err = validate_entry(
+            net_params.get("protocol_confirmation", {}),
+            ProtocolConfirmationConfig,
+            "network_params.yaml (protocol_confirmation)",
+        )
+        if err:
+            result.issues.append(Issue("ERROR", "network_params.yaml (protocol_confirmation)", err))
         _validate_dns_tunnel_parameters(
             result=result,
             net_params=net_params,

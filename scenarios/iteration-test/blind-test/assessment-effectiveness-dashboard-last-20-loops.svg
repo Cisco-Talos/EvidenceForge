@@ -1,0 +1,444 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1600" height="1760" viewBox="0 0 1600 1760">
+<rect x="0.00" y="0.00" width="1600.00" height="1760.00" fill="#f8fafc" stroke="none" opacity="1.0"/>
+<text x="86.00" y="48.00" font-family="Inter, Arial, sans-serif" font-size="34" fill="#111827" font-weight="700" text-anchor="start">Last 20 Assessment Loops: Effectiveness Dashboard</text>
+<text x="86.00" y="78.00" font-family="Inter, Arial, sans-serif" font-size="14" fill="#6b7280" font-weight="400" text-anchor="start">Blind synthetic-confidence trend, trailing five-loop average, deltas, and reviewer disagreement (#6). Lower is better.</text>
+<rect x="86.00" y="106.00" width="230.00" height="94.00" fill="#ffffff" stroke="#e5e7eb" opacity="1.0" rx="8" ry="8"/>
+<text x="102.00" y="136.00" font-family="Inter, Arial, sans-serif" font-size="13" fill="#6b7280" font-weight="600" text-anchor="start">Loops</text>
+<text x="102.00" y="168.00" font-family="Inter, Arial, sans-serif" font-size="28" fill="#111827" font-weight="700" text-anchor="start">11-30</text>
+<text x="102.00" y="190.00" font-family="Inter, Arial, sans-serif" font-size="12" fill="#6b7280" font-weight="400" text-anchor="start">20 loops</text>
+<rect x="334.00" y="106.00" width="230.00" height="94.00" fill="#ffffff" stroke="#e5e7eb" opacity="1.0" rx="8" ry="8"/>
+<text x="350.00" y="136.00" font-family="Inter, Arial, sans-serif" font-size="13" fill="#6b7280" font-weight="600" text-anchor="start">Latest blind avg</text>
+<text x="350.00" y="168.00" font-family="Inter, Arial, sans-serif" font-size="28" fill="#111827" font-weight="700" text-anchor="start">34.75</text>
+<text x="350.00" y="190.00" font-family="Inter, Arial, sans-serif" font-size="12" fill="#6b7280" font-weight="400" text-anchor="start">Loop 30</text>
+<rect x="582.00" y="106.00" width="230.00" height="94.00" fill="#ffffff" stroke="#e5e7eb" opacity="1.0" rx="8" ry="8"/>
+<text x="598.00" y="136.00" font-family="Inter, Arial, sans-serif" font-size="13" fill="#6b7280" font-weight="600" text-anchor="start">Latest 5-loop avg</text>
+<text x="598.00" y="168.00" font-family="Inter, Arial, sans-serif" font-size="28" fill="#111827" font-weight="700" text-anchor="start">42.60</text>
+<text x="598.00" y="190.00" font-family="Inter, Arial, sans-serif" font-size="12" fill="#6b7280" font-weight="400" text-anchor="start">Trailing mean</text>
+<rect x="830.00" y="106.00" width="230.00" height="94.00" fill="#ffffff" stroke="#e5e7eb" opacity="1.0" rx="8" ry="8"/>
+<text x="846.00" y="136.00" font-family="Inter, Arial, sans-serif" font-size="13" fill="#6b7280" font-weight="600" text-anchor="start">Best loop</text>
+<text x="846.00" y="168.00" font-family="Inter, Arial, sans-serif" font-size="28" fill="#111827" font-weight="700" text-anchor="start">22: 26.50</text>
+<text x="846.00" y="190.00" font-family="Inter, Arial, sans-serif" font-size="12" fill="#6b7280" font-weight="400" text-anchor="start">Lowest blind avg</text>
+<rect x="1078.00" y="106.00" width="230.00" height="94.00" fill="#ffffff" stroke="#e5e7eb" opacity="1.0" rx="8" ry="8"/>
+<text x="1094.00" y="136.00" font-family="Inter, Arial, sans-serif" font-size="13" fill="#6b7280" font-weight="600" text-anchor="start">Worst loop</text>
+<text x="1094.00" y="168.00" font-family="Inter, Arial, sans-serif" font-size="28" fill="#111827" font-weight="700" text-anchor="start">13: 61.25</text>
+<text x="1094.00" y="190.00" font-family="Inter, Arial, sans-serif" font-size="12" fill="#6b7280" font-weight="400" text-anchor="start">Highest blind avg</text>
+<rect x="1326.00" y="106.00" width="230.00" height="94.00" fill="#ffffff" stroke="#e5e7eb" opacity="1.0" rx="8" ry="8"/>
+<text x="1342.00" y="136.00" font-family="Inter, Arial, sans-serif" font-size="13" fill="#6b7280" font-weight="600" text-anchor="start">Widest spread</text>
+<text x="1342.00" y="168.00" font-family="Inter, Arial, sans-serif" font-size="28" fill="#111827" font-weight="700" text-anchor="start">18: 52</text>
+<text x="1342.00" y="190.00" font-family="Inter, Arial, sans-serif" font-size="12" fill="#6b7280" font-weight="400" text-anchor="start">Reviewer disagreement</text>
+<text x="86.00" y="228.00" font-family="Inter, Arial, sans-serif" font-size="20" fill="#111827" font-weight="700" text-anchor="start">1. Blind reviewer scores and five-loop rolling average</text>
+<text x="606.00" y="228.00" font-family="Inter, Arial, sans-serif" font-size="13" fill="#6b7280" font-weight="400" text-anchor="start">Blue band is min-max reviewer range; black line is trailing 5-loop blind average.</text>
+<rect x="86.00" y="260.00" width="1320.00" height="360.00" fill="#ffffff" stroke="#e5e7eb" opacity="1.0" rx="8" ry="8"/>
+<line x1="130.00" y1="582.00" x2="1362.00" y2="582.00" stroke="#e5e7eb" stroke-width="1.0" opacity="1.0"/>
+<text x="120.00" y="586.00" font-family="Inter, Arial, sans-serif" font-size="11" fill="#6b7280" font-weight="400" text-anchor="end">0</text>
+<line x1="130.00" y1="522.40" x2="1362.00" y2="522.40" stroke="#e5e7eb" stroke-width="1.0" opacity="1.0"/>
+<text x="120.00" y="526.40" font-family="Inter, Arial, sans-serif" font-size="11" fill="#6b7280" font-weight="400" text-anchor="end">20</text>
+<line x1="130.00" y1="462.80" x2="1362.00" y2="462.80" stroke="#e5e7eb" stroke-width="1.0" opacity="1.0"/>
+<text x="120.00" y="466.80" font-family="Inter, Arial, sans-serif" font-size="11" fill="#6b7280" font-weight="400" text-anchor="end">40</text>
+<line x1="130.00" y1="403.20" x2="1362.00" y2="403.20" stroke="#e5e7eb" stroke-width="1.0" opacity="1.0"/>
+<text x="120.00" y="407.20" font-family="Inter, Arial, sans-serif" font-size="11" fill="#6b7280" font-weight="400" text-anchor="end">60</text>
+<line x1="130.00" y1="343.60" x2="1362.00" y2="343.60" stroke="#e5e7eb" stroke-width="1.0" opacity="1.0"/>
+<text x="120.00" y="347.60" font-family="Inter, Arial, sans-serif" font-size="11" fill="#6b7280" font-weight="400" text-anchor="end">80</text>
+<line x1="130.00" y1="284.00" x2="1362.00" y2="284.00" stroke="#e5e7eb" stroke-width="1.0" opacity="1.0"/>
+<text x="120.00" y="288.00" font-family="Inter, Arial, sans-serif" font-size="11" fill="#6b7280" font-weight="400" text-anchor="end">100</text>
+<path d="M 130.00 394.26 L 194.84 438.96 L 259.68 379.36 L 324.53 385.32 L 389.37 391.28 L 454.21 447.90 L 519.05 385.32 L 583.89 367.44 L 648.74 397.24 L 713.58 394.26 L 778.42 367.44 L 843.26 489.62 L 908.11 397.24 L 972.95 379.36 L 1037.79 379.36 L 1102.63 391.28 L 1167.47 361.48 L 1232.32 391.28 L 1297.16 391.28 L 1362.00 444.92 L 1362.00 501.54 L 1297.16 498.56 L 1232.32 498.56 L 1167.47 510.48 L 1102.63 486.64 L 1037.79 468.76 L 972.95 468.76 L 908.11 501.54 L 843.26 528.36 L 778.42 453.86 L 713.58 498.56 L 648.74 498.56 L 583.89 522.40 L 519.05 528.36 L 454.21 486.64 L 389.37 489.62 L 324.53 468.76 L 259.68 438.96 L 194.84 510.48 L 130.00 489.62 Z" fill="#bfdbfe" opacity="0.40" stroke="none"/>
+<path d="M 130.00 462.80 L 194.84 441.94 L 259.68 391.28 L 324.53 385.32 L 389.37 489.62 L 454.21 447.90 L 519.05 474.72 L 583.89 447.90 L 648.74 492.60 L 713.58 397.24 L 778.42 418.10 L 843.26 489.62 L 908.11 438.96 L 972.95 447.90 L 1037.79 447.90 L 1102.63 391.28 L 1167.47 453.86 L 1232.32 400.22 L 1297.16 498.56 L 1362.00 501.54" fill="none" stroke="#dc2626" stroke-width="2.1" opacity="0.82" stroke-linecap="round" stroke-linejoin="round"/>
+<circle cx="130.00" cy="462.80" r="3.2" fill="#ffffff" stroke="#dc2626" stroke-width="1.7"><title>Loop 11 Threat: 40</title></circle>
+<circle cx="194.84" cy="441.94" r="3.2" fill="#ffffff" stroke="#dc2626" stroke-width="1.7"><title>Loop 12 Threat: 47</title></circle>
+<circle cx="259.68" cy="391.28" r="3.2" fill="#ffffff" stroke="#dc2626" stroke-width="1.7"><title>Loop 13 Threat: 64</title></circle>
+<circle cx="324.53" cy="385.32" r="3.2" fill="#ffffff" stroke="#dc2626" stroke-width="1.7"><title>Loop 14 Threat: 66</title></circle>
+<circle cx="389.37" cy="489.62" r="3.2" fill="#ffffff" stroke="#dc2626" stroke-width="1.7"><title>Loop 15 Threat: 31</title></circle>
+<circle cx="454.21" cy="447.90" r="3.2" fill="#ffffff" stroke="#dc2626" stroke-width="1.7"><title>Loop 16 Threat: 45</title></circle>
+<circle cx="519.05" cy="474.72" r="3.2" fill="#ffffff" stroke="#dc2626" stroke-width="1.7"><title>Loop 17 Threat: 36</title></circle>
+<circle cx="583.89" cy="447.90" r="3.2" fill="#ffffff" stroke="#dc2626" stroke-width="1.7"><title>Loop 18 Threat: 45</title></circle>
+<circle cx="648.74" cy="492.60" r="3.2" fill="#ffffff" stroke="#dc2626" stroke-width="1.7"><title>Loop 19 Threat: 30</title></circle>
+<circle cx="713.58" cy="397.24" r="3.2" fill="#ffffff" stroke="#dc2626" stroke-width="1.7"><title>Loop 20 Threat: 62</title></circle>
+<circle cx="778.42" cy="418.10" r="3.2" fill="#ffffff" stroke="#dc2626" stroke-width="1.7"><title>Loop 21 Threat: 55</title></circle>
+<circle cx="843.26" cy="489.62" r="3.2" fill="#ffffff" stroke="#dc2626" stroke-width="1.7"><title>Loop 22 Threat: 31</title></circle>
+<circle cx="908.11" cy="438.96" r="3.2" fill="#ffffff" stroke="#dc2626" stroke-width="1.7"><title>Loop 23 Threat: 48</title></circle>
+<circle cx="972.95" cy="447.90" r="3.2" fill="#ffffff" stroke="#dc2626" stroke-width="1.7"><title>Loop 24 Threat: 45</title></circle>
+<circle cx="1037.79" cy="447.90" r="3.2" fill="#ffffff" stroke="#dc2626" stroke-width="1.7"><title>Loop 25 Threat: 45</title></circle>
+<circle cx="1102.63" cy="391.28" r="3.2" fill="#ffffff" stroke="#dc2626" stroke-width="1.7"><title>Loop 26 Threat: 64</title></circle>
+<circle cx="1167.47" cy="453.86" r="3.2" fill="#ffffff" stroke="#dc2626" stroke-width="1.7"><title>Loop 27 Threat: 43</title></circle>
+<circle cx="1232.32" cy="400.22" r="3.2" fill="#ffffff" stroke="#dc2626" stroke-width="1.7"><title>Loop 28 Threat: 61</title></circle>
+<circle cx="1297.16" cy="498.56" r="3.2" fill="#ffffff" stroke="#dc2626" stroke-width="1.7"><title>Loop 29 Threat: 28</title></circle>
+<circle cx="1362.00" cy="501.54" r="3.2" fill="#ffffff" stroke="#dc2626" stroke-width="1.7"><title>Loop 30 Threat: 27</title></circle>
+<path d="M 130.00 394.26 L 194.84 480.68 L 259.68 388.30 L 324.53 453.86 L 389.37 486.64 L 454.21 450.88 L 519.05 486.64 L 583.89 367.44 L 648.74 489.62 L 713.58 394.26 L 778.42 453.86 L 843.26 528.36 L 908.11 397.24 L 972.95 379.36 L 1037.79 468.76 L 1102.63 486.64 L 1167.47 510.48 L 1232.32 498.56 L 1297.16 450.88 L 1362.00 444.92" fill="none" stroke="#7c3aed" stroke-width="2.1" opacity="0.82" stroke-linecap="round" stroke-linejoin="round"/>
+<circle cx="130.00" cy="394.26" r="3.2" fill="#ffffff" stroke="#7c3aed" stroke-width="1.7"><title>Loop 11 Detection: 63</title></circle>
+<circle cx="194.84" cy="480.68" r="3.2" fill="#ffffff" stroke="#7c3aed" stroke-width="1.7"><title>Loop 12 Detection: 34</title></circle>
+<circle cx="259.68" cy="388.30" r="3.2" fill="#ffffff" stroke="#7c3aed" stroke-width="1.7"><title>Loop 13 Detection: 65</title></circle>
+<circle cx="324.53" cy="453.86" r="3.2" fill="#ffffff" stroke="#7c3aed" stroke-width="1.7"><title>Loop 14 Detection: 43</title></circle>
+<circle cx="389.37" cy="486.64" r="3.2" fill="#ffffff" stroke="#7c3aed" stroke-width="1.7"><title>Loop 15 Detection: 32</title></circle>
+<circle cx="454.21" cy="450.88" r="3.2" fill="#ffffff" stroke="#7c3aed" stroke-width="1.7"><title>Loop 16 Detection: 44</title></circle>
+<circle cx="519.05" cy="486.64" r="3.2" fill="#ffffff" stroke="#7c3aed" stroke-width="1.7"><title>Loop 17 Detection: 32</title></circle>
+<circle cx="583.89" cy="367.44" r="3.2" fill="#ffffff" stroke="#7c3aed" stroke-width="1.7"><title>Loop 18 Detection: 72</title></circle>
+<circle cx="648.74" cy="489.62" r="3.2" fill="#ffffff" stroke="#7c3aed" stroke-width="1.7"><title>Loop 19 Detection: 31</title></circle>
+<circle cx="713.58" cy="394.26" r="3.2" fill="#ffffff" stroke="#7c3aed" stroke-width="1.7"><title>Loop 20 Detection: 63</title></circle>
+<circle cx="778.42" cy="453.86" r="3.2" fill="#ffffff" stroke="#7c3aed" stroke-width="1.7"><title>Loop 21 Detection: 43</title></circle>
+<circle cx="843.26" cy="528.36" r="3.2" fill="#ffffff" stroke="#7c3aed" stroke-width="1.7"><title>Loop 22 Detection: 18</title></circle>
+<circle cx="908.11" cy="397.24" r="3.2" fill="#ffffff" stroke="#7c3aed" stroke-width="1.7"><title>Loop 23 Detection: 62</title></circle>
+<circle cx="972.95" cy="379.36" r="3.2" fill="#ffffff" stroke="#7c3aed" stroke-width="1.7"><title>Loop 24 Detection: 68</title></circle>
+<circle cx="1037.79" cy="468.76" r="3.2" fill="#ffffff" stroke="#7c3aed" stroke-width="1.7"><title>Loop 25 Detection: 38</title></circle>
+<circle cx="1102.63" cy="486.64" r="3.2" fill="#ffffff" stroke="#7c3aed" stroke-width="1.7"><title>Loop 26 Detection: 32</title></circle>
+<circle cx="1167.47" cy="510.48" r="3.2" fill="#ffffff" stroke="#7c3aed" stroke-width="1.7"><title>Loop 27 Detection: 24</title></circle>
+<circle cx="1232.32" cy="498.56" r="3.2" fill="#ffffff" stroke="#7c3aed" stroke-width="1.7"><title>Loop 28 Detection: 28</title></circle>
+<circle cx="1297.16" cy="450.88" r="3.2" fill="#ffffff" stroke="#7c3aed" stroke-width="1.7"><title>Loop 29 Detection: 44</title></circle>
+<circle cx="1362.00" cy="444.92" r="3.2" fill="#ffffff" stroke="#7c3aed" stroke-width="1.7"><title>Loop 30 Detection: 46</title></circle>
+<path d="M 130.00 397.24 L 194.84 510.48 L 259.68 379.36 L 324.53 468.76 L 389.37 486.64 L 454.21 480.68 L 519.05 528.36 L 583.89 522.40 L 648.74 498.56 L 713.58 498.56 L 778.42 382.34 L 843.26 495.58 L 908.11 501.54 L 972.95 435.98 L 1037.79 379.36 L 1102.63 468.76 L 1167.47 361.48 L 1232.32 495.58 L 1297.16 412.14 L 1362.00 498.56" fill="none" stroke="#0891b2" stroke-width="2.1" opacity="0.82" stroke-linecap="round" stroke-linejoin="round"/>
+<circle cx="130.00" cy="397.24" r="3.2" fill="#ffffff" stroke="#0891b2" stroke-width="1.7"><title>Loop 11 Network: 62</title></circle>
+<circle cx="194.84" cy="510.48" r="3.2" fill="#ffffff" stroke="#0891b2" stroke-width="1.7"><title>Loop 12 Network: 24</title></circle>
+<circle cx="259.68" cy="379.36" r="3.2" fill="#ffffff" stroke="#0891b2" stroke-width="1.7"><title>Loop 13 Network: 68</title></circle>
+<circle cx="324.53" cy="468.76" r="3.2" fill="#ffffff" stroke="#0891b2" stroke-width="1.7"><title>Loop 14 Network: 38</title></circle>
+<circle cx="389.37" cy="486.64" r="3.2" fill="#ffffff" stroke="#0891b2" stroke-width="1.7"><title>Loop 15 Network: 32</title></circle>
+<circle cx="454.21" cy="480.68" r="3.2" fill="#ffffff" stroke="#0891b2" stroke-width="1.7"><title>Loop 16 Network: 34</title></circle>
+<circle cx="519.05" cy="528.36" r="3.2" fill="#ffffff" stroke="#0891b2" stroke-width="1.7"><title>Loop 17 Network: 18</title></circle>
+<circle cx="583.89" cy="522.40" r="3.2" fill="#ffffff" stroke="#0891b2" stroke-width="1.7"><title>Loop 18 Network: 20</title></circle>
+<circle cx="648.74" cy="498.56" r="3.2" fill="#ffffff" stroke="#0891b2" stroke-width="1.7"><title>Loop 19 Network: 28</title></circle>
+<circle cx="713.58" cy="498.56" r="3.2" fill="#ffffff" stroke="#0891b2" stroke-width="1.7"><title>Loop 20 Network: 28</title></circle>
+<circle cx="778.42" cy="382.34" r="3.2" fill="#ffffff" stroke="#0891b2" stroke-width="1.7"><title>Loop 21 Network: 67</title></circle>
+<circle cx="843.26" cy="495.58" r="3.2" fill="#ffffff" stroke="#0891b2" stroke-width="1.7"><title>Loop 22 Network: 29</title></circle>
+<circle cx="908.11" cy="501.54" r="3.2" fill="#ffffff" stroke="#0891b2" stroke-width="1.7"><title>Loop 23 Network: 27</title></circle>
+<circle cx="972.95" cy="435.98" r="3.2" fill="#ffffff" stroke="#0891b2" stroke-width="1.7"><title>Loop 24 Network: 49</title></circle>
+<circle cx="1037.79" cy="379.36" r="3.2" fill="#ffffff" stroke="#0891b2" stroke-width="1.7"><title>Loop 25 Network: 68</title></circle>
+<circle cx="1102.63" cy="468.76" r="3.2" fill="#ffffff" stroke="#0891b2" stroke-width="1.7"><title>Loop 26 Network: 38</title></circle>
+<circle cx="1167.47" cy="361.48" r="3.2" fill="#ffffff" stroke="#0891b2" stroke-width="1.7"><title>Loop 27 Network: 74</title></circle>
+<circle cx="1232.32" cy="495.58" r="3.2" fill="#ffffff" stroke="#0891b2" stroke-width="1.7"><title>Loop 28 Network: 29</title></circle>
+<circle cx="1297.16" cy="412.14" r="3.2" fill="#ffffff" stroke="#0891b2" stroke-width="1.7"><title>Loop 29 Network: 57</title></circle>
+<circle cx="1362.00" cy="498.56" r="3.2" fill="#ffffff" stroke="#0891b2" stroke-width="1.7"><title>Loop 30 Network: 28</title></circle>
+<path d="M 130.00 489.62 L 194.84 438.96 L 259.68 438.96 L 324.53 394.26 L 389.37 391.28 L 454.21 486.64 L 519.05 385.32 L 583.89 418.10 L 648.74 397.24 L 713.58 435.98 L 778.42 367.44 L 843.26 498.56 L 908.11 480.68 L 972.95 468.76 L 1037.79 382.34 L 1102.63 483.66 L 1167.47 492.60 L 1232.32 391.28 L 1297.16 391.28 L 1362.00 468.76" fill="none" stroke="#ea580c" stroke-width="2.1" opacity="0.82" stroke-linecap="round" stroke-linejoin="round"/>
+<circle cx="130.00" cy="489.62" r="3.2" fill="#ffffff" stroke="#ea580c" stroke-width="1.7"><title>Loop 11 Host/EDR: 31</title></circle>
+<circle cx="194.84" cy="438.96" r="3.2" fill="#ffffff" stroke="#ea580c" stroke-width="1.7"><title>Loop 12 Host/EDR: 48</title></circle>
+<circle cx="259.68" cy="438.96" r="3.2" fill="#ffffff" stroke="#ea580c" stroke-width="1.7"><title>Loop 13 Host/EDR: 48</title></circle>
+<circle cx="324.53" cy="394.26" r="3.2" fill="#ffffff" stroke="#ea580c" stroke-width="1.7"><title>Loop 14 Host/EDR: 63</title></circle>
+<circle cx="389.37" cy="391.28" r="3.2" fill="#ffffff" stroke="#ea580c" stroke-width="1.7"><title>Loop 15 Host/EDR: 64</title></circle>
+<circle cx="454.21" cy="486.64" r="3.2" fill="#ffffff" stroke="#ea580c" stroke-width="1.7"><title>Loop 16 Host/EDR: 32</title></circle>
+<circle cx="519.05" cy="385.32" r="3.2" fill="#ffffff" stroke="#ea580c" stroke-width="1.7"><title>Loop 17 Host/EDR: 66</title></circle>
+<circle cx="583.89" cy="418.10" r="3.2" fill="#ffffff" stroke="#ea580c" stroke-width="1.7"><title>Loop 18 Host/EDR: 55</title></circle>
+<circle cx="648.74" cy="397.24" r="3.2" fill="#ffffff" stroke="#ea580c" stroke-width="1.7"><title>Loop 19 Host/EDR: 62</title></circle>
+<circle cx="713.58" cy="435.98" r="3.2" fill="#ffffff" stroke="#ea580c" stroke-width="1.7"><title>Loop 20 Host/EDR: 49</title></circle>
+<circle cx="778.42" cy="367.44" r="3.2" fill="#ffffff" stroke="#ea580c" stroke-width="1.7"><title>Loop 21 Host/EDR: 72</title></circle>
+<circle cx="843.26" cy="498.56" r="3.2" fill="#ffffff" stroke="#ea580c" stroke-width="1.7"><title>Loop 22 Host/EDR: 28</title></circle>
+<circle cx="908.11" cy="480.68" r="3.2" fill="#ffffff" stroke="#ea580c" stroke-width="1.7"><title>Loop 23 Host/EDR: 34</title></circle>
+<circle cx="972.95" cy="468.76" r="3.2" fill="#ffffff" stroke="#ea580c" stroke-width="1.7"><title>Loop 24 Host/EDR: 38</title></circle>
+<circle cx="1037.79" cy="382.34" r="3.2" fill="#ffffff" stroke="#ea580c" stroke-width="1.7"><title>Loop 25 Host/EDR: 67</title></circle>
+<circle cx="1102.63" cy="483.66" r="3.2" fill="#ffffff" stroke="#ea580c" stroke-width="1.7"><title>Loop 26 Host/EDR: 33</title></circle>
+<circle cx="1167.47" cy="492.60" r="3.2" fill="#ffffff" stroke="#ea580c" stroke-width="1.7"><title>Loop 27 Host/EDR: 30</title></circle>
+<circle cx="1232.32" cy="391.28" r="3.2" fill="#ffffff" stroke="#ea580c" stroke-width="1.7"><title>Loop 28 Host/EDR: 64</title></circle>
+<circle cx="1297.16" cy="391.28" r="3.2" fill="#ffffff" stroke="#ea580c" stroke-width="1.7"><title>Loop 29 Host/EDR: 64</title></circle>
+<circle cx="1362.00" cy="468.76" r="3.2" fill="#ffffff" stroke="#ea580c" stroke-width="1.7"><title>Loop 30 Host/EDR: 38</title></circle>
+<path d="M 130.00 443.88 L 194.84 449.84 L 259.68 441.49 L 324.53 434.64 L 389.37 438.51 L 454.21 444.62 L 519.05 444.77 L 583.89 452.67 L 648.74 461.46 L 713.58 455.05 L 778.42 442.83 L 843.26 449.69 L 908.11 452.82 L 972.95 445.52 L 1037.79 443.13 L 1102.63 453.56 L 1167.47 443.88 L 1232.32 442.24 L 1297.16 443.28 L 1362.00 455.05" fill="none" stroke="#111827" stroke-width="3.3" opacity="1.0" stroke-linecap="round" stroke-linejoin="round"/>
+<circle cx="130.00" cy="443.88" r="4" fill="#111827" stroke="#111827" stroke-width="1"><title>Loop 11 5-loop avg: 46.35</title></circle>
+<circle cx="194.84" cy="449.84" r="4" fill="#111827" stroke="#111827" stroke-width="1"><title>Loop 12 5-loop avg: 44.35</title></circle>
+<circle cx="259.68" cy="441.49" r="4" fill="#111827" stroke="#111827" stroke-width="1"><title>Loop 13 5-loop avg: 47.15</title></circle>
+<circle cx="324.53" cy="434.64" r="4" fill="#111827" stroke="#111827" stroke-width="1"><title>Loop 14 5-loop avg: 49.45</title></circle>
+<circle cx="389.37" cy="438.51" r="4" fill="#111827" stroke="#111827" stroke-width="1"><title>Loop 15 5-loop avg: 48.15</title></circle>
+<circle cx="454.21" cy="444.62" r="4" fill="#111827" stroke="#111827" stroke-width="1"><title>Loop 16 5-loop avg: 46.10</title></circle>
+<circle cx="519.05" cy="444.77" r="4" fill="#111827" stroke="#111827" stroke-width="1"><title>Loop 17 5-loop avg: 46.05</title></circle>
+<circle cx="583.89" cy="452.67" r="4" fill="#111827" stroke="#111827" stroke-width="1"><title>Loop 18 5-loop avg: 43.40</title></circle>
+<circle cx="648.74" cy="461.46" r="4" fill="#111827" stroke="#111827" stroke-width="1"><title>Loop 19 5-loop avg: 40.45</title></circle>
+<circle cx="713.58" cy="455.05" r="4" fill="#111827" stroke="#111827" stroke-width="1"><title>Loop 20 5-loop avg: 42.60</title></circle>
+<circle cx="778.42" cy="442.83" r="4" fill="#111827" stroke="#111827" stroke-width="1"><title>Loop 21 5-loop avg: 46.70</title></circle>
+<circle cx="843.26" cy="449.69" r="4" fill="#111827" stroke="#111827" stroke-width="1"><title>Loop 22 5-loop avg: 44.40</title></circle>
+<circle cx="908.11" cy="452.82" r="4" fill="#111827" stroke="#111827" stroke-width="1"><title>Loop 23 5-loop avg: 43.35</title></circle>
+<circle cx="972.95" cy="445.52" r="4" fill="#111827" stroke="#111827" stroke-width="1"><title>Loop 24 5-loop avg: 45.80</title></circle>
+<circle cx="1037.79" cy="443.13" r="4" fill="#111827" stroke="#111827" stroke-width="1"><title>Loop 25 5-loop avg: 46.60</title></circle>
+<circle cx="1102.63" cy="453.56" r="4" fill="#111827" stroke="#111827" stroke-width="1"><title>Loop 26 5-loop avg: 43.10</title></circle>
+<circle cx="1167.47" cy="443.88" r="4" fill="#111827" stroke="#111827" stroke-width="1"><title>Loop 27 5-loop avg: 46.35</title></circle>
+<circle cx="1232.32" cy="442.24" r="4" fill="#111827" stroke="#111827" stroke-width="1"><title>Loop 28 5-loop avg: 46.90</title></circle>
+<circle cx="1297.16" cy="443.28" r="4" fill="#111827" stroke="#111827" stroke-width="1"><title>Loop 29 5-loop avg: 46.55</title></circle>
+<circle cx="1362.00" cy="455.05" r="4" fill="#111827" stroke="#111827" stroke-width="1"><title>Loop 30 5-loop avg: 42.60</title></circle>
+<text x="130.00" y="606.00" font-family="Inter, Arial, sans-serif" font-size="11" fill="#6b7280" font-weight="400" text-anchor="middle">11</text>
+<text x="259.68" y="606.00" font-family="Inter, Arial, sans-serif" font-size="11" fill="#6b7280" font-weight="400" text-anchor="middle">13</text>
+<text x="389.37" y="606.00" font-family="Inter, Arial, sans-serif" font-size="11" fill="#6b7280" font-weight="400" text-anchor="middle">15</text>
+<text x="519.05" y="606.00" font-family="Inter, Arial, sans-serif" font-size="11" fill="#6b7280" font-weight="400" text-anchor="middle">17</text>
+<text x="648.74" y="606.00" font-family="Inter, Arial, sans-serif" font-size="11" fill="#6b7280" font-weight="400" text-anchor="middle">19</text>
+<text x="778.42" y="606.00" font-family="Inter, Arial, sans-serif" font-size="11" fill="#6b7280" font-weight="400" text-anchor="middle">21</text>
+<text x="908.11" y="606.00" font-family="Inter, Arial, sans-serif" font-size="11" fill="#6b7280" font-weight="400" text-anchor="middle">23</text>
+<text x="1037.79" y="606.00" font-family="Inter, Arial, sans-serif" font-size="11" fill="#6b7280" font-weight="400" text-anchor="middle">25</text>
+<text x="1167.47" y="606.00" font-family="Inter, Arial, sans-serif" font-size="11" fill="#6b7280" font-weight="400" text-anchor="middle">27</text>
+<text x="1297.16" y="606.00" font-family="Inter, Arial, sans-serif" font-size="11" fill="#6b7280" font-weight="400" text-anchor="middle">29</text>
+<text x="1362.00" y="606.00" font-family="Inter, Arial, sans-serif" font-size="11" fill="#6b7280" font-weight="400" text-anchor="middle">30</text>
+<line x1="1434.00" y1="297.00" x2="1462.00" y2="297.00" stroke="#dc2626" stroke-width="3" opacity="1.0"/>
+<text x="1472.00" y="302.00" font-family="Inter, Arial, sans-serif" font-size="12" fill="#374151" font-weight="400" text-anchor="start">Threat</text>
+<line x1="1434.00" y1="325.00" x2="1462.00" y2="325.00" stroke="#7c3aed" stroke-width="3" opacity="1.0"/>
+<text x="1472.00" y="330.00" font-family="Inter, Arial, sans-serif" font-size="12" fill="#374151" font-weight="400" text-anchor="start">Detection</text>
+<line x1="1434.00" y1="353.00" x2="1462.00" y2="353.00" stroke="#0891b2" stroke-width="3" opacity="1.0"/>
+<text x="1472.00" y="358.00" font-family="Inter, Arial, sans-serif" font-size="12" fill="#374151" font-weight="400" text-anchor="start">Network</text>
+<line x1="1434.00" y1="381.00" x2="1462.00" y2="381.00" stroke="#ea580c" stroke-width="3" opacity="1.0"/>
+<text x="1472.00" y="386.00" font-family="Inter, Arial, sans-serif" font-size="12" fill="#374151" font-weight="400" text-anchor="start">Host/EDR</text>
+<line x1="1434.00" y1="409.00" x2="1462.00" y2="409.00" stroke="#111827" stroke-width="3" opacity="1.0"/>
+<text x="1472.00" y="414.00" font-family="Inter, Arial, sans-serif" font-size="12" fill="#374151" font-weight="400" text-anchor="start">5-loop avg</text>
+<text x="86.00" y="668.00" font-family="Inter, Arial, sans-serif" font-size="20" fill="#111827" font-weight="700" text-anchor="start">2. Reviewer heatmap</text>
+<text x="331.00" y="668.00" font-family="Inter, Arial, sans-serif" font-size="13" fill="#6b7280" font-weight="400" text-anchor="start">Red cells are higher synthetic-confidence scores.</text>
+<rect x="86.00" y="700.00" width="1320.00" height="250.00" fill="#ffffff" stroke="#e5e7eb" opacity="1.0" rx="8" ry="8"/>
+<text x="110.00" y="777.00" font-family="Inter, Arial, sans-serif" font-size="13" fill="#374151" font-weight="600" text-anchor="start">Threat</text>
+<rect x="236.00" y="752.00" width="54.00" height="34.00" fill="rgb(198,216,140)" stroke="none" opacity="0.92" rx="3" ry="3"><title>Loop 11 Threat: 40</title></rect>
+<text x="263.00" y="775.00" font-family="Inter, Arial, sans-serif" font-size="12" fill="#111827" font-weight="700" text-anchor="middle">40</text>
+<rect x="293.00" y="752.00" width="54.00" height="34.00" fill="rgb(254,224,151)" stroke="none" opacity="0.92" rx="3" ry="3"><title>Loop 12 Threat: 47</title></rect>
+<text x="320.00" y="775.00" font-family="Inter, Arial, sans-serif" font-size="12" fill="#111827" font-weight="700" text-anchor="middle">47</text>
+<rect x="350.00" y="752.00" width="54.00" height="34.00" fill="rgb(245,115,72)" stroke="none" opacity="0.92" rx="3" ry="3"><title>Loop 13 Threat: 64</title></rect>
+<text x="377.00" y="775.00" font-family="Inter, Arial, sans-serif" font-size="12" fill="#111827" font-weight="700" text-anchor="middle">64</text>
+<rect x="407.00" y="752.00" width="54.00" height="34.00" fill="rgb(240,104,66)" stroke="none" opacity="0.92" rx="3" ry="3"><title>Loop 14 Threat: 66</title></rect>
+<text x="434.00" y="775.00" font-family="Inter, Arial, sans-serif" font-size="12" fill="#111827" font-weight="700" text-anchor="middle">66</text>
+<rect x="464.00" y="752.00" width="54.00" height="34.00" fill="rgb(95,178,104)" stroke="none" opacity="0.92" rx="3" ry="3"><title>Loop 15 Threat: 31</title></rect>
+<text x="491.00" y="775.00" font-family="Inter, Arial, sans-serif" font-size="12" fill="#111827" font-weight="700" text-anchor="middle">31</text>
+<rect x="521.00" y="752.00" width="54.00" height="34.00" fill="rgb(255,237,160)" stroke="none" opacity="0.92" rx="3" ry="3"><title>Loop 16 Threat: 45</title></rect>
+<text x="548.00" y="775.00" font-family="Inter, Arial, sans-serif" font-size="12" fill="#111827" font-weight="700" text-anchor="middle">45</text>
+<rect x="578.00" y="752.00" width="54.00" height="34.00" fill="rgb(152,199,124)" stroke="none" opacity="0.92" rx="3" ry="3"><title>Loop 17 Threat: 36</title></rect>
+<text x="605.00" y="775.00" font-family="Inter, Arial, sans-serif" font-size="12" fill="#111827" font-weight="700" text-anchor="middle">36</text>
+<rect x="635.00" y="752.00" width="54.00" height="34.00" fill="rgb(255,237,160)" stroke="none" opacity="0.92" rx="3" ry="3"><title>Loop 18 Threat: 45</title></rect>
+<text x="662.00" y="775.00" font-family="Inter, Arial, sans-serif" font-size="12" fill="#111827" font-weight="700" text-anchor="middle">45</text>
+<rect x="692.00" y="752.00" width="54.00" height="34.00" fill="rgb(83,173,100)" stroke="none" opacity="0.92" rx="3" ry="3"><title>Loop 19 Threat: 30</title></rect>
+<text x="719.00" y="775.00" font-family="Inter, Arial, sans-serif" font-size="12" fill="#111827" font-weight="700" text-anchor="middle">30</text>
+<rect x="749.00" y="752.00" width="54.00" height="34.00" fill="rgb(246,128,81)" stroke="none" opacity="0.92" rx="3" ry="3"><title>Loop 20 Threat: 62</title></rect>
+<text x="776.00" y="775.00" font-family="Inter, Arial, sans-serif" font-size="12" fill="#111827" font-weight="700" text-anchor="middle">62</text>
+<rect x="806.00" y="752.00" width="54.00" height="34.00" fill="rgb(250,173,114)" stroke="none" opacity="0.92" rx="3" ry="3"><title>Loop 21 Threat: 55</title></rect>
+<text x="833.00" y="775.00" font-family="Inter, Arial, sans-serif" font-size="12" fill="#111827" font-weight="700" text-anchor="middle">55</text>
+<rect x="863.00" y="752.00" width="54.00" height="34.00" fill="rgb(95,178,104)" stroke="none" opacity="0.92" rx="3" ry="3"><title>Loop 22 Threat: 31</title></rect>
+<text x="890.00" y="775.00" font-family="Inter, Arial, sans-serif" font-size="12" fill="#111827" font-weight="700" text-anchor="middle">31</text>
+<rect x="920.00" y="752.00" width="54.00" height="34.00" fill="rgb(253,218,146)" stroke="none" opacity="0.92" rx="3" ry="3"><title>Loop 23 Threat: 48</title></rect>
+<text x="947.00" y="775.00" font-family="Inter, Arial, sans-serif" font-size="12" fill="#111827" font-weight="700" text-anchor="middle">48</text>
+<rect x="977.00" y="752.00" width="54.00" height="34.00" fill="rgb(255,237,160)" stroke="none" opacity="0.92" rx="3" ry="3"><title>Loop 24 Threat: 45</title></rect>
+<text x="1004.00" y="775.00" font-family="Inter, Arial, sans-serif" font-size="12" fill="#111827" font-weight="700" text-anchor="middle">45</text>
+<rect x="1034.00" y="752.00" width="54.00" height="34.00" fill="rgb(255,237,160)" stroke="none" opacity="0.92" rx="3" ry="3"><title>Loop 25 Threat: 45</title></rect>
+<text x="1061.00" y="775.00" font-family="Inter, Arial, sans-serif" font-size="12" fill="#111827" font-weight="700" text-anchor="middle">45</text>
+<rect x="1091.00" y="752.00" width="54.00" height="34.00" fill="rgb(245,115,72)" stroke="none" opacity="0.92" rx="3" ry="3"><title>Loop 26 Threat: 64</title></rect>
+<text x="1118.00" y="775.00" font-family="Inter, Arial, sans-serif" font-size="12" fill="#111827" font-weight="700" text-anchor="middle">64</text>
+<rect x="1148.00" y="752.00" width="54.00" height="34.00" fill="rgb(232,228,152)" stroke="none" opacity="0.92" rx="3" ry="3"><title>Loop 27 Threat: 43</title></rect>
+<text x="1175.00" y="775.00" font-family="Inter, Arial, sans-serif" font-size="12" fill="#111827" font-weight="700" text-anchor="middle">43</text>
+<rect x="1205.00" y="752.00" width="54.00" height="34.00" fill="rgb(246,135,86)" stroke="none" opacity="0.92" rx="3" ry="3"><title>Loop 28 Threat: 61</title></rect>
+<text x="1232.00" y="775.00" font-family="Inter, Arial, sans-serif" font-size="12" fill="#111827" font-weight="700" text-anchor="middle">61</text>
+<rect x="1262.00" y="752.00" width="54.00" height="34.00" fill="rgb(60,165,92)" stroke="none" opacity="0.92" rx="3" ry="3"><title>Loop 29 Threat: 28</title></rect>
+<text x="1289.00" y="775.00" font-family="Inter, Arial, sans-serif" font-size="12" fill="#111827" font-weight="700" text-anchor="middle">28</text>
+<rect x="1319.00" y="752.00" width="54.00" height="34.00" fill="rgb(49,160,88)" stroke="none" opacity="0.92" rx="3" ry="3"><title>Loop 30 Threat: 27</title></rect>
+<text x="1346.00" y="775.00" font-family="Inter, Arial, sans-serif" font-size="12" fill="#111827" font-weight="700" text-anchor="middle">27</text>
+<text x="110.00" y="817.00" font-family="Inter, Arial, sans-serif" font-size="13" fill="#374151" font-weight="600" text-anchor="start">Detection</text>
+<rect x="236.00" y="792.00" width="54.00" height="34.00" fill="rgb(245,122,76)" stroke="none" opacity="0.92" rx="3" ry="3"><title>Loop 11 Detection: 63</title></rect>
+<text x="263.00" y="815.00" font-family="Inter, Arial, sans-serif" font-size="12" fill="#111827" font-weight="700" text-anchor="middle">63</text>
+<rect x="293.00" y="792.00" width="54.00" height="34.00" fill="rgb(129,190,116)" stroke="none" opacity="0.92" rx="3" ry="3"><title>Loop 12 Detection: 34</title></rect>
+<text x="320.00" y="815.00" font-family="Inter, Arial, sans-serif" font-size="12" fill="#111827" font-weight="700" text-anchor="middle">34</text>
+<rect x="350.00" y="792.00" width="54.00" height="34.00" fill="rgb(244,109,67)" stroke="none" opacity="0.92" rx="3" ry="3"><title>Loop 13 Detection: 65</title></rect>
+<text x="377.00" y="815.00" font-family="Inter, Arial, sans-serif" font-size="12" fill="#111827" font-weight="700" text-anchor="middle">65</text>
+<rect x="407.00" y="792.00" width="54.00" height="34.00" fill="rgb(232,228,152)" stroke="none" opacity="0.92" rx="3" ry="3"><title>Loop 14 Detection: 43</title></rect>
+<text x="434.00" y="815.00" font-family="Inter, Arial, sans-serif" font-size="12" fill="#111827" font-weight="700" text-anchor="middle">43</text>
+<rect x="464.00" y="792.00" width="54.00" height="34.00" fill="rgb(106,182,108)" stroke="none" opacity="0.92" rx="3" ry="3"><title>Loop 15 Detection: 32</title></rect>
+<text x="491.00" y="815.00" font-family="Inter, Arial, sans-serif" font-size="12" fill="#111827" font-weight="700" text-anchor="middle">32</text>
+<rect x="521.00" y="792.00" width="54.00" height="34.00" fill="rgb(244,233,156)" stroke="none" opacity="0.92" rx="3" ry="3"><title>Loop 16 Detection: 44</title></rect>
+<text x="548.00" y="815.00" font-family="Inter, Arial, sans-serif" font-size="12" fill="#111827" font-weight="700" text-anchor="middle">44</text>
+<rect x="578.00" y="792.00" width="54.00" height="34.00" fill="rgb(106,182,108)" stroke="none" opacity="0.92" rx="3" ry="3"><title>Loop 17 Detection: 32</title></rect>
+<text x="605.00" y="815.00" font-family="Inter, Arial, sans-serif" font-size="12" fill="#111827" font-weight="700" text-anchor="middle">32</text>
+<rect x="635.00" y="792.00" width="54.00" height="34.00" fill="rgb(216,71,57)" stroke="none" opacity="0.92" rx="3" ry="3"><title>Loop 18 Detection: 72</title></rect>
+<text x="662.00" y="815.00" font-family="Inter, Arial, sans-serif" font-size="12" fill="#111827" font-weight="700" text-anchor="middle">72</text>
+<rect x="692.00" y="792.00" width="54.00" height="34.00" fill="rgb(95,178,104)" stroke="none" opacity="0.92" rx="3" ry="3"><title>Loop 19 Detection: 31</title></rect>
+<text x="719.00" y="815.00" font-family="Inter, Arial, sans-serif" font-size="12" fill="#111827" font-weight="700" text-anchor="middle">31</text>
+<rect x="749.00" y="792.00" width="54.00" height="34.00" fill="rgb(245,122,76)" stroke="none" opacity="0.92" rx="3" ry="3"><title>Loop 20 Detection: 63</title></rect>
+<text x="776.00" y="815.00" font-family="Inter, Arial, sans-serif" font-size="12" fill="#111827" font-weight="700" text-anchor="middle">63</text>
+<rect x="806.00" y="792.00" width="54.00" height="34.00" fill="rgb(232,228,152)" stroke="none" opacity="0.92" rx="3" ry="3"><title>Loop 21 Detection: 43</title></rect>
+<text x="833.00" y="815.00" font-family="Inter, Arial, sans-serif" font-size="12" fill="#111827" font-weight="700" text-anchor="middle">43</text>
+<rect x="863.00" y="792.00" width="54.00" height="34.00" fill="rgb(26,152,80)" stroke="none" opacity="0.92" rx="3" ry="3"><title>Loop 22 Detection: 18</title></rect>
+<text x="890.00" y="815.00" font-family="Inter, Arial, sans-serif" font-size="12" fill="#111827" font-weight="700" text-anchor="middle">18</text>
+<rect x="920.00" y="792.00" width="54.00" height="34.00" fill="rgb(246,128,81)" stroke="none" opacity="0.92" rx="3" ry="3"><title>Loop 23 Detection: 62</title></rect>
+<text x="947.00" y="815.00" font-family="Inter, Arial, sans-serif" font-size="12" fill="#111827" font-weight="700" text-anchor="middle">62</text>
+<rect x="977.00" y="792.00" width="54.00" height="34.00" fill="rgb(232,93,63)" stroke="none" opacity="0.92" rx="3" ry="3"><title>Loop 24 Detection: 68</title></rect>
+<text x="1004.00" y="815.00" font-family="Inter, Arial, sans-serif" font-size="12" fill="#111827" font-weight="700" text-anchor="middle">68</text>
+<rect x="1034.00" y="792.00" width="54.00" height="34.00" fill="rgb(175,207,132)" stroke="none" opacity="0.92" rx="3" ry="3"><title>Loop 25 Detection: 38</title></rect>
+<text x="1061.00" y="815.00" font-family="Inter, Arial, sans-serif" font-size="12" fill="#111827" font-weight="700" text-anchor="middle">38</text>
+<rect x="1091.00" y="792.00" width="54.00" height="34.00" fill="rgb(106,182,108)" stroke="none" opacity="0.92" rx="3" ry="3"><title>Loop 26 Detection: 32</title></rect>
+<text x="1118.00" y="815.00" font-family="Inter, Arial, sans-serif" font-size="12" fill="#111827" font-weight="700" text-anchor="middle">32</text>
+<rect x="1148.00" y="792.00" width="54.00" height="34.00" fill="rgb(26,152,80)" stroke="none" opacity="0.92" rx="3" ry="3"><title>Loop 27 Detection: 24</title></rect>
+<text x="1175.00" y="815.00" font-family="Inter, Arial, sans-serif" font-size="12" fill="#111827" font-weight="700" text-anchor="middle">24</text>
+<rect x="1205.00" y="792.00" width="54.00" height="34.00" fill="rgb(60,165,92)" stroke="none" opacity="0.92" rx="3" ry="3"><title>Loop 28 Detection: 28</title></rect>
+<text x="1232.00" y="815.00" font-family="Inter, Arial, sans-serif" font-size="12" fill="#111827" font-weight="700" text-anchor="middle">28</text>
+<rect x="1262.00" y="792.00" width="54.00" height="34.00" fill="rgb(244,233,156)" stroke="none" opacity="0.92" rx="3" ry="3"><title>Loop 29 Detection: 44</title></rect>
+<text x="1289.00" y="815.00" font-family="Inter, Arial, sans-serif" font-size="12" fill="#111827" font-weight="700" text-anchor="middle">44</text>
+<rect x="1319.00" y="792.00" width="54.00" height="34.00" fill="rgb(254,231,155)" stroke="none" opacity="0.92" rx="3" ry="3"><title>Loop 30 Detection: 46</title></rect>
+<text x="1346.00" y="815.00" font-family="Inter, Arial, sans-serif" font-size="12" fill="#111827" font-weight="700" text-anchor="middle">46</text>
+<text x="110.00" y="857.00" font-family="Inter, Arial, sans-serif" font-size="13" fill="#374151" font-weight="600" text-anchor="start">Network</text>
+<rect x="236.00" y="832.00" width="54.00" height="34.00" fill="rgb(246,128,81)" stroke="none" opacity="0.92" rx="3" ry="3"><title>Loop 11 Network: 62</title></rect>
+<text x="263.00" y="855.00" font-family="Inter, Arial, sans-serif" font-size="12" fill="#111827" font-weight="700" text-anchor="middle">62</text>
+<rect x="293.00" y="832.00" width="54.00" height="34.00" fill="rgb(26,152,80)" stroke="none" opacity="0.92" rx="3" ry="3"><title>Loop 12 Network: 24</title></rect>
+<text x="320.00" y="855.00" font-family="Inter, Arial, sans-serif" font-size="12" fill="#111827" font-weight="700" text-anchor="middle">24</text>
+<rect x="350.00" y="832.00" width="54.00" height="34.00" fill="rgb(232,93,63)" stroke="none" opacity="0.92" rx="3" ry="3"><title>Loop 13 Network: 68</title></rect>
+<text x="377.00" y="855.00" font-family="Inter, Arial, sans-serif" font-size="12" fill="#111827" font-weight="700" text-anchor="middle">68</text>
+<rect x="407.00" y="832.00" width="54.00" height="34.00" fill="rgb(175,207,132)" stroke="none" opacity="0.92" rx="3" ry="3"><title>Loop 14 Network: 38</title></rect>
+<text x="434.00" y="855.00" font-family="Inter, Arial, sans-serif" font-size="12" fill="#111827" font-weight="700" text-anchor="middle">38</text>
+<rect x="464.00" y="832.00" width="54.00" height="34.00" fill="rgb(106,182,108)" stroke="none" opacity="0.92" rx="3" ry="3"><title>Loop 15 Network: 32</title></rect>
+<text x="491.00" y="855.00" font-family="Inter, Arial, sans-serif" font-size="12" fill="#111827" font-weight="700" text-anchor="middle">32</text>
+<rect x="521.00" y="832.00" width="54.00" height="34.00" fill="rgb(129,190,116)" stroke="none" opacity="0.92" rx="3" ry="3"><title>Loop 16 Network: 34</title></rect>
+<text x="548.00" y="855.00" font-family="Inter, Arial, sans-serif" font-size="12" fill="#111827" font-weight="700" text-anchor="middle">34</text>
+<rect x="578.00" y="832.00" width="54.00" height="34.00" fill="rgb(26,152,80)" stroke="none" opacity="0.92" rx="3" ry="3"><title>Loop 17 Network: 18</title></rect>
+<text x="605.00" y="855.00" font-family="Inter, Arial, sans-serif" font-size="12" fill="#111827" font-weight="700" text-anchor="middle">18</text>
+<rect x="635.00" y="832.00" width="54.00" height="34.00" fill="rgb(26,152,80)" stroke="none" opacity="0.92" rx="3" ry="3"><title>Loop 18 Network: 20</title></rect>
+<text x="662.00" y="855.00" font-family="Inter, Arial, sans-serif" font-size="12" fill="#111827" font-weight="700" text-anchor="middle">20</text>
+<rect x="692.00" y="832.00" width="54.00" height="34.00" fill="rgb(60,165,92)" stroke="none" opacity="0.92" rx="3" ry="3"><title>Loop 19 Network: 28</title></rect>
+<text x="719.00" y="855.00" font-family="Inter, Arial, sans-serif" font-size="12" fill="#111827" font-weight="700" text-anchor="middle">28</text>
+<rect x="749.00" y="832.00" width="54.00" height="34.00" fill="rgb(60,165,92)" stroke="none" opacity="0.92" rx="3" ry="3"><title>Loop 20 Network: 28</title></rect>
+<text x="776.00" y="855.00" font-family="Inter, Arial, sans-serif" font-size="12" fill="#111827" font-weight="700" text-anchor="middle">28</text>
+<rect x="806.00" y="832.00" width="54.00" height="34.00" fill="rgb(236,98,64)" stroke="none" opacity="0.92" rx="3" ry="3"><title>Loop 21 Network: 67</title></rect>
+<text x="833.00" y="855.00" font-family="Inter, Arial, sans-serif" font-size="12" fill="#111827" font-weight="700" text-anchor="middle">67</text>
+<rect x="863.00" y="832.00" width="54.00" height="34.00" fill="rgb(72,169,96)" stroke="none" opacity="0.92" rx="3" ry="3"><title>Loop 22 Network: 29</title></rect>
+<text x="890.00" y="855.00" font-family="Inter, Arial, sans-serif" font-size="12" fill="#111827" font-weight="700" text-anchor="middle">29</text>
+<rect x="920.00" y="832.00" width="54.00" height="34.00" fill="rgb(49,160,88)" stroke="none" opacity="0.92" rx="3" ry="3"><title>Loop 23 Network: 27</title></rect>
+<text x="947.00" y="855.00" font-family="Inter, Arial, sans-serif" font-size="12" fill="#111827" font-weight="700" text-anchor="middle">27</text>
+<rect x="977.00" y="832.00" width="54.00" height="34.00" fill="rgb(253,211,141)" stroke="none" opacity="0.92" rx="3" ry="3"><title>Loop 24 Network: 49</title></rect>
+<text x="1004.00" y="855.00" font-family="Inter, Arial, sans-serif" font-size="12" fill="#111827" font-weight="700" text-anchor="middle">49</text>
+<rect x="1034.00" y="832.00" width="54.00" height="34.00" fill="rgb(232,93,63)" stroke="none" opacity="0.92" rx="3" ry="3"><title>Loop 25 Network: 68</title></rect>
+<text x="1061.00" y="855.00" font-family="Inter, Arial, sans-serif" font-size="12" fill="#111827" font-weight="700" text-anchor="middle">68</text>
+<rect x="1091.00" y="832.00" width="54.00" height="34.00" fill="rgb(175,207,132)" stroke="none" opacity="0.92" rx="3" ry="3"><title>Loop 26 Network: 38</title></rect>
+<text x="1118.00" y="855.00" font-family="Inter, Arial, sans-serif" font-size="12" fill="#111827" font-weight="700" text-anchor="middle">38</text>
+<rect x="1148.00" y="832.00" width="54.00" height="34.00" fill="rgb(208,60,54)" stroke="none" opacity="0.92" rx="3" ry="3"><title>Loop 27 Network: 74</title></rect>
+<text x="1175.00" y="855.00" font-family="Inter, Arial, sans-serif" font-size="12" fill="#111827" font-weight="700" text-anchor="middle">74</text>
+<rect x="1205.00" y="832.00" width="54.00" height="34.00" fill="rgb(72,169,96)" stroke="none" opacity="0.92" rx="3" ry="3"><title>Loop 28 Network: 29</title></rect>
+<text x="1232.00" y="855.00" font-family="Inter, Arial, sans-serif" font-size="12" fill="#111827" font-weight="700" text-anchor="middle">29</text>
+<rect x="1262.00" y="832.00" width="54.00" height="34.00" fill="rgb(248,160,104)" stroke="none" opacity="0.92" rx="3" ry="3"><title>Loop 29 Network: 57</title></rect>
+<text x="1289.00" y="855.00" font-family="Inter, Arial, sans-serif" font-size="12" fill="#111827" font-weight="700" text-anchor="middle">57</text>
+<rect x="1319.00" y="832.00" width="54.00" height="34.00" fill="rgb(60,165,92)" stroke="none" opacity="0.92" rx="3" ry="3"><title>Loop 30 Network: 28</title></rect>
+<text x="1346.00" y="855.00" font-family="Inter, Arial, sans-serif" font-size="12" fill="#111827" font-weight="700" text-anchor="middle">28</text>
+<text x="110.00" y="897.00" font-family="Inter, Arial, sans-serif" font-size="13" fill="#374151" font-weight="600" text-anchor="start">Host/EDR</text>
+<rect x="236.00" y="872.00" width="54.00" height="34.00" fill="rgb(95,178,104)" stroke="none" opacity="0.92" rx="3" ry="3"><title>Loop 11 Host/EDR: 31</title></rect>
+<text x="263.00" y="895.00" font-family="Inter, Arial, sans-serif" font-size="12" fill="#111827" font-weight="700" text-anchor="middle">31</text>
+<rect x="293.00" y="872.00" width="54.00" height="34.00" fill="rgb(253,218,146)" stroke="none" opacity="0.92" rx="3" ry="3"><title>Loop 12 Host/EDR: 48</title></rect>
+<text x="320.00" y="895.00" font-family="Inter, Arial, sans-serif" font-size="12" fill="#111827" font-weight="700" text-anchor="middle">48</text>
+<rect x="350.00" y="872.00" width="54.00" height="34.00" fill="rgb(253,218,146)" stroke="none" opacity="0.92" rx="3" ry="3"><title>Loop 13 Host/EDR: 48</title></rect>
+<text x="377.00" y="895.00" font-family="Inter, Arial, sans-serif" font-size="12" fill="#111827" font-weight="700" text-anchor="middle">48</text>
+<rect x="407.00" y="872.00" width="54.00" height="34.00" fill="rgb(245,122,76)" stroke="none" opacity="0.92" rx="3" ry="3"><title>Loop 14 Host/EDR: 63</title></rect>
+<text x="434.00" y="895.00" font-family="Inter, Arial, sans-serif" font-size="12" fill="#111827" font-weight="700" text-anchor="middle">63</text>
+<rect x="464.00" y="872.00" width="54.00" height="34.00" fill="rgb(245,115,72)" stroke="none" opacity="0.92" rx="3" ry="3"><title>Loop 15 Host/EDR: 64</title></rect>
+<text x="491.00" y="895.00" font-family="Inter, Arial, sans-serif" font-size="12" fill="#111827" font-weight="700" text-anchor="middle">64</text>
+<rect x="521.00" y="872.00" width="54.00" height="34.00" fill="rgb(106,182,108)" stroke="none" opacity="0.92" rx="3" ry="3"><title>Loop 16 Host/EDR: 32</title></rect>
+<text x="548.00" y="895.00" font-family="Inter, Arial, sans-serif" font-size="12" fill="#111827" font-weight="700" text-anchor="middle">32</text>
+<rect x="578.00" y="872.00" width="54.00" height="34.00" fill="rgb(240,104,66)" stroke="none" opacity="0.92" rx="3" ry="3"><title>Loop 17 Host/EDR: 66</title></rect>
+<text x="605.00" y="895.00" font-family="Inter, Arial, sans-serif" font-size="12" fill="#111827" font-weight="700" text-anchor="middle">66</text>
+<rect x="635.00" y="872.00" width="54.00" height="34.00" fill="rgb(250,173,114)" stroke="none" opacity="0.92" rx="3" ry="3"><title>Loop 18 Host/EDR: 55</title></rect>
+<text x="662.00" y="895.00" font-family="Inter, Arial, sans-serif" font-size="12" fill="#111827" font-weight="700" text-anchor="middle">55</text>
+<rect x="692.00" y="872.00" width="54.00" height="34.00" fill="rgb(246,128,81)" stroke="none" opacity="0.92" rx="3" ry="3"><title>Loop 19 Host/EDR: 62</title></rect>
+<text x="719.00" y="895.00" font-family="Inter, Arial, sans-serif" font-size="12" fill="#111827" font-weight="700" text-anchor="middle">62</text>
+<rect x="749.00" y="872.00" width="54.00" height="34.00" fill="rgb(253,211,141)" stroke="none" opacity="0.92" rx="3" ry="3"><title>Loop 20 Host/EDR: 49</title></rect>
+<text x="776.00" y="895.00" font-family="Inter, Arial, sans-serif" font-size="12" fill="#111827" font-weight="700" text-anchor="middle">49</text>
+<rect x="806.00" y="872.00" width="54.00" height="34.00" fill="rgb(216,71,57)" stroke="none" opacity="0.92" rx="3" ry="3"><title>Loop 21 Host/EDR: 72</title></rect>
+<text x="833.00" y="895.00" font-family="Inter, Arial, sans-serif" font-size="12" fill="#111827" font-weight="700" text-anchor="middle">72</text>
+<rect x="863.00" y="872.00" width="54.00" height="34.00" fill="rgb(60,165,92)" stroke="none" opacity="0.92" rx="3" ry="3"><title>Loop 22 Host/EDR: 28</title></rect>
+<text x="890.00" y="895.00" font-family="Inter, Arial, sans-serif" font-size="12" fill="#111827" font-weight="700" text-anchor="middle">28</text>
+<rect x="920.00" y="872.00" width="54.00" height="34.00" fill="rgb(129,190,116)" stroke="none" opacity="0.92" rx="3" ry="3"><title>Loop 23 Host/EDR: 34</title></rect>
+<text x="947.00" y="895.00" font-family="Inter, Arial, sans-serif" font-size="12" fill="#111827" font-weight="700" text-anchor="middle">34</text>
+<rect x="977.00" y="872.00" width="54.00" height="34.00" fill="rgb(175,207,132)" stroke="none" opacity="0.92" rx="3" ry="3"><title>Loop 24 Host/EDR: 38</title></rect>
+<text x="1004.00" y="895.00" font-family="Inter, Arial, sans-serif" font-size="12" fill="#111827" font-weight="700" text-anchor="middle">38</text>
+<rect x="1034.00" y="872.00" width="54.00" height="34.00" fill="rgb(236,98,64)" stroke="none" opacity="0.92" rx="3" ry="3"><title>Loop 25 Host/EDR: 67</title></rect>
+<text x="1061.00" y="895.00" font-family="Inter, Arial, sans-serif" font-size="12" fill="#111827" font-weight="700" text-anchor="middle">67</text>
+<rect x="1091.00" y="872.00" width="54.00" height="34.00" fill="rgb(118,186,112)" stroke="none" opacity="0.92" rx="3" ry="3"><title>Loop 26 Host/EDR: 33</title></rect>
+<text x="1118.00" y="895.00" font-family="Inter, Arial, sans-serif" font-size="12" fill="#111827" font-weight="700" text-anchor="middle">33</text>
+<rect x="1148.00" y="872.00" width="54.00" height="34.00" fill="rgb(83,173,100)" stroke="none" opacity="0.92" rx="3" ry="3"><title>Loop 27 Host/EDR: 30</title></rect>
+<text x="1175.00" y="895.00" font-family="Inter, Arial, sans-serif" font-size="12" fill="#111827" font-weight="700" text-anchor="middle">30</text>
+<rect x="1205.00" y="872.00" width="54.00" height="34.00" fill="rgb(245,115,72)" stroke="none" opacity="0.92" rx="3" ry="3"><title>Loop 28 Host/EDR: 64</title></rect>
+<text x="1232.00" y="895.00" font-family="Inter, Arial, sans-serif" font-size="12" fill="#111827" font-weight="700" text-anchor="middle">64</text>
+<rect x="1262.00" y="872.00" width="54.00" height="34.00" fill="rgb(245,115,72)" stroke="none" opacity="0.92" rx="3" ry="3"><title>Loop 29 Host/EDR: 64</title></rect>
+<text x="1289.00" y="895.00" font-family="Inter, Arial, sans-serif" font-size="12" fill="#111827" font-weight="700" text-anchor="middle">64</text>
+<rect x="1319.00" y="872.00" width="54.00" height="34.00" fill="rgb(175,207,132)" stroke="none" opacity="0.92" rx="3" ry="3"><title>Loop 30 Host/EDR: 38</title></rect>
+<text x="1346.00" y="895.00" font-family="Inter, Arial, sans-serif" font-size="12" fill="#111827" font-weight="700" text-anchor="middle">38</text>
+<text x="263.00" y="738.00" font-family="Inter, Arial, sans-serif" font-size="11" fill="#6b7280" font-weight="400" text-anchor="middle">11</text>
+<text x="377.00" y="738.00" font-family="Inter, Arial, sans-serif" font-size="11" fill="#6b7280" font-weight="400" text-anchor="middle">13</text>
+<text x="491.00" y="738.00" font-family="Inter, Arial, sans-serif" font-size="11" fill="#6b7280" font-weight="400" text-anchor="middle">15</text>
+<text x="605.00" y="738.00" font-family="Inter, Arial, sans-serif" font-size="11" fill="#6b7280" font-weight="400" text-anchor="middle">17</text>
+<text x="719.00" y="738.00" font-family="Inter, Arial, sans-serif" font-size="11" fill="#6b7280" font-weight="400" text-anchor="middle">19</text>
+<text x="833.00" y="738.00" font-family="Inter, Arial, sans-serif" font-size="11" fill="#6b7280" font-weight="400" text-anchor="middle">21</text>
+<text x="947.00" y="738.00" font-family="Inter, Arial, sans-serif" font-size="11" fill="#6b7280" font-weight="400" text-anchor="middle">23</text>
+<text x="1061.00" y="738.00" font-family="Inter, Arial, sans-serif" font-size="11" fill="#6b7280" font-weight="400" text-anchor="middle">25</text>
+<text x="1175.00" y="738.00" font-family="Inter, Arial, sans-serif" font-size="11" fill="#6b7280" font-weight="400" text-anchor="middle">27</text>
+<text x="1289.00" y="738.00" font-family="Inter, Arial, sans-serif" font-size="11" fill="#6b7280" font-weight="400" text-anchor="middle">29</text>
+<text x="1346.00" y="738.00" font-family="Inter, Arial, sans-serif" font-size="11" fill="#6b7280" font-weight="400" text-anchor="middle">30</text>
+<text x="86.00" y="998.00" font-family="Inter, Arial, sans-serif" font-size="20" fill="#111827" font-weight="700" text-anchor="start">3. Loop-to-loop change in blind average</text>
+<text x="496.00" y="998.00" font-family="Inter, Arial, sans-serif" font-size="13" fill="#6b7280" font-weight="400" text-anchor="start">Negative bars are improvements; positive bars are regressions.</text>
+<rect x="86.00" y="1030.00" width="1320.00" height="275.00" fill="#ffffff" stroke="#e5e7eb" opacity="1.0" rx="8" ry="8"/>
+<line x1="130.00" y1="1167.50" x2="1362.00" y2="1167.50" stroke="#6b7280" stroke-width="1.4" opacity="1.0"/>
+<rect x="138.00" y="1159.48" width="47.74" height="8.02" fill="#dc2626" stroke="none" opacity="0.84" rx="2" ry="2"><title>Loop 11: delta +2.75</title></rect>
+<text x="161.87" y="1287.00" font-family="Inter, Arial, sans-serif" font-size="11" fill="#6b7280" font-weight="400" text-anchor="middle">11</text>
+<rect x="199.20" y="1167.50" width="47.74" height="31.35" fill="#16a34a" stroke="none" opacity="0.84" rx="2" ry="2"><title>Loop 12: delta -10.75</title></rect>
+<rect x="260.40" y="1100.43" width="47.74" height="67.07" fill="#dc2626" stroke="none" opacity="0.84" rx="2" ry="2"><title>Loop 13: delta +23.00</title></rect>
+<text x="284.27" y="1287.00" font-family="Inter, Arial, sans-serif" font-size="11" fill="#6b7280" font-weight="400" text-anchor="middle">13</text>
+<rect x="321.60" y="1167.50" width="47.74" height="25.52" fill="#16a34a" stroke="none" opacity="0.84" rx="2" ry="2"><title>Loop 14: delta -8.75</title></rect>
+<rect x="382.80" y="1167.50" width="47.74" height="37.18" fill="#16a34a" stroke="none" opacity="0.84" rx="2" ry="2"><title>Loop 15: delta -12.75</title></rect>
+<text x="406.67" y="1287.00" font-family="Inter, Arial, sans-serif" font-size="11" fill="#6b7280" font-weight="400" text-anchor="middle">15</text>
+<rect x="444.00" y="1167.50" width="47.74" height="2.92" fill="#16a34a" stroke="none" opacity="0.84" rx="2" ry="2"><title>Loop 16: delta -1.00</title></rect>
+<rect x="505.20" y="1167.50" width="47.74" height="2.19" fill="#16a34a" stroke="none" opacity="0.84" rx="2" ry="2"><title>Loop 17: delta -0.75</title></rect>
+<text x="529.07" y="1287.00" font-family="Inter, Arial, sans-serif" font-size="11" fill="#6b7280" font-weight="400" text-anchor="middle">17</text>
+<rect x="566.40" y="1138.34" width="47.74" height="29.16" fill="#dc2626" stroke="none" opacity="0.84" rx="2" ry="2"><title>Loop 18: delta +10.00</title></rect>
+<rect x="627.60" y="1167.50" width="47.74" height="29.89" fill="#16a34a" stroke="none" opacity="0.84" rx="2" ry="2"><title>Loop 19: delta -10.25</title></rect>
+<text x="651.47" y="1287.00" font-family="Inter, Arial, sans-serif" font-size="11" fill="#6b7280" font-weight="400" text-anchor="middle">19</text>
+<rect x="688.80" y="1130.32" width="47.74" height="37.18" fill="#dc2626" stroke="none" opacity="0.84" rx="2" ry="2"><title>Loop 20: delta +12.75</title></rect>
+<rect x="750.00" y="1141.98" width="47.74" height="25.52" fill="#dc2626" stroke="none" opacity="0.84" rx="2" ry="2"><title>Loop 21: delta +8.75</title></rect>
+<text x="773.87" y="1287.00" font-family="Inter, Arial, sans-serif" font-size="11" fill="#6b7280" font-weight="400" text-anchor="middle">21</text>
+<rect x="811.20" y="1167.50" width="47.74" height="95.50" fill="#16a34a" stroke="none" opacity="0.84" rx="2" ry="2"><title>Loop 22: delta -32.75</title></rect>
+<rect x="872.40" y="1120.11" width="47.74" height="47.39" fill="#dc2626" stroke="none" opacity="0.84" rx="2" ry="2"><title>Loop 23: delta +16.25</title></rect>
+<text x="896.27" y="1287.00" font-family="Inter, Arial, sans-serif" font-size="11" fill="#6b7280" font-weight="400" text-anchor="middle">23</text>
+<rect x="933.60" y="1146.36" width="47.74" height="21.14" fill="#dc2626" stroke="none" opacity="0.84" rx="2" ry="2"><title>Loop 24: delta +7.25</title></rect>
+<rect x="994.80" y="1154.38" width="47.74" height="13.12" fill="#dc2626" stroke="none" opacity="0.84" rx="2" ry="2"><title>Loop 25: delta +4.50</title></rect>
+<text x="1018.67" y="1287.00" font-family="Inter, Arial, sans-serif" font-size="11" fill="#6b7280" font-weight="400" text-anchor="middle">25</text>
+<rect x="1056.00" y="1167.50" width="47.74" height="37.18" fill="#16a34a" stroke="none" opacity="0.84" rx="2" ry="2"><title>Loop 26: delta -12.75</title></rect>
+<rect x="1117.20" y="1164.58" width="47.74" height="2.92" fill="#dc2626" stroke="none" opacity="0.84" rx="2" ry="2"><title>Loop 27: delta +1.00</title></rect>
+<text x="1141.07" y="1287.00" font-family="Inter, Arial, sans-serif" font-size="11" fill="#6b7280" font-weight="400" text-anchor="middle">27</text>
+<rect x="1178.40" y="1159.48" width="47.74" height="8.02" fill="#dc2626" stroke="none" opacity="0.84" rx="2" ry="2"><title>Loop 28: delta +2.75</title></rect>
+<rect x="1239.60" y="1159.48" width="47.74" height="8.02" fill="#dc2626" stroke="none" opacity="0.84" rx="2" ry="2"><title>Loop 29: delta +2.75</title></rect>
+<text x="1263.47" y="1287.00" font-family="Inter, Arial, sans-serif" font-size="11" fill="#6b7280" font-weight="400" text-anchor="middle">29</text>
+<rect x="1300.80" y="1167.50" width="47.74" height="39.37" fill="#16a34a" stroke="none" opacity="0.84" rx="2" ry="2"><title>Loop 30: delta -13.50</title></rect>
+<text x="1324.67" y="1287.00" font-family="Inter, Arial, sans-serif" font-size="11" fill="#6b7280" font-weight="400" text-anchor="middle">30</text>
+<text x="130.00" y="1064.00" font-family="Inter, Arial, sans-serif" font-size="12" fill="#374151" font-weight="400" text-anchor="start">Max regression: loop 13 (+23.00)</text>
+<text x="130.00" y="1086.00" font-family="Inter, Arial, sans-serif" font-size="12" fill="#374151" font-weight="400" text-anchor="start">Max recovery: loop 22 (-32.75)</text>
+<text x="86.00" y="1358.00" font-family="Inter, Arial, sans-serif" font-size="20" fill="#111827" font-weight="700" text-anchor="start">4. Reviewer disagreement band (#6)</text>
+<text x="431.00" y="1358.00" font-family="Inter, Arial, sans-serif" font-size="13" fill="#6b7280" font-weight="400" text-anchor="start">Top line is max reviewer score, bottom line min reviewer score, blue line is spread.</text>
+<rect x="86.00" y="1390.00" width="1320.00" height="285.00" fill="#ffffff" stroke="#e5e7eb" opacity="1.0" rx="8" ry="8"/>
+<line x1="130.00" y1="1637.00" x2="1362.00" y2="1637.00" stroke="#e5e7eb" stroke-width="1.0" opacity="1.0"/>
+<text x="120.00" y="1641.00" font-family="Inter, Arial, sans-serif" font-size="11" fill="#6b7280" font-weight="400" text-anchor="end">0</text>
+<line x1="130.00" y1="1592.40" x2="1362.00" y2="1592.40" stroke="#e5e7eb" stroke-width="1.0" opacity="1.0"/>
+<text x="120.00" y="1596.40" font-family="Inter, Arial, sans-serif" font-size="11" fill="#6b7280" font-weight="400" text-anchor="end">20</text>
+<line x1="130.00" y1="1547.80" x2="1362.00" y2="1547.80" stroke="#e5e7eb" stroke-width="1.0" opacity="1.0"/>
+<text x="120.00" y="1551.80" font-family="Inter, Arial, sans-serif" font-size="11" fill="#6b7280" font-weight="400" text-anchor="end">40</text>
+<line x1="130.00" y1="1503.20" x2="1362.00" y2="1503.20" stroke="#e5e7eb" stroke-width="1.0" opacity="1.0"/>
+<text x="120.00" y="1507.20" font-family="Inter, Arial, sans-serif" font-size="11" fill="#6b7280" font-weight="400" text-anchor="end">60</text>
+<line x1="130.00" y1="1458.60" x2="1362.00" y2="1458.60" stroke="#e5e7eb" stroke-width="1.0" opacity="1.0"/>
+<text x="120.00" y="1462.60" font-family="Inter, Arial, sans-serif" font-size="11" fill="#6b7280" font-weight="400" text-anchor="end">80</text>
+<line x1="130.00" y1="1414.00" x2="1362.00" y2="1414.00" stroke="#e5e7eb" stroke-width="1.0" opacity="1.0"/>
+<text x="120.00" y="1418.00" font-family="Inter, Arial, sans-serif" font-size="11" fill="#6b7280" font-weight="400" text-anchor="end">100</text>
+<path d="M 130.00 1496.51 L 194.84 1529.96 L 259.68 1485.36 L 324.53 1489.82 L 389.37 1494.28 L 454.21 1536.65 L 519.05 1489.82 L 583.89 1476.44 L 648.74 1498.74 L 713.58 1496.51 L 778.42 1476.44 L 843.26 1567.87 L 908.11 1498.74 L 972.95 1485.36 L 1037.79 1485.36 L 1102.63 1494.28 L 1167.47 1471.98 L 1232.32 1494.28 L 1297.16 1494.28 L 1362.00 1534.42" fill="none" stroke="#991b1b" stroke-width="2.6" opacity="1.0" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M 130.00 1567.87 L 194.84 1583.48 L 259.68 1529.96 L 324.53 1552.26 L 389.37 1567.87 L 454.21 1565.64 L 519.05 1596.86 L 583.89 1592.40 L 648.74 1574.56 L 713.58 1574.56 L 778.42 1541.11 L 843.26 1596.86 L 908.11 1576.79 L 972.95 1552.26 L 1037.79 1552.26 L 1102.63 1565.64 L 1167.47 1583.48 L 1232.32 1574.56 L 1297.16 1574.56 L 1362.00 1576.79" fill="none" stroke="#166534" stroke-width="2.6" opacity="1.0" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M 130.00 1565.64 L 194.84 1583.48 L 259.68 1592.40 L 324.53 1574.56 L 389.37 1563.41 L 454.21 1608.01 L 519.05 1529.96 L 583.89 1521.04 L 648.74 1561.18 L 713.58 1558.95 L 778.42 1572.33 L 843.26 1608.01 L 908.11 1558.95 L 972.95 1570.10 L 1037.79 1570.10 L 1102.63 1565.64 L 1167.47 1525.50 L 1232.32 1556.72 L 1297.16 1556.72 L 1362.00 1594.63" fill="none" stroke="#2563eb" stroke-width="2.8" opacity="1.0" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="6 5"/>
+<circle cx="130.00" cy="1565.64" r="4" fill="#ffffff" stroke="#2563eb" stroke-width="2"><title>Loop 11 reviewer spread: 32</title></circle>
+<circle cx="194.84" cy="1583.48" r="4" fill="#ffffff" stroke="#2563eb" stroke-width="2"><title>Loop 12 reviewer spread: 24</title></circle>
+<circle cx="259.68" cy="1592.40" r="4" fill="#ffffff" stroke="#2563eb" stroke-width="2"><title>Loop 13 reviewer spread: 20</title></circle>
+<circle cx="324.53" cy="1574.56" r="4" fill="#ffffff" stroke="#2563eb" stroke-width="2"><title>Loop 14 reviewer spread: 28</title></circle>
+<circle cx="389.37" cy="1563.41" r="4" fill="#ffffff" stroke="#2563eb" stroke-width="2"><title>Loop 15 reviewer spread: 33</title></circle>
+<circle cx="454.21" cy="1608.01" r="4" fill="#ffffff" stroke="#2563eb" stroke-width="2"><title>Loop 16 reviewer spread: 13</title></circle>
+<circle cx="519.05" cy="1529.96" r="4" fill="#ffffff" stroke="#2563eb" stroke-width="2"><title>Loop 17 reviewer spread: 48</title></circle>
+<circle cx="583.89" cy="1521.04" r="4" fill="#ffffff" stroke="#2563eb" stroke-width="2"><title>Loop 18 reviewer spread: 52</title></circle>
+<circle cx="648.74" cy="1561.18" r="4" fill="#ffffff" stroke="#2563eb" stroke-width="2"><title>Loop 19 reviewer spread: 34</title></circle>
+<circle cx="713.58" cy="1558.95" r="4" fill="#ffffff" stroke="#2563eb" stroke-width="2"><title>Loop 20 reviewer spread: 35</title></circle>
+<circle cx="778.42" cy="1572.33" r="4" fill="#ffffff" stroke="#2563eb" stroke-width="2"><title>Loop 21 reviewer spread: 29</title></circle>
+<circle cx="843.26" cy="1608.01" r="4" fill="#ffffff" stroke="#2563eb" stroke-width="2"><title>Loop 22 reviewer spread: 13</title></circle>
+<circle cx="908.11" cy="1558.95" r="4" fill="#ffffff" stroke="#2563eb" stroke-width="2"><title>Loop 23 reviewer spread: 35</title></circle>
+<circle cx="972.95" cy="1570.10" r="4" fill="#ffffff" stroke="#2563eb" stroke-width="2"><title>Loop 24 reviewer spread: 30</title></circle>
+<circle cx="1037.79" cy="1570.10" r="4" fill="#ffffff" stroke="#2563eb" stroke-width="2"><title>Loop 25 reviewer spread: 30</title></circle>
+<circle cx="1102.63" cy="1565.64" r="4" fill="#ffffff" stroke="#2563eb" stroke-width="2"><title>Loop 26 reviewer spread: 32</title></circle>
+<circle cx="1167.47" cy="1525.50" r="4" fill="#ffffff" stroke="#2563eb" stroke-width="2"><title>Loop 27 reviewer spread: 50</title></circle>
+<circle cx="1232.32" cy="1556.72" r="4" fill="#ffffff" stroke="#2563eb" stroke-width="2"><title>Loop 28 reviewer spread: 36</title></circle>
+<circle cx="1297.16" cy="1556.72" r="4" fill="#ffffff" stroke="#2563eb" stroke-width="2"><title>Loop 29 reviewer spread: 36</title></circle>
+<circle cx="1362.00" cy="1594.63" r="4" fill="#ffffff" stroke="#2563eb" stroke-width="2"><title>Loop 30 reviewer spread: 19</title></circle>
+<text x="130.00" y="1661.00" font-family="Inter, Arial, sans-serif" font-size="11" fill="#6b7280" font-weight="400" text-anchor="middle">11</text>
+<text x="259.68" y="1661.00" font-family="Inter, Arial, sans-serif" font-size="11" fill="#6b7280" font-weight="400" text-anchor="middle">13</text>
+<text x="389.37" y="1661.00" font-family="Inter, Arial, sans-serif" font-size="11" fill="#6b7280" font-weight="400" text-anchor="middle">15</text>
+<text x="519.05" y="1661.00" font-family="Inter, Arial, sans-serif" font-size="11" fill="#6b7280" font-weight="400" text-anchor="middle">17</text>
+<text x="648.74" y="1661.00" font-family="Inter, Arial, sans-serif" font-size="11" fill="#6b7280" font-weight="400" text-anchor="middle">19</text>
+<text x="778.42" y="1661.00" font-family="Inter, Arial, sans-serif" font-size="11" fill="#6b7280" font-weight="400" text-anchor="middle">21</text>
+<text x="908.11" y="1661.00" font-family="Inter, Arial, sans-serif" font-size="11" fill="#6b7280" font-weight="400" text-anchor="middle">23</text>
+<text x="1037.79" y="1661.00" font-family="Inter, Arial, sans-serif" font-size="11" fill="#6b7280" font-weight="400" text-anchor="middle">25</text>
+<text x="1167.47" y="1661.00" font-family="Inter, Arial, sans-serif" font-size="11" fill="#6b7280" font-weight="400" text-anchor="middle">27</text>
+<text x="1297.16" y="1661.00" font-family="Inter, Arial, sans-serif" font-size="11" fill="#6b7280" font-weight="400" text-anchor="middle">29</text>
+<text x="1362.00" y="1661.00" font-family="Inter, Arial, sans-serif" font-size="11" fill="#6b7280" font-weight="400" text-anchor="middle">30</text>
+<line x1="1434.00" y1="1435.00" x2="1462.00" y2="1435.00" stroke="#991b1b" stroke-width="3" opacity="1.0"/>
+<text x="1472.00" y="1440.00" font-family="Inter, Arial, sans-serif" font-size="12" fill="#374151" font-weight="400" text-anchor="start">Max reviewer</text>
+<line x1="1434.00" y1="1465.00" x2="1462.00" y2="1465.00" stroke="#166534" stroke-width="3" opacity="1.0"/>
+<text x="1472.00" y="1470.00" font-family="Inter, Arial, sans-serif" font-size="12" fill="#374151" font-weight="400" text-anchor="start">Min reviewer</text>
+<line x1="1434.00" y1="1495.00" x2="1462.00" y2="1495.00" stroke="#2563eb" stroke-width="3" opacity="1.0" stroke-dasharray="6 5"/>
+<text x="1472.00" y="1500.00" font-family="Inter, Arial, sans-serif" font-size="12" fill="#374151" font-weight="400" text-anchor="start">Spread (#6)</text>
+<text x="1434.00" y="1556.00" font-family="Inter, Arial, sans-serif" font-size="12" fill="#374151" font-weight="400" text-anchor="start">Latest spread: 19</text>
+<text x="1434.00" y="1578.00" font-family="Inter, Arial, sans-serif" font-size="12" fill="#374151" font-weight="400" text-anchor="start">Widest: loop 18 (52)</text>
+<text x="86.00" y="1724.00" font-family="Inter, Arial, sans-serif" font-size="12" fill="#6b7280" font-weight="400" text-anchor="start">Generated from loop scores.json artifacts. Blind scores are synthetic-confidence values; lower is more realistic.</text>
+</svg>

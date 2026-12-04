@@ -27,6 +27,7 @@ Random instance, avoiding GIL contention on shared state.
 """
 
 import hashlib
+import math
 import random
 import uuid
 from collections.abc import Iterator
@@ -41,6 +42,11 @@ _generation_seed: ContextVar[int] = ContextVar(
     "evidenceforge_generation_seed",
     default=DEFAULT_GENERATION_SEED,
 )
+
+
+def sample_lognormal_magnitude(rng: random.Random, median: float, sigma: float) -> float:
+    """Sample a positive non-temporal magnitude from caller-owned entropy."""
+    return rng.lognormvariate(math.log(median), sigma)
 
 
 def current_generation_seed() -> int:

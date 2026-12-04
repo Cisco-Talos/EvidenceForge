@@ -9,6 +9,7 @@ for baseline syslog diversity generation.
 Follows the same cached-loader pattern as dns_registry.py, spawn_rules.py, etc.
 """
 
+from datetime import UTC, datetime
 from typing import Any
 
 from evidenceforge.config import get_activity_directory
@@ -16,6 +17,13 @@ from evidenceforge.config.overlay import extend_list, load_with_overlay
 
 _MESSAGES_PATH = get_activity_directory() / "extra_syslog_messages.yaml"
 _CACHED_DATA: list[dict[str, Any]] | None = None
+
+
+def networkmanager_message_timestamp(ts: datetime) -> str:
+    """Return the source-native NetworkManager bracket timestamp."""
+
+    timestamp = ts if ts.tzinfo is not None else ts.replace(tzinfo=UTC)
+    return f"{timestamp.timestamp():.4f}"
 
 
 def _merge_extra_syslog(default: dict, overlay: dict) -> dict:

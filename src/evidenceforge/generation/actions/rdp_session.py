@@ -64,6 +64,7 @@ from evidenceforge.generation.actions.windows_remote_authentication import (
     WindowsRemoteAuthenticationRequest,
 )
 from evidenceforge.generation.activity.helpers import _get_os_category, _get_rng
+from evidenceforge.generation.activity.network_params import sample_rdp_payload_bytes
 from evidenceforge.generation.activity.timing_profiles import (
     get_timing_window,
     sysmon_envelope_timing,
@@ -82,6 +83,12 @@ from evidenceforge.generation.network_runtime import NetworkTransactionPlan
 from evidenceforge.generation.rdp_sessions import (
     RdpReconnectStateManager,
     RdpSessionAdmissionReceipt,
+)
+from evidenceforge.generation.rdp_target_timing import (
+    RDP_SESSION_MANAGER_READINESS_SECONDS,
+    plan_rdp_target_bootstrap,
+    rdp_target_phase_windows,
+    rdp_target_work_max_seconds,
 )
 from evidenceforge.generation.source_timing import SourceTimingPlanner
 from evidenceforge.generation.state_manager import (
@@ -179,9 +186,15 @@ def rdp_action_deadline_transport_headroom_seconds(
         default_position="after",
         default_class="source_latency",
     )
+    phases = rdp_target_phase_windows()
+    negotiation = timedelta(seconds=max(0.000001, phases.negotiation.max_ms / 1000))
+    readiness = max(
+        timedelta(seconds=RDP_SESSION_MANAGER_READINESS_SECONDS),
+        clock_separation + timedelta(milliseconds=flow_window.max_ms + 25) + negotiation,
+    )
     cross_host_bootstrap_seconds = (
-        clock_separation
-        + timedelta(milliseconds=flow_window.max_ms + 25)
+        readiness
+        + timedelta(seconds=rdp_target_work_max_seconds(phases))
         + timedelta(milliseconds=350, microseconds=2)
     ).total_seconds()
     minimum_transport_seconds = max(60.0, cross_host_bootstrap_seconds)
@@ -558,6 +571,8 @@ class _PreparedRdpLifecycleContinuation:
     source_tag: str
     userinit_identity: ProcessIdentity | None
     userinit_terminate_at: datetime | None
+    session_manager_identity: ProcessIdentity | None = None
+    session_manager_terminate_at: datetime | None = None
     projection_ledger: _RdpTerminalProjectionLedger = field(
         default_factory=_RdpTerminalProjectionLedger,
         compare=False,
@@ -629,8 +644,8 @@ class _PreparedDeferredRdpReconnect:
     identity_capture: NetworkConnectionIdentityCapture
     session_identity: SessionIdentity
     existing_session_patch: ConnectionExistingSessionPatch
-    source_plan: ProcessMaterializationPlan
-    source_session_identity: SessionIdentity
+    source_plan: ProcessMaterializationPlan | None
+    source_session_identity: SessionIdentity | None
     lifecycle_continuation: _PreparedRdpLifecycleContinuation
 
 
@@ -840,6 +855,20 @@ class RdpSessionActionBundle:
             self._request.source_ip,
         )
         source_ip, source_system, source_pid = self._resolve_source(rng, user)
+        visibility = getattr(self._executor.dispatcher, "visibility_engine", None)
+        if visibility is not None and visibility.routing is not None:
+            flow = visibility.routed_connection(source_ip, self._request.target_system.ip, 3389)
+            if not flow.reachable:
+                return self._executor.generate_connection(
+                    src_ip=source_ip,
+                    dst_ip=self._request.target_system.ip,
+                    dst_port=3389,
+                    time=self._request.time,
+                    source_system=source_system,
+                    src_port=self._request.source_port,
+                    suppress_application_side_effects=True,
+                    emit_dns=False,
+                )
         requested_end_plan = self._request.session_end_plan
         duration = rng.uniform(60.0, RDP_TRANSPORT_DURATION_MAX_SECONDS)
         if hard_deadline_duration_cap is not None:
@@ -898,6 +927,17 @@ class RdpSessionActionBundle:
                 duration=duration,
                 reconnect_time=logon_time,
             )
+        if self._request.logon_id:
+            existing_identity = self._executor.state_manager.get_session_identity(
+                self._request.logon_id
+            )
+            if (
+                existing_identity is not None
+                and self._executor._rdp_session_manager.get(existing_identity.object_id) is not None
+            ):
+                raise StateError(
+                    "An established RDP session requires exact reconnect authority; its identity cannot be re-keyed"
+                )
         source_pid = self._materialize_source_process(
             user=user,
             source_system=source_system,
@@ -934,6 +974,7 @@ class RdpSessionActionBundle:
             transport_role="rdp",
             source="rdp_session",
         )
+        orig_bytes, resp_bytes = sample_rdp_payload_bytes(rng)
         network_request = NetworkConnectionRequest(
             src_ip=source_ip,
             dst_ip=self._request.target_system.ip,
@@ -942,8 +983,8 @@ class RdpSessionActionBundle:
             proto="tcp",
             service="rdp",
             duration=duration,
-            orig_bytes=rng.randint(50000, 500000),
-            resp_bytes=rng.randint(100000, 2000000),
+            orig_bytes=orig_bytes,
+            resp_bytes=resp_bytes,
             src_port=src_port,
             emit_dns=True,
             source_system=source_system,
@@ -1168,8 +1209,7 @@ class RdpSessionActionBundle:
 
         if (
             not self._request.logon_id
-            or source_system is None
-            or _get_os_category(source_system.os) != "windows"
+            or (source_system is not None and _get_os_category(source_system.os) != "windows")
             or _get_os_category(self._request.target_system.os) != "windows"
             or not self._has_exact_deferred_projection_owners()
         ):
@@ -1187,16 +1227,18 @@ class RdpSessionActionBundle:
         from evidenceforge.events.rdp import RdpSessionState
 
         prior = self._executor._rdp_session_manager.get(session_identity.object_id)
-        source_session = self._executor._active_user_interactive_windows_session(
-            user,
-            source_system,
-            self._request.time,
+        source_session = (
+            self._executor._active_user_interactive_windows_session(
+                user, source_system, self._request.time
+            )
+            if source_system is not None
+            else None
         )
         return bool(
             prior is not None
             and prior.state is RdpSessionState.DISCONNECTED
             and prior.identity.affinity.source_address == self._request.source_ip.casefold()
-            and source_session is not None
+            and (source_system is None or source_session is not None)
         )
 
     def _exact_source_binding(
@@ -1373,6 +1415,7 @@ class RdpSessionActionBundle:
         )
         rng = _get_rng()
         try:
+            orig_bytes, resp_bytes = sample_rdp_payload_bytes(rng)
             uid = self._executor.generate_connection(
                 src_ip=source_ip,
                 dst_ip=self._request.target_system.ip,
@@ -1381,8 +1424,8 @@ class RdpSessionActionBundle:
                 proto="tcp",
                 service="rdp",
                 duration=duration,
-                orig_bytes=rng.randint(50_000, 500_000),
-                resp_bytes=rng.randint(100_000, 2_000_000),
+                orig_bytes=orig_bytes,
+                resp_bytes=resp_bytes,
                 src_port=source_port,
                 emit_dns=False,
                 source_system=source_system,
@@ -1435,22 +1478,27 @@ class RdpSessionActionBundle:
         if logical_terminal_deadline <= ensure_utc(transport_close):
             raise StateError("Exact RDP transport must close before its logical deadline")
         session_start = ensure_utc(logon_time)
-        # Keep enough canonical headroom for independently delayed Security and
-        # Sysmon process-start observations to remain visible before 4624.
-        auth_time = session_start + timedelta(milliseconds=1_250)
         action_id = self._request.stable_id
-        user_manager_delay, desktop_shell_delay = (
-            self._timing_planner().windows_session_bootstrap_delays(
-                stable_id=action_id,
-                host=self._request.target_system.hostname,
-                lifecycle_id=action_id,
-                remote=True,
-            )
+        target_hostname = self._request.target_system.hostname
+        boot_smss_pid = self._executor._get_windows_boot_smss_pid(target_hostname)
+        smss = state.get_process_at(target_hostname, boot_smss_pid, session_start)
+        session_smss = None
+        phases = plan_rdp_target_bootstrap(
+            timing=self._timing_planner(),
+            transport_open=self._request.time,
+            logon_time=session_start,
+            transport_close=transport_close,
+            session_deadline=logical_terminal_deadline,
+            stable_id=action_id,
+            hostname=self._request.target_system.hostname,
+            has_session_manager=smss is not None,
         )
-        user_manager_time = auth_time + timedelta(seconds=user_manager_delay)
-        explorer_time = user_manager_time + timedelta(seconds=desktop_shell_delay)
-        if explorer_time >= transport_close:
-            raise StateError("Exact RDP transport closes before desktop bootstrap completes")
+        session_smss_time = phases.session_manager or session_start
+        winlogon_time = phases.winlogon
+        auth_time = phases.authentication
+        user_manager_time = phases.user_manager
+        explorer_time = phases.desktop
+        userinit_terminate_at = phases.user_manager_exit
         batch_builder = state.begin_materialization_batch()
         session_plan = batch_builder.plan_session(
             username=user.username,
@@ -1468,19 +1516,25 @@ class RdpSessionActionBundle:
             closure_owned_by_bundle=True,
             end_plan=effective_end_plan,
         )
-        smss = next(
-            (
-                process
-                for process in state.get_processes_on_system(self._request.target_system.hostname)
-                if process.image.replace("/", "\\").rsplit("\\", 1)[-1].casefold() == "smss.exe"
-                and process.username.casefold() == "system"
-                and ensure_utc(process.start_time) <= session_start
-            ),
-            None,
-        )
+        if smss is not None:
+            session_smss = batch_builder.plan_process(
+                system=self._request.target_system.hostname,
+                parent_pid=smss.pid,
+                image=r"C:\Windows\System32\smss.exe",
+                command_line="smss.exe",
+                username="SYSTEM",
+                integrity_level="System",
+                os_category="windows",
+                logon_id="0x3e7",
+                lifecycle_group_id=stable_uuid("rdp-smss-lifecycle", action_id),
+                start_time=session_smss_time,
+                auth_session_id=session_plan.identity.session_id,
+                auth_logon_type=10,
+            )
+        session_smss_pid = session_smss.identity.pid if session_smss is not None else 4
         winlogon = batch_builder.plan_process(
             system=self._request.target_system.hostname,
-            parent_pid=smss.pid if smss is not None else 4,
+            parent_pid=session_smss_pid,
             image=r"C:\Windows\System32\winlogon.exe",
             command_line="winlogon.exe",
             username="SYSTEM",
@@ -1488,10 +1542,13 @@ class RdpSessionActionBundle:
             os_category="windows",
             logon_id="0x3e7",
             lifecycle_group_id=stable_uuid("rdp-winlogon-lifecycle", action_id),
-            parent_lifecycle_group_id=session_plan.identity.lifecycle_group_id,
-            start_time=session_start,
+            parent_lifecycle_group_id=(
+                session_smss.identity.lifecycle_group_id if session_smss is not None else ""
+            ),
+            start_time=winlogon_time,
             auth_session_id=session_plan.identity.session_id,
             auth_logon_type=10,
+            parent_plan=session_smss,
         )
         userinit = batch_builder.plan_process(
             system=self._request.target_system.hostname,
@@ -1529,26 +1586,13 @@ class RdpSessionActionBundle:
             parent_plan=userinit,
             session_plan=session_plan,
         )
-        userinit_terminate_at = explorer_time + timedelta(
-            seconds=self._timing_planner().triangular_seconds(
-                relationship_key="rdp.userinit_after_desktop_ready",
-                stable_id=action_id,
-                minimum=0.65,
-                mode=2.1,
-                maximum=4.900001,
-                host=self._request.target_system.hostname,
-                lifecycle_id=action_id,
-                sample_key="userinit_terminate",
-            )
-        )
-        if userinit_terminate_at >= transport_close:
-            raise StateError("Exact RDP transport closes before userinit can terminate")
         batch_builder.bind_session_processes(
             session_plan,
             user_manager_plan=userinit,
             winlogon_plan=winlogon,
             explorer_plan=explorer,
             process_tree_root_plan=winlogon,
+            session_manager_plan=session_smss,
         )
         batch = batch_builder.seal()
         source_binding = (
@@ -1586,21 +1630,34 @@ class RdpSessionActionBundle:
             source_identity=source_identity,
             source_session_identity=source_session_identity,
         )
-        dependent_occurrences = (
-            self._rdp_process_occurrence(winlogon, 1),
-            DeferredSessionDependentOccurrenceSpec(
-                occurrence_id=stable_uuid(
-                    "rdp-deferred-login-occurrence",
-                    session_plan.identity.object_id,
-                ),
-                event_type=EventKind.LOGON,
-                canonical_time=auth_time,
-                member_references=(session_plan.identity.object_id,),
-                publication_ordinal=2,
-            ),
-            self._rdp_process_occurrence(userinit, 3),
-            self._rdp_process_occurrence(explorer, 4),
+        dependent_occurrence_list = []
+        next_publication_ordinal = 1
+        if session_smss is not None:
+            dependent_occurrence_list.append(
+                self._rdp_process_occurrence(session_smss, next_publication_ordinal)
+            )
+            next_publication_ordinal += 1
+        dependent_occurrence_list.append(
+            self._rdp_process_occurrence(winlogon, next_publication_ordinal)
         )
+        next_publication_ordinal += 1
+        dependent_occurrence_list.extend(
+            (
+                DeferredSessionDependentOccurrenceSpec(
+                    occurrence_id=stable_uuid(
+                        "rdp-deferred-login-occurrence",
+                        session_plan.identity.object_id,
+                    ),
+                    event_type=EventKind.LOGON,
+                    canonical_time=auth_time,
+                    member_references=(session_plan.identity.object_id,),
+                    publication_ordinal=next_publication_ordinal,
+                ),
+                self._rdp_process_occurrence(userinit, next_publication_ordinal + 1),
+                self._rdp_process_occurrence(explorer, next_publication_ordinal + 2),
+            )
+        )
+        dependent_occurrences = tuple(dependent_occurrence_list)
         authority = DeferredSessionNetworkAuthority(
             kind=DeferredSessionKind.RDP,
             coordinator=DeferredSessionCompositionCoordinator(kind=DeferredSessionKind.RDP),
@@ -1631,12 +1688,19 @@ class RdpSessionActionBundle:
             source_tag=self._request.source,
             userinit_identity=userinit.identity,
             userinit_terminate_at=userinit_terminate_at,
+            session_manager_identity=session_smss.identity if session_smss is not None else None,
+            session_manager_terminate_at=phases.session_manager_exit,
         )
         prepared = _PreparedDeferredRdpOpen(
             authority=authority,
             identity_capture=lifecycle_continuation.identity_capture,
             session_plan=session_plan,
-            process_plans=(winlogon, userinit, explorer),
+            process_plans=(
+                *((session_smss,) if session_smss is not None else ()),
+                winlogon,
+                userinit,
+                explorer,
+            ),
             source_identity=source_identity,
             source_session_identity=source_session_identity,
             lifecycle_continuation=lifecycle_continuation,
@@ -1649,7 +1713,7 @@ class RdpSessionActionBundle:
         *,
         user: User,
         source_ip: str,
-        source_system: System,
+        source_system: System | None,
         source_port: int,
         duration: float,
         reconnect_time: datetime,
@@ -1698,6 +1762,7 @@ class RdpSessionActionBundle:
         )
         rng = _get_rng()
         try:
+            orig_bytes, resp_bytes = sample_rdp_payload_bytes(rng)
             uid = self._executor.generate_connection(
                 src_ip=source_ip,
                 dst_ip=self._request.target_system.ip,
@@ -1706,15 +1771,17 @@ class RdpSessionActionBundle:
                 proto="tcp",
                 service="rdp",
                 duration=duration,
-                orig_bytes=rng.randint(50_000, 500_000),
-                resp_bytes=rng.randint(100_000, 2_000_000),
+                orig_bytes=orig_bytes,
+                resp_bytes=resp_bytes,
                 src_port=source_port,
                 emit_dns=False,
                 source_system=source_system,
-                pid=prepared.source_plan.identity.pid,
+                pid=prepared.source_plan.identity.pid if prepared.source_plan is not None else -1,
                 conn_state="SF",
                 hostname=self._request.target_system.hostname,
-                process_image=prepared.source_plan.identity.image,
+                process_image=prepared.source_plan.identity.image
+                if prepared.source_plan is not None
+                else None,
                 preserve_dst_ip=True,
                 preserve_start_time=True,
                 suppress_source_pid_inference=True,
@@ -1774,12 +1841,12 @@ class RdpSessionActionBundle:
         *,
         user: User,
         source_ip: str,
-        source_system: System,
+        source_system: System | None,
         source_port: int,
         reconnect_time: datetime,
         transport_close: datetime,
     ) -> _PreparedDeferredRdpReconnect:
-        """Prepare one source-only ACTIVE RDP State/application owner graph."""
+        """Prepare an exact ACTIVE RDP graph with optional source allocation."""
 
         state = self._executor.state_manager
         session_identity = state.get_session_identity(self._request.logon_id)
@@ -1790,40 +1857,44 @@ class RdpSessionActionBundle:
 
         if prior is None or prior.state is not RdpSessionState.DISCONNECTED:
             raise StateError("Exact RDP reconnect requires one disconnected logical session")
-        source_session = self._executor._active_user_interactive_windows_session(
-            user,
-            source_system,
-            self._request.time,
-        )
-        if source_session is None:
-            raise StateError("Exact RDP reconnect requires a live source interactive session")
-        source_session_identity = state.get_session_identity(source_session.logon_id)
-        if source_session_identity is None:
-            raise StateError("Exact RDP reconnect lost its source session identity")
+        source_session_identity: SessionIdentity | None = None
+        source_plan: ProcessMaterializationPlan | None = None
+        batch = None
+        if source_system is not None:
+            source_session = self._executor._active_user_interactive_windows_session(
+                user,
+                source_system,
+                self._request.time,
+            )
+            if source_session is None:
+                raise StateError("Exact RDP reconnect requires a live source interactive session")
+            source_session_identity = state.get_session_identity(source_session.logon_id)
+            if source_session_identity is None:
+                raise StateError("Exact RDP reconnect lost its source session identity")
 
-        parent_pid = source_session.explorer_pid or source_session.process_tree_root or 4
-        source_start = ensure_utc(reconnect_time)
-        batch_builder = state.begin_materialization_batch()
-        source_plan = batch_builder.plan_process(
-            system=source_system.hostname,
-            parent_pid=parent_pid,
-            image=r"C:\Windows\System32\mstsc.exe",
-            command_line=f"mstsc.exe /v:{self._request.target_system.hostname}",
-            username=user.username,
-            integrity_level="Medium",
-            os_category="windows",
-            logon_id=source_session_identity.logon_id,
-            lifecycle_group_id=stable_uuid(
-                "rdp-reconnect-source-lifecycle",
-                self._request.stable_id,
-            ),
-            parent_lifecycle_group_id=source_session_identity.lifecycle_group_id,
-            start_time=source_start,
-            require_session=True,
-            auth_session_id=source_session_identity.session_id,
-            auth_logon_type=2,
-        )
-        batch = batch_builder.seal()
+            parent_pid = source_session.explorer_pid or source_session.process_tree_root or 4
+            source_start = ensure_utc(reconnect_time)
+            batch_builder = state.begin_materialization_batch()
+            source_plan = batch_builder.plan_process(
+                system=source_system.hostname,
+                parent_pid=parent_pid,
+                image=r"C:\Windows\System32\mstsc.exe",
+                command_line=f"mstsc.exe /v:{self._request.target_system.hostname}",
+                username=user.username,
+                integrity_level="Medium",
+                os_category="windows",
+                logon_id=source_session_identity.logon_id,
+                lifecycle_group_id=stable_uuid(
+                    "rdp-reconnect-source-lifecycle",
+                    self._request.stable_id,
+                ),
+                parent_lifecycle_group_id=source_session_identity.lifecycle_group_id,
+                start_time=source_start,
+                require_session=True,
+                auth_session_id=source_session_identity.session_id,
+                auth_logon_type=2,
+            )
+            batch = batch_builder.seal()
         existing_patch = state.prepare_connection_live_session_patch(
             session_identity,
             source_ip=source_ip,
@@ -1843,7 +1914,7 @@ class RdpSessionActionBundle:
         elevated = self._rdp_user_is_elevated(user)
         application_intent = DeferredRdpApplicationIntent(
             manager=self._executor._rdp_session_manager,
-            source_host=source_system.hostname,
+            source_host=source_system.hostname if source_system is not None else source_ip,
             target_host=self._request.target_system.hostname,
             principal=user.username,
             hard_deadline=prior.identity.hard_deadline,
@@ -1859,13 +1930,13 @@ class RdpSessionActionBundle:
                 else ""
             ),
             allow_omitted_transport_actor=True,
-            source_identity=source_plan.identity,
+            source_identity=source_plan.identity if source_plan is not None else None,
             source_session_identity=source_session_identity,
             prior_session=prior,
             expected_generation=prior.generation.ordinal + 1,
         )
         dependent_occurrences = (
-            self._rdp_process_occurrence(source_plan, 1),
+            *((self._rdp_process_occurrence(source_plan, 1),) if source_plan is not None else ()),
             DeferredSessionDependentOccurrenceSpec(
                 occurrence_id=stable_uuid(
                     "rdp-deferred-reconnect-occurrence",
@@ -1875,7 +1946,7 @@ class RdpSessionActionBundle:
                 event_type=EventKind.RDP_RECONNECT,
                 canonical_time=ensure_utc(reconnect_time),
                 member_references=(session_identity.object_id,),
-                publication_ordinal=2,
+                publication_ordinal=2 if source_plan is not None else 1,
             ),
         )
         authority = DeferredSessionNetworkAuthority(
@@ -1900,7 +1971,7 @@ class RdpSessionActionBundle:
             target_system=self._request.target_system,
             user=user,
             source_system=source_system,
-            source_identity=source_plan.identity,
+            source_identity=source_plan.identity if source_plan is not None else None,
             source_session_identity=source_session_identity,
             hard_deadline=prior.identity.hard_deadline,
             action_source_deadline=self._action_source_deadline(),
@@ -2146,6 +2217,20 @@ class RdpSessionActionBundle:
             and continuation.prepared.source_system.hostname == identity.hostname
             else continuation.prepared.target_system
         )
+        running_process = self._executor.state_manager.get_process(
+            identity.hostname,
+            identity.pid,
+        )
+        is_session_manager = bool(
+            running_process is not None
+            and running_process.ecar_object_id == identity.object_id
+            and running_process.auth_session_id == session_identity.session_id
+            and running_process.auth_logon_type == 10
+            and identity.principal.casefold() == "system"
+            and identity.image.casefold().endswith("\\smss.exe")
+        )
+        if is_session_manager:
+            owning_session = session_identity
         event = self._terminal_process_event(
             identity=identity,
             terminate_time=terminate_time,
@@ -2441,38 +2526,28 @@ class RdpSessionActionBundle:
                     sample_key="transport_open",
                 )
             )
+        negotiation_window = rdp_target_phase_windows().negotiation
         target_logon_gap = timing.triangular_seconds(
             relationship_key="rdp.target_logon_after_transport",
             stable_id=timing_id,
-            minimum=0.899999,
-            mode=1.12,
-            maximum=1.600001,
+            minimum=negotiation_window.min_ms / 1000,
+            mode=(
+                negotiation_window.min_ms
+                + 0.35 * (negotiation_window.max_ms - negotiation_window.min_ms)
+            )
+            / 1000,
+            maximum=negotiation_window.max_ms / 1000,
             host=self._request.target_system.hostname,
             lifecycle_id=self._request.stable_id,
             sample_key="target_logon",
         )
-        graph = TemporalConstraintGraph()
-        graph.add_node(
-            "transport_observed",
-            observed_connection_time,
-            not_before=self._request.time,
-        )
-        graph.add_node(
-            "target_logon",
-            observed_connection_time + timedelta(seconds=target_logon_gap),
-        )
-        graph.constrain_after(
-            "target_logon",
-            "transport_observed",
-            min_gap=timedelta(milliseconds=900),
-        )
-        resolved = graph.resolved_time("target_logon")
         source_timing_planner = getattr(
             getattr(self._executor, "dispatcher", None),
             "source_timing_planner",
             None,
         )
-        modeled_source = source_ip in getattr(self._executor, "_ip_to_system", {})
+        source_system = getattr(self._executor, "_ip_to_system", {}).get(source_ip)
+        modeled_source = source_system is not None
         source_clock_headroom = timedelta(0)
         target_clock_headroom = timedelta(0)
         if modeled_source and source_timing_planner is not None:
@@ -2483,13 +2558,14 @@ class RdpSessionActionBundle:
             ):
                 raise StateError("RDP source ordering requires endpoint-clock headroom support")
             source_clock_headroom = source_timing_planner.endpoint_clock_positive_headroom(
-                ensure_utc(transport_start_time or self._request.time),
+                ensure_utc(observed_connection_time),
                 "windows",
             )
             target_clock_headroom = source_timing_planner.endpoint_clock_negative_headroom(
-                resolved + source_clock_headroom,
+                ensure_utc(observed_connection_time),
                 "windows",
             )
+        source_ready_time = ensure_utc(observed_connection_time)
         if (
             modeled_source
             or self._has_exact_deferred_projection_owners()
@@ -2504,17 +2580,39 @@ class RdpSessionActionBundle:
                 default_position="after",
                 default_class="source_latency",
             )
-            resolved = max(
-                resolved,
-                ensure_utc(transport_start_time or self._request.time)
-                + source_clock_headroom
+            source_ready_time += (
+                source_clock_headroom
                 + target_clock_headroom
-                + timedelta(milliseconds=flow_window.max_ms + 25, microseconds=1),
+                + timedelta(
+                    milliseconds=flow_window.max_ms + 25,
+                    microseconds=1,
+                )
             )
+        prior_source_close = None
         if self._request.logon_id:
             prior_source_close = self._executor._rdp_reconnect_source_frontier(
                 self._request.logon_id
             )
-            if prior_source_close is not None and resolved <= prior_source_close:
-                resolved = prior_source_close + timedelta(milliseconds=100)
-        return resolved
+        negotiation_ready_time = source_ready_time
+        if prior_source_close is not None:
+            negotiation_ready_time = max(
+                negotiation_ready_time, ensure_utc(prior_source_close) + timedelta(milliseconds=100)
+            )
+        graph = TemporalConstraintGraph(timing_runtime=timing.runtime)
+        graph.add_node(
+            "transport_observed", observed_connection_time, not_before=self._request.time
+        )
+        graph.add_node("negotiation_ready", negotiation_ready_time, not_before=source_ready_time)
+        graph.constrain_after("negotiation_ready", "transport_observed", min_gap=timedelta(0))
+        if prior_source_close is not None:
+            graph.add_node("prior_source_close", ensure_utc(prior_source_close))
+            graph.constrain_after(
+                "negotiation_ready", "prior_source_close", min_gap=timedelta(milliseconds=100)
+            )
+        graph.add_node("target_logon", negotiation_ready_time + timedelta(seconds=target_logon_gap))
+        graph.constrain_after(
+            "target_logon",
+            "negotiation_ready",
+            min_gap=timedelta(microseconds=max(1, negotiation_window.min_ms * 1000)),
+        )
+        return graph.resolved_time("target_logon")

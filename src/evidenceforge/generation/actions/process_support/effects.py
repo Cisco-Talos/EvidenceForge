@@ -14,7 +14,12 @@ from evidenceforge.events.base import OccurrenceBuilder
 from evidenceforge.events.contexts import AuthContext, FileContext, ProcessContext, RegistryContext
 from evidenceforge.events.contracts import EffectOccurrenceKind, SemanticOccurrenceKey
 from evidenceforge.events.dispatcher import EventDispatcher
-from evidenceforge.events.identity import EntityIdentity, EventIdentityPlan, ProcessIdentity
+from evidenceforge.events.identity import (
+    EntityIdentity,
+    EventIdentityPlan,
+    ProcessIdentity,
+    local_file_identity,
+)
 from evidenceforge.events.lifecycle import ActionLifecycleContext
 from evidenceforge.generation.actions import (
     EffectExecutionOutcome,
@@ -164,12 +169,14 @@ class ProcessEvidencePreparer:
                         ExecutionEffectPlanErrorCode.INVALID_PLAN,
                         "prepared file effect lost its source-native payload",
                     )
-                semantic_key = f"{system.hostname}:{payload.path.casefold()}"
-                subject = EntityIdentity(
-                    object_id=stable_uuid("file-identity", semantic_key),
-                    kind="file",
-                    hostname=system.hostname,
-                    semantic_key=semantic_key,
+                publication = payload.artifact_publication
+                subject = local_file_identity(
+                    system.hostname,
+                    host_context.os_category,
+                    payload.path,
+                    canonical_id=(
+                        publication.record.artifact.artifact_id if publication is not None else None
+                    ),
                 )
                 builder_template = OccurrenceBuilder(
                     timestamp=actor.started_at,
@@ -188,6 +195,11 @@ class ProcessEvidencePreparer:
                         ),
                         content_identity=(
                             payload.artifact_publication.record.content
+                            if payload.artifact_publication is not None
+                            else None
+                        ),
+                        macos_metadata=(
+                            payload.artifact_publication.record.macos_file
                             if payload.artifact_publication is not None
                             else None
                         ),

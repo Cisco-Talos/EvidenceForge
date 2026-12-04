@@ -1,0 +1,135 @@
+{
+  "before": "loop-67",
+  "after": "loop-68",
+  "before_files": 117,
+  "after_files": 117,
+  "same": 86,
+  "changed": {
+    "DB-PROD-01.meridianhcs.local/ecar.json": {
+      "before": "35bf45bc5e54f12b424b7d330afbe8837b9500cccbd3883096535ca4e45d64ac",
+      "after": "2b0259502cdb24336fed0c2b1d85a02b1dd65e8feacb0531eedceb7d30cfda9c"
+    },
+    "DC-02.meridianhcs.local/ecar.json": {
+      "before": "56a394e0bc09172fce53c89426789ab3dc7a491700dfb1e50c83a4f9c0a41387",
+      "after": "cdc9ccfc6a822ee6b15f58ec70a660b9520be2e5b1870a3389f9e578a4b8763b"
+    },
+    "DC-02.meridianhcs.local/windows_event_security.xml": {
+      "before": "e780cc3b04dc64d8710cd7d83ac13304d74aef54412b7c636dca1e8dc84eb56a",
+      "after": "cbc6a093e3c74e21b78bf3f01a0ffad58979a7c1f2b43730300e274613aadb6d"
+    },
+    "FILE-LNX-01.meridianhcs.local/ecar.json": {
+      "before": "ecf68ef1ef48baad0ad88b071c1a7f44879102a844b41a21fe3a4e86dc33abe9",
+      "after": "f0eb49d97fe6d9045f43c5e1671f5ec39abb1d024dd7db590d386addb3555a18"
+    },
+    "FILE-SRV-01.meridianhcs.local/ecar.json": {
+      "before": "94ccf0ae3bd03615fa41f5da9e921f6e04d4e37a7fe6d81c0271badf18cee160",
+      "after": "76314e0ee38e6ff4dd7987f847b967afcc156e874298717848cdf4b6b90cffd1"
+    },
+    "FILE-SRV-01.meridianhcs.local/windows_event_security.xml": {
+      "before": "12ffc85960ba5766a2aeca84ea7e690ffb1512f3f93ea832c0c144814209ebc8",
+      "after": "e274bd4d8740255438609d536117aee91d998421d8db1c8e08421eef0e70bcef"
+    },
+    "MAC-MROSS-02.meridianhcs.local/ecar.json": {
+      "before": "9cb77e96a723bd5f05ee3a3a06ff8d1dd4280b00f432bfd2e996b67d4346bf7f",
+      "after": "50edfd40e05b09e689ac450cde36533ba691113e686c7e951b76f7b864936819"
+    },
+    "MAIL-CLIN-01.meridianhcs.local/ecar.json": {
+      "before": "62d4e20bc3547d5984da0a715167afdc2a662a8e0cd24f8079dd4e582ec06bf5",
+      "after": "e44cf4bbd8570180fd63a37288e7f45a04edc98f305bc8a4e6c47581037b4458"
+    },
+    "MAIL-EDGE-01.meridianhcs.local/ecar.json": {
+      "before": "a0e449aac78615419a9fd00c74a62e59998109522322be2ef39a70855c42ae80",
+      "after": "f2e45593e3b956fe4e1c4cb2e975b518249c2ad0cee5d95e1733f648c93fd19f"
+    },
+    "PROXY-01.meridianhcs.local/ecar.json": {
+      "before": "db11900005cd383bf59080cec77389b9724cc4190a892faced64ecdd3410d8eb",
+      "after": "415bccdc2d3c4798e9504d98556f120f33e00af1235c580ea20bc79a8b887292"
+    },
+    "WS-AJOHNSON-01.meridianhcs.local/ecar.json": {
+      "before": "b755f594725494ac5040f989e66bdb5e392f1b8f7c0e1c0bdf2178f3a16ec069",
+      "after": "a0374d1e63a2606b4a288aa94f83b8fc52ca16c201049ae0a47eb0cb42135474"
+    },
+    "WS-AJOHNSON-01.meridianhcs.local/windows_event_security.xml": {
+      "before": "c792d6d22a9cece02a79549d0df7e78ec9cdef5087f55a98ef09dbd1591cc7d1",
+      "after": "2c45fc4028f14d4f40de73e7c1353ea67ab30abdb2070ecc791f4f5b08ecefa6"
+    },
+    "WS-AJOHNSON-01.meridianhcs.local/windows_event_sysmon.xml": {
+      "before": "e85cf0afffe75d3d7fabb9467d7848a8f8a67b7943aec89f3397b22caeafe821",
+      "after": "2932aeb2b79e37548febbae9e80d999ac1218c99a70ba8b0f13fc994d275405d"
+    },
+    "WS-DRAMIREZ-01.meridianhcs.local/ecar.json": {
+      "before": "23b1ebd7977a72fe634637bf659e5ce76e51ba4babbce78ff8e821673891c1a1",
+      "after": "8b2416f856bebced105d59c58a7be6d9dade62d9145bf74e42271cdca647e04d"
+    },
+    "WS-DRAMIREZ-01.meridianhcs.local/windows_event_security.xml": {
+      "before": "491a353f1ae494b3b861fce392ec3228902ff1a93f78c022b5f1c67b87f89af2",
+      "after": "d6cb669de0c79fed3189a9119704cfdc36de35ea06da34bc3fe1e4a28077775b"
+    },
+    "WS-LNGUYEN-01.meridianhcs.local/ecar.json": {
+      "before": "b842a89d36ee896a68eef9e89e17e56389d3d272f6313b97e58b88dbb85667a9",
+      "after": "cb3a171366f3514a0b7d5e3f5dc98adafd5d11a96918e93f30857647a2c7645a"
+    },
+    "WS-PPATEL-01.meridianhcs.local/ecar.json": {
+      "before": "9fdcf22a1177cea1d55dd1607a374615973122d63ba73ff7c1e1fb70c9c7b53e",
+      "after": "2846839b01676da1419d49ce67d162fc4e596496cb55ed95aee8e97a029227c7"
+    },
+    "WS-PPATEL-01.meridianhcs.local/windows_event_security.xml": {
+      "before": "98c2708d56564174a97e9cf09f2d7d91498efb13e4d2c9c217ac57fdc3c5380b",
+      "after": "25237afface4c8e27f72ea7d492ed0cee2061fee0b0279c3d72788ab51305ed8"
+    },
+    "fw-perimeter/cisco_asa.log": {
+      "before": "7fab4518c913c6d761d91402651f5b68286e74ae709114450d9d2bdeb616ad32",
+      "after": "ed883d24a0d0c7b71b6012398f4c32422b12458f9989267584c4a0a203ecb2b9"
+    },
+    "zeek-core/conn.json": {
+      "before": "f1e6c759ec4690e7a76e7d1f4b251db5d845ae847f0f3025f4ab2ffa7ccb34c5",
+      "after": "268a730578d21bba00ce5377047c06de9fd4201f78266021e4c946bb087e2801"
+    },
+    "zeek-core/files.json": {
+      "before": "d5e8f93b9f99169d34dc68f0ed2ca477455526b54e0da101948e8ada7096b95a",
+      "after": "8f44ad543f23b79acf1c309a401a07fb90e7540a92e44273fdfce31edccb6c51"
+    },
+    "zeek-core/http.json": {
+      "before": "4783a3258a176619a2120e899c36ad98f62f8cd71287b6ec5a767b32805ac8cb",
+      "after": "1218bd280e6d3340f7d6aa28827202da47482bd83fdadc16299a01cf5d8c46d7"
+    },
+    "zeek-core/ocsp.json": {
+      "before": "615eb83359da9b333d0523aacedbc4357fac094f53916ad4b5786e7318c00887",
+      "after": "7faa09156ab326f5d8276b2fc81c56b5dfe2ddbd6e540c9d304adb6326a05df6"
+    },
+    "zeek-db/conn.json": {
+      "before": "8509bfd301844ecd364c349b25b697c482cf82ff4c66c972ea61b514cb999e8b",
+      "after": "c45a2174495fbc18bc58311ddf6c26d34bd9e6f66db8cf7ef07e18b8f5061482"
+    },
+    "zeek-db/files.json": {
+      "before": "c1323b25bb2dca18146887b98b8360cb6459ee972f95f83aca0038ffa2fa8dda",
+      "after": "956246fe53a2b385ae3f47e5113a2c5e6c84f4eca2713a19a8d66dca8dc01da1"
+    },
+    "zeek-db/http.json": {
+      "before": "5bcdd04efd9220f3faa9a79ec9747ec02219cfe8e34eaa8923915416e141f661",
+      "after": "7bded8ea6b64772dfe10a6e1178b4618ba5cf58a310ebf49fb54e00e57429b9d"
+    },
+    "zeek-db/ocsp.json": {
+      "before": "7c8ed171f66ec88d93322dd7a27c196fa7c763726657129ff2a213b4163484b6",
+      "after": "10f578ca11f0da4e33fe0b72f81fdc07652ca8506eb7b7745946c66199ae8bf0"
+    },
+    "zeek-dmz/conn.json": {
+      "before": "366f11b59f8ca85098e6d0e0f7600a0acd6a0950333ef19042ef7caadb33cb89",
+      "after": "ee51aefd78332ec7b7153f911dbb56c75b73cdd9756e20f5ab5173728cf73ba5"
+    },
+    "zeek-dmz/files.json": {
+      "before": "1d404bec6658d507f0c58ec1848de13cebdaf1ac6c82faed9819432a813bde95",
+      "after": "37f8604bd8e6207acb617ac251e788510b3a6b6dd385fb7edcdbe53a5721f3f4"
+    },
+    "zeek-dmz/http.json": {
+      "before": "563104585910f58921ff12e4ef6a547128efe2b42bd6b5c263b5bb9fdea8912b",
+      "after": "f9f77c8862acd7a96e855a178c0a8784b2859d0a6ef62f5bf08af2c1e2e9cfe9"
+    },
+    "zeek-dmz/ocsp.json": {
+      "before": "5db79014aced84d13b34f7329b0d4eb6ece5e3775effa49eb8fea02be2d5fe1a",
+      "after": "6de27f0014179cec7cd9f099ebaab3f57df6f0c5046de2a007f18decc2c32f1b"
+    }
+  },
+  "added": [],
+  "removed": []
+}

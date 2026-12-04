@@ -183,6 +183,31 @@ def test_authored_process_actor_profile_compiles_on_exact_storyline_host() -> No
     assert profile.profile_root == r"C:\Users\attacker"
 
 
+def test_authored_service_account_profile_compiles_only_on_its_storyline_host() -> None:
+    scenario = _scenario_with_systems([_system("WS-01", 1), _system("WS-02", 2)])
+    payload = scenario.model_dump()
+    payload["environment"]["service_accounts"] = ["adm-test", "svc-unused"]
+    payload["storyline"] = [
+        {
+            "id": "maintenance",
+            "actor": "adm-test",
+            "system": "WS-02",
+            "time": "+30m",
+            "activity": "Perform maintenance",
+            "events": [{"type": "process", "process_name": "powershell.exe"}],
+        }
+    ]
+    scenario = Scenario.model_validate(payload)
+    world = WorldModel(scenario, "example.com")
+    registry = compile_native_deployment_registry(scenario, world)
+
+    profile = registry.user_profile_for("WS-02", "adm-test", "windows")
+    assert profile is not None and profile.profile_root == r"C:\Users\adm-test"
+    assert registry.user_profile_for("WS-01", "adm-test", "windows") is None
+    assert registry.user_profile_for("WS-02", "svc-unused", "windows") is None
+    assert "adm-test" not in world.users
+
+
 def test_windows_explorer_is_deployed_where_session_shell_generation_is_supported() -> None:
     """Session shells resolve one Explorer release per exact Windows build."""
 
@@ -213,6 +238,42 @@ def test_windows_explorer_is_deployed_where_session_shell_generation_is_supporte
         "10.0.20348.1",
     ]
     assert len({explorer.digests.sha256 for explorer in exact_explorers}) == 4
+
+
+def test_remote_ssh_administrator_compiles_target_profile_without_desktop_assignments() -> None:
+    workstation = _system("WS-01", 1)
+    server = _system("BUILD-01", 2, os_name="Ubuntu 24.04")
+    server.update({"type": "server", "services": ["ssh"]})
+    scenario = _scenario_with_systems([workstation, server])
+    scenario.environment.users[0].persona = "sysadmin"
+    registry = compile_native_deployment_registry(scenario, WorldModel(scenario, "example.com"))
+
+    profile = registry.user_profile_for("BUILD-01", "test_user", "linux")
+    assert profile is not None
+    assert profile.profile_root == "/home/test_user"
+    assert not registry.user_application_assignments_for_product("BUILD-01", "chrome")
+
+
+@pytest.mark.parametrize("event_type", ["logon", "ssh_session", "rdp_session"])
+def test_authored_session_actor_compiles_exact_target_profile(event_type: str) -> None:
+    scenario = _scenario_with_systems([_system("WS-01", 1), _system("WS-02", 2)])
+    payload = scenario.model_dump(mode="json")
+    payload["storyline"] = [
+        {
+            "id": "remote-session",
+            "time": "+10m",
+            "actor": "test_user",
+            "system": "WS-02",
+            "activity": "Explicit target session",
+            "events": [{"type": event_type}],
+        }
+    ]
+    scenario = Scenario.model_validate(payload)
+    registry = compile_native_deployment_registry(scenario, WorldModel(scenario, "example.com"))
+
+    profile = registry.user_profile_for("WS-02", "test_user", "windows")
+    assert profile is not None
+    assert profile.profile_root == r"C:\Users\test_user"
 
 
 def test_capability_owned_native_processes_keep_host_build_pe_metadata() -> None:

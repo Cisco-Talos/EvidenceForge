@@ -24,7 +24,8 @@ from typing import Any, cast
 from weakref import ReferenceType, ref
 
 from evidenceforge.events.base import CanonicalOccurrence, OccurrenceBuilder
-from evidenceforge.events.identity import ProcessIdentity
+from evidenceforge.events.evidence_source_rules import ecar_samba_session
+from evidenceforge.events.identity import ProcessIdentity, SessionIdentity
 from evidenceforge.generation.activity.timing_profiles import (
     endpoint_clock_timing,
     get_timing_window,
@@ -60,7 +61,7 @@ _PROCESS_CREATE_SOURCE_KEYS = {
     "source.sysmon_process_create",
     "source.ecar_process_create",
 }
-_PROCESS_START_EVENT_TYPES = {"process_create", "system_process_create"}
+_PROCESS_START_EVENT_TYPES = {"process_create", "system_process_create", "process_fork"}
 _PROCESS_END_EVENT_TYPES = {"process_terminate"}
 _SESSION_CLOSURE_SOURCE_KEYS = {
     "ecar": "source.ecar_session_logout",
@@ -204,6 +205,7 @@ class SourceTimingPlan:
     source_times: dict[str, datetime] = field(default_factory=dict)
     finalized_times: dict[str, datetime] = field(default_factory=dict)
     finalized_flags: dict[str, bool] = field(default_factory=dict)
+    validation_receipts: dict[str, dict[str, Any]] = field(default_factory=dict)
 
     def _clone(self) -> SourceTimingPlan:
         """Copy one trusted plan without recursive generic object traversal."""
@@ -216,6 +218,12 @@ class SourceTimingPlan:
             source_times=self.source_times.copy(),
             finalized_times=self.finalized_times.copy(),
             finalized_flags=self.finalized_flags.copy(),
+            validation_receipts={
+                key: {**value, "anchors": [dict(anchor) for anchor in value["anchors"]]}
+                if "anchors" in value
+                else value.copy()
+                for key, value in self.validation_receipts.items()
+            },
         )
 
 
@@ -278,6 +286,18 @@ PRODUCTION_SOURCE_TIMING_INDEX_FAMILIES: tuple[SourceTimingIndexFamilySpec, ...]
     SourceTimingIndexFamilySpec(
         "runtime_process_create",
         "family/source_instance/process_object_id",
+        "datetime",
+        "lifecycle+48h",
+    ),
+    SourceTimingIndexFamilySpec(
+        "runtime_process_execution",
+        "family/source_instance/execution_id",
+        "datetime",
+        "lifecycle+48h",
+    ),
+    SourceTimingIndexFamilySpec(
+        "runtime_process_credentials",
+        "family/source_instance/execution_id/principal/credentials",
         "datetime",
         "lifecycle+48h",
     ),
@@ -366,6 +386,12 @@ PRODUCTION_SOURCE_TIMING_INDEX_FAMILIES: tuple[SourceTimingIndexFamilySpec, ...]
         "admitted_ecar_smb_transport",
         "host/network tuple",
         "datetime",
+        "transport+10m",
+    ),
+    SourceTimingIndexFamilySpec(
+        "windows_smb_handle_audit",
+        "source_instance/hostname/session_id/handle_id",
+        "phase/canonical datetime/native datetime",
         "transport+10m",
     ),
 )
@@ -1216,6 +1242,12 @@ class SourceTimingPlanner:
         self._runtime_process_create_times = _SourceTimingCache(
             default_deadline=_lifecycle_retention_deadline
         )
+        self._runtime_process_execution_times = _SourceTimingCache(
+            default_deadline=_lifecycle_retention_deadline
+        )
+        self._runtime_process_credential_times = _SourceTimingCache(
+            default_deadline=_lifecycle_retention_deadline
+        )
         self._runtime_cross_source_sysmon_create_times = _SourceTimingCache(
             default_deadline=_tuple_lifecycle_retention_deadline
         )
@@ -1260,6 +1292,9 @@ class SourceTimingPlanner:
         )
         self._admitted_ecar_smb_transports = _SourceTimingCache(
             default_deadline=_transport_retention_deadline
+        )
+        self._windows_smb_handle_audit_times = _SourceTimingCache(
+            default_deadline=lambda point: _transport_retention_deadline(point[1])
         )
         self._watermark: datetime | None = None
         self._preparation_lock = RLock()
@@ -2245,6 +2280,8 @@ class SourceTimingPlanner:
         return (
             ("ecar_process_create", self._ecar_process_create_times),
             ("runtime_process_create", self._runtime_process_create_times),
+            ("runtime_process_execution", self._runtime_process_execution_times),
+            ("runtime_process_credentials", self._runtime_process_credential_times),
             (
                 "runtime_cross_source_sysmon_create",
                 self._runtime_cross_source_sysmon_create_times,
@@ -2278,6 +2315,7 @@ class SourceTimingPlanner:
             ),
             ("admitted_ecar_ssh_transport", self._admitted_ecar_ssh_transports),
             ("admitted_ecar_smb_transport", self._admitted_ecar_smb_transports),
+            ("windows_smb_handle_audit", self._windows_smb_handle_audit_times),
         )
 
     @property
@@ -2338,6 +2376,25 @@ class SourceTimingPlanner:
                 timestamp,
                 lifecycle_deadline,
             )
+        if family == "runtime_process_execution":
+            return (("ecar", source_instance, f"{object_id}:exec:1"), timestamp, lifecycle_deadline)
+        if family == "runtime_process_credentials":
+            return (
+                (
+                    "ecar",
+                    source_instance,
+                    f"{object_id}:exec:0",
+                    "casey",
+                    501,
+                    501,
+                    20,
+                    20,
+                    501,
+                    100_000,
+                ),
+                timestamp,
+                lifecycle_deadline,
+            )
         if family == "runtime_cross_source_sysmon_create":
             rendered = timestamp + timedelta(microseconds=ordinal % 997 + 1)
             return (host, object_id), (timestamp, rendered), lifecycle_deadline
@@ -2391,6 +2448,12 @@ class SourceTimingPlanner:
             return (
                 (host, src_ip, network_tuple[1], dst_ip, dst_port, "tcp"),
                 timestamp,
+                transport_deadline,
+            )
+        if family == "windows_smb_handle_audit":
+            return (
+                (source_instance, host, f"session-{ordinal}", f"handle-{ordinal}"),
+                ("open", timestamp, timestamp),
                 transport_deadline,
             )
         raise KeyError(f"Unknown source timing index family: {family}")
@@ -3460,8 +3523,26 @@ class SourceTimingPlanner:
         plan = self._ensure_plan(event)
         if format_name is not None:
             plan.observation_delays[source_instance or format_name] = observation_delay
+        if format_name == "macos_unified_log":
+            native_time = self.source_time(event, "source.macos_unified_log")
+            projected = native_time + observation_delay
+            plan.finalized_times["macos_unified_log.event"] = projected
+            return replace(event, timestamp=projected)
+        syslog_host = (event.dst_host or event.src_host) if format_name == "syslog" else None
+        auth = event.auth
+        linux_ssh = (
+            syslog_host is not None
+            and syslog_host.os_category == "linux"
+            and event.syslog is not None
+            and event.syslog.app_name in {"sshd", "systemd-logind"}
+            and auth is not None
+            and auth.logon_type == 10
+            and bool(auth.logon_id)
+            and (auth.source_port or 0) > 0
+        )
         runtime_owned = self._runtime_owns_projection(event, format_name)
-        if observation_delay and not runtime_owned:
+        # SSH's native syslog header carries the originator timestamp.
+        if observation_delay and not runtime_owned and not linux_ssh:
             event = replace(
                 event,
                 timestamp=plan.canonical_timestamp + observation_delay,
@@ -3507,6 +3588,25 @@ class SourceTimingPlanner:
             "windows_event_security",
         }:
             event = self._plan_session_lifecycle_time(event, format_name)
+        if syslog_host is not None:
+            smb = event.smb
+            samba = event.dst_host is not None and ecar_samba_session(
+                syslog_host.os_category,
+                auth.session_kind if auth is not None else None,
+                smb.provider if smb is not None else None,
+                smb.server_platform if smb is not None else None,
+            )
+            if linux_ssh or samba:
+                # Complete lifecycle ordering before applying the receiver's
+                # host clock, shared with its endpoint authentication records.
+                event = replace(
+                    event,
+                    timestamp=self._runtime_endpoint_clock_time(
+                        event.timestamp,
+                        hostname=syslog_host.hostname,
+                        os_category=syslog_host.os_category,
+                    ),
+                )
         return event
 
     @staticmethod
@@ -4229,7 +4329,7 @@ class SourceTimingPlanner:
                     source_instance=instance,
                     hostname=hostname,
                 )
-            phases = self._endpoint_event_phases(event, family)
+            phases = self._endpoint_event_phases(event, family, hostname)
             phase_times: dict[str, datetime] = {}
             for phase in phases:
                 specialized = self._specialized_endpoint_times(
@@ -4298,6 +4398,21 @@ class SourceTimingPlanner:
                         hostname=hostname,
                         preferred=native_time,
                     )
+                native_time = self._apply_process_execution_constraints(
+                    event,
+                    family=family,
+                    source_instance=instance,
+                    hostname=hostname,
+                    preferred=native_time,
+                )
+                if family == "windows_security" and event.smb is not None:
+                    native_time = self._apply_windows_smb_handle_audit_order(
+                        event,
+                        phase=phase,
+                        source_instance=instance,
+                        hostname=hostname,
+                        preferred=native_time,
+                    )
                 phase_times[phase] = native_time
                 render_time = specialized[1] if specialized is not None else native_time
                 if specialized is not None and specialized_native is not None:
@@ -4338,6 +4453,193 @@ class SourceTimingPlanner:
                     phase=phase,
                     timestamp=render_time,
                 )
+
+    def _apply_windows_smb_handle_audit_order(
+        self,
+        event: TimingOccurrence,
+        *,
+        phase: str,
+        source_instance: str,
+        hostname: str,
+        preferred: datetime,
+    ) -> datetime:
+        """Order 4656, 4663, and 4658 for one Windows SMB handle."""
+
+        smb = event.smb
+        if smb is None or smb.audit != "high" or smb.result != "success" or not smb.handle_id:
+            return preferred
+        if phase != "smb_object_open" and smb.phase not in {
+            "read",
+            "write",
+            "rename",
+            "delete",
+            "close",
+        }:
+            return preferred
+
+        key = (source_instance, hostname.casefold(), smb.session_id, smb.handle_id)
+        canonical = self._ensure_plan(event).canonical_timestamp
+        previous: tuple[str, datetime, datetime] | None = self._windows_smb_handle_audit_times.get(
+            key
+        )
+        if previous is not None and previous[:2] == (smb.phase, canonical):
+            return previous[2]
+        if previous is not None and previous[1] > canonical:
+            return preferred
+
+        timestamp = preferred
+        if phase != "smb_object_open" and previous is not None and timestamp <= previous[2]:
+            self.timing_runtime.audit.record_repair("windows_security.smb.handle_order")
+            timestamp = self._sample_after_floor(
+                previous[2],
+                relationship_key="windows_security.smb.handle_order",
+                scope=TimingScope(
+                    stable_id=self._endpoint_event_object_id(event, hostname, phase),
+                    host=hostname,
+                    source=source_instance,
+                    lifecycle_id=smb.handle_id,
+                ),
+                minimum_us=1,
+                maximum_us=2_000,
+            )
+        if smb.phase == "close":
+            self._windows_smb_handle_audit_times.pop(key)
+            return timestamp
+
+        transport_close = event.network.closed_at if event.network is not None else None
+        self._windows_smb_handle_audit_times.set(
+            key,
+            (smb.phase, canonical, timestamp),
+            deadline=_transport_retention_deadline(max(canonical, transport_close or canonical)),
+        )
+        return timestamp
+
+    @staticmethod
+    def _process_credential_observation_key(
+        family: str,
+        source_instance: str,
+        identity: ProcessIdentity,
+    ) -> tuple[object, ...]:
+        credentials = identity.credentials
+        key = (
+            family,
+            source_instance,
+            identity.execution_id,
+            identity.principal,
+            *(
+                (
+                    credentials.real_uid,
+                    credentials.effective_uid,
+                    credentials.real_gid,
+                    credentials.effective_gid,
+                    credentials.audit_uid,
+                    credentials.audit_session_id,
+                )
+                if credentials is not None
+                else (None,) * 6
+            ),
+        )
+
+        if identity.job_control is not None:
+            group = identity.job_control
+            session = group.session
+            key = (
+                *key,
+                (
+                    "posix-job-control-v1",
+                    group.pgid,
+                    group.leader_object_id,
+                    group.started_at,
+                    session.sid,
+                    session.leader_object_id,
+                    session.started_at,
+                ),
+            )
+        return key
+
+    def _apply_process_execution_constraints(
+        self,
+        event: TimingOccurrence,
+        *,
+        family: str,
+        source_instance: str,
+        hostname: str,
+        preferred: datetime,
+    ) -> datetime:
+        """Keep visible image replacement and its dependent observations in order."""
+
+        if family != "ecar" or event.identity_plan is None:
+            return preferred
+        plan = event.identity_plan
+        if event.event_type in {
+            "process_exec",
+            "process_audit_bind",
+            "process_privilege_drop",
+            "process_service_drop",
+            "process_job_control",
+        }:
+            identity = plan.subject
+            floor = (
+                self._process_dependent_create_times.get(
+                    (family, source_instance, identity.object_id)
+                )
+                if isinstance(identity, ProcessIdentity)
+                else None
+            )
+            if event.event_type == "process_exec" and isinstance(identity, ProcessIdentity):
+                predecessor = plan.actor
+                predecessor_time = (
+                    self._runtime_process_execution_times.get(
+                        (family, source_instance, predecessor.execution_id)
+                    )
+                    if isinstance(predecessor, ProcessIdentity)
+                    else None
+                )
+                if predecessor_time is not None:
+                    floor = max(floor, predecessor_time) if floor is not None else predecessor_time
+        else:
+            identity = next(
+                (
+                    candidate
+                    for candidate in (plan.actor, plan.subject, plan.target)
+                    if isinstance(candidate, ProcessIdentity)
+                    and candidate.hostname.casefold() == hostname.casefold()
+                ),
+                None,
+            )
+            floor = (
+                self._runtime_process_execution_times.get(
+                    (family, source_instance, identity.execution_id)
+                )
+                if identity is not None and identity.execution_ordinal > 0
+                else None
+            )
+        if isinstance(identity, ProcessIdentity):
+            credential_floor = self._runtime_process_credential_times.get(
+                self._process_credential_observation_key(family, source_instance, identity)
+            )
+            if credential_floor is not None:
+                floor = max(floor, credential_floor) if floor is not None else credential_floor
+        rendered_precision_collision = bool(
+            event.event_type == "process_exec"
+            and floor is not None
+            and int(preferred.timestamp() * 1_000) <= int(floor.timestamp() * 1_000)
+        )
+        if floor is None or (preferred > floor and not rendered_precision_collision):
+            return preferred
+        self.timing_runtime.audit.record_repair("ecar.process.execution_order")
+        return self._sample_after_floor(
+            floor,
+            relationship_key="ecar.process.execution_order",
+            scope=TimingScope(
+                stable_id=self._endpoint_event_object_id(event, hostname, "base"),
+                host=hostname,
+                source=source_instance,
+                lifecycle_id=identity.lifecycle_group_id,
+            ),
+            maximum_us=4_000,
+            minimum_us=1_000 if event.event_type == "process_exec" else 0,
+        )
 
     def _runtime_endpoint_event_time(
         self,
@@ -4478,6 +4780,139 @@ class SourceTimingPlanner:
     ) -> None:
         """Publish the final visible dependent frontier after all source constraints."""
 
+        if family == "ecar" and event.process is not None and event.identity_plan is not None:
+            subject = event.identity_plan.subject
+            actor = event.identity_plan.actor
+            if event.event_type == "process_access" and isinstance(actor, ProcessIdentity):
+                subject = actor
+            if isinstance(subject, ProcessIdentity):
+                anchors = []
+                host = next(
+                    (
+                        candidate
+                        for candidate in (event.src_host, event.dst_host)
+                        if candidate is not None
+                        and candidate.hostname.casefold() == hostname.casefold()
+                    ),
+                    None,
+                )
+
+                def anchor(
+                    kind: str,
+                    identity: str,
+                    at: datetime | None,
+                    started_at: datetime | None = None,
+                ) -> None:
+                    if at is not None and at < timestamp:
+                        item: dict[str, object] = {
+                            "kind": kind,
+                            "identity": identity,
+                            "time": at.isoformat(),
+                        }
+                        if started_at is not None and host is not None:
+                            # Name the host-clock projection applied to this entity's
+                            # canonical birth so a pre-collection predecessor remains
+                            # provable from its own start without an exported row.
+                            canonical_start = ensure_utc(started_at)
+                            projected = self._runtime_endpoint_clock_time(
+                                canonical_start,
+                                hostname=hostname,
+                                os_category=host.os_category,
+                            )
+                            item["clock_adjustment_us"] = (projected - canonical_start) / timedelta(
+                                microseconds=1
+                            )
+                        anchors.append(item)
+
+                anchor(
+                    "preferred_create"
+                    if event.event_type in _PROCESS_START_EVENT_TYPES
+                    else "process_create",
+                    subject.object_id,
+                    self._ecar_process_create_times.get(subject.object_id),
+                    subject.started_at,
+                )
+                anchor(
+                    "process_frontier",
+                    subject.object_id,
+                    self._process_dependent_create_times.get(
+                        (family, source_instance, subject.object_id)
+                    ),
+                )
+                if isinstance(actor, ProcessIdentity):
+                    if event.event_type in _PROCESS_START_EVENT_TYPES:
+                        anchor(
+                            "parent_create",
+                            actor.object_id,
+                            self._ecar_process_create_times.get(actor.object_id),
+                            actor.started_at,
+                        )
+                    elif event.event_type == "process_exec":
+                        anchor(
+                            "previous_execution",
+                            actor.execution_id,
+                            self._runtime_process_execution_times.get(
+                                (family, source_instance, actor.execution_id)
+                            ),
+                        )
+                lifecycle = event.lifecycle
+                session_group = lifecycle.parent_group_id if lifecycle else None
+                if session_group:
+                    anchor(
+                        "session_login",
+                        session_group,
+                        self._latest_session_start_times.get((family, session_group)),
+                    )
+                    if anchors and anchors[-1]["kind"] == "session_login":
+                        anchors[-1]["logon_id"] = subject.logon_id
+                self._ensure_plan(event).validation_receipts[source_instance] = {
+                    "version": 1,
+                    "phase": str(event.event_type),
+                    "object_id": subject.object_id,
+                    "execution_id": subject.execution_id,
+                    "canonical_time": self._ensure_plan(event).canonical_timestamp.isoformat(),
+                    "native_time": timestamp.isoformat(),
+                    "policy": "source.ecar_process_create"
+                    if event.event_type in _PROCESS_START_EVENT_TYPES
+                    else "source.ecar_process_terminate"
+                    if event.event_type in _PROCESS_END_EVENT_TYPES
+                    else self._endpoint_event_source_key(event, family, phase),
+                    "anchors": anchors,
+                }
+
+        if family == "ecar" and event.event_type in _PROCESS_START_EVENT_TYPES:
+            # Session/transport/execution constraints run after the preliminary
+            # birth planner. Publish the admitted birth, not its earlier sample,
+            # before another occurrence can consume this process's frontier.
+            # In a fork the actor is the parent; the subject owns this birth.
+            identity = self._subject_process_identity(event)
+            process = event.process
+            if process is None:
+                return
+            object_id, _lifecycle_id = self._process_scope_ids(
+                event,
+                identity,
+                hostname=hostname,
+                pid=process.pid,
+                started_at=identity.started_at
+                if identity
+                else process.start_time or event.timestamp,
+            )
+            key = (family, source_instance, object_id)
+            self._runtime_process_create_times[key] = timestamp
+            previous = self._process_dependent_create_times.get(key)
+            self._process_dependent_create_times[key] = (
+                max(previous, timestamp) if previous is not None else timestamp
+            )
+            if identity is not None:
+                self._ecar_process_create_times[identity.object_id] = timestamp
+            self._ensure_plan(event).finalized_times[
+                ecar_process_render_key("create", hostname)
+            ] = timestamp
+            self._record_process_create_dependency(
+                event, family, source_instance, object_id, timestamp
+            )
+            return
         if event.event_type in _PROCESS_START_EVENT_TYPES | _PROCESS_END_EVENT_TYPES:
             return
         scope = self._runtime_endpoint_process_scope(
@@ -4489,6 +4924,23 @@ class SourceTimingPlanner:
         if scope is None:
             return
         process_object_id, _lifecycle_id, _pid, _started_at = scope
+        if family == "ecar" and event.event_type == "process_exec":
+            identity = event.identity_plan.subject if event.identity_plan is not None else None
+            if isinstance(identity, ProcessIdentity):
+                self._runtime_process_execution_times[
+                    (family, source_instance, identity.execution_id)
+                ] = timestamp
+        if family == "ecar" and event.event_type in {
+            "process_audit_bind",
+            "process_privilege_drop",
+            "process_service_drop",
+            "process_job_control",
+        }:
+            identity = event.identity_plan.subject if event.identity_plan is not None else None
+            if isinstance(identity, ProcessIdentity):
+                self._runtime_process_credential_times[
+                    self._process_credential_observation_key(family, source_instance, identity)
+                ] = timestamp
         key = (family, source_instance, process_object_id)
         previous = self._process_dependent_create_times.get(key)
         if previous is None or timestamp > previous:
@@ -4638,7 +5090,9 @@ class SourceTimingPlanner:
         return (host,) if host is not None else ()
 
     @staticmethod
-    def _endpoint_event_phases(event: TimingOccurrence, family: str) -> tuple[str, ...]:
+    def _endpoint_event_phases(
+        event: TimingOccurrence, family: str, hostname: str = ""
+    ) -> tuple[str, ...]:
         """Return the source-native rows emitted for one endpoint occurrence."""
 
         if event.event_type in _PROCESS_START_EVENT_TYPES:
@@ -4658,6 +5112,21 @@ class SourceTimingPlanner:
         ):
             return ("base", "smb_object_open")
         if family == "ecar" and event.event_type.startswith("smb_"):
+            if hostname and event.smb is not None:
+                from dataclasses import asdict
+
+                from evidenceforge.events.evidence_source_rules import ecar_smb_projection_phases
+
+                return ecar_smb_projection_phases(
+                    str(event.event_type),
+                    asdict(event.smb),
+                    {"hostname": event.src_host.hostname, "os_category": event.src_host.os_category}
+                    if event.src_host
+                    else {},
+                    {"hostname": event.dst_host.hostname} if event.dst_host else {},
+                    {"pid": event.process.pid} if event.process else {},
+                    hostname,
+                )
             return ("base", "client_file", "client_delete")
         return ("base",)
 
@@ -4725,10 +5194,24 @@ class SourceTimingPlanner:
         if family == "ecar" and event.event_type == "create_remote_thread":
             return "source.ecar_remote_thread"
         if family == "ecar" and event.event_type in {
+            "process_exec",
+            "process_audit_bind",
+            "process_privilege_drop",
+            "process_service_drop",
+            "process_job_control",
+        }:
+            # Process-state transitions traverse the same collector queue as
+            # their birth, preserving native execution intervals before small
+            # source residuals and typed causal constraints are applied.
+            return "source.ecar_process_create"
+        if family == "ecar" and event.event_type in {
             "file_read",
+            "file_open",
             "file_create",
             "file_modify",
             "file_delete",
+            "file_rename",
+            "file_close",
             "registry_modify",
             "image_load",
             "process_access",
@@ -4760,6 +5243,16 @@ class SourceTimingPlanner:
         phase: str,
     ) -> str:
         identity = event.identity_plan
+        if (
+            event.event_type == "process_exec"
+            and identity is not None
+            and isinstance(identity.subject, ProcessIdentity)
+        ):
+            # Exec transitions share one process object but have distinct
+            # source-visible execution epochs. Repair jitter must be keyed to
+            # that epoch or every transition that meets the same lifecycle
+            # floor receives an identical timestamp.
+            return f"{identity.subject.execution_id}:{phase}"
         if identity is not None and identity.object_id:
             return f"{str(identity.object_id)}:{phase}"
         if event.occurrence_id:
@@ -4820,6 +5313,7 @@ class SourceTimingPlanner:
         return {
             "process_create": 1,
             "system_process_create": 1,
+            "process_fork": 1,
             "process_terminate": 5,
             "create_remote_thread": 8,
             "process_access": 10,
@@ -4875,9 +5369,18 @@ class SourceTimingPlanner:
                 self._admitted_ecar_remote_transports,
                 self._admitted_ecar_transport_transactions,
             )
-            if anchor is None and event.event_type == "ssh_session":
+            failed_ssh_auth = (
+                event.event_type == "failed_logon"
+                and event.auth is not None
+                and event.auth.session_kind == "ssh"
+            )
+            if anchor is None and (event.event_type == "ssh_session" or failed_ssh_auth):
                 anchor = self._ssh_transport_anchor(event)
-                relationship = "ecar.ssh_session_after_transport"
+                relationship = (
+                    "ecar.failed_ssh_auth_after_transport"
+                    if failed_ssh_auth
+                    else "ecar.ssh_session_after_transport"
+                )
             if event.auth is not None and event.auth.session_kind == "smb":
                 smb_anchor = self._smb_transport_anchor(event)
                 if smb_anchor is not None:
@@ -5008,9 +5511,14 @@ class SourceTimingPlanner:
                 f"close={source_close.isoformat()}"
             )
         latest = source_close - _WFP_TRANSPORT_EPSILON
+        endpoint = event.network_endpoint
+        is_responder = (
+            endpoint.role == "responder"
+            if endpoint is not None
+            else host.ip == network.dst_ip and network.src_ip != network.dst_ip
+        )
         is_kdc_responder = (
-            host.ip == network.dst_ip
-            and network.src_ip != network.dst_ip
+            is_responder
             and network.dst_port == 88
             and network.protocol.lower() in {"tcp", "udp"}
             and network.service == "kerberos"
@@ -5236,9 +5744,29 @@ class SourceTimingPlanner:
             return preferred
         if event.event_type in {"logon", "machine_logon", "ssh_session"}:
             return preferred
+        process_lifecycle = (
+            event.event_type in _PROCESS_START_EVENT_TYPES | _PROCESS_END_EVENT_TYPES
+        )
+        if (
+            process_lifecycle
+            and family == "ecar"
+            and event.src_host is not None
+            and event.src_host.os_category == "macos"
+        ):
+            process = self._subject_process_identity(event)
+            credentials = process.credentials if process is not None else None
+            # A Mac SSH service process can reserve a session before adopting
+            # its authenticated audit origin. Until then its own lifecycle
+            # supplies the time constraints for preauthentication evidence.
+            if (
+                credentials is not None
+                and credentials.audit_session_id is not None
+                and credentials.has_no_authenticated_audit_origin
+            ):
+                return preferred
         session_group = (
             lifecycle.parent_group_id
-            if event.event_type in _PROCESS_START_EVENT_TYPES | _PROCESS_END_EVENT_TYPES
+            if process_lifecycle
             else lifecycle.group_id
             if lifecycle.phase == "dependent"
             else None
@@ -5271,13 +5799,45 @@ class SourceTimingPlanner:
             # admitted dependents. A session-wide frontier may include unrelated
             # later activity and must not stretch a one-shot process lifetime.
             return timestamp
-        if self._endpoint_process_scope(event, hostname) is not None:
+        # The responding DC process may be attributed to both audits. The exact
+        # admitted transport still owns their order and processing window.
+        network = event.network
+        target = event.dst_host
+        bounded_kdc = (
+            family == "windows_security"
+            and event.event_type in {"kerberos_tgt", "kerberos_service", "kerberos_preauth_failed"}
+            and network is not None
+            and network.closed_at is not None
+            and target is not None
+            and self._transaction_transport_key(
+                lifecycle.group_id,
+                hostname,
+                network.src_ip,
+                network.src_port,
+                network.dst_ip,
+                network.dst_port,
+                network.protocol,
+            )
+            in self._admitted_windows_transport_transactions
+        )
+        if not bounded_kdc and self._endpoint_process_scope(event, hostname) is not None:
             # Process-owned endpoint evidence is ordered by its process lifecycle
             # and typed transport/action constraints.  A session may contain
             # unrelated activity admitted later in canonical time, especially
             # when a credential helper is materialized retroactively.  Treating
             # that session-wide maximum as a causal predecessor moves startup
             # modules and other process effects beyond their real lifecycle.
+            return timestamp
+        session = event.identity_plan.session if event.identity_plan is not None else None
+        if (
+            not bounded_kdc
+            and isinstance(session, SessionIdentity)
+            and session.lifecycle_group_id == session_group
+        ):
+            # Independent observations in one durable auth session do not
+            # causally follow whichever unrelated dependent was admitted last.
+            # Keep the login floor above and retain the maximum frontier for
+            # session closure, without moving earlier occurrence times.
             return timestamp
         previous = self._latest_session_dependent_times.get(key)
         if previous is not None and timestamp <= previous:
@@ -5294,22 +5854,10 @@ class SourceTimingPlanner:
                 maximum_us=4_000,
             )
             if (
-                family == "windows_security"
-                and event.event_type
-                in {"kerberos_tgt", "kerberos_service", "kerberos_preauth_failed"}
-                and event.network is not None
-                and event.network.closed_at is not None
-                and event.dst_host is not None
-                and self._transaction_transport_key(
-                    lifecycle.group_id,
-                    hostname,
-                    event.network.src_ip,
-                    event.network.src_port,
-                    event.network.dst_ip,
-                    event.network.dst_port,
-                    event.network.protocol,
-                )
-                in self._admitted_windows_transport_transactions
+                bounded_kdc
+                and network is not None
+                and network.closed_at is not None
+                and target is not None
             ):
                 # A network-group dependent is not an unbounded session row.
                 # Preserve an admissible existing ordering draw; if it escapes
@@ -5320,9 +5868,9 @@ class SourceTimingPlanner:
                 # ordering; no WFP admission established this shared budget.
                 # See test_unobserved_transport_preserves_existing_paired_ticket_order.
                 close = self._runtime_endpoint_clock_time(
-                    event.network.closed_at,
+                    network.closed_at,
                     hostname=hostname,
-                    os_category=event.dst_host.os_category,
+                    os_category=target.os_category,
                 )
                 if timestamp >= close:
                     available_us = (close - previous) // _WFP_TRANSPORT_EPSILON
@@ -5413,6 +5961,15 @@ class SourceTimingPlanner:
                 ),
                 sample_key="admissible",
             )
+        if family == "ecar":
+            self._ensure_plan(event).validation_receipts[source_instance] = {
+                "version": 1,
+                "phase": "session_closure",
+                "group_id": lifecycle.group_id,
+                "logon_id": event.auth.logon_id if event.auth is not None else "",
+                "native_time": timestamp.isoformat(),
+                "source_login": visible_start.isoformat() if visible_start is not None else None,
+            }
         return timestamp
 
     def _runtime_process_create_time(
@@ -5846,7 +6403,7 @@ class SourceTimingPlanner:
     ) -> datetime:
         """Project canonical time through the engine-owned endpoint clock."""
 
-        if not hostname or os_category not in {"windows", "linux"}:
+        if not hostname or os_category not in {"windows", "linux", "macos"}:
             return ensure_utc(canonical_time)
         timing = endpoint_clock_timing(self.clock_profile_name, os_category)
         spec = SourceClockSpec(
@@ -5945,11 +6502,14 @@ class SourceTimingPlanner:
         relationship_key: str,
         scope: TimingScope,
         maximum_us: int,
+        minimum_us: int = 0,
     ) -> datetime:
         """Sample admissible positive slack rather than clamping onto a floor."""
 
+        if minimum_us < 0 or maximum_us <= minimum_us:
+            raise ValueError("Timing repair slack requires 0 <= minimum < maximum")
         return floor + self.timing_runtime.sampler.sample_timedelta(
-            self._right_skew_distribution(0, maximum_us),
+            self._right_skew_distribution(minimum_us, maximum_us),
             relationship_key=relationship_key,
             scope=scope,
             sample_key="repair_slack",
@@ -6685,6 +7245,16 @@ class SourceTimingPlanner:
             return event
         if lifecycle.phase == "dependent":
             key = (format_name, lifecycle.group_id)
+            if format_name in {"bash_history", "zsh_history"}:
+                # History stores the submitted command's execution time. A later
+                # dispatch from another activity must not rewrite that fact to
+                # the session's most recently delivered record. Retain only the
+                # maximum frontier used to order a later session closure.
+                previous = self._latest_session_dependent_times.get(key)
+                self._latest_session_dependent_times[key] = max(
+                    event.timestamp, previous or event.timestamp
+                )
+                return event
             visible_start = self._latest_session_start_times.get(key)
             source_time = event.timestamp
             if visible_start is not None:
@@ -7697,6 +8267,12 @@ class SourceTimingPlanner:
             source_time = canonical_time - delta - micro_noise
         else:
             source_time = canonical_time + delta + micro_noise
+        if source_key == "source.macos_unified_log":
+            # Unified Log observations carry both a wall timestamp and a boot-relative
+            # Mach timestamp. The native observation already owns that clock pair;
+            # adding an independent endpoint-clock projection would make the two
+            # serialized timestamps disagree.
+            return source_time
         return source_time + self._endpoint_clock_adjustment(event, source_key, seed_parts)
 
     def _coherent_ecar_process_create_latency(
@@ -7779,7 +8355,7 @@ class SourceTimingPlanner:
     ) -> timedelta:
         """Return the active profile's deterministic clock adjustment for one host."""
 
-        if not hostname or os_category not in {"windows", "linux"}:
+        if not hostname or os_category not in {"windows", "linux", "macos"}:
             return timedelta(0)
         projected = self._runtime_endpoint_clock_time(
             timestamp,
@@ -7800,7 +8376,7 @@ class SourceTimingPlanner:
         reference time, including timestamps that precede that reference.
         """
 
-        if os_category not in {"windows", "linux"}:
+        if os_category not in {"windows", "linux", "macos"}:
             return timedelta(0)
         canonical_time = ensure_utc(canonical_time)
         timing = endpoint_clock_timing(self.clock_profile_name, os_category)
@@ -7830,7 +8406,7 @@ class SourceTimingPlanner:
         later after both hosts project through independent endpoint clocks.
         """
 
-        if os_category not in {"windows", "linux"}:
+        if os_category not in {"windows", "linux", "macos"}:
             return timedelta(0)
         canonical_time = ensure_utc(canonical_time)
         timing = endpoint_clock_timing(self.clock_profile_name, os_category)
@@ -7867,8 +8443,8 @@ class SourceTimingPlanner:
         """
 
         canonical_time = ensure_utc(canonical_time)
-        if os_category not in {"windows", "linux"}:
-            raise ValueError("process-create source headroom requires windows or linux")
+        if os_category not in {"windows", "linux", "macos"}:
+            raise ValueError("process-create source headroom requires windows, linux, or macos")
         if type(format_names) is not tuple or any(type(name) is not str for name in format_names):
             raise TypeError("process-create source formats must be an exact tuple of strings")
         families = tuple(
@@ -7887,7 +8463,7 @@ class SourceTimingPlanner:
         if os_category != "windows" and any(
             family in {"sysmon", "windows_security"} for family in families
         ):
-            raise ValueError("Linux process-create admission cannot request Windows formats")
+            raise ValueError("Non-Windows process-create admission cannot request Windows formats")
         parent_floor = ensure_utc(parent_source_time) if parent_source_time is not None else None
         session_floor = ensure_utc(session_source_time) if session_source_time is not None else None
         clock_bound = canonical_time + self.endpoint_clock_positive_headroom(
@@ -7969,13 +8545,17 @@ class SourceTimingPlanner:
                 host = event.src_host or event.dst_host
             hostname = getattr(host, "hostname", "") or ""
             os_category = getattr(host, "os_category", "") or ""
-            if os_category not in {"windows", "linux"}:
+            if os_category not in {"windows", "linux", "macos"}:
                 return None
             return (hostname, os_category) if hostname else None
         if source_key.startswith(("source.syslog_", "source.bash_history_")):
             host = event.src_host or event.dst_host
             hostname = getattr(host, "hostname", "") or ""
             return (hostname, "linux") if hostname else None
+        if source_key == "source.macos_unified_log":
+            host = event.src_host
+            if host is not None and host.os_category == "macos":
+                return (host.hostname, "macos")
         return None
 
     def _source_micro_noise(

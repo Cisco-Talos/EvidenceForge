@@ -35,6 +35,7 @@ from evidenceforge.generation.activity import ActivityGenerator
 from evidenceforge.generation.activity.extra_syslog import (
     filter_syslog_message_entries,
     load_extra_syslog_messages,
+    networkmanager_message_timestamp,
     render_extra_syslog_message,
 )
 from evidenceforge.generation.activity.linux_interfaces import linux_primary_interface
@@ -51,7 +52,6 @@ from evidenceforge.generation.engine.baseline import (
     _kernel_uptime_stamp,
     _machine_account_ntlm_offset_seconds,
     _machine_account_tgs_gap_ms,
-    _networkmanager_message_timestamp,
     _pick_dc_kerberos_service,
     _pick_dc_kerberos_target,
     _registry_writer_candidates,
@@ -165,7 +165,7 @@ def test_networkmanager_message_timestamp_uses_epoch_time():
     """NetworkManager bracket timestamps should be epoch-style source timestamps."""
     ts = datetime(2024, 3, 18, 12, 8, 39, 757990, tzinfo=UTC)
 
-    assert _networkmanager_message_timestamp(ts) == "1710763719.7580"
+    assert networkmanager_message_timestamp(ts) == "1710763719.7580"
 
 
 def test_systemd_resolved_messages_follow_native_feature_state_transitions():
@@ -1293,6 +1293,50 @@ def test_cron_schedule_ignores_configured_slot_jitter(linux_system):
     assert all(fire_time.microsecond == 0 for fire_time in fire_times)
 
 
+def test_ten_minute_cron_schedule_uses_host_phased_minute_slots(linux_system):
+    """Ten-minute cron work keeps one minute-aligned phase throughout each hour."""
+    engine = type("FakeEngine", (object,), {})()
+    engine._emit_scheduled_event = Mock()
+    engine._generate_scheduled_tasks = BaselineMixin._generate_scheduled_tasks.__get__(
+        engine,
+        type(engine),
+    )
+    current_hour = datetime(2024, 3, 18, 12, 0, 0, tzinfo=UTC)
+    rng = random.Random(11)
+    initial_rng_state = rng.getstate()
+    sched = {
+        "service": "debian-sa1",
+        "type": "cron",
+        "frequency": "10min",
+        "typical_hour": 0,
+        "typical_minute": 5,
+        "jitter_minutes": 2,
+        "distro": "debian",
+        "cron_user": "sysstat",
+        "cron_commands": {"debian": "debian-sa1 1 1"},
+    }
+
+    with patch("evidenceforge.generation.engine.baseline._load_systemd_schedules") as load:
+        load.return_value = [sched]
+        engine._generate_scheduled_tasks(
+            current_hour,
+            linux_system,
+            rng,
+            {"cron": 1337},
+            False,
+            False,
+        )
+
+    fire_times = [call.args[2] for call in engine._emit_scheduled_event.call_args_list]
+    assert len(fire_times) == 6
+    assert [right - left for left, right in zip(fire_times, fire_times[1:], strict=False)] == [
+        timedelta(minutes=10)
+    ] * 5
+    assert all(fire_time.minute % 10 in {5, 6} for fire_time in fire_times)
+    assert all(fire_time.second == 0 and fire_time.microsecond == 0 for fire_time in fire_times)
+    assert rng.getstate() == initial_rng_state
+
+
 def test_systemd_timer_preserves_configured_slot_skipping(linux_system):
     """Removing cron gaps must not disable modeled skipping for systemd timers."""
     engine = type("FakeEngine", (object,), {})()
@@ -2263,7 +2307,7 @@ class TestInfrastructureDetection:
         event = mock_emitters["zeek_conn"].emit.call_args[0][0]
         assert event.network.orig_pkts >= 3
         assert event.network.resp_pkts >= 3
-        assert event.network.history == "DdDdDd"
+        assert event.network.history == "Dd"
 
     def test_kerberos_primary_dispatch_rejection_cancels_both_runtime_points_and_tgt_cache(
         self,
@@ -2668,7 +2712,7 @@ class TestInfrastructureDetection:
         assert len(audit_events) == 2
         assert event.network.orig_pkts >= len(audit_events)
         assert event.network.resp_pkts >= len(audit_events)
-        assert event.network.history == "DdDd"
+        assert event.network.history == "Dd"
 
     def test_tcp_kerberos_audit_companions_force_successful_packet_shape(
         self,

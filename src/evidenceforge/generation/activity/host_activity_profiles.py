@@ -17,7 +17,9 @@ from typing import Any
 
 from evidenceforge.config import get_activity_directory
 from evidenceforge.config.overlay import deep_merge_dict, load_with_overlay
-from evidenceforge.utils.rng import _stable_seed
+from evidenceforge.config.schemas import SmbArrivalProfile
+from evidenceforge.models.scenario import FirewallRule
+from evidenceforge.utils.rng import _stable_seed, stable_hex_digest
 
 _PROFILES_PATH = get_activity_directory() / "host_activity_profiles.yaml"
 _CACHED_DATA: dict[str, Any] | None = None
@@ -77,6 +79,11 @@ def load_host_activity_profiles() -> dict[str, Any]:
         deep_merge_dict,
     )
     return _CACHED_DATA
+
+
+def smb_arrival_profile() -> SmbArrivalProfile:
+    """Read validated arrival shape from the frozen host-activity policy."""
+    return SmbArrivalProfile.model_validate(load_host_activity_profiles().get("smb_arrivals", {}))
 
 
 def reset_cache() -> None:
@@ -230,16 +237,22 @@ def pick_firewall_deny_offset(
     return max(0.0, min(3599.0, center + rng.gauss(0, width / 3.0)))
 
 
-def firewall_deny_hash_values(rng: random.Random) -> tuple[str, str]:
-    """Return ASA deny hash values with realistic mostly-zero behavior."""
+def firewall_deny_hash_values(
+    sensor_name: str, access_group: str, rule: FirewallRule | None
+) -> tuple[str, str]:
+    """Return metadata scoped to the rule that actually denied the packet."""
+    if rule is None or rule.action != "deny":
+        return ("0x0", "0x0")
     data = load_host_activity_profiles()
     config = data.get("firewall_deny", {}) if isinstance(data, dict) else {}
     probability = max(
         0.0, min(1.0, _as_float(config.get("metadata_hash_nonzero_probability"), 0.18))
     )
-    if rng.random() >= probability:
+    rule_identity = rule.model_dump_json()
+    scope = f"{sensor_name.casefold()}:{access_group}:{rule_identity}"
+    if random.Random(_stable_seed(f"asa_rule_hash_coverage:{scope}")).random() >= probability:
         return ("0x0", "0x0")
-    return (f"0x{rng.getrandbits(16):04x}", f"0x{rng.getrandbits(16):04x}")
+    return (f"0x{stable_hex_digest('asa_rule_hash', scope, length=8)}", "0x0")
 
 
 def generate_encoded_powershell_command(

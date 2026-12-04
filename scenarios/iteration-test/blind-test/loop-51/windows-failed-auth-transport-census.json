@@ -1,0 +1,58 @@
+{
+  "summary": {
+    "445": {
+      "exact_joins": 2,
+      "auth_outside_transport": 0,
+      "below_exchange_response_budget": 0,
+      "min_response_bytes": 719
+    },
+    "3389": {
+      "exact_joins": 2,
+      "auth_outside_transport": 0,
+      "below_exchange_response_budget": 0,
+      "min_response_bytes": 2153
+    }
+  },
+  "exact_transport_joins": [
+    {
+      "destination_port": 445,
+      "source_port": 45998,
+      "destination": "WS-AJOHNSON-01",
+      "conn_state": "SF",
+      "orig_payload": 1306,
+      "resp_payload": 719,
+      "auth_after_start_seconds": 0.051171,
+      "transport_close_after_auth_seconds": 0.118828
+    },
+    {
+      "destination_port": 3389,
+      "source_port": 59720,
+      "destination": "WS-AJOHNSON-01",
+      "conn_state": "SF",
+      "orig_payload": 2035,
+      "resp_payload": 3638,
+      "auth_after_start_seconds": 0.048459,
+      "transport_close_after_auth_seconds": 0.037239
+    },
+    {
+      "destination_port": 3389,
+      "source_port": 44377,
+      "destination": "WS-AJOHNSON-01",
+      "conn_state": "SF",
+      "orig_payload": 1271,
+      "resp_payload": 2153,
+      "auth_after_start_seconds": 0.034503,
+      "transport_close_after_auth_seconds": 0.540691
+    },
+    {
+      "destination_port": 445,
+      "source_port": 42069,
+      "destination": "WS-AJOHNSON-01",
+      "conn_state": "RSTR",
+      "orig_payload": 949,
+      "resp_payload": 1149,
+      "auth_after_start_seconds": 0.059729,
+      "transport_close_after_auth_seconds": 0.078425
+    }
+  ]
+}

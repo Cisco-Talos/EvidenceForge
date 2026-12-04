@@ -7,14 +7,15 @@ from __future__ import annotations
 
 import hashlib
 import logging
-import shutil
 import tempfile
 from dataclasses import dataclass
 from pathlib import Path
 
+from evidenceforge._windows_cleanup import remove_owned_tree
 from evidenceforge.events.artifacts_manifest import ARTIFACTS_MANIFEST_FILENAME
 from evidenceforge.events.collection_profile import COLLECTION_PROFILE_FILENAME
 from evidenceforge.events.ground_truth import GROUND_TRUTH_JSON_FILENAME
+from evidenceforge.events.ground_truth_occurrence import GROUND_TRUTH_EVENTS_FILENAME
 from evidenceforge.events.observation_manifest import OBSERVATION_MANIFEST_FILENAME
 from evidenceforge.generation.profiling import GENERATION_PROFILE_FILENAME
 from evidenceforge.output_targets import OUTPUT_TARGET_FILENAME
@@ -42,6 +43,8 @@ class SidecarRegistry:
             SidecarSpec("data", required=True, directory=True),
             SidecarSpec("GROUND_TRUTH.md", required=True),
             SidecarSpec(GROUND_TRUTH_JSON_FILENAME, required=True),
+            SidecarSpec(GROUND_TRUTH_EVENTS_FILENAME),
+            SidecarSpec("GROUND_TRUTH_DIAGNOSTICS.json"),
             SidecarSpec(OBSERVATION_MANIFEST_FILENAME, required=True),
             SidecarSpec(ARTIFACTS_MANIFEST_FILENAME),
             SidecarSpec(COLLECTION_PROFILE_FILENAME),
@@ -121,8 +124,13 @@ class SidecarRegistry:
                     raise PermissionError(f"generated bundle contains a symlink: {candidate}")
                 if candidate.is_file():
                     relative = logical_path(candidate.relative_to(root))
-                    hashes[relative] = hashlib.sha256(candidate.read_bytes()).hexdigest()
+                    hashes[relative] = self._file_hash(candidate)
         return dict(sorted(hashes.items()))
+
+    @staticmethod
+    def _file_hash(path: Path) -> str:
+        with path.open("rb") as stream:
+            return hashlib.file_digest(stream, "sha256").hexdigest()
 
     def replace(self, staged_root: Path, destination_root: Path) -> None:
         """Atomically install a staged matched set, restoring the old set on failure."""
@@ -134,7 +142,7 @@ class SidecarRegistry:
                 stale.unlink()
             elif stale.is_dir():
                 logger.warning("Cleaning stale rollback directory: %s", stale)
-                shutil.rmtree(stale, ignore_errors=True)
+                remove_owned_tree(stale, ignore_errors=True)
 
         rollback_root = Path(tempfile.mkdtemp(prefix=".eforge_rollback_", dir=destination_root))
         succeeded = False
@@ -162,7 +170,7 @@ class SidecarRegistry:
             raise
         finally:
             if succeeded:
-                shutil.rmtree(rollback_root, ignore_errors=True)
+                remove_owned_tree(rollback_root, ignore_errors=True)
 
     @staticmethod
     def _remove(path: Path) -> None:
@@ -171,7 +179,7 @@ class SidecarRegistry:
         if path.is_symlink() or path.is_file():
             path.unlink()
         elif path.is_dir():
-            shutil.rmtree(path)
+            remove_owned_tree(path)
 
 
 SIDECAR_REGISTRY = SidecarRegistry()

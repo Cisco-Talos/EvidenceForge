@@ -45,9 +45,7 @@ class TestParseBuiltRecords:
     def test_parse_302013_tcp_built(self, tmp_path):
         log = tmp_path / "cisco_asa.log"
         log.write_text(
-            "<166>Jun 15 14:23:05 fw01 %ASA-6-302013: Built outbound TCP connection "
-            "100042 for inside:10.0.10.50/54321 (10.0.10.50/54321) to "
-            "outside:203.0.113.50/443 (203.0.113.50/443)\n"
+            "<166>Jun 15 14:23:05 fw01 %ASA-6-302013: Built outbound TCP connection 100042 for outside:203.0.113.50/443 (203.0.113.50/443) to inside:10.0.10.50/54321 (10.0.10.50/54321)\n"
         )
         parser = CiscoAsaParser()
         records = list(parser.parse_file(log))
@@ -68,9 +66,7 @@ class TestParseBuiltRecords:
     def test_parse_302015_udp_built(self, tmp_path):
         log = tmp_path / "cisco_asa.log"
         log.write_text(
-            "<166>Jun 15 14:23:05 fw01 %ASA-6-302015: Built outbound UDP connection "
-            "100043 for inside:10.0.10.50/54322 (10.0.10.50/54322) to "
-            "outside:8.8.8.8/53 (8.8.8.8/53)\n"
+            "<166>Jun 15 14:23:05 fw01 %ASA-6-302015: Built outbound UDP connection 100043 for outside:8.8.8.8/53 (8.8.8.8/53) to inside:10.0.10.50/54322 (10.0.10.50/54322)\n"
         )
         parser = CiscoAsaParser()
         records = list(parser.parse_file(log))
@@ -138,11 +134,36 @@ class TestParseBuiltRecords:
 
 
 class TestParseTeardownRecords:
+    def test_parse_icmp_type_code_and_teardown_direction_from_distinct_references(self, tmp_path):
+        log = tmp_path / "cisco_asa.log"
+        endpoints = "gaddr 10.0.10.50/0 laddr 10.0.10.50/0 type 8 code 0"
+        header = "<166>Jun 15 14:23:05 fw01 %ASA-6-"
+        log.write_text(
+            f"{header}302020: Built outbound ICMP connection for faddr "
+            f"203.0.113.50/15343 {endpoints}\n"
+            f"{header}302020: Built inbound ICMP connection for faddr "
+            f"203.0.113.50/531 {endpoints}\n"
+            f"{header}302021: Teardown ICMP connection for faddr "
+            f"203.0.113.50/15343 {endpoints}\n"
+            f"{header}302021: Teardown ICMP connection for faddr 203.0.113.50/531 "
+            f"{endpoints}\n"
+        )
+        first, second, close_first, close_second = CiscoAsaParser().parse_file(log)
+        for built, closed, reference, source in (
+            (first, close_first, 15343, "10.0.10.50"),
+            (second, close_second, 531, "203.0.113.50"),
+        ):
+            for record in (built, closed):
+                assert record.fields["icmp_foreign_number"] == reference
+                assert record.fields["icmp_type"] == 8
+                assert record.fields["icmp_code"] == 0
+                assert record.fields["src_ip"] == source
+
     def test_parse_302014_tcp_teardown(self, tmp_path):
         log = tmp_path / "cisco_asa.log"
         log.write_text(
             "<166>Jun 15 14:24:28 fw01 %ASA-6-302014: Teardown TCP connection "
-            "100042 for inside:10.0.10.50/54321 to outside:203.0.113.50/443 "
+            "100042 for outside:203.0.113.50/443 to inside:10.0.10.50/54321 "
             "duration 0:01:23 bytes 5120 TCP FINs\n"
         )
         parser = CiscoAsaParser()
@@ -153,8 +174,9 @@ class TestParseTeardownRecords:
         assert rec.fields["connection_id"] == 100042
         assert rec.fields["duration"] == "0:01:23"
         assert rec.fields["bytes"] == 5120
-        assert rec.fields["src_ip"] == "10.0.10.50"
-        assert rec.fields["dst_ip"] == "203.0.113.50"
+        assert rec.fields["local_ip"] == "10.0.10.50"
+        assert "src_ip" not in rec.fields
+        assert rec.fields["foreign_ip"] == "203.0.113.50"
 
     def test_parse_302021_icmp_teardown(self, tmp_path):
         log = tmp_path / "cisco_asa.log"
@@ -167,8 +189,11 @@ class TestParseTeardownRecords:
         assert len(records) == 1
         rec = records[0]
         assert rec.fields["msg_id"] == 302021
-        assert rec.fields["dst_ip"] == "203.0.113.50"
+        assert rec.fields["foreign_ip"] == "203.0.113.50"
+        assert rec.fields["local_ip"] == "10.0.10.50"
+        assert rec.fields["mapped_local_ip"] == "10.0.10.50"
         assert rec.fields["icmp_type"] == 8
+        assert "dst_ip" not in rec.fields
         assert "dst_interface" not in rec.fields
 
     def test_parse_302021_icmp_teardown_preserves_bare_ipv6(self, tmp_path):
@@ -182,9 +207,10 @@ class TestParseTeardownRecords:
         assert len(records) == 1
         rec = records[0]
         assert rec.fields["msg_id"] == 302021
-        assert rec.fields["dst_ip"] == "2001:db8::50"
+        assert rec.fields["foreign_ip"] == "2001:db8::50"
+        assert rec.fields["local_ip"] == "fd00::10"
         assert rec.fields["icmp_type"] == 8
-        assert "dst_interface" not in rec.fields
+        assert "dst_ip" not in rec.fields
 
     def test_parse_302021_icmp_teardown_accepts_legacy_ipv6_interface_prefix(self, tmp_path):
         log = tmp_path / "cisco_asa.log"
@@ -198,9 +224,36 @@ class TestParseTeardownRecords:
         assert len(records) == 1
         rec = records[0]
         assert rec.fields["msg_id"] == 302021
-        assert rec.fields["dst_interface"] == "outside"
-        assert rec.fields["dst_ip"] == "2001:db8::50"
+        assert rec.fields["foreign_interface"] == "outside"
+        assert rec.fields["foreign_ip"] == "2001:db8::50"
+        assert rec.fields["local_interface"] == "inside"
         assert rec.fields["icmp_type"] == 8
+
+    def test_parse_icmp_teardown_inherits_inbound_build_direction(self, tmp_path):
+        log = tmp_path / "cisco_asa.log"
+        log.write_text(
+            "<166>Jun 15 14:24:01 fw01 %ASA-6-302020: Built inbound ICMP connection "
+            "for faddr 198.51.100.7/8 gaddr 203.0.113.10/0 laddr 10.0.3.10/0\n"
+            "<166>Jun 15 14:24:28 fw01 %ASA-6-302021: Teardown ICMP connection "
+            "for faddr 198.51.100.7/8 gaddr 203.0.113.10/0 laddr 10.0.3.10/0\n"
+        )
+        built, teardown = list(CiscoAsaParser().parse_file(log))
+        for rec in (built, teardown):
+            assert rec.fields["direction"] == "inbound"
+            assert rec.fields["src_ip"] == "198.51.100.7"
+            assert rec.fields["dst_ip"] == "10.0.3.10"
+            assert rec.fields["mapped_dst_ip"] == "203.0.113.10"
+
+    def test_parse_icmp_outbound_build_maps_translated_source(self, tmp_path):
+        log = tmp_path / "cisco_asa.log"
+        log.write_text(
+            "<166>Jun 15 14:24:01 fw01 %ASA-6-302020: Built outbound ICMP connection "
+            "for faddr 198.51.100.7/8 gaddr 203.0.113.1/0 laddr 10.0.1.20/0\n"
+        )
+        (rec,) = list(CiscoAsaParser().parse_file(log))
+        assert rec.fields["src_ip"] == "10.0.1.20"
+        assert rec.fields["mapped_src_ip"] == "203.0.113.1"
+        assert rec.fields["dst_ip"] == "198.51.100.7"
 
 
 class TestParseDenyRecords:
@@ -332,9 +385,7 @@ class TestParseNatRecords:
         """302013 Built with parenthesized mapped IPs differing from real IPs."""
         log = tmp_path / "cisco_asa.log"
         log.write_text(
-            "<166>Jun 15 14:23:05 fw01 %ASA-6-302013: Built outbound TCP connection "
-            "100042 for inside:10.0.10.50/54321 (198.51.100.1/12345) to "
-            "outside:203.0.113.50/443 (203.0.113.50/443)\n"
+            "<166>Jun 15 14:23:05 fw01 %ASA-6-302013: Built outbound TCP connection 100042 for outside:203.0.113.50/443 (203.0.113.50/443) to inside:10.0.10.50/54321 (198.51.100.1/12345)\n"
         )
         parser = CiscoAsaParser()
         records = list(parser.parse_file(log))
@@ -351,9 +402,7 @@ class TestParseNatRecords:
         """302013 Built where parens match real (identity NAT) should not crash."""
         log = tmp_path / "cisco_asa.log"
         log.write_text(
-            "<166>Jun 15 14:23:05 fw01 %ASA-6-302013: Built outbound TCP connection "
-            "100042 for inside:10.0.10.50/54321 (10.0.10.50/54321) to "
-            "outside:203.0.113.50/443 (203.0.113.50/443)\n"
+            "<166>Jun 15 14:23:05 fw01 %ASA-6-302013: Built outbound TCP connection 100042 for outside:203.0.113.50/443 (203.0.113.50/443) to inside:10.0.10.50/54321 (10.0.10.50/54321)\n"
         )
         parser = CiscoAsaParser()
         records = list(parser.parse_file(log))
@@ -388,9 +437,7 @@ class TestTimestampYear:
         log = tmp_path / "fw01" / "2024" / "cisco_asa.log"
         log.parent.mkdir(parents=True)
         log.write_text(
-            "<166>Jun 15 14:23:05 fw01 %ASA-6-302015: Built outbound UDP connection "
-            "100043 for inside:10.0.10.50/54322 (10.0.10.50/54322) to "
-            "outside:8.8.8.8/53 (8.8.8.8/53)\n"
+            "<166>Jun 15 14:23:05 fw01 %ASA-6-302015: Built outbound UDP connection 100043 for outside:8.8.8.8/53 (8.8.8.8/53) to inside:10.0.10.50/54322 (10.0.10.50/54322)\n"
         )
 
         records = list(CiscoAsaParser().parse_file(log))
@@ -402,9 +449,7 @@ class TestTimestampYear:
         log = tmp_path / "fw01" / "cisco_asa.log"
         log.parent.mkdir()
         log.write_text(
-            "<166>Jun 15 14:23:05 fw01 %ASA-6-302015: Built outbound UDP connection "
-            "100043 for inside:10.0.10.50/54322 (10.0.10.50/54322) to "
-            "outside:8.8.8.8/53 (8.8.8.8/53)\n"
+            "<166>Jun 15 14:23:05 fw01 %ASA-6-302015: Built outbound UDP connection 100043 for outside:8.8.8.8/53 (8.8.8.8/53) to inside:10.0.10.50/54322 (10.0.10.50/54322)\n"
         )
         parser = CiscoAsaParser()
         parser.scenario = SimpleNamespace(

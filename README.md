@@ -17,6 +17,11 @@ Generate realistic synthetic security logs for cybersecurity threat hunting trai
 For background on the project and why we built it, read our announcement:
 [Introducing EvidenceForge: synthetic security logs that don't look (as) fake](https://blog.talosintelligence.com/introducing-evidenceforge-synthetic-security-logs-that-dont-look-as-fake).
 
+See the [deterministic ground-truth contract](docs/reference/ground-truth.md) for authored intent,
+actual occurrences, source observation, and prevention semantics.
+Evaluation checks process transitions by execution identity and reports source-specific
+matching details, timing provenance and explicit diagnostic limits.
+
 ## What It Does
 
 EvidenceForge creates multi-format security log datasets from YAML scenario definitions. You
@@ -25,22 +30,24 @@ attack storyline. EvidenceForge then generates temporally consistent evidence ac
 formats, complete with cross-referenced identities, sessions, processes, timestamps, and network
 connections.
 
-Every generated bundle includes human-readable `GROUND_TRUTH.md` and machine-readable
-`GROUND_TRUTH.json` answer keys. Attack scenarios document what happened, when, and where, while
-baseline-only scenarios explicitly state that no malicious events were generated.
+Every generated bundle includes a human-readable `GROUND_TRUTH.md` answer key and
+machine-readable `GROUND_TRUTH.json`. New bundles also include `GROUND_TRUTH_EVENTS.jsonl`,
+which records authored occurrences, their consequences and per-source evidence expectations.
+Baseline-only scenarios explicitly state that no malicious events were generated.
 
 ### Key Capabilities
 
 - **Guided scenario authoring** — Agent skills turn exercise ideas into validated scenario
   definitions, environment briefings, reusable packs, and configuration changes.
-- **Multi-source evidence generation** — Produce Windows, Linux, EDR, network, IDS, firewall, web,
-  proxy, and email evidence from one scenario.
+- **Multi-source evidence generation** — Produce Windows, Linux, macOS workstation,
+  EDR, network, IDS, firewall, web, proxy, and email evidence from one scenario.
 - **Baseline and storyline modeling** — Combine ordinary user and system activity, benign red
   herrings, and typed attack events in the same dataset.
 - **Repeatable generation at scale** — Deterministic seeds, resource forecasts, progress reporting,
   and resumable checkpoints support complex simulations and huge datasets.
 - **Validation and quality measurement** — Catch schema, cross-reference, topology, and capacity
-  problems before generation, then evaluate the resulting evidence across four quality pillars.
+  problems before generation, then evaluate schema-5 bundles across five equally weighted
+  quality pillars. Legacy schema-3/4 bundles retain their four-pillar evaluation.
 - **Reusable environment modeling** — Split scenarios with YAML includes, compose versioned
   industry or organization packs, and apply project-local configuration overlays.
 
@@ -67,6 +74,33 @@ systems and sensors.
 - **Creative authoring, deterministic rendering.** Agent skills help research and design scenarios,
   while the generation engine makes no LLM calls. The same scenario, seed, formats, and version
   reproduce the same dataset without API costs or model variability.
+
+## What's New in 3.0.0rc4 (Release Candidate)
+
+EvidenceForge 3.0 adds **macOS workstations as simulated hosts** and introduces
+**EvidenceForge Studio**, a desktop application for creating and reviewing synthetic security datasets.
+
+- **Simulate macOS alongside Windows and Linux.** Include modeled macOS 27 arm64 workstations
+  in the same scenario as Windows and Linux systems. Mac hosts can produce Endpoint Security
+  process and selected file events, selected Unified Log messages, and interactive shell history,
+  correlated with other endpoint and network evidence. You can generate these datasets from any
+  supported host platform. [See the macOS simulation guide](docs/macos.md).
+- **Build exercises in EvidenceForge Studio.** Author and validate scenarios, build reusable
+  environment packs, generate logs, and review evaluation results in one desktop application.
+  Studio ships with five example scenarios you can run or duplicate into your own project.
+  The CLI and agent-skill workflows remain supported.
+- **Visualize scenario and organization pack networks in Studio.** Use the interactive diagram
+  to inspect network topology, routes, sensor coverage, firewall rules, and NAT. We used the
+  visualizer to find and fix network configuration issues in the bundled organization packs and
+  example scenarios.
+- **Check generated evidence against ground truth.** New bundles record authored occurrences,
+  their consequences, and what each log source is expected to show. The new Ground Truth
+  Agreement score checks those expectations, and `eforge eval` can process complete datasets
+  within a configurable memory budget.
+
+Studio installers are available for Apple Silicon macOS, Ubuntu 24.04 Linux on ARM64 and x86_64,
+and Windows 11 x86_64. Each bundles Python and the EvidenceForge engine. Install Codex
+separately for assisted authoring.
 
 ## What's New in 2.0
 
@@ -118,18 +152,44 @@ systems and sensors.
 
 ## Supported Log Formats
 
-| Format | Description |
-|--------|-------------|
-| Windows Security Events | 30 event IDs covering authentication, process activity, Kerberos, persistence, account and group management, permitted connections, and log clearing |
-| Windows Sysmon | Events 1, 3, 5, 7, 8, 10, 11, 12, 13, and 22 for process, network, module, injection, file, registry, and DNS activity |
-| Zeek (16 log types) | conn, dhcp, dns, files, http, ntp, ocsp, packet_filter, pe, reporter, smb_files, smb_mapping, smtp, ssl, weird, and x509 |
-| eCAR | Simulated EDR/XDR telemetry for processes, files, flows, registry, modules, threads, user sessions, and services |
-| Linux syslog | Authentication, session, service, package, scheduler, maintenance, firewall, Samba, and other role-aware system activity |
-| Bash history | Per-user timestamped command history |
-| Snort/Suricata alerts | Fast-format IDS alerts with sensor-aware filtering and correlation to network evidence |
-| Cisco ASA | Connection, teardown, deny, NAT, and threat-detection syslog from modeled firewall control points |
-| Web access | Apache/Nginx combined text or Splunk-compatible JSON, depending on the output target |
-| HTTP proxy | Extended Apache/Nginx combined text, SOF-ELK®-compatible combined text, or Splunk-compatible JSON, depending on the output target |
+These tables describe the **current source checkout**. Published installers contain the
+capabilities of their release; consult its release notes and `eforge info formats --json`.
+The OS being simulated is independent of the computer running EvidenceForge or Studio.
+
+### Host logs by simulated operating system
+
+| Simulated OS | Available host formats | Scope |
+| --- | --- | --- |
+| Windows workstations and servers | Windows Security (`windows_event_security`), Sysmon (`windows_event_sysmon`), eCAR (`ecar`) | Authentication, process and endpoint activity; Windows-specific registry, module and service evidence where modeled. |
+| Linux workstations and servers | Linux syslog (`syslog`), Bash history (`bash_history`), eCAR (`ecar`) | Role-aware authentication, sessions, services, package/scheduler/maintenance activity, interactive Bash and endpoint evidence. |
+| macOS 27 arm64 workstations | Endpoint Security (`macos_endpoint_security`), Unified Log (`macos_unified_log`), zsh history (`zsh_history`), explicit interactive Bash history (`bash_history`), eCAR (`ecar`) | Qualified v11 process and bounded file operations; selected workspace, policy-refusal and SSH authentication messages. See [Mac scope and limits](docs/macos.md). |
+
+Host formats stay on their owning platform: a Mac client contacting a Windows server can leave
+Windows evidence **on the server**, alongside its own Mac and network evidence. eCAR families vary
+by platform; selecting eCAR on Linux or macOS does not create Windows registry/module telemetry.
+History requires a modeled interactive shell. macOS 26 and other unqualified Mac targets are not
+currently admitted for generation.
+
+### Network sensors and control points
+
+These observe eligible traffic from any simulated OS; they are not additional endpoint OSes.
+
+| Source | Available formats | Deployment requirement |
+| --- | --- | --- |
+| Zeek | 16 JSON log types: conn, dhcp, dns, files, http, ntp, ocsp, packet_filter, pe, reporter, smb_files, smb_mapping, smtp, ssl, weird and x509 | A configured network sensor with appropriate visibility. Each protocol needs matching modeled activity. |
+| Snort/Suricata IDS | Fast-format correlated alerts (`snort_alert`) | A configured IDS sensor and eligible signatures/network evidence. |
+| Cisco ASA firewall | Connection, teardown, deny, NAT and threat-detection syslog (`cisco_asa`) | A configured firewall control point; traffic visibility and policy determine its evidence. |
+
+### Application/server logs and artifacts
+
+| Source | Available output | Where it is produced |
+| --- | --- | --- |
+| Web server | Apache/Nginx combined text or target-specific JSON (`web_access`) | A Windows/Linux host with the `web_server` role. Clients may use any supported OS. |
+| Forward proxy | Extended combined text, SOF-ELK® combined text or Splunk-compatible JSON (`proxy_access`) | A Windows/Linux host with the `forward_proxy` role and configured proxy routing. |
+| Email | Optional RFC 5322 `.eml` artifacts and manifest, correlated SMTP/network evidence | Configured email routes and authored/background messages; artifacts are separate from log-format selection. |
+
+Selecting a format does not create every source or guarantee a file. Deployment, roles,
+activity, collection windows and sensor placement determine what is actually emitted.
 
 The default target uses SIEM-neutral output. `--target sof-elk` produces layouts and source-native
 variants suitable for SOF-ELK, including Snare Windows events and year-partitioned RFC3164
@@ -141,7 +201,31 @@ See the [Evidence Formats Reference](docs/reference/EVIDENCE_FORMATS.md) for fie
 the [Output Target Ingest Guides](docs/output-targets/README.md) for target-specific ingestion and
 parser support.
 
+### Modeled macOS workstations
+
+The macOS 27 arm64 model includes qualified process startup,
+selected helper families, bounded native filesystem telemetry, interactive history and selected
+Unified Log messages. See [Simulating macOS workstations](docs/macos.md) for available sources,
+examples, coverage interpretation and explicit limits.
+
 ## Quick Start
+
+For the packaged desktop app, follow the [Studio guide](docs/studio.md#install-and-open-studio).
+Installers bundle the application and Python runtime; no uv, Node.js/npm, or Rust/Cargo is needed.
+Codex is installed separately for assisted authoring, and platform runtime requirements are
+covered in the Studio guide.
+
+To run **Studio from this repository**, follow the
+[source setup instructions](CONTRIBUTING.md#development-setup) first. Both
+`uv run eforge-desktop` and `uv run eforge-studio` start Tauri's development build and require
+Node.js/npm, Rust/Cargo, and your platform's native build tools in addition to Python and uv.
+These requirements apply even if you only want to use Studio without changing its code.
+
+The commands below cover the traditional source-checkout CLI and chat-skill workflow.
+The CLI alone does not require Studio's Node.js/npm or Rust/Cargo toolchains.
+
+> [!IMPORTANT]
+> **Windows Studio:** Keep active workspaces and generated runs on local NTFS storage, such as `%USERPROFILE%\EvidenceForge`; OneDrive and other cloud-synced locations are unsupported. See [storage guidance](docs/studio.md#start-with-a-workspace).
 
 macOS and Linux are the primary supported host platforms. Native Windows runs Python directly,
 without WSL; generation output, checkpoint workspaces, and temporary storage must use local NTFS
@@ -221,9 +305,10 @@ For scripted or non-interactive use:
 | `eforge checkpoint verify <bundle-root> [--verbose\|--json]` | Read-only full hydration with phased progress and behavior/runtime drift diagnostics |
 | `eforge checkpoint suspend <bundle-root>` | Ask an active checkpoint-enabled generator to stop safely after its current simulated hour |
 | `eforge validate <scenario.yaml>` | Validate schema and cross-references, and always print a machine-aware memory and disk forecast |
+| `eforge resources predict <scenario.yaml> [--destination <dir>] [--checkpoint-hours N] [--json]` | Predict generated-data size, peak memory, and disk requirements without generating output or running validation |
 | `eforge resolve <scenario.yaml> -o <resolved.yaml> [--explain-composition]` | Compile an authoritative, self-contained scenario without generating logs |
 | `eforge pack <command>` | Discover, author, lock, validate, package, inspect, import, or hydrate industry and organization packs |
-| `eforge eval <output_dir> [-s <scenario.yaml>] [--allow-large-evaluation]` | Evaluate quality; new bundles use their adjacent resolved scenario, while legacy bundles require `--scenario` |
+| `eforge eval <output_dir> [-s <scenario.yaml>] [--memory-budget-mib 256] [--scratch-dir <directory>]` | Evaluate quality; new bundles use their adjacent resolved scenario, while legacy bundles require `--scenario` |
 | `eforge info [field]` | Show installation info, config paths, and data inventories. Pass a dot-path field for a specific value (e.g., `eforge info personas`). Use `--fields` to list available fields, `--json` for machine output. |
 | `eforge schema <selector> [--json]` | Show one focused installed-version authored-scenario contract, such as `environment.network_identities` or `event.email_read`. |
 | `eforge validate-config` | Validate config files for cross-reference integrity. Use `--json` for machine output. |
@@ -234,6 +319,11 @@ Useful `generate` flags include `--verbose` / `--debug`, `--formats` / `-F`,
 `--target default|sof-elk|splunk`, `--resume`, `--overwrite`, and `--checkpoint-hours N`. The
 default checkpoint cadence is 24 simulated hours; `0` disables new checkpoints. `validate` accepts
 the same checkpoint-cadence option so its resource forecast reflects the intended run.
+
+`resources predict` uses the same calibrated forecast as validation and generation. Run from
+the project root to use its packs and overlays; `--project-root` explicitly overrides that
+working-directory context. Use `--destination` to check the filesystem where output will be saved. Its JSON report includes estimate ranges, resource pressure, and a
+machine snapshot. Prediction availability does not certify scenario validity; validate separately.
 
 Resume defaults to `--resume-policy compatible`. It attempts environment drift such as Python,
 dependency, OS, and architecture changes, while preserving hard integrity, state-schema, immutable
@@ -258,7 +348,7 @@ The recommended approach is the agent skill (`/eforge config` in Claude Code or 
 ChatGPT/Codex):
 
 ```text
-/eforge config add a nurse persona for a healthcare scenario
+/eforge config inspect my project overlay and explain which defaults it changes
 ```
 
 For the overlay workflow, manual editing, and cross-file dependencies, see
@@ -294,18 +384,21 @@ and `generate` preflight packaged contracts; `eval` checks emitted records. Acce
 gates. Existing scenario/overlay/pack interfaces remain supported; rules and thresholds are
 package-owned. See [record validation](docs/reference/RECORD_VALIDATION.md).
 
-EvidenceForge can evaluate a generated bundle across four complementary quality pillars:
+EvidenceForge can evaluate a generated bundle across five complementary quality pillars for schema-5 bundles:
 
 | Pillar | Weight | What it measures |
 |--------|--------|-----------------|
-| Parseability | 30% | Source conformance and format constraints |
-| Plausibility | 25% | Values, cross-source agreement, distributions, diversity, and anomaly rates |
-| Causality | 25% | Event presence, ordering, authored-intent reconciliation, and investigative pivots |
+| Parseability | 20% | Source conformance and format constraints |
+| Plausibility | 20% | Values, cross-source agreement, distributions, diversity, and anomaly rates |
+| Causality | 20% | Event presence, ordering, authored-intent reconciliation, and investigative pivots |
 | Timing | 20% | Attack-chain timing, burstiness, regularity, diurnal patterns, and event rates |
+| Ground Truth Agreement | 20% | Deterministic action/source expectations compared with actual evidence (95% minimum) |
 
 Applicable hard gates must pass; aspirational targets show where quality can improve without
 turning every shortfall into a failure. Measures that do not apply to a dataset are reported as
-unavailable rather than receiving an automatic perfect score.
+unavailable rather than receiving an automatic perfect score. Ground Truth Agreement explicitly
+scores legitimate zero-check actions at 100%, with scope and counts. Legacy schema-3/4 bundles
+retain four-pillar evaluation and original weighting. See [ground-truth contracts](docs/reference/ground-truth.md).
 
 ```bash
 uv run eforge eval ./output
@@ -313,20 +406,24 @@ uv run eforge eval ./output
 
 ## Development
 
-```bash
-uv sync --all-extras
-uv run pytest
-uv run ruff check .
-uv run ruff format --check .
-```
+EvidenceForge Studio is the local Tauri desktop app for scenario authoring and generation jobs.
+Native developer builds target Apple Silicon macOS, Ubuntu 24.04 ARM64/x86_64 and Windows 11
+x86_64. Linux installers remain previews pending desktop acceptance. The Windows NSIS installer
+is published unsigned, with remaining Windows 11 desktop acceptance checks tracked in `TODO.md`.
+Engine and CLI platform support is described above.
 
-See [Contributing](CONTRIBUTING.md) for the complete development workflow, extended test tiers,
-coverage gate, coding conventions, and external-parser validation requirements.
+See [Contributing](CONTRIBUTING.md#development-setup) for all build/test environment setup,
+source launches, installer builds, test tiers, coding conventions and external-parser validation.
 
 ## Documentation
 
+- [Studio Guide](docs/studio.md) — Installation, authoring, generation, evaluation, updates,
+  and backup/restore
+- [Authored Artifact Lifecycle](commands/eforge/references/artifact-lifecycle.md) — Drafts,
+  immutable local releases, linked upgrades, and portable scenario/pack archives
 - [Scenario Reference](docs/reference/scenario-reference.md) — Scenario fields, includes, typed
   events, and validation rules
+- [Simulating macOS workstations](docs/macos.md) — Sources, examples, file telemetry and scope
 - [Evidence Formats Reference](docs/reference/EVIDENCE_FORMATS.md) — Output layout, log types,
   field details, and known limitations
 - [Reusable Scenario Packs](docs/reference/SCENARIO_PACKS.md) — Industry and organization pack
@@ -335,6 +432,8 @@ coverage gate, coding conventions, and external-parser validation requirements.
   overlays and data catalogs
 - [Generation Checkpoints and Resume](docs/reference/GENERATION_CHECKPOINTS.md) — Safe suspension,
   recovery, status, storage, and filesystem behavior
+- [Studio State Upgrades and Recovery](docs/studio-state-upgrades.md) — UI state contracts,
+  verified backups, interrupted-upgrade recovery and native release gates
 - [Output Target Ingest Guides](docs/output-targets/README.md) — Default, SOF-ELK, and Splunk
   layouts, parsing, and ingestion
 - [Adversarial Payload Testing](docs/reference/adversarial_payload.md) — Safe synthetic payload and

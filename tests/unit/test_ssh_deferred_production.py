@@ -15,6 +15,7 @@ from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from types import SimpleNamespace
+from typing import cast
 from unittest.mock import Mock
 
 import pytest
@@ -37,11 +38,15 @@ from evidenceforge.generation.activity.generator import ActivityGenerator
 from evidenceforge.generation.activity.timing_profiles import TimingWindow, get_timing_window
 from evidenceforge.generation.application_channels import ApplicationChannelRegistry
 from evidenceforge.generation.baseline_timing import BaselineTimingPlanner
-from evidenceforge.generation.checkpoints.activity_head import ActivityGeneratorStateParticipant
+from evidenceforge.generation.checkpoints.activity_head import (
+    ActivityGeneratorStateParticipant,
+    _restore_ssh_lifecycles,
+)
 from evidenceforge.generation.checkpoints.application_channel_head import (
     ApplicationChannelRegistryParticipant,
 )
 from evidenceforge.generation.checkpoints.emitter_spools import EmitterSpoolParticipant
+from evidenceforge.generation.checkpoints.errors import CheckpointCorruptionError
 from evidenceforge.generation.checkpoints.lifecycle_head import LifecycleRegistryParticipant
 from evidenceforge.generation.checkpoints.network_runtime_head import (
     NetworkTransactionRuntimeParticipant,
@@ -423,10 +428,15 @@ def test_ssh_transport_fits_before_action_bundle_source_session_end(tmp_path: Pa
     assert observed_close < source_session_end
 
 
-def test_ssh_checkpoint_rebinds_future_close_to_fresh_authorities(tmp_path: Path) -> None:
+@pytest.mark.parametrize("with_zeek", [True, False])
+def test_ssh_checkpoint_rebinds_future_close_to_fresh_authorities(
+    tmp_path: Path, with_zeek: bool
+) -> None:
     """Hydration reconstructs untouched SSH close work against fresh runtime owners."""
 
     original = _fixture(tmp_path / "original")
+    if not with_zeek:
+        del original.generator.dispatcher.emitters["zeek_conn"]
     request = replace(
         original.request(),
         emit_session_close=True,
@@ -451,6 +461,8 @@ def test_ssh_checkpoint_rebinds_future_close_to_fresh_authorities(tmp_path: Path
     activity_seal = ActivityGeneratorStateParticipant(original.generator).prepare_checkpoint(0)
 
     fresh = _fixture(tmp_path / "fresh")
+    if not with_zeek:
+        del fresh.generator.dispatcher.emitters["zeek_conn"]
     fresh.generator._scenario_environment = SimpleNamespace(
         systems=[fresh.source, fresh.target],
         users=[fresh.user],
@@ -478,6 +490,13 @@ def test_ssh_checkpoint_rebinds_future_close_to_fresh_authorities(tmp_path: Path
     restored = fresh.generator._pending_ssh_session_closures[0]
     assert restored.prepared.ssh_manager_owner is fresh.generator._ssh_channel_manager
     assert restored.prepared.dispatcher_owner is fresh.generator.dispatcher
+
+    corrupted_rows = loads(activity_seal.head.payload)["ssh_lifecycles"]
+    corrupted_rows[0][27][4] = corrupted_rows[0][27][6]
+    pending_before = tuple(fresh.generator._pending_ssh_session_closures)
+    with pytest.raises(CheckpointCorruptionError, match="authentication phases"):
+        _restore_ssh_lifecycles(fresh.generator, corrupted_rows)
+    assert tuple(fresh.generator._pending_ssh_session_closures) == pending_before
 
     original.generator.finalize_ssh_session_lifecycles(_START + timedelta(hours=2))
     original.close_and_read()
@@ -526,6 +545,9 @@ def test_legacy_ssh_checkpoint_resume_is_byte_identical(
 
     state_seal = StateManagerParticipant(original.state).prepare_checkpoint(0)
     timing_seal = TimingRuntimeParticipant(original.generator.timing_runtime).prepare_checkpoint(0)
+    checkpoint_logind_ids = {
+        host: used.copy() for host, used in original.state._linux_logind_session_used_ids.items()
+    }
     source_timing_seal = SourceTimingPlannerParticipant(
         original.generator._source_timing_planner
     ).prepare_checkpoint(0)
@@ -577,7 +599,12 @@ def test_legacy_ssh_checkpoint_resume_is_byte_identical(
     )
     for emitter in fresh.generator.dispatcher.emitters.values():
         emitter.enable_incremental_checkpointing()
-    StateManagerParticipant(fresh.state).restore_checkpoint(state_seal.head.payload, ())
+    StateManagerParticipant(fresh.state).restore_checkpoint(
+        state_seal.head.payload,
+        tuple(segment.payload for segment in state_seal.segments),
+    )
+    assert checkpoint_logind_ids
+    assert fresh.state._linux_logind_session_used_ids == checkpoint_logind_ids
     TimingRuntimeParticipant(fresh.generator.timing_runtime).restore_checkpoint(
         timing_seal.head.payload,
         (),
@@ -857,6 +884,31 @@ def test_real_ssh_caller_publishes_exact_cisco_transport_lifecycle(
     assert len(zeek_rows) == 1
 
 
+def test_real_exact_ssh_caller_publishes_linux_auth_syslog_lifecycle(
+    tmp_path: Path,
+) -> None:
+    """Exact deferred SSH must retain the bundle-owned server auth observations."""
+
+    reset_thread_rng(42)
+    syslog_root = tmp_path / "syslog"
+    syslog = SyslogEmitter(load_format("syslog"), syslog_root, threaded=False)
+    fixture = _fixture(tmp_path, extra_emitters={"syslog": syslog})
+
+    _uid, _logon_id = _execute_real_caller(fixture)
+
+    syslog.close()
+    rendered = "\n".join(
+        output.read_text(encoding="utf-8") for output in syslog_root.rglob("syslog.log")
+    )
+    assert "Connection from 10.0.0.10 port 50001" in rendered
+    assert "Accepted password for analyst" in rendered
+    assert "pam_unix(sshd:session): session opened for user analyst" in rendered
+    assert "New session" in rendered
+    _assert_no_dispatcher_residue(fixture.generator.dispatcher)
+    fixture.close_and_read()
+    syslog.close()
+
+
 def test_real_ssh_caller_materializes_fully_suppressed_warmup_session(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
@@ -940,35 +992,81 @@ def test_real_ssh_caller_materializes_fully_suppressed_warmup_session(
     assert exact.reserved_rows == exact.reserved_bytes == 0
 
 
-def test_real_ssh_mixed_warmup_and_visible_members_still_require_positive_targets(
+def _assert_straddling_session_rows(
+    ecar_rows: list[dict[str, object]], zeek_rows: list[dict[str, object]]
+) -> None:
+    """Only the in-window receiver members render; the warm-up transport has no row."""
+
+    window_start_ms = int((_START + timedelta(seconds=1)).timestamp() * 1_000)
+    assert [(row["object"], row["action"]) for row in ecar_rows] == [
+        ("PROCESS", "CREATE"),
+        ("USER_SESSION", "LOGIN"),
+    ]
+    assert all(cast(int, row["timestamp_ms"]) >= window_start_ms for row in ecar_rows)
+    assert zeek_rows == []
+
+
+def test_real_ssh_session_straddling_window_start_publishes_in_window_members(
     tmp_path: Path,
 ) -> None:
-    """A suppressed transport cannot admit later visible session members without proof."""
+    """A transport opened in warm-up leaves its visible session members publishable."""
 
     reset_thread_rng(42)
     fixture = _fixture(
         tmp_path,
         output_start_time=_START + timedelta(seconds=1),
     )
-    before = (
-        fixture.state.materialization_digest(),
-        fixture.generator._lifecycle_authority.registry.census(),
-        fixture.generator._ssh_channel_manager.census(),
-    )
 
-    with pytest.raises(EventContractError, match="positive exact target"):
+    uid, logon_id = _execute_real_caller(fixture)
+
+    assert uid
+    session = fixture.state.get_session(logon_id)
+    assert session is not None and session.session_kind == "ssh"
+    _assert_no_dispatcher_residue(fixture.generator.dispatcher)
+    _assert_straddling_session_rows(*fixture.close_and_read())
+
+
+@pytest.mark.parametrize("failure_mode", ("fail-before", "lost-return"))
+def test_real_ssh_straddling_session_sink_failure_recovers_exactly_once(
+    failure_mode: str,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A partially suppressed batch recovers its visible rows without duplicates."""
+
+    reset_thread_rng(42)
+    fixture = _fixture(
+        tmp_path,
+        output_start_time=_START + timedelta(seconds=1),
+    )
+    original = ExternalSortedLineWriter._commit_exact_row
+    attempts = 0
+
+    def inject(
+        writer: ExternalSortedLineWriter,
+        key: object,
+        digest: str,
+        frozen: object,
+    ) -> None:
+        nonlocal attempts
+        if writer.output_path.name == "ecar.json" and attempts == 0:
+            attempts += 1
+            if failure_mode == "lost-return":
+                original(writer, key, digest, frozen)
+            raise OSError(f"injected straddling {failure_mode}")
+        original(writer, key, digest, frozen)
+
+    monkeypatch.setattr(ExternalSortedLineWriter, "_commit_exact_row", inject)
+    with pytest.raises(OSError, match=f"straddling {failure_mode}"):
         _execute_real_caller(fixture)
 
-    after = (
-        fixture.state.materialization_digest(),
-        fixture.generator._lifecycle_authority.registry.census(),
-        fixture.generator._ssh_channel_manager.census(),
-    )
-    assert after == before
+    recovery = fixture.generator.dispatcher.exact_projection_recovery_census()
+    assert recovery.unresolved_recoveries == 1
+    results = fixture.generator.dispatcher.drain_exact_projection_recoveries()
+    assert len(results) == 1
+    assert all(outcome.status == "succeeded" for outcome in results[0].projections)
     _assert_no_dispatcher_residue(fixture.generator.dispatcher)
-    ecar_rows, zeek_rows = fixture.close_and_read()
-    assert ecar_rows == []
-    assert zeek_rows == []
+    _assert_straddling_session_rows(*fixture.close_and_read())
 
 
 @pytest.mark.parametrize("failure_mode", ("fail-before", "lost-return"))
@@ -1967,7 +2065,17 @@ def test_network_sensor_close_headroom_covers_firewall_terminal_branches() -> No
         payload_bytes=0,
     )
 
-    assert successful - datagram == timedelta(microseconds=4_000)
+    non_asa = NetworkObservationPlanner(
+        SimpleNamespace(_sensors=()),
+        timing_runtime=TimingRuntime(
+            reference_time=_START,
+            namespace="network-close-headroom-test",
+        ),
+    )
+    assert datagram - successful == timedelta(seconds=120, microseconds=-4_000)
+    assert successful - non_asa.network_sensor_close_positive_headroom(
+        _START, protocol="udp"
+    ) == timedelta(microseconds=4_000)
     assert embryonic - successful == timedelta(seconds=30, microseconds=6_000)
     assert (
         planner.network_sensor_close_positive_headroom(
@@ -1984,7 +2092,7 @@ def test_network_sensor_close_headroom_covers_firewall_terminal_branches() -> No
         )
         == embryonic
     )
-    assert planner.network_sensor_close_positive_headroom(_START) == embryonic
+    assert planner.network_sensor_close_positive_headroom(_START) == datagram
     with pytest.raises(ValueError, match="protocol must be"):
         planner.network_sensor_close_positive_headroom(_START, protocol="TCP")
     with pytest.raises(ValueError, match="conn_state must be"):
@@ -2659,18 +2767,18 @@ def test_exact_ssh_open_preserves_unresolved_source_process_compatibility(tmp_pa
     fixture.zeek.close()
 
 
-def test_no_ecar_uses_exact_bridge_only_for_wholly_suppressed_warmup(
+def test_no_ecar_retains_exact_ownership_across_collection_boundaries(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """A missing eCAR sink preserves exact warm-up ownership but not visible cohorts."""
+    """An absent sink keeps exact ownership for warm-up, visible and crossing cohorts."""
 
     reset_thread_rng(42)
     output_start = _START + timedelta(hours=2)
     fixture = _fixture(tmp_path, output_start_time=output_start)
     assert fixture.generator.dispatcher.emitters.pop("ecar") is fixture.ecar
     visible = replace(fixture.request(), time=output_start)
-    assert not SshSessionActionBundle(
+    assert SshSessionActionBundle(
         visible,
         fixture.generator,
     )._uses_exact_deferred_publication()
@@ -2682,7 +2790,7 @@ def test_no_ecar_uses_exact_bridge_only_for_wholly_suppressed_warmup(
             "ssh-warmup-crossing-close",
         ),
     )
-    assert not SshSessionActionBundle(
+    assert SshSessionActionBundle(
         crossing_authoritative_close,
         fixture.generator,
     )._uses_exact_deferred_publication()
@@ -4301,6 +4409,7 @@ def test_exact_close_syslog_admission_rejects_nonconcrete_targets_before_state(
         _uid, logon_id = SshSessionActionBundle(request, fixture.generator).execute_with_identity()
         session_before = fixture.state.get_session_identity(logon_id)
         assert session_before is not None
+        ordinary_emit_calls = _DuckExactSyslog.emit_calls
 
         with pytest.raises(EventContractError, match="syslog.*unsupported before State"):
             fixture.generator.finalize_ssh_session_lifecycles(_START + timedelta(hours=2))
@@ -4309,7 +4418,7 @@ def test_exact_close_syslog_admission_rejects_nonconcrete_targets_before_state(
         assert len(fixture.generator._pending_ssh_session_closures) == 1
         _assert_no_dispatcher_residue(fixture.generator.dispatcher)
         assert _DuckExactSyslog.marker_reads == 0
-        assert _DuckExactSyslog.emit_calls == 0
+        assert _DuckExactSyslog.emit_calls == ordinary_emit_calls
         assert alias_marker_reads == 0
         if isinstance(target, SyslogEmitter):
             exact = target.exact_candidate_census()
@@ -5183,6 +5292,40 @@ def test_exact_close_receiver_descendant_retry_recovers_before_consumed_state(
     assert len(zeek_rows) == 1
 
 
+def test_foreground_grace_leaves_close_with_exact_ssh_owner(tmp_path: Path) -> None:
+    reset_thread_rng(42)
+    fixture = _fixture(tmp_path)
+    logon_id, _receiver_pid, _shell_pid, child_pid = _open_exact_ssh_receiver_descendant_graph(
+        fixture
+    )
+    continuation = fixture.generator._pending_ssh_session_closures[0]
+    transport_close = continuation.plan.close_time
+    child = fixture.state.get_process_identity(fixture.target.hostname, child_pid)
+    assert child is not None
+    fixture.generator._remember_process_connection_hold(
+        system=fixture.target,
+        pid=child_pid,
+        close_time=transport_close - timedelta(milliseconds=25),
+    )
+    fixture.generator.generate_process_termination(
+        fixture.user,
+        fixture.target,
+        transport_close + timedelta(seconds=2),
+        child_pid,
+        child.image,
+        logon_id,
+    )
+    assert fixture.state.get_process(fixture.target.hostname, child_pid) is not None
+
+    fixture.generator.finalize_ssh_session_lifecycles(transport_close + timedelta(minutes=1))
+    assert fixture.state.get_process(fixture.target.hostname, child_pid) is None
+    descendant_closes = continuation.receiver_descendant_terminations()
+    assert descendant_closes is not None
+    child_close = next(entry.terminate_at for entry in descendant_closes if entry.identity == child)
+    assert transport_close < child_close < continuation.plan.receiver_terminate_time
+    fixture.close_and_read()
+
+
 def test_exact_close_descendant_impossible_window_fails_before_process_mutation(
     tmp_path: Path,
 ) -> None:
@@ -5486,3 +5629,95 @@ def test_exact_close_rejects_foreign_session_receiver_descendant_before_target_m
         for row in ecar_rows
     )
     assert len(zeek_rows) == 1
+
+
+@pytest.mark.parametrize("threaded", [False, True])
+@pytest.mark.parametrize("deferred", [False, True])
+def test_external_ssh_ecar_filter_preserves_exact_receiver_lifecycle(
+    tmp_path: Path, threaded: bool, deferred: bool
+) -> None:
+    snapshots: list[tuple[dict[str, object], ...]] = []
+    for name, with_zeek in (("full", True), ("filtered", False)):
+        reset_thread_rng(42)
+        fixture = _fixture(tmp_path / name, threaded=threaded, production_timing_runtime=True)
+        if not with_zeek:
+            del fixture.generator.dispatcher.emitters["zeek_conn"]
+        request = replace(
+            fixture.request(),
+            source_system=None,
+            source_ip="198.51.100.41",
+            emit_session_close=True,
+            defer_session_close=deferred,
+        )
+        bundle = SshSessionActionBundle(request, fixture.generator)
+        assert bundle._uses_exact_deferred_publication()
+        bundle.execute()
+        fixture.generator.finalize_ssh_session_lifecycles(_START + timedelta(hours=1))
+        assert fixture.generator.ssh_close_journal_census().total_pending == 0
+        _assert_no_dispatcher_residue(fixture.generator.dispatcher)
+        rows, zeek = fixture.close_and_read()
+        assert bool(zeek) is with_zeek
+        assert any(row["object"] == "USER_SESSION" and row["action"] == "LOGIN" for row in rows)
+        assert any(row["object"] == "USER_SESSION" and row["action"] == "LOGOUT" for row in rows)
+        snapshots.append(tuple(rows))
+    assert snapshots[0] == snapshots[1]
+
+
+@pytest.mark.parametrize("inserted_owner", ["real", "null", "foreign"])
+def test_filtered_ssh_close_rejects_new_projection_owner_until_original_absence_restored(
+    tmp_path: Path, inserted_owner: str
+) -> None:
+    reset_thread_rng(42)
+    fixture = _fixture(tmp_path)
+    emitters = fixture.generator.dispatcher.emitters
+    del emitters["zeek_conn"]
+    request = replace(fixture.request(), emit_session_close=True, defer_session_close=True)
+    SshSessionActionBundle(request, fixture.generator).execute()
+    continuation = fixture.generator._pending_ssh_session_closures[0].prepared
+    continuation.require_projection_owner_shape()
+    emitters["zeek_conn"] = (
+        fixture.zeek if inserted_owner == "real" else None if inserted_owner == "null" else Mock()
+    )
+    digest = fixture.state.materialization_digest()
+    with pytest.raises(StateError, match="original eCAR/Zeek"):
+        continuation.require_projection_owner_shape()
+    assert fixture.state.materialization_digest() == digest
+    del emitters["zeek_conn"]
+    continuation.require_projection_owner_shape()
+    fixture.generator.finalize_ssh_session_lifecycles(_START + timedelta(hours=1))
+    assert fixture.generator.ssh_close_journal_census().total_pending == 0
+    fixture.close_and_read()
+
+
+def test_authoritative_linux_ssh_logoff_retires_exact_application_owner(tmp_path: Path) -> None:
+    """An authored Linux close owns both endpoint teardown and the SSH sidecar."""
+
+    reset_thread_rng(42)
+    fixture = _fixture(tmp_path)
+    deadline = _START + timedelta(minutes=20)
+    end_plan = SessionEndPlan(deadline, "explicit_storyline", "close-ssh")
+    request = replace(
+        fixture.request(),
+        emit_session_close=True,
+        defer_session_close=True,
+        session_end_plan=end_plan,
+    )
+    _uid, logon_id = SshSessionActionBundle(request, fixture.generator).execute_with_identity()
+    fixture.generator.generate_logoff(
+        fixture.user,
+        fixture.target,
+        deadline,
+        logon_id,
+        from_storyline=True,
+        session_end_plan=end_plan,
+    )
+    assert fixture.state.get_session(logon_id) is None
+    assert fixture.generator.ssh_close_journal_census().total_pending == 0
+    assert fixture.generator._ssh_channel_manager.census().open_sessions == 0
+    rows, _network = fixture.close_and_read()
+    target_sessions = [
+        row
+        for row in rows
+        if row.get("hostname") == fixture.target.hostname and row.get("object") == "USER_SESSION"
+    ]
+    assert [row["action"] for row in target_sessions] == ["LOGIN", "LOGOUT"]

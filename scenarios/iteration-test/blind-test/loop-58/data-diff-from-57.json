@@ -1,0 +1,15 @@
+{
+  "before": "loop-57",
+  "after": "loop-58",
+  "before_files": 117,
+  "after_files": 117,
+  "same": 116,
+  "changed": {
+    "fw-perimeter/cisco_asa.log": {
+      "before": "953c9e4a9a9a9fd4ca83a1aed6f3cb6cfd24fadb2f66bbbff7bf2fad0a38528d",
+      "after": "d80ef881064c973f90ad526aa12b830782b4b9ddd314958bfefeb9d60fcb3ebc"
+    }
+  },
+  "added": [],
+  "removed": []
+}

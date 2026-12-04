@@ -50,7 +50,7 @@ from evidenceforge.generation.checkpoints.activity_head import ActivityGenerator
 from evidenceforge.generation.checkpoints.application_channel_head import (
     ApplicationChannelRegistryParticipant,
 )
-from evidenceforge.generation.checkpoints.errors import CheckpointError
+from evidenceforge.generation.checkpoints.errors import CheckpointCorruptionError, CheckpointError
 from evidenceforge.generation.checkpoints.packed import loads
 from evidenceforge.generation.checkpoints.rdp_head import RdpSessionManagerParticipant
 from evidenceforge.generation.checkpoints.state_manager_head import StateManagerParticipant
@@ -81,8 +81,10 @@ from evidenceforge.generation.source_finalization import SourceFinalizationCoord
 from evidenceforge.generation.source_timing import SourceTimingPlanner
 from evidenceforge.generation.state_manager import StateManager
 from evidenceforge.generation.timing import TimingRuntime
+from evidenceforge.generation.world_model import resolve_declared_service_actor
 from evidenceforge.models.exceptions import EventContractError, StateError
-from evidenceforge.models.scenario import System, User
+from evidenceforge.models.scenario import Scenario, System, User
+from evidenceforge.utils.files import load_yaml
 from evidenceforge.utils.rng import reset_thread_rng
 
 pytestmark = pytest.mark.slow
@@ -310,6 +312,7 @@ def _open_rdp_terminal_harness(
     expect_exact_initial: bool = True,
     source_process_lead_seconds: float = 3.0,
     privileged_user: bool = False,
+    service_account: str | None = None,
 ) -> _RdpTerminalHarness:
     """Open one exact initial RDP generation whose full terminal graph is still pending."""
 
@@ -380,12 +383,16 @@ def _open_rdp_terminal_harness(
         generation_window_start=_START - timedelta(days=1),
         generation_window_end=_END,
     )
-    user = User(
-        username="analyst",
-        full_name="Security Analyst",
-        email="analyst@example.test",
-        persona="sysadmin" if privileged_user else "",
-    )
+    if service_account is None:
+        user = User(
+            username="analyst",
+            full_name="Security Analyst",
+            email="analyst@example.test",
+            persona="sysadmin" if privileged_user else "",
+        )
+    else:
+        user = resolve_declared_service_actor(service_account, (service_account,))
+        assert user is not None
     generator._ip_to_system = (
         {source.ip: source, target.ip: target} if modeled_source else {target.ip: target}
     )
@@ -558,11 +565,18 @@ def _compiled_rdp_terminal_deployment(*, enabled: bool = True) -> CompiledCollec
     )
 
 
+def _new_terminal_engine(output_root: Path) -> GenerationEngine:
+    """Provide the same configuration and seed owners as a real generation run."""
+    fixture = Path(__file__).resolve().parents[1] / "fixtures/scenarios/minimal.yaml"
+    return GenerationEngine(Scenario.model_validate(load_yaml(fixture)), output_root)
+
+
 def _aborted_engine_for_rdp_harness(harness: _RdpTerminalHarness) -> GenerationEngine:
     """Return the real failed-generation terminal path with only RDP work pending."""
 
-    engine = GenerationEngine.__new__(GenerationEngine)
+    engine = _new_terminal_engine(harness.output_root)
     engine.activity_generator = harness.generator
+    engine.state_manager = harness.state
     engine.dispatcher = harness.dispatcher
     engine.emitters = {}
     engine.end_time = _END
@@ -620,7 +634,9 @@ def test_rdp_checkpoint_rebinds_disconnected_generation_waiting_for_logout(
 ) -> None:
     """Hydration preserves a completed disconnect that still awaits its logout deadline."""
 
-    harness = _open_rdp_terminal_harness(tmp_path / "original")
+    harness = _open_rdp_terminal_harness(
+        tmp_path / "original", modeled_target_pid4=True, modeled_target_smss=True
+    )
     with harness.generator._rdp_lifecycle_journal_lock:
         original_entry = next(iter(harness.generator._pending_rdp_lifecycle_continuations.values()))
     prepared = original_entry.continuation.prepared
@@ -633,6 +649,7 @@ def test_rdp_checkpoint_rebinds_disconnected_generation_waiting_for_logout(
 
     assert original_entry.disconnect_published
     assert original_entry.source_terminated
+    assert original_entry.session_manager_terminated
     assert not original_entry.manager_logged_out
     state_seal = StateManagerParticipant(harness.state).prepare_checkpoint(0)
     application_seal = ApplicationChannelRegistryParticipant(
@@ -683,22 +700,38 @@ def test_rdp_checkpoint_rebinds_disconnected_generation_waiting_for_logout(
     restored_entry = next(iter(fresh_generator._pending_rdp_lifecycle_continuations.values()))
     assert restored_entry.disconnect_published
     assert restored_entry.source_terminated
+    assert restored_entry.session_manager_terminated
+    assert restored_entry.continuation.prepared.session_manager_identity == (
+        original_entry.continuation.prepared.session_manager_identity
+    )
     assert not restored_entry.manager_logged_out
     assert fresh_rdp.get(harness.session_object_id).state is RdpSessionState.DISCONNECTED
     _close_rdp_terminal_harness(harness)
 
 
-def test_rdp_checkpoint_rebinds_future_lifecycle_to_fresh_authorities(tmp_path: Path) -> None:
+@pytest.mark.parametrize("actor_declaration", ["user", "service-account", "missing"])
+def test_rdp_checkpoint_rebinds_future_lifecycle_to_fresh_authorities(
+    tmp_path: Path, actor_declaration: str
+) -> None:
     """Hydration rebuilds future RDP work against restored State and manager owners."""
 
-    harness = _open_rdp_terminal_harness(tmp_path / "original")
+    harness = _open_rdp_terminal_harness(
+        tmp_path / "original",
+        service_account=None if actor_declaration == "user" else "svc-rdp",
+        modeled_target_pid4=True,
+        modeled_target_smss=True,
+    )
     with harness.generator._rdp_lifecycle_journal_lock:
         original_entry = next(iter(harness.generator._pending_rdp_lifecycle_continuations.values()))
     prepared = original_entry.continuation.prepared
     systems = [prepared.target_system]
     if prepared.source_system is not None:
         systems.append(prepared.source_system)
-    environment = SimpleNamespace(systems=systems, users=[prepared.user])
+    environment = SimpleNamespace(
+        systems=systems,
+        users=[prepared.user] if actor_declaration == "user" else [],
+        service_accounts=[prepared.user.username] if actor_declaration == "service-account" else [],
+    )
     harness.generator._scenario_environment = environment
 
     state_seal = StateManagerParticipant(harness.state).prepare_checkpoint(0)
@@ -739,6 +772,11 @@ def test_rdp_checkpoint_rebinds_future_lifecycle_to_fresh_authorities(tmp_path: 
     )
     RdpSessionManagerParticipant(fresh_rdp).restore_checkpoint(rdp_seal.head.payload, ())
     restored_activity = ActivityGeneratorStateParticipant(fresh_generator)
+    if actor_declaration == "missing":
+        with pytest.raises(CheckpointCorruptionError, match="actor is absent from the environment"):
+            restored_activity.restore_checkpoint(activity_seal.head.payload, ())
+        _close_rdp_terminal_harness(harness)
+        return
     restored_activity.restore_checkpoint(activity_seal.head.payload, ())
 
     restored_document = loads(restored_activity.prepare_checkpoint(1).head.payload)
@@ -749,6 +787,11 @@ def test_rdp_checkpoint_rebinds_future_lifecycle_to_fresh_authorities(tmp_path: 
     assert fresh_generator.rdp_lifecycle_journal_census().pending_generations == 1
     restored_entry = next(iter(fresh_generator._pending_rdp_lifecycle_continuations.values()))
     assert restored_entry.continuation.prepared.manager is fresh_rdp
+    assert restored_entry.continuation.prepared.session_manager_identity is not None
+    assert restored_entry.continuation.prepared.session_manager_terminate_at == (
+        prepared.session_manager_terminate_at
+    )
+    assert restored_entry.continuation.prepared.user == prepared.user
     assert restored_entry.continuation.session == fresh_rdp.get(
         original_entry.continuation.session.identity.logical_session_id
     )
@@ -3095,6 +3138,10 @@ def test_initial_rdp_winlogon_uses_live_smss_parent(tmp_path: Path) -> None:
         modeled_target_smss=True,
         modeled_source_pid4=True,
         production_timing_runtime=True,
+        session_end_plan=SessionEndPlan(
+            _START + timedelta(minutes=10),
+            "action_bundle",
+        ),
     )
     winlogon = next(
         identity
@@ -3102,10 +3149,31 @@ def test_initial_rdp_winlogon_uses_live_smss_parent(tmp_path: Path) -> None:
         if identity.hostname == harness.target_hostname
         and identity.image.casefold().endswith("winlogon.exe")
     )
-    smss = harness.state.get_process_identity(harness.target_hostname, 420)
-    assert smss is not None
-    assert winlogon.parent_pid == smss.pid
+    boot_smss = harness.state.get_process_identity(harness.target_hostname, 420)
+    assert boot_smss is not None
+    session_smss = next(
+        process
+        for process in harness.state.get_processes_on_system(harness.target_hostname)
+        if process.image.casefold().endswith("smss.exe")
+        and process.pid != boot_smss.pid
+        and process.parent_pid == boot_smss.pid
+    )
+    assert winlogon.parent_pid == session_smss.pid
 
+    harness.generator.advance_rdp_session_lifecycle_watermark(
+        winlogon.started_at + timedelta(seconds=3)
+    )
+    assert harness.state.get_process(harness.target_hostname, session_smss.pid) is None
+    retained = harness.state.get_process_at(
+        harness.target_hostname, session_smss.pid, winlogon.started_at
+    )
+    assert retained is not None and retained.end_time is not None
+    assert winlogon.started_at < retained.end_time < winlogon.started_at + timedelta(seconds=3)
+    assert harness.state.get_process(harness.target_hostname, winlogon.pid) is not None
+    assert harness.state.get_process(harness.target_hostname, boot_smss.pid) is not None
+    harness.generator.finalize_rdp_session_lifecycles(_END)
+    harness.generator.assert_rdp_session_lifecycles_drained()
+    assert harness.state.get_process(harness.target_hostname, session_smss.pid) is None
     _close_rdp_terminal_harness(harness)
 
 
@@ -3876,9 +3944,10 @@ def test_disconnected_rdp_session_reconnects_through_same_exact_owner(
         process
         for process in state.get_processes_on_system(source.hostname)
         if process.image.casefold().endswith("mstsc.exe")
-        and reconnect_at < process.start_time < reconnect_at + timedelta(seconds=2)
+        and reconnect_at < process.start_time < updated_session.network_close_time
     ]
     assert len(reconnect_clients) == 1
+    assert reconnect_clients[0].start_time == updated_session.source_ready_time
     assert reconnect_clients[0].last_activity_time == updated_session.network_close_time
     assert dispatcher.deferred_session_publication_census().prepared_batches == 0
 
@@ -4196,6 +4265,7 @@ class _OrderedEngineRecoveryDispatcher:
 
     def __init__(self, calls: list[str]) -> None:
         self.calls = calls
+        self.macos_es_ingress = None
 
     def drain_exact_projection_recoveries(self) -> tuple[object, ...]:
         """Record one recovery drain."""
@@ -4248,8 +4318,9 @@ def test_engine_orders_ssh_before_rdp_and_blocks_source_close_during_retry(
     owner = _OrderedEngineLifecycleOwner(calls)
     dispatcher = _OrderedEngineRecoveryDispatcher(calls)
     sink = _OrderedSourceSink(calls, owner)
-    engine = GenerationEngine.__new__(GenerationEngine)
+    engine = _new_terminal_engine(tmp_path)
     engine.activity_generator = owner
+    engine.state_manager = StateManager()
     engine.dispatcher = dispatcher
     engine.emitters = {"ordered": sink}
     engine.end_time = _END
@@ -4266,9 +4337,6 @@ def test_engine_orders_ssh_before_rdp_and_blocks_source_close_during_retry(
     engine._closed_emitter_names = set()
     engine._exact_projection_recovery_dispatcher = None
     engine.ground_truth_dir = tmp_path
-    engine.scenario = object()
-    engine.output_target = object()
-    engine.workload_estimate = object()
     monkeypatch.setattr(
         "evidenceforge.events.collection_profile.write_collection_profile",
         lambda *_args, **_kwargs: None,
@@ -4292,3 +4360,59 @@ def test_engine_orders_ssh_before_rdp_and_blocks_source_close_during_retry(
     assert calls.index("source-finalize") < calls.index("emitter-close")
     assert calls.index("emitter-close") < calls.index("source-closed")
     assert engine._finalization_complete
+
+
+def test_unmodeled_rdp_reconnect_preserves_session_and_existing_process_identities(
+    tmp_path: Path,
+) -> None:
+    """A same-peer reconnect without a source host has no process allocation or re-key."""
+    deadline = _START + timedelta(hours=4)
+    harness = _open_rdp_terminal_harness(
+        tmp_path,
+        modeled_source=False,
+        session_end_plan=SessionEndPlan(deadline, "action_bundle"),
+    )
+    original = harness.state.get_session_identity(harness.logon_id)
+    processes = tuple(
+        harness.state.get_process_identity_by_object_id(key)
+        for key in harness.terminal_process_object_ids
+    )
+    counters = dict(harness.state._pid_counters)
+    harness.generator.advance_rdp_session_lifecycle_watermark(harness.disconnect_at)
+    disconnected = harness.generator.rdp_session_manager.get(harness.session_object_id)
+    assert disconnected.state is RdpSessionState.DISCONNECTED
+    reconnect_at = harness.disconnect_at + timedelta(seconds=1)
+    uid, logon_id = harness.generator._execute_rdp_session_bundle(
+        user=User(username="analyst", full_name="Security Analyst", email="analyst@example.test"),
+        target_system=harness.generator._ip_to_system["10.20.0.10"],
+        time=reconnect_at,
+        source_ip="198.51.100.25",
+        source_system=None,
+        source_port=50002,
+        logon_id=harness.logon_id,
+    )
+    assert uid and logon_id == harness.logon_id
+    assert harness.state.get_session_identity(logon_id) == original
+    assert harness.state._pid_counters == counters
+    assert (
+        tuple(
+            harness.state.get_process_identity_by_object_id(key)
+            for key in harness.terminal_process_object_ids
+        )
+        == processes
+    )
+    current = harness.generator.rdp_session_manager.get(harness.session_object_id)
+    assert current.generation.ordinal == disconnected.generation.ordinal + 1
+    restored = StateManager()
+    # Exercise the existing State serializer using its authoritative participant payload.
+    from evidenceforge.generation.checkpoints.state_manager_head import _capture_head, _restore_head
+
+    _restore_head(restored, _capture_head(harness.state))
+    assert restored.get_session_identity(logon_id) == original
+    harness.generator.finalize_rdp_session_lifecycles(deadline)
+    harness.generator.assert_rdp_session_lifecycles_drained()
+    _close_rdp_terminal_harness(harness)
+    rendered = "\n".join(f.read_text() for f in (harness.output_root / "windows").rglob("*.xml"))
+    assert len(_xml_events(rendered, 4624)) == 1
+    assert len(_xml_events(rendered, 4778)) == 1
+    assert len(_xml_events(rendered, 4779)) == 2

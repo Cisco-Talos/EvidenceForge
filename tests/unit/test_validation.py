@@ -47,6 +47,7 @@ from evidenceforge.models import (
     TimeWindow,
     User,
 )
+from evidenceforge.models.routing import RoutingTopology
 from evidenceforge.utils import load_yaml
 from evidenceforge.validation import ScenarioValidator
 from evidenceforge.validation.schema import BUILTIN_ACCOUNTS
@@ -293,14 +294,20 @@ def test_all_scenario_fixtures_pass_schema_and_semantic_validation(scenarios_dir
 class TestScenarioValidator:
     """Tests for ScenarioValidator class."""
 
-    def test_valid_scenario_no_issues(self, scenarios_dir):
-        """Valid scenario should produce no validation issues."""
+    def test_valid_legacy_scenario_only_reports_firewall_advisory(self, scenarios_dir):
+        """Legacy firewall placement is advisory for an otherwise valid scenario."""
         scenario_data = load_yaml(scenarios_dir / "minimal.yaml")
         scenario = Scenario(**scenario_data)
         validator = ScenarioValidator(scenario)
         issues = validator.validate()
 
-        assert len(issues) == 0
+        assert [(issue.severity, issue.field_path, issue.message) for issue in issues] == [
+            (
+                "warning",
+                "environment.network.routing",
+                "Firewall sources 'edge-fw' use legacy segment-based visibility.",
+            )
+        ]
         assert not validator.has_errors()
 
     def test_unknown_observation_profile_errors(self, scenarios_dir):
@@ -1413,8 +1420,8 @@ class TestScenarioValidator:
         assert "sequence" in issues[0].field_path
         assert "must be a list" in issues[0].message
 
-    def test_none_optional_fields_no_issues(self):
-        """Personas/events with None optional fields should produce no issues."""
+    def test_none_optional_fields_no_configuration_issues(self):
+        """None optional fields remain valid alongside informational coverage notes."""
         scenario = Scenario(
             version="1.0",
             name="test",
@@ -1474,7 +1481,8 @@ class TestScenarioValidator:
 
         validator = ScenarioValidator(scenario)
         issues = validator.validate()
-        assert len(issues) == 0
+        assert all(issue.severity == "info" for issue in issues)
+        assert all(issue.field_path.startswith("storyline.") for issue in issues)
 
     @pytest.mark.parametrize(
         "actor_name", ["SYSTEM", "root", "NT AUTHORITY\\SYSTEM", "LOCAL SERVICE"]
@@ -1654,6 +1662,22 @@ class TestNetworkValidation:
                         log_formats=["cisco_asa"],
                     ),
                 ],
+                routing=RoutingTopology.model_validate(
+                    {
+                        "devices": {"edge": {"kind": "firewall", "firewall": "fw"}},
+                        "links": {
+                            "workstations": {
+                                "segment": "workstations",
+                                "interfaces": {"edge": {"name": "inside", "ip": "10.10.10.254"}},
+                            },
+                            "servers": {
+                                "segment": "servers",
+                                "interfaces": {"edge": {"name": "servers", "ip": "10.10.30.254"}},
+                            },
+                        },
+                        "gateways": {"workstations": "edge", "servers": "edge"},
+                    }
+                ),
             )
         )
         validator = ScenarioValidator(scenario)
@@ -1680,7 +1704,7 @@ class TestNetworkValidation:
         assert not any(issue.severity == "error" for issue in issues)
         messages = [issue.message for issue in issues]
         assert any("configured without sensors" in message for message in messages)
-        assert any("no firewall sensor" in message for message in messages)
+        assert not any("no firewall sensor" in message for message in messages)
         assert not any(
             "Segment 'workstations' has systems but no sensor" in message for message in messages
         )
@@ -2082,8 +2106,7 @@ class TestFormatOsCompatibility:
         ]
         assert len(errors) >= 1
 
-    def test_linux_system_no_linux_format_warning(self):
-        """Linux system with only Windows formats should warn."""
+    def test_linux_system_no_endpoint_format_is_informational(self):
         scenario = Scenario(
             version="1.0",
             name="test",
@@ -2105,12 +2128,13 @@ class TestFormatOsCompatibility:
         validator = ScenarioValidator(scenario)
         issues = validator.validate()
 
-        warnings = [
+        notes = [
             i
             for i in issues
-            if i.severity == "warning" and "LNX-01" in i.message and "linux" in i.message.lower()
+            if "LNX-01" in i.message and "no observable host endpoint source" in i.message
         ]
-        assert len(warnings) >= 1
+        assert len(notes) == 1
+        assert notes[0].severity == "info"
 
     def test_matching_os_and_formats_no_issues(self):
         """Systems matching output formats should produce no OS compatibility issues."""
@@ -2274,7 +2298,7 @@ class TestProxyOutputTopology:
 
         assert not any(issue.severity == "error" for issue in issues)
         assert any("configured without sensors" in issue.message for issue in issues)
-        assert any("no firewall sensor" in issue.message for issue in issues)
+        assert not any("no firewall sensor" in issue.message for issue in issues)
 
     def test_proxy_access_without_proxy_config_warns_transparent_default(self):
         """proxy_access with no environment.proxy warns that transparent is the default."""
@@ -2355,8 +2379,8 @@ class TestProxyOutputTopology:
 class TestSegmentSensorCoverage:
     """Tests for _validate_segment_sensor_coverage."""
 
-    def test_segment_without_sensor_warning(self):
-        """Segment with systems but no sensor monitoring it should warn."""
+    def test_segment_without_sensor_informational(self):
+        """Generic segment coverage without a required action is informational."""
         scenario = Scenario(
             version="1.0",
             name="test",
@@ -2404,11 +2428,10 @@ class TestSegmentSensorCoverage:
         validator = ScenarioValidator(scenario)
         issues = validator.validate()
 
-        warnings = [
-            i for i in issues if i.severity == "warning" and "no sensor" in i.message.lower()
-        ]
-        assert len(warnings) == 1
-        assert "workstations" in warnings[0].message
+        coverage = [i for i in issues if "no sensor" in i.message.lower()]
+        assert len(coverage) == 1
+        assert coverage[0].severity == "info"
+        assert "workstations" in coverage[0].message
 
     def test_segment_with_sensor_no_warning(self):
         """Segment monitored by sensor should produce no coverage warning."""
@@ -2680,7 +2703,7 @@ class TestNoiseFeasibility:
 
 
 class TestStorylineFormatCoverage:
-    """Tests for _validate_storyline_format_coverage."""
+    """Storyline coverage follows behavior contracts rather than OS bundles."""
 
     def test_linux_system_no_linux_format_warning(self):
         """Storyline Linux system with only Windows formats should warn."""
@@ -2718,9 +2741,11 @@ class TestStorylineFormatCoverage:
         warnings = [
             i
             for i in issues
-            if i.severity == "warning" and "LNX-01" in i.message and "format" in i.message.lower()
+            if i.severity == "warning"
+            and "authored SSH authentication/session evidence" in i.message
         ]
-        assert len(warnings) >= 1
+        assert len(warnings) == 1
+        assert warnings[0].field_path == "storyline.0.events.0"
 
 
 class TestStorylineOsPlausibility:
@@ -3288,8 +3313,8 @@ class TestStorylineCausalOrder:
         warnings = [i for i in issues if "no prior logon" in i.message.lower()]
         assert len(warnings) == 0
 
-    def test_logoff_without_logon_warning(self):
-        """Logoff with no prior logon should warn."""
+    def test_logoff_without_logon_error(self):
+        """Logoff with no prior storyline session is an error, not a weak warning."""
         scenario = Scenario(
             version="1.0",
             name="test",
@@ -3322,7 +3347,130 @@ class TestStorylineCausalOrder:
         issues = validator.validate()
 
         warnings = [i for i in issues if "no prior logon" in i.message.lower()]
-        assert len(warnings) >= 1
+        assert len(warnings) == 0
+        errors = [i for i in issues if "no earlier storyline session" in i.message]
+        assert [i.severity for i in errors] == ["error"]
+
+    @staticmethod
+    def _logoff_owner_scenario(storyline: list[StorylineEvent]) -> Scenario:
+        return Scenario(
+            version="1.0",
+            name="test",
+            description="Test",
+            environment=Environment(
+                description="Test env",
+                users=[
+                    User(
+                        username="maya.ross",
+                        full_name="Maya Ross",
+                        email="maya@test.com",
+                        primary_system="MAC-01",
+                    )
+                ],
+                systems=[
+                    System(
+                        hostname="MAC-01",
+                        ip="10.0.0.41",
+                        os="macOS 27",
+                        type="workstation",
+                        assigned_user="maya.ross",
+                    ),
+                ],
+            ),
+            storyline=storyline,
+            time_window=TimeWindow(
+                start=datetime(2026, 11, 2, 13, 0, 0), duration="2h", warmup="1h"
+            ),
+            baseline_activity=BaselineActivity(
+                description="Test", intensity="medium", variation="low"
+            ),
+            output=OutputSpec(logs=[{"format": "windows"}], destination="./output"),
+            logon_grace_period="30m",
+        )
+
+    def test_validate_logoff_without_storyline_session_in_grace_period_errors(self):
+        """A leading logoff cannot close the assigned user's baseline session."""
+        scenario = self._logoff_owner_scenario(
+            [
+                StorylineEvent(
+                    id="mac-1-warmup-close",
+                    time="+10s",
+                    actor="maya.ross",
+                    system="MAC-01",
+                    activity="End the prior local session",
+                    events=[{"type": "logoff"}],
+                ),
+                StorylineEvent(
+                    id="mac-1-login",
+                    time="+3m",
+                    actor="maya.ross",
+                    system="MAC-01",
+                    activity="Fresh login",
+                    events=[{"type": "logon", "logon_type": 2}],
+                ),
+            ]
+        )
+
+        issues = ScenarioValidator(scenario).validate()
+
+        errors = [i for i in issues if "no earlier storyline session" in i.message]
+        assert [i.severity for i in errors] == ["error"]
+        assert errors[0].field_path == "storyline.0.events.0"
+        assert "[mac-1-warmup-close]" in errors[0].message
+        assert "no_matching_session" in errors[0].message
+
+    def test_validate_logoff_after_pre_window_storyline_logon_passes(self):
+        """A warm-up storyline logon listed later in the file still owns the logoff."""
+        scenario = self._logoff_owner_scenario(
+            [
+                StorylineEvent(
+                    id="mac-1-warmup-close",
+                    time="+30s",
+                    actor="maya.ross",
+                    system="MAC-01",
+                    activity="End the prior local session",
+                    events=[{"type": "logoff"}],
+                ),
+                StorylineEvent(
+                    id="mac-1-setup-session",
+                    time="2026-11-02T12:50:00Z",
+                    actor="maya.ross",
+                    system="MAC-01",
+                    activity="Pre-window session",
+                    events=[{"type": "logon", "logon_type": 2}],
+                ),
+            ]
+        )
+
+        issues = ScenarioValidator(scenario).validate()
+
+        assert not [i for i in issues if "no earlier storyline session" in i.message]
+
+    def test_validate_logoff_after_storyline_process_passes(self):
+        """A storyline process can open the session a later logoff closes."""
+        scenario = self._logoff_owner_scenario(
+            [
+                StorylineEvent(
+                    id="mac-1-shell",
+                    time="+5m",
+                    actor="maya.ross",
+                    system="MAC-01",
+                    activity="Shell",
+                    events=[
+                        {
+                            "type": "process",
+                            "process_name": "/bin/zsh",
+                            "command_line": "/bin/zsh",
+                        },
+                        {"type": "logoff"},
+                    ],
+                ),
+            ]
+        )
+
+        issues = ScenarioValidator(scenario).validate()
+
+        assert not [i for i in issues if "no earlier storyline session" in i.message]
 
     def test_account_deleted_without_created_warning(self):
         """Account deletion without prior creation should warn."""

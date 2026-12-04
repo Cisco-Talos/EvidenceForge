@@ -3,7 +3,9 @@
 
 """Tests for engine-owned runtime file/content identity preparation."""
 
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
+from types import SimpleNamespace
 
 import pytest
 
@@ -21,11 +23,48 @@ from evidenceforge.generation.deployment_registry import (
     LocalArtifactRegistryCensus,
     LocalArtifactVersionRegistry,
 )
+from evidenceforge.generation.engine.storyline import StorylineMixin
 from evidenceforge.generation.runtime_content import (
     RuntimeArtifactDescriptor,
     RuntimeContentIdentityManager,
     RuntimeContentOwnerError,
 )
+from evidenceforge.models.http import HttpMultipartEntitySpec
+from evidenceforge.models.scenario import System
+
+
+@pytest.mark.parametrize(
+    ("hostname", "principal", "expected"),
+    [("WS-01", "alice", True), ("WS-02", "alice", False), ("WS-01", "bob", False)],
+)
+def test_multipart_sizes_use_exact_retained_file_placement(
+    hostname: str, principal: str, expected: bool
+) -> None:
+    path = r"C:\Temp\board-review.zip"
+    registry = LocalArtifactVersionRegistry()
+    manager = RuntimeContentIdentityManager(registry)
+    descriptor = replace(
+        _descriptor(hostname=hostname, principal=principal, native_path=path),
+        executable=False,
+        architecture=None,
+        size_bytes=777,
+        mime_type="application/zip",
+    )
+    token = manager.prepare_publication(descriptor, datetime(2026, 11, 9, tzinfo=UTC))
+    with registry.prepared_publication(token) as publication:
+        publication.commit()
+    system = System(hostname="WS-01", ip="10.0.0.10", os="Windows 11", type="workstation")
+    runtime = SimpleNamespace(
+        dispatcher=SimpleNamespace(local_artifact_registry=registry),
+        activity_generator=SimpleNamespace(_ip_to_system={system.ip: system}),
+    )
+    spec = HttpMultipartEntitySpec.model_validate(
+        {"parts": [{"name": "file", "local_source_path": path}]}
+    )
+    sizes = StorylineMixin._http_multipart_source_sizes(
+        runtime, spec, source_ip=system.ip, principal="alice"
+    )
+    assert sizes == ({path: 777} if expected else {})
 
 
 def _descriptor(
@@ -138,8 +177,8 @@ def test_prepared_file_payload_binds_exact_runtime_artifact_token() -> None:
     assert registry.cancel_prepared(token)
 
 
-def test_effect_publication_centralizes_profile_content_and_unknown_size_policy() -> None:
-    """Runtime effects share path-free content while retaining exact local ownership."""
+def test_effect_publication_sizes_unresolved_executables_deterministically() -> None:
+    """Unresolved executable artifacts get positive canonical sizes across placements."""
 
     start = datetime(2026, 8, 16, 12, 0, tzinfo=UTC)
     profiles = (
@@ -176,13 +215,38 @@ def test_effect_publication_centralizes_profile_content_and_unknown_size_policy(
     assert first.record.content.content_id == second.record.content.content_id
     assert first.record.content.digests == second.record.content.digests
     assert first.record.artifact.artifact_id != second.record.artifact.artifact_id
-    assert first.record.content.size_bytes == 0
+    assert first.record.content.size_bytes > 0
+    assert first.record.content.size_bytes == second.record.content.size_bytes
     assert first.record.content.mime_type == "application/vnd.microsoft.portable-executable"
     assert first.record.binary is not None
     assert first.record.binary.pe_version_info is None
     assert first.record.artifact.user_profile_id == profiles[0].profile_id
     assert registry.cancel_prepared(first)
     assert registry.cancel_prepared(second)
+
+
+def test_effect_publication_preserves_explicit_executable_size() -> None:
+    """An authored executable length remains authoritative over fallback sizing."""
+
+    token = RuntimeContentIdentityManager(
+        LocalArtifactVersionRegistry(capacity=2)
+    ).prepare_effect_publication(
+        root_action_id="process-action-sized",
+        stable_source_id="payload-sized",
+        hostname="WS-01",
+        principal="SYSTEM",
+        platform="windows",
+        architecture="x64",
+        native_path=r"C:\Temp\payload.exe",
+        action="create",
+        observed_at=datetime(2026, 8, 16, 12, 0, tzinfo=UTC),
+        owner_kind="system",
+        authored_size_bytes=123_456,
+        executable=True,
+    )
+
+    assert token is not None
+    assert token.record.content.size_bytes == 123_456
 
 
 def test_effect_publication_rejects_uncompiled_user_and_skips_nonmutating_actions() -> None:

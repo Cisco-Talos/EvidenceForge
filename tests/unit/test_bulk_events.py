@@ -1036,19 +1036,16 @@ class TestPortScanConnectionProfile:
             80,
             external=True,
         )
-        denied, conn_state, service, _duration, _orig_bytes, _resp_bytes = (
-            _port_scan_connection_profile(
-                rng,
-                port=80,
-                target_system=target,
-                external=True,
-                default_deny_state="S0",
-            )
+        transport = _port_scan_connection_profile(
+            rng,
+            port=80,
+            target_system=target,
+            external=True,
+            default_deny_state="S0",
         )
 
-        assert not denied
-        assert conn_state in {"SF", "RSTO", "RSTR"}
-        assert service == "http"
+        assert transport.conn_state in {"SF", "RSTO", "RSTR"}
+        assert transport.service == "http"
 
     def test_profile_includes_filtered_and_rejected_closed_ports(self):
         rng = random.Random(42)
@@ -1071,8 +1068,8 @@ class TestPortScanConnectionProfile:
             for _ in range(120)
         ]
 
-        assert all(sample[0] for sample in samples)
-        assert {sample[1] for sample in samples} >= {"S0", "REJ"}
+        assert {sample.conn_state for sample in samples} >= {"S0", "REJ"}
+        assert all(not hasattr(sample, "denied") for sample in samples)
 
 
 class TestPortScanTargetResolution:
@@ -1112,6 +1109,10 @@ class TestPortScanTargetResolution:
 
         class Visibility:
             _vip_to_real_ip = {"203.14.220.10": "10.10.3.10"}
+
+            @staticmethod
+            def get_observing_sensors(src_ip: str, dst_ip: str) -> list[NetworkSensor]:
+                return network.sensors
 
             @staticmethod
             def get_public_inbound_address(ip: str) -> str | None:
@@ -1178,6 +1179,10 @@ class TestPortScanTargetResolution:
 
         class Visibility:
             _vip_to_real_ip = {"203.14.220.10": "10.10.3.10"}
+
+            @staticmethod
+            def get_observing_sensors(src_ip: str, dst_ip: str) -> list[NetworkSensor]:
+                return network.sensors
 
             @staticmethod
             def get_public_inbound_address(ip: str) -> str | None:
@@ -1852,7 +1857,8 @@ class TestDnsTunnelEventSpec:
         )
 
         assert any(item["dns"].query.endswith("tunnel.example.test") for item in captured)
-        assert any(not item["dns"].query.endswith("tunnel.example.test") for item in captured)
+        assert all(item["dns"].query.endswith("tunnel.example.test") for item in captured)
+        assert {item["src_ip"] for item in captured} == {source.ip}
         assert all(item["time"] >= start for item in captured)
         assert all(item["time"] < fence for item in captured)
 
@@ -2025,7 +2031,7 @@ class TestDnsTunnelEventSpec:
         assert event["total_queries"] > 0
         assert emitted
         assert any(item.dns.query.endswith("tunnel.example.test") for item in emitted)
-        assert any(not item.dns.query.endswith("tunnel.example.test") for item in emitted)
+        assert all(item.dns.query.endswith("tunnel.example.test") for item in emitted)
         connections = state_manager.list_open_connections()
         assert len(connections) == len(emitted)
         assert all(
@@ -2088,7 +2094,7 @@ class TestDnsTunnelEventSpec:
         assert len(label_lengths) > 1
         assert len(label_depths) > 1
 
-    def test_dns_tunnel_generation_adds_benign_txt_collisions_from_other_hosts(self):
+    def test_dns_tunnel_generation_does_not_invent_other_hosts_txt_activity(self):
         engine = object.__new__(StorylineMixin)
         captured = []
 
@@ -2131,11 +2137,9 @@ class TestDnsTunnelEventSpec:
             if item["dns"].query_type == "TXT"
             and not item["dns"].query.endswith("tunnel.example.test")
         ]
-        benign_sources = {item["src_ip"] for item in benign_txt}
-
-        assert len(benign_txt) >= 12
-        assert benign_sources <= {peer.ip for peer in peers}
-        assert len(benign_sources) > 1
+        assert not benign_txt
+        assert captured
+        assert {item["src_ip"] for item in captured} == {source.ip}
 
     def test_dns_tunnel_generation_skews_ttls_and_expands_answer_vocabulary(self):
         engine = object.__new__(StorylineMixin)

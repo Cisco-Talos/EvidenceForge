@@ -33,6 +33,7 @@ This module provides validation beyond Pydantic's schema validation:
 import ipaddress
 import logging
 import re
+from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import UTC
 from pathlib import Path
@@ -43,6 +44,8 @@ import yaml
 from evidenceforge.models import Scenario
 from evidenceforge.models.exceptions import PathSafetyError
 from evidenceforge.models.ids import policy_fingerprint
+from evidenceforge.models.scenario import NetworkConfig
+from evidenceforge.utils.platforms import platform_for_os
 from evidenceforge.utils.rng import _stable_seed
 
 logger = logging.getLogger(__name__)
@@ -88,17 +91,12 @@ _WINDOWS_PATTERNS = ["windows"]
 _LINUX_PATTERNS = ["linux", "ubuntu", "centos", "debian", "rhel"]
 
 # Formats that are bound to a specific OS
-_OS_BOUND_FORMATS: dict[str, str] = {
-    "windows_event_security": "windows",
-    "windows_event_sysmon": "windows",
-    "syslog": "linux",
-    "bash_history": "linux",
-}
-
-# Reverse: OS → expected host-local formats
-_OS_EXPECTED_FORMATS: dict[str, set[str]] = {
-    "windows": {"windows_event_security", "windows_event_sysmon"},
-    "linux": {"syslog", "bash_history"},
+_OS_BOUND_FORMATS: dict[str, tuple[str, ...]] = {
+    "windows_event_security": ("windows",),
+    "windows_event_sysmon": ("windows",),
+    "syslog": ("linux",),
+    "bash_history": ("linux", "macos"),
+    "zsh_history": ("macos",),
 }
 
 # Event types that are Windows-specific
@@ -125,20 +123,8 @@ _VOLUME_TARGETS: dict[str, int] = {"low": 500, "medium": 5000, "high": 10000}
 
 
 def _get_os_category(os_string: str) -> str:
-    """Detect OS category from OS string.
-
-    Args:
-        os_string: OS name/version string (e.g., "Windows 10", "Linux Ubuntu 20.04")
-
-    Returns:
-        "windows", "linux", or "unknown"
-    """
-    os_lower = os_string.lower()
-    if any(p in os_lower for p in _WINDOWS_PATTERNS):
-        return "windows"
-    if any(p in os_lower for p in _LINUX_PATTERNS):
-        return "linux"
-    return "unknown"
+    """Return the canonical modeled platform for an OS label."""
+    return platform_for_os(os_string)
 
 
 def _is_full_process_path(process_name: str) -> bool:
@@ -151,7 +137,7 @@ class ValidationIssue:
     """Represents a validation issue found in a scenario.
 
     Attributes:
-        severity: "error" (blocks generation) or "warning" (informational)
+        severity: "error" (blocks generation), "warning", or "info" (coverage note)
         field_path: Dot-separated path to the problematic field
         message: Human-readable description of the issue
         suggestion: Optional actionable suggestion to fix the issue
@@ -161,6 +147,36 @@ class ValidationIssue:
     field_path: str
     message: str
     suggestion: str | None = None
+
+
+def legacy_firewall_routing_warning(
+    network: NetworkConfig | Mapping[str, Any] | None,
+) -> ValidationIssue | None:
+    """Recommend authored routing for effective scenarios and standalone pack fragments."""
+    if network is None:
+        return None
+    if isinstance(network, NetworkConfig):
+        if network.routing is not None:
+            return None
+        names = [sensor.name for sensor in network.sensors if sensor.type == "firewall"]
+    else:
+        if network.get("routing") is not None:
+            return None
+        names = [
+            sensor["name"] for sensor in network.get("sensors", []) if sensor["type"] == "firewall"
+        ]
+    if not names:
+        return None
+    firewalls = ", ".join(repr(name) for name in names)
+    return ValidationIssue(
+        severity="warning",
+        field_path="environment.network.routing",
+        message=f"Firewall sources {firewalls} use legacy segment-based visibility.",
+        suggestion=(
+            "Use authored routing in the scenario or organization pack. Bind each firewall "
+            "device to its sensor by name so coverage follows the traffic it handles."
+        ),
+    )
 
 
 class ScenarioValidator:
@@ -229,6 +245,7 @@ class ScenarioValidator:
             List of validation issues (errors and warnings)
         """
         self._validate_user_persona_references()
+        self._validate_macos_generation_targets()
         self._validate_system_user_references()
         self._validate_user_primary_system_references()
         self._validate_group_member_references()
@@ -238,11 +255,14 @@ class ScenarioValidator:
         self._validate_uniqueness()
         self._validate_expanded_activities()
         self._validate_event_sequences()
+        self._validate_macos_persistence()
         self._validate_network_segments()
         self._validate_network_sensors()
+        routing_valid = self._validate_routing()
         self._validate_output_formats()
         self._validate_sensor_backed_outputs()
-        self._validate_evidence_reachability()
+        if routing_valid:
+            self._validate_evidence_reachability()
         self._validate_proxy_output_topology()
         # Eval-informed checks
         self._validate_format_os_compatibility()
@@ -252,7 +272,6 @@ class ScenarioValidator:
         self._validate_red_herring_references()
         self._validate_storyline_actor_work_hours()
         self._validate_noise_feasibility()
-        self._validate_storyline_format_coverage()
         self._validate_storyline_os_plausibility()
         self._validate_spillage_events()
         self._validate_adversarial_payload_events()
@@ -263,9 +282,11 @@ class ScenarioValidator:
         self._validate_storyline_event_ids()
         self._validate_storyline_time_window()
         self._validate_expansion_redundancy()
+        self._validate_implied_executable_creations()
         self._validate_process_network_pairing()
         self._validate_firewall_config()
         self._validate_observation_profile()
+        self._validate_macos_process_coverage()
         self._validate_network_identities()
         self._validate_public_identity_reuse()
         self._validate_traffic_affinities()
@@ -273,6 +294,44 @@ class ScenarioValidator:
         self._validate_legacy_smb_connections()
         self._sort_issues()
         return self.issues
+
+    def _validate_macos_generation_targets(self) -> None:
+        """Reject retired or unsupported Mac targets independently of output selection."""
+        macs = [
+            (index, system)
+            for index, system in enumerate(self.scenario.environment.systems)
+            if _get_os_category(system.os) == "macos"
+        ]
+        if not macs:
+            return
+        from evidenceforge.generation.activity.macos_endpoint_security_profiles import (
+            load_macos_endpoint_security_profiles,
+        )
+        from evidenceforge.generation.macos_es_source import select_macos_es_profile
+
+        catalog = load_macos_endpoint_security_profiles()
+        supported = (
+            ", ".join(
+                f"macOS {profile.os_major} {profile.architecture} workstation"
+                for profile in catalog.profiles
+            )
+            if catalog is not None
+            else "no active macOS generation target in these frozen inputs"
+        )
+        for index, system in macs:
+            if select_macos_es_profile(system) is None:
+                self.issues.append(
+                    ValidationIssue(
+                        severity="error",
+                        field_path=f"environment.systems.{index}.os",
+                        message=f"Unsupported macOS generation target {system.os!r}",
+                        suggestion=(
+                            f"Supported targets: {supported}. Set the modeled OS, architecture "
+                            "and system type explicitly; changing output formats does not "
+                            "enable a retired generation profile."
+                        ),
+                    )
+                )
 
     def _validate_public_identity_reuse(self) -> None:
         """Report authored public addresses assigned contradictory semantic roles."""
@@ -355,16 +414,16 @@ class ScenarioValidator:
                         severity="error",
                         field_path=f"{path}.system",
                         message=f"Unknown storage file-set system {file_set.system!r}",
-                        suggestion="Reference an existing Windows or Linux environment system.",
+                        suggestion="Reference an existing Windows, Linux or macOS environment system.",
                     )
                 )
-            elif _get_os_category(system.os) not in {"windows", "linux"}:
+            elif _get_os_category(system.os) not in {"windows", "linux", "macos"}:
                 self.issues.append(
                     ValidationIssue(
                         severity="error",
                         field_path=f"{path}.system",
-                        message="Storage file sets require a recognized Windows or Linux system",
-                        suggestion="Use a modeled Windows or Linux host.",
+                        message="Storage file sets require a recognized Windows, Linux or macOS system",
+                        suggestion="Use a modeled Windows, Linux or macOS host.",
                     )
                 )
             if file_set.preset.casefold() not in known_presets:
@@ -635,13 +694,13 @@ class ScenarioValidator:
                         suggestion="Target a Windows system or use a POSIX mount for Linux clients.",
                     )
                 )
-            if mapping.mount is not None and "linux" not in platforms:
+            if mapping.mount is not None and not platforms.intersection({"linux", "macos"}):
                 self.issues.append(
                     ValidationIssue(
                         severity="error",
                         field_path=f"environment.storage.mappings.{index}.mount",
-                        message="Storage mapping mount has no applicable Linux client",
-                        suggestion="Target a Linux system or use a drive for Windows clients.",
+                        message="Storage mapping mount has no applicable Linux/macOS client",
+                        suggestion="Target a POSIX client or use a drive for Windows clients.",
                     )
                 )
 
@@ -768,12 +827,15 @@ class ScenarioValidator:
                                     suggestion="Use path_style: mounted or unc for a Linux client.",
                                 )
                             )
-                        if spec.path_style == "mounted" and client_platform != "linux":
+                        if spec.path_style == "mounted" and client_platform not in {
+                            "linux",
+                            "macos",
+                        }:
                             self.issues.append(
                                 ValidationIssue(
                                     severity="error",
                                     field_path=f"{path}.path_style",
-                                    message="Mounted SMB presentation is only valid on Linux clients",
+                                    message="Mounted SMB presentation requires a Linux/macOS client",
                                     suggestion="Use path_style: mapped or unc for a Windows client.",
                                 )
                             )
@@ -784,6 +846,18 @@ class ScenarioValidator:
                                     field_path=f"{path}.client_access",
                                     message="windows_native SMB access requires a Windows client",
                                     suggestion="Use cifs_mount, smbclient, or auto for a Linux client.",
+                                )
+                            )
+                        if client_platform == "macos" and (
+                            spec.client_access != "auto"
+                            or spec.path_style not in {"auto", "mounted"}
+                        ):
+                            self.issues.append(
+                                ValidationIssue(
+                                    severity="error",
+                                    field_path=f"{path}.client_access",
+                                    message="macOS SMB clients require automatic mounted access",
+                                    suggestion="Use client_access: auto with path_style: auto/mounted and a mount mapping.",
                                 )
                             )
                         if (
@@ -853,7 +927,7 @@ class ScenarioValidator:
                                         suggestion="Use an absolute Windows drive path.",
                                     )
                                 )
-                            if client_platform == "linux" and not location_is_posix:
+                            if client_platform in {"linux", "macos"} and not location_is_posix:
                                 self.issues.append(
                                     ValidationIssue(
                                         severity="error",
@@ -1001,6 +1075,10 @@ class ScenarioValidator:
     ) -> None:
         """Validate per-share mapping, credential, identity, and ACL feasibility."""
 
+        macos_client = spec.client is None and any(
+            host.hostname.casefold() == system.casefold() and _get_os_category(host.os) == "macos"
+            for host in self.scenario.environment.systems
+        )
         authored_mapping = None
         if spec.mapping is not None:
             mapping = world.mappings_by_id.get(spec.mapping.casefold())
@@ -1081,7 +1159,7 @@ class ScenarioValidator:
                 )
                 selection_error = True
 
-            if spec.client_access == "cifs_mount" and (
+            if (spec.client_access == "cifs_mount" or macos_client) and (
                 selected_mapping is None or selected_mapping.mount is None
             ):
                 mounted = [mapping for mapping in applicable if mapping.mount is not None]
@@ -1091,8 +1169,10 @@ class ScenarioValidator:
                             severity="error",
                             field_path=f"{path}.client_access",
                             message=(
-                                "cifs_mount SMB access must resolve exactly one active "
-                                f"Linux mount mapping for {share.ref}; found {len(mounted)}"
+                                f"{'macOS mounted' if macos_client else 'cifs_mount'} SMB access "
+                                "must resolve exactly one active "
+                                f"{'macOS' if macos_client else 'Linux'} mount mapping "
+                                f"for {share.ref}; found {len(mounted)}"
                             ),
                             suggestion="Set mapping to one mapping with mount, or use smbclient.",
                         )
@@ -1120,8 +1200,8 @@ class ScenarioValidator:
                     ValidationIssue(
                         severity="error",
                         field_path=f"{path}.mapping",
-                        message=f"Storage mapping {selected_mapping.id!r} has no Linux mount",
-                        suggestion="Configure mount or target a Linux audience for allocation.",
+                        message=f"Storage mapping {selected_mapping.id!r} has no POSIX mount",
+                        suggestion="Configure mount or target a Linux/macOS audience for allocation.",
                     )
                 )
 
@@ -1592,6 +1672,66 @@ class ScenarioValidator:
                         "Use one of the configured observation profiles: "
                         f"{', '.join(sorted(available))}"
                     ),
+                )
+            )
+
+    def _validate_macos_process_coverage(self) -> None:
+        """Use the engine's same lossless native-collection preflight."""
+        if not any(
+            _get_os_category(system.os) == "macos" for system in self.scenario.environment.systems
+        ):
+            return
+        from evidenceforge.generation.macos_process_coverage import (
+            requires_complete_macos_processes,
+            validate_complete_collection,
+        )
+        from evidenceforge.generation.source_deployment_compiler import (
+            SourceDeploymentCompilationError,
+            compile_scenario_source_deployment,
+        )
+        from evidenceforge.models.exceptions import StateError
+        from evidenceforge.utils.time import resolve_time_window
+
+        formats = frozenset(str(entry.get("format", "")) for entry in self.scenario.output.logs)
+        if not requires_complete_macos_processes(self.scenario, formats):
+            return
+        try:
+            compilation = compile_scenario_source_deployment(self.scenario)
+            start, end = resolve_time_window(self.scenario.time_window)
+            validate_complete_collection(self.scenario, compilation.deployment, formats, start, end)
+            from evidenceforge.generation.activity.macos_execution_metadata import (
+                load_macos_execution_metadata_profile,
+            )
+            from evidenceforge.generation.deployment_compiler import (
+                compile_native_deployment_registry,
+            )
+            from evidenceforge.generation.macos_launch_support import macos_launch_issues
+            from evidenceforge.generation.world_model import WorldModel
+
+            profile = load_macos_execution_metadata_profile()
+            if profile is not None:
+                registry = compile_native_deployment_registry(
+                    self.scenario, WorldModel(self.scenario, "validation.invalid")
+                )
+                for issue in macos_launch_issues(self.scenario, registry, profile):
+                    self.issues.append(
+                        ValidationIssue(
+                            severity="error",
+                            field_path="macos_process_coverage",
+                            message=(
+                                f"Unsupported native Mac launch on {issue.hostname} for "
+                                f"{issue.username}: {issue.image}: {', '.join(issue.issues)}"
+                            ),
+                            suggestion="Repair the installed executable metadata and canonical launch policy.",
+                        )
+                    )
+        except (StateError, SourceDeploymentCompilationError, ValueError) as error:
+            self.issues.append(
+                ValidationIssue(
+                    severity="error",
+                    field_path="macos_process_coverage",
+                    message=str(error),
+                    suggestion="Use full lossless ES process collection, or declare partial coverage explicitly.",
                 )
             )
 
@@ -2484,6 +2624,19 @@ class ScenarioValidator:
             seed % len(email_config.default_mailbox_servers)
         ]
 
+    def _validate_macos_persistence(self) -> None:
+        from evidenceforge.validation.macos_persistence import persistence_problems
+
+        for path, message in persistence_problems(self.scenario):
+            self.issues.append(
+                ValidationIssue(
+                    severity="error",
+                    field_path=path,
+                    message=message,
+                    suggestion="Use explicit write/bootstrap/activate/exit/unload/remove stages and an earlier root caller.",
+                )
+            )
+
     def _validate_event_sequences(self) -> None:
         """Validate typed event declarations (Phase 8.4).
 
@@ -2513,6 +2666,7 @@ class ScenarioValidator:
             "ecar",
             "syslog",
             "bash_history",
+            "zsh_history",
             "snort_alert",
             "cisco_asa",
             "web_access",
@@ -2563,20 +2717,42 @@ class ScenarioValidator:
                             )
                         )
 
-                if getattr(spec, "type", "") == "process":
+                if getattr(spec, "type", "") in {"process", "macos_launch_item"}:
+                    unsuccessful = getattr(spec, "outcome", "success") != "success"
+                    if unsuccessful:
+                        target = next(
+                            (
+                                system
+                                for system in self.scenario.environment.systems
+                                if system.hostname == event.system
+                            ),
+                            None,
+                        )
+                        if target is None or platform_for_os(target.os) != "macos":
+                            self.issues.append(
+                                ValidationIssue(
+                                    severity="error",
+                                    field_path=f"storyline.{idx}.events.{spec_idx}.outcome",
+                                    message="Unsuccessful process outcome currently requires a Mac workstation",
+                                    suggestion="Use a modeled Mac host and an exact existing caller for this outcome.",
+                                )
+                            )
                     ref_key_base = (event.system, event.actor)
                     parent_ref = getattr(spec, "parent_ref", None)
                     if parent_ref is not None and (*ref_key_base, parent_ref) not in process_refs:
                         self.issues.append(
                             ValidationIssue(
-                                severity="warning",
+                                severity="error" if unsuccessful else "warning",
                                 field_path=f"storyline.{idx}.events.{spec_idx}.parent_ref",
                                 message=(
                                     f"Process parent_ref '{parent_ref}' has no earlier matching "
                                     "process_ref for the same storyline actor and system"
                                 ),
                                 suggestion=(
-                                    "Define the parent process earlier with process_ref, or omit "
+                                    "Define the caller earlier with process_ref; unsuccessful attempts "
+                                    "require an exact existing caller."
+                                    if unsuccessful
+                                    else "Define the parent process earlier with process_ref, or omit "
                                     "parent_ref to use the default shell/service parent inference."
                                 ),
                             )
@@ -2708,6 +2884,58 @@ class ScenarioValidator:
                         )
                     )
 
+    def _validate_routing(self) -> bool:
+        """Check the effective graph and warn about statically unreachable connections."""
+        from evidenceforge.generation.network_visibility import NetworkVisibilityEngine
+
+        environment = self.scenario.environment
+        network = environment.network
+        if network is None:
+            return True
+        if network.routing is None:
+            if warning := legacy_firewall_routing_warning(network):
+                self.issues.append(warning)
+            for index, sensor in enumerate(network.sensors):
+                if sensor.link_tap is not None:
+                    self.issues.append(
+                        ValidationIssue(
+                            severity="error",
+                            field_path=f"environment.network.sensors.{index}.link_tap",
+                            message="Link TAPs require an authored routing topology",
+                        )
+                    )
+            return not any(sensor.link_tap is not None for sensor in network.sensors)
+        try:
+            visibility = NetworkVisibilityEngine(network, environment.systems)
+        except ValueError as error:
+            self.issues.append(
+                ValidationIssue(
+                    severity="error",
+                    field_path="environment.network.routing",
+                    message=str(error),
+                )
+            )
+            return False
+        for index, entry in enumerate(self.scenario.storyline or []):
+            system = self._get_system(entry.system)
+            if system is None:
+                continue
+            for event_index, event in enumerate(entry.events):
+                if event.type != "connection" or not _is_ip_literal(event.dst_ip):
+                    continue
+                flow = visibility.routed_connection(event.source_ip or system.ip, event.dst_ip)
+                if flow is not None and not flow.reachable:
+                    reason = flow.forward.reason or f"return path: {flow.reverse.reason}"
+                    self.issues.append(
+                        ValidationIssue(
+                            severity="warning",
+                            field_path=f"storyline.{index}.events.{event_index}",
+                            message=f"Connection is unreachable in the authored topology ({reason})",
+                            suggestion="Review the intended gateway and static routes for this flow",
+                        )
+                    )
+        return True
+
     def _validate_sensor_backed_outputs(self) -> None:
         """Validate sensor-backed outputs against configured sensors/firewalls."""
         network = self.scenario.environment.network
@@ -2721,7 +2949,7 @@ class ScenarioValidator:
         if network and not sensors:
             self.issues.append(
                 ValidationIssue(
-                    severity="warning",
+                    severity="info",
                     field_path="environment.network.sensors",
                     message=(
                         "Network topology is configured without sensors; Zeek, IDS, "
@@ -2731,23 +2959,6 @@ class ScenarioValidator:
                         "Add network/IDS/firewall sensors when output.logs requests Zeek, "
                         "snort_alert, or cisco_asa. Proxy-only labs do not need a "
                         "placeholder Zeek sensor."
-                    ),
-                )
-            )
-
-        firewall_sensors = [sensor for sensor in sensors if sensor.type == "firewall"]
-        if network and not firewall_sensors:
-            self.issues.append(
-                ValidationIssue(
-                    severity="warning",
-                    field_path="environment.network.sensors",
-                    message=(
-                        "Network topology has no firewall sensor; firewall policy, NAT, "
-                        "deny baseline, and Cisco ASA evidence will not be modeled"
-                    ),
-                    suggestion=(
-                        "Add a sensor entry with type: firewall and log_formats: [cisco_asa] "
-                        "when the lab should include firewall control or ASA logs."
                     ),
                 )
             )
@@ -2815,12 +3026,16 @@ class ScenarioValidator:
     def _validate_output_formats(self) -> None:
         """Validate output.logs format names."""
         from evidenceforge.events.dispatcher import FORMAT_GROUPS
+        from evidenceforge.generation.macos_es_source import select_macos_es_profile
 
         # Accept both group names (zeek, windows) and individual format names (zeek_conn)
         known_output_formats = set(FORMAT_GROUPS.keys()) | {
             "ecar",
             "syslog",
             "bash_history",
+            "zsh_history",
+            "macos_endpoint_security",
+            "macos_unified_log",
             "snort_alert",
             "cisco_asa",
             "web_access",
@@ -2831,6 +3046,18 @@ class ScenarioValidator:
 
         for idx, log_spec in enumerate(self.scenario.output.logs):
             fmt = log_spec.get("format", "")
+            if fmt == "macos_endpoint_security" and not any(
+                select_macos_es_profile(system) is not None
+                for system in self.scenario.environment.systems
+            ):
+                self.issues.append(
+                    ValidationIssue(
+                        severity="error",
+                        field_path=f"output.logs.{idx}.format",
+                        message="Native ES requires an active macOS 27 arm64 workstation profile",
+                        suggestion="Use an explicit supported workstation or omit this format.",
+                    )
+                )
             if fmt and fmt not in known_output_formats:
                 self.issues.append(
                     ValidationIssue(
@@ -2929,7 +3156,7 @@ class ScenarioValidator:
         return formats
 
     def _validate_format_os_compatibility(self) -> None:
-        """Check that OS-bound formats have matching systems and vice versa."""
+        """Reject incompatible OS formats and describe effective endpoint coverage."""
         expanded_formats = self._get_expanded_formats()
         os_categories = {
             system.hostname: _get_os_category(system.os)
@@ -2938,8 +3165,9 @@ class ScenarioValidator:
         os_present = set(os_categories.values())
 
         # Error: OS-bound format requested but no matching-OS systems
-        for fmt, required_os in _OS_BOUND_FORMATS.items():
-            if fmt in expanded_formats and required_os not in os_present:
+        for fmt, platforms in _OS_BOUND_FORMATS.items():
+            required_os = " or ".join(platforms)
+            if fmt in expanded_formats and not os_present.intersection(platforms):
                 self.issues.append(
                     ValidationIssue(
                         severity="error",
@@ -2953,24 +3181,20 @@ class ScenarioValidator:
                     )
                 )
 
-        # Warning: system OS has no corresponding format in output
-        for hostname, os_cat in os_categories.items():
-            if os_cat == "unknown":
-                continue
-            expected = _OS_EXPECTED_FORMATS.get(os_cat, set())
-            if expected and not (expected & expanded_formats):
-                self.issues.append(
-                    ValidationIssue(
-                        severity="warning",
-                        field_path="output.logs",
-                        message=(
-                            f"System '{hostname}' is {os_cat} but no {os_cat} log formats in output"
-                        ),
-                        suggestion=(
-                            f"Add a {os_cat} format group (e.g., {', '.join(sorted(expected))})"
-                        ),
-                    )
-                )
+        # Collection coverage is independent of OS compatibility. Network-only
+        # exercises are valid; specific invisible actions are diagnosed by the
+        # shared behavior reachability contracts instead of demanding OS bundles.
+        from evidenceforge.validation.evidence_reachability import analyze_host_endpoint_coverage
+
+        self.issues.extend(
+            ValidationIssue(
+                severity=finding.severity,
+                field_path=finding.field_path,
+                message=finding.message,
+                suggestion=finding.suggestion,
+            )
+            for finding in analyze_host_endpoint_coverage(self.scenario)
+        )
 
     def _validate_segment_sensor_coverage(self) -> None:
         """Check that network segments with systems have sensor coverage."""
@@ -2998,7 +3222,7 @@ class ScenarioValidator:
             if segment.systems and segment.name not in monitored_segments:
                 self.issues.append(
                     ValidationIssue(
-                        severity="warning",
+                        severity="info",
                         field_path=f"environment.network.segments.{idx}",
                         message=(
                             f"Segment '{segment.name}' has systems but no sensor monitoring it"
@@ -3009,7 +3233,7 @@ class ScenarioValidator:
             if segment.systems and segment.name not in link_local_span_segments:
                 self.issues.append(
                     ValidationIssue(
-                        severity="warning",
+                        severity="info",
                         field_path=f"environment.network.segments.{idx}",
                         message=(
                             f"Segment '{segment.name}' has no SPAN-style Zeek sensor for "
@@ -3207,41 +3431,6 @@ class ScenarioValidator:
                 )
             )
 
-    def _validate_storyline_format_coverage(self) -> None:
-        """Check storyline systems have appropriate format coverage."""
-        if not self.scenario.storyline:
-            return
-
-        expanded_formats = self._get_expanded_formats()
-        checked_systems: set[str] = set()
-
-        for idx, event in enumerate(self.scenario.storyline):
-            hostname = event.system
-            if hostname in checked_systems or hostname not in self.hostnames:
-                continue
-            checked_systems.add(hostname)
-
-            system = self._get_system(hostname)
-            if not system:
-                continue
-
-            os_cat = _get_os_category(system.os)
-            expected = _OS_EXPECTED_FORMATS.get(os_cat, set())
-            missing = expected - expanded_formats
-            if missing:
-                self.issues.append(
-                    ValidationIssue(
-                        severity="warning",
-                        field_path=f"storyline.{idx}.system",
-                        message=(
-                            f"[{event.id}] Storyline system '{hostname}' ({os_cat}) "
-                            f"expects formats {sorted(missing)} but they "
-                            f"are not in output.logs"
-                        ),
-                        suggestion="Add the missing formats to output.logs",
-                    )
-                )
-
     def _validate_storyline_os_plausibility(self) -> None:
         """Check storyline event types are plausible for target system OS."""
         if not self.scenario.storyline:
@@ -3257,6 +3446,58 @@ class ScenarioValidator:
 
             for spec_idx, spec in enumerate(event.events):
                 event_type = spec.type
+                if (
+                    event_type == "ssh_session"
+                    and getattr(spec, "pty", False)
+                    and os_cat != "macos"
+                ):
+                    self.issues.append(
+                        ValidationIssue(
+                            severity="error",
+                            field_path=f"storyline.{idx}.events.{spec_idx}.pty",
+                            message=f"[{event.id}] Explicit SSH PTY generation requires a qualified Mac receiver",
+                            suggestion="Use pty: true on a macOS 27 arm64 workstation SSH receiver.",
+                        )
+                    )
+                if os_cat == "macos":
+                    limitation: str | None = None
+                    if event_type == "logon" and getattr(spec, "logon_type", None) == 10:
+                        limitation = "Use ssh_session for Mac remote interactive activity"
+                    elif event_type == "ssh_session":
+                        actor = next(
+                            (
+                                user
+                                for user in self.scenario.environment.users
+                                if user.username == event.actor
+                            ),
+                            None,
+                        )
+                        if system.architecture != "arm64" or system.type != "workstation":
+                            limitation = "Mac SSH receivers require an explicit arm64 workstation"
+                        elif (
+                            actor is None
+                            or not (
+                                actor.primary_system == system.hostname
+                                or system.assigned_user == actor.username
+                            )
+                            or actor.username.casefold() in {"root", "_sshd", "sshd"}
+                        ):
+                            limitation = (
+                                "Mac SSH receivers require an explicitly placed local user; "
+                                "use primary_system or assigned_user"
+                            )
+                    if limitation is not None:
+                        self.issues.append(
+                            ValidationIssue(
+                                severity="error",
+                                field_path=f"storyline.{idx}.events.{spec_idx}",
+                                message=f"[{event.id}] {limitation}",
+                                suggestion=(
+                                    "Use the bounded Mac SSH workstation profile, or a Linux "
+                                    "receiver for other remote-session behavior."
+                                ),
+                            )
+                        )
 
                 # Windows-only events on Linux
                 if os_cat == "linux" and event_type in _WINDOWS_EVENT_TYPES:
@@ -3294,11 +3535,36 @@ class ScenarioValidator:
 
                 # Process command OS mismatch
                 if event_type == "process" and hasattr(spec, "command_line"):
+                    if getattr(spec, "launch_method", None) == "finder" and os_cat != "macos":
+                        self.issues.append(
+                            ValidationIssue(
+                                severity="error",
+                                field_path=f"storyline.{idx}.events.{spec_idx}.launch_method",
+                                message="Finder launch_method requires a supported Mac host",
+                                suggestion="Use a supported Mac host or remove launch_method.",
+                            )
+                        )
                     cmd = spec.command_line or spec.process_name
                     cmd_lower = cmd.lower()
                     process_name = getattr(spec, "process_name", "")
 
                     if process_name and not _is_full_process_path(process_name):
+                        from evidenceforge.generation.activity.application_catalog import (
+                            has_catalog_entry,
+                        )
+
+                        if os_cat == "macos" and not has_catalog_entry(process_name, os_cat):
+                            self.issues.append(
+                                ValidationIssue(
+                                    severity="error",
+                                    field_path=f"storyline.{idx}.events.{spec_idx}.process_name",
+                                    message=(
+                                        f"[{event.id}] Unknown macOS executable "
+                                        f"'{process_name}' has no canonical catalog path"
+                                    ),
+                                    suggestion="Provide a full path or add a Mac catalog entry.",
+                                )
+                            )
                         self.issues.append(
                             ValidationIssue(
                                 severity="info",
@@ -3315,11 +3581,16 @@ class ScenarioValidator:
                         )
                     elif process_name:
                         from evidenceforge.generation.activity.application_catalog import (
+                            has_catalog_entry,
                             resolve_image_path,
                         )
 
                         basename = process_name.rsplit("\\", 1)[-1].rsplit("/", 1)[-1]
-                        resolved = resolve_image_path(basename, os_cat)
+                        resolved = (
+                            basename
+                            if os_cat == "macos" and not has_catalog_entry(basename, os_cat)
+                            else resolve_image_path(basename, os_cat, allow_fallback=False)
+                        )
                         if resolved != basename and resolved.lower() != process_name.lower():
                             self.issues.append(
                                 ValidationIssue(
@@ -3436,10 +3707,10 @@ class ScenarioValidator:
         from evidenceforge.generation.spillage import (
             HTTP_SURFACES,
             LINUX_ONLY_SURFACES,
-            SURFACE_FORMATS,
             SpillageSafetyError,
             check_spillage_safety,
             choose_web_spillage_scheme,
+            expected_sources_for_surface,
             web_server_supported_schemes,
         )
 
@@ -3459,13 +3730,10 @@ class ScenarioValidator:
                     continue
                 field_path = f"storyline.{idx}.events.{spec_idx}"
 
-                # shell_history/syslog are Linux-modeled; emitting them on any non-Linux
-                # host (Windows OR an unknown OS such as macOS/BSD/Solaris) would silently
-                # drop the credential while still labeling it in ground truth — a phantom
-                # positive — so this is a hard error. The emitter only handles linux, so
-                # gate on != "linux", not == "windows". (process_command_line is cross-OS,
-                # so it is exempt.)
-                if os_cat != "linux" and spec.surface in LINUX_ONLY_SURFACES:
+                # Native syslog remains Linux-only. Authored Mac history uses
+                # the existing explicitly owned zsh submission path.
+                mac_history = os_cat == "macos" and spec.surface == "shell_history"
+                if os_cat != "linux" and spec.surface in LINUX_ONLY_SURFACES and not mac_history:
                     self.issues.append(
                         ValidationIssue(
                             severity="error",
@@ -3481,7 +3749,8 @@ class ScenarioValidator:
 
                 # The credential is lost (but still ground-truthed) if the
                 # surface's output format is not collected — phantom positive.
-                required_fmt = SURFACE_FORMATS.get(spec.surface)
+                sources = expected_sources_for_surface(spec.surface, os_category=os_cat)
+                required_fmt = sources[0] if sources else None
                 if required_fmt and required_fmt not in expanded_formats:
                     self.issues.append(
                         ValidationIssue(
@@ -3536,7 +3805,16 @@ class ScenarioValidator:
 
                 # Non-interactive service accounts get no bash history, so a
                 # shell_history spill for them would never land.
-                if spec.surface == "shell_history" and is_noninteractive_bash_user(event.actor):
+                if spec.surface == "shell_history" and (
+                    is_noninteractive_bash_user(event.actor)
+                    or (
+                        mac_history
+                        and (
+                            event.actor == "root"
+                            or event.actor in self.scenario.environment.service_accounts
+                        )
+                    )
+                ):
                     self.issues.append(
                         ValidationIssue(
                             severity="error",
@@ -3563,6 +3841,15 @@ class ScenarioValidator:
                         )
                     )
 
+                if mac_history and spec.value is not None and not spec.value.isascii():
+                    self.issues.append(
+                        ValidationIssue(
+                            severity="error",
+                            field_path=field_path,
+                            message=f"[{event.id}] Mac shell_history requires the ASCII zsh_history profile",
+                            suggestion="Use an ASCII invented value or another supported surface",
+                        )
+                    )
                 if spec.value is not None:
                     try:
                         check_spillage_safety(spec.value, family=None)
@@ -3919,6 +4206,7 @@ class ScenarioValidator:
         _LOGON_TYPES = {"logon", "ssh_session", "rdp_session"}
         logons: dict[tuple[str, str], int] = {}  # (actor, system) → first idx
         created_accounts: set[str] = set()
+        unowned_logoffs = self._validate_storyline_logoff_owners(valid_actors)
 
         for idx, event in enumerate(self.scenario.storyline):
             actor = event.actor
@@ -4001,6 +4289,7 @@ class ScenarioValidator:
 
             if (
                 has_logoff
+                and idx not in unowned_logoffs
                 and not has_logon
                 and key not in logons
                 and not skip_actor
@@ -4016,6 +4305,84 @@ class ScenarioValidator:
                         suggestion=("Add a logon event before this logoff event"),
                     )
                 )
+
+    def _validate_storyline_logoff_owners(self, valid_actors: set[str]) -> set[int]:
+        """Reject explicit logoffs that no earlier storyline action can own.
+
+        At generation time an explicit ``logoff`` closes only a session that an
+        earlier storyline action recorded for the same actor and system: a paired
+        ``logon``/``ssh_session``/``rdp_session`` or a session a storyline process
+        opened. Baseline, warm-up and other pre-existing sessions are never
+        closed, so a logoff with no earlier storyline action for its actor/system
+        cannot execute and would abort generation. The ``logon_grace_period`` does
+        not apply: it only covers processes that may run in an assumed session.
+
+        Any earlier non-logoff action for the pair is treated as a possible owner,
+        so this check reports only logoffs that are certain to fail.
+
+        Args:
+            valid_actors: Actor names whose references are otherwise valid.
+
+        Returns:
+            Storyline indexes reported here, so weaker warnings can skip them.
+        """
+        storyline = self.scenario.storyline or []
+        hostnames = {hostname.casefold() for hostname in self.hostnames}
+        actors = {actor.casefold() for actor in valid_actors}
+        # (actor, system) -> ordering keys of events that can open a session.
+        owners: dict[tuple[str, str], list[tuple[float | None, int]]] = {}
+        for idx, event in enumerate(storyline):
+            if event.actor.casefold() not in actors or event.system.casefold() not in hostnames:
+                continue
+            if any(spec.type != "logoff" for spec in event.events):
+                key = (event.actor.casefold(), event.system.casefold())
+                owners.setdefault(key, []).append((self._resolve_event_time(event), idx))
+
+        def _precedes(
+            candidate: tuple[float | None, int], logoff: tuple[float | None, int]
+        ) -> bool:
+            candidate_secs, candidate_idx = candidate
+            logoff_secs, logoff_idx = logoff
+            if candidate_secs is None or logoff_secs is None:
+                return candidate_idx < logoff_idx
+            return (candidate_secs, candidate_idx) < (logoff_secs, logoff_idx)
+
+        reported: set[int] = set()
+        for idx, event in enumerate(storyline):
+            if event.actor.casefold() not in actors or event.system.casefold() not in hostnames:
+                continue
+            for spec_index, spec in enumerate(event.events):
+                if spec.type != "logoff":
+                    continue
+                if any(prior.type != "logoff" for prior in event.events[:spec_index]):
+                    continue
+                key = (event.actor.casefold(), event.system.casefold())
+                position = (self._resolve_event_time(event), idx)
+                if any(
+                    _precedes(candidate, position)
+                    for candidate in owners.get(key, [])
+                    if candidate[1] != idx
+                ):
+                    continue
+                reported.add(idx)
+                self.issues.append(
+                    ValidationIssue(
+                        severity="error",
+                        field_path=f"storyline.{idx}.events.{spec_index}",
+                        message=(
+                            f"[{event.id}] Logoff for '{event.actor}' on '{event.system}' has "
+                            "no earlier storyline session to close; explicit logoffs never "
+                            "close baseline, warm-up or other pre-existing sessions, so "
+                            "generation would fail with no_matching_session"
+                        ),
+                        suggestion=(
+                            "Add an earlier storyline logon, ssh_session or rdp_session for "
+                            "this actor and system (an absolute time inside time_window.warmup "
+                            "models a pre-window session), or remove this logoff"
+                        ),
+                    )
+                )
+        return reported
 
     def _validate_storyline_event_ids(self) -> None:
         """Check that all storyline events have unique IDs."""
@@ -4120,6 +4487,80 @@ class ScenarioValidator:
                         ),
                     )
                 )
+
+    def _validate_implied_executable_creations(self) -> None:
+        """Note storyline executables that will receive an implied creation.
+
+        An executable that is not installed (system path, catalogued application or
+        binary) and that no earlier step writes (download, redirect, copy, transfer)
+        is created by its launching parent just before it runs. Authors who want a
+        modeled delivery (dropper, download, SMB or SCP transfer) can add that step.
+        """
+        from evidenceforge.generation.activity.executable_provenance import (
+            executable_preexists,
+        )
+        from evidenceforge.generation.activity.helpers import _get_os_category
+        from evidenceforge.generation.engine.storyline import StorylineMixin
+        from evidenceforge.generation.engine.storyline_helpers.process import (
+            _normalize_storyline_process_image,
+        )
+
+        systems = {
+            system.hostname.casefold(): system for system in self.scenario.environment.systems
+        }
+        for section_name, steps in (
+            ("storyline", self.scenario.storyline or []),
+            ("red_herrings", self.scenario.red_herrings or []),
+        ):
+            created: set[tuple[str, str]] = set()
+
+            def key(hostname: str, path: str, os_category: str) -> tuple[str, str]:
+                if os_category == "windows":
+                    return hostname.casefold(), path.replace("/", "\\").casefold()
+                return hostname.casefold(), path
+
+            for step_index, step in enumerate(steps):
+                system = systems.get(str(getattr(step, "system", "") or "").casefold())
+                if system is None:
+                    continue
+                os_category = _get_os_category(system.os)
+                for spec_index, spec in enumerate(step.events):
+                    if spec.type != "process":
+                        continue
+                    command_line = spec.command_line or spec.process_name
+                    try:
+                        image = _normalize_storyline_process_image(
+                            spec.process_name, os_category, username=str(step.actor or "")
+                        )
+                    except ValueError:
+                        image = spec.process_name
+                    image_key = key(system.hostname, image, os_category)
+                    if image_key not in created and not executable_preexists(
+                        image, os_category, str(step.actor or "")
+                    ):
+                        created.add(image_key)
+                        self.issues.append(
+                            ValidationIssue(
+                                severity="info",
+                                field_path=f"{section_name}.{step_index}.events.{spec_index}",
+                                message=(
+                                    f"'{image}' is not installed and no earlier step writes it; "
+                                    "generation adds one implied creation by its launching "
+                                    "parent just before it runs."
+                                ),
+                                suggestion=(
+                                    "Add an earlier download, copy or transfer step if the "
+                                    "delivery itself is part of the narrative."
+                                ),
+                            )
+                        )
+                    output_file = StorylineMixin._extract_output_file(command_line, os_category)
+                    if output_file:
+                        created.add(key(system.hostname, output_file, os_category))
+                    scp = StorylineMixin._extract_scp_destination(command_line, os_category)
+                    if scp is not None:
+                        target_host, target_path, _user = scp
+                        created.add((target_host.casefold(), target_path))
 
     def _validate_expansion_redundancy(self) -> None:
         """Warn when scenario manually specifies events the causal expansion engine auto-generates.
@@ -4229,7 +4670,11 @@ class ScenarioValidator:
             process_domains: set[str] = set()
             connection_hostnames: set[str] = set()
             for event in entry.events:
-                if event.type == "process" and getattr(event, "command_line", None):
+                if (
+                    event.type == "process"
+                    and getattr(event, "outcome", "success") == "success"
+                    and getattr(event, "command_line", None)
+                ):
                     process_domains |= extract_hostnames_from_command(event.command_line)
                 if event.type == "connection" and getattr(event, "hostname", None):
                     connection_hostnames.add(event.hostname.lower())
@@ -4280,7 +4725,7 @@ class ScenarioValidator:
             if sensor.type == "firewall" and "cisco_asa" not in sensor.log_formats:
                 self.issues.append(
                     ValidationIssue(
-                        severity="warning",
+                        severity="info",
                         field_path=f"{prefix}.log_formats",
                         message=(
                             f"Firewall sensor '{sensor.name}' does not include "

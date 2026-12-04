@@ -1,0 +1,156 @@
+{
+  "exact_relay_tuples": 7,
+  "matched_sensor_views": 14,
+  "other_s0_packet_counts": {
+    "1": 3832,
+    "2": 2,
+    "3": 2
+  },
+  "relay_tuple_counts_by_syn_packets": {
+    "1": 1,
+    "2": 4,
+    "3": 2
+  },
+  "views": {
+    "33458": [
+      {
+        "duration": 3.159833,
+        "history": "S",
+        "ip_bytes": 120,
+        "sensor": "zeek-core",
+        "syn_packets": 3,
+        "time": 1793626014.892864,
+        "uid": "CuTHcoC6XCsOxB0V4B"
+      },
+      {
+        "duration": 3.160101,
+        "history": "S",
+        "ip_bytes": 120,
+        "sensor": "zeek-db",
+        "syn_packets": 3,
+        "time": 1793626014.948197,
+        "uid": "C1tgKAJ40aiCkNHaxy"
+      }
+    ],
+    "38885": [
+      {
+        "duration": 1.070802,
+        "history": "S",
+        "ip_bytes": 104,
+        "sensor": "zeek-core",
+        "syn_packets": 2,
+        "time": 1793640610.599119,
+        "uid": "Czz3yNz88lWsHm5Ap"
+      },
+      {
+        "duration": 1.07112,
+        "history": "S",
+        "ip_bytes": 104,
+        "sensor": "zeek-db",
+        "syn_packets": 2,
+        "time": 1793640610.667712,
+        "uid": "CsKU98mTnCJ0Ql0gE"
+      }
+    ],
+    "41635": [
+      {
+        "duration": 3.023198,
+        "history": "S",
+        "ip_bytes": 180,
+        "sensor": "zeek-core",
+        "syn_packets": 3,
+        "time": 1793632102.315718,
+        "uid": "CoGh3e0fG1YDwJS0x"
+      },
+      {
+        "duration": 3.023202,
+        "history": "S",
+        "ip_bytes": 180,
+        "sensor": "zeek-db",
+        "syn_packets": 3,
+        "time": 1793632102.377548,
+        "uid": "CVK6JGurRaaFniGdg"
+      }
+    ],
+    "51675": [
+      {
+        "duration": 1.028826,
+        "history": "S",
+        "ip_bytes": 104,
+        "sensor": "zeek-core",
+        "syn_packets": 2,
+        "time": 1793630556.548484,
+        "uid": "CJrUFE04SsY4LB4bSDt"
+      },
+      {
+        "duration": 1.028852,
+        "history": "S",
+        "ip_bytes": 104,
+        "sensor": "zeek-db",
+        "syn_packets": 2,
+        "time": 1793630556.608582,
+        "uid": "CWKrgiiGrmwdqjRSt1u"
+      }
+    ],
+    "53674": [
+      {
+        "duration": 1.038732,
+        "history": "S",
+        "ip_bytes": 104,
+        "sensor": "zeek-core",
+        "syn_packets": 2,
+        "time": 1793642019.233949,
+        "uid": "CBADxYbbvTXBAhAEZ"
+      },
+      {
+        "duration": 1.038222,
+        "history": "S",
+        "ip_bytes": 104,
+        "sensor": "zeek-db",
+        "syn_packets": 2,
+        "time": 1793642019.303973,
+        "uid": "CCJrv9kJCo3pPKgUi"
+      }
+    ],
+    "57067": [
+      {
+        "duration": null,
+        "history": "S",
+        "ip_bytes": 52,
+        "sensor": "zeek-core",
+        "syn_packets": 1,
+        "time": 1793637336.150694,
+        "uid": "CrQdNmO0UkwM5kgDvt"
+      },
+      {
+        "duration": null,
+        "history": "S",
+        "ip_bytes": 52,
+        "sensor": "zeek-db",
+        "syn_packets": 1,
+        "time": 1793637336.216658,
+        "uid": "Ce99UGSKxLkl3bOnWH"
+      }
+    ],
+    "58496": [
+      {
+        "duration": 1.03842,
+        "history": "S",
+        "ip_bytes": 104,
+        "sensor": "zeek-core",
+        "syn_packets": 2,
+        "time": 1793634723.955423,
+        "uid": "CcOBI8tVDgdlswD9Zj"
+      },
+      {
+        "duration": 1.038023,
+        "history": "S",
+        "ip_bytes": 104,
+        "sensor": "zeek-db",
+        "syn_packets": 2,
+        "time": 1793634724.019414,
+        "uid": "CE9GRa8MEYZ6CSjfls"
+      }
+    ]
+  }
+}

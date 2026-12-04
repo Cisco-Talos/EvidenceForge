@@ -1,0 +1,125 @@
+# Explicit share lists replace the inherited lists for these two servers.
+environment:
+  storage:
+    servers:
+    - system: HQ-FS-01
+      audit: high
+      shares:
+      - access:
+          read:
+          - Software
+          - AI
+          - Hardware
+          - Quality
+          - Production
+          - adm-chloe.martin
+          modify:
+          - Software
+          - Hardware
+          - Release-Publishers
+          admin:
+          - Domain Admins
+        activity: normal
+        encryption: not_required
+        id: engineering
+        name: Engineering
+        population: small
+        preset: evidenceforge/technology:engineering-share
+        root: engineering
+        seed_files:
+        - ref: actuator-prototype-validation
+          path: Acceptance\Actuator Prototype Validation.pdf
+          size_bytes: 3658422
+        - ref: actuator-cycle-response
+          path: Acceptance\Actuator Cycle Response.csv
+          size_bytes: 8365120
+        - ref: chassis-vibration-notes
+          path: Acceptance\Chassis Vibration Notes.pdf
+          size_bytes: 1827803
+        volume: data
+      - access:
+          admin:
+          - Domain Admins
+          deny: []
+          modify:
+          - Hardware
+          read:
+          - Hardware
+          - Quality
+          - Production
+        activity: normal
+        encryption: not_required
+        id: hardware
+        name: Hardware
+        population: small
+        preset: evidenceforge/talus-enterprises:hardware-design
+        root: hardware
+        seed_files: []
+        volume: data
+      - access:
+          admin:
+          - Domain Admins
+          deny: []
+          modify:
+          - Business
+          read:
+          - Business
+        activity: normal
+        encryption: not_required
+        id: business
+        name: Business
+        population: small
+        preset: evidenceforge/talus-enterprises:business-documents
+        root: business
+        seed_files: []
+        volume: data
+      - access:
+          admin:
+          - Domain Admins
+          deny: []
+          modify:
+          - Release-Publishers
+          read:
+          - Employees
+        activity: normal
+        encryption: not_required
+        id: approved
+        name: Approved
+        population: small
+        preset: evidenceforge/talus-enterprises:approved-releases
+        root: approved
+        seed_files: []
+        volume: data
+    - system: MFG-FS-01
+      audit: high
+      shares:
+      - access:
+          read:
+          - Production
+          - Quality
+          - Support
+          - IT
+          - adm-chloe.martin
+          modify:
+          - Production
+          - Quality
+          admin:
+          - Domain Admins
+        activity: normal
+        encryption: not_required
+        id: manufacturing
+        name: Manufacturing
+        population: small
+        preset: evidenceforge/talus-enterprises:manufacturing-records
+        root: manufacturing
+        seed_files:
+        - ref: actuator-calibration-work-instruction
+          path: Acceptance\Actuator Calibration Work Instruction.pdf
+          size_bytes: 2114090
+        - ref: actuator-pilot-acceptance
+          path: Acceptance\Actuator Pilot Acceptance Results.xlsx
+          size_bytes: 5170380
+        - ref: bench-maintenance-calendar
+          path: Acceptance\Bench Maintenance Calendar.xlsx
+          size_bytes: 224008
+        volume: data

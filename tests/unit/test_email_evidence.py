@@ -22,7 +22,7 @@ from evidenceforge.evaluation.context import EvaluationContext
 from evidenceforge.evaluation.parsers import ParsedRecord, discover_log_files, get_parser
 from evidenceforge.evaluation.pillars.causality import CausalityScorer
 from evidenceforge.events.artifacts_manifest import ARTIFACTS_MANIFEST_FILENAME
-from evidenceforge.events.contexts import DnsContext, EmailContext, SslContext
+from evidenceforge.events.contexts import DnsContext, EmailContext, SmtpContext, SslContext
 from evidenceforge.events.dispatcher import FORMAT_GROUPS, expand_formats
 from evidenceforge.events.ground_truth import load_ground_truth_document
 from evidenceforge.generation.activity.generator import ActivityGenerator
@@ -432,6 +432,8 @@ def test_email_generation_writes_smtp_artifacts_and_ground_truth(tmp_path: Path)
     assert any(record["qtype_name"] == "A" for record in dns_records)
     assert {record["uid"] for record in smtp_records} <= {record["uid"] for record in conn_records}
     assert {record["uid"] for record in smtp_records} <= {record["uid"] for record in ssl_records}
+    conn_by_uid = {record["uid"]: record for record in conn_records}
+    assert {conn_by_uid[record["uid"]]["service"] for record in smtp_records} == {"ssl,smtp"}
     assert all("TLS" in record["last_reply"].upper() for record in smtp_records if record["tls"])
 
     assert manifest_path.exists()
@@ -833,28 +835,6 @@ def test_linux_mail_server_emits_postfix_syslog_lifecycle(tmp_path: Path) -> Non
     assert outbound_flow["properties"]["image_path"] == "/usr/lib/postfix/sbin/smtp"
 
 
-def test_postfix_delay_components_vary_by_queue_and_recipient() -> None:
-    delay_tuples = [
-        ActivityGenerator._postfix_delays(
-            "8.00",
-            queue_id=f"{index:09X}",
-            recipient=f"user{index}@corp.example",
-            component="smtp",
-        )
-        for index in range(12)
-    ]
-
-    assert len(set(delay_tuples)) >= 10
-    ratio_shapes: set[tuple[float, ...]] = set()
-    for delay_tuple in delay_tuples:
-        parts = [float(value) for value in delay_tuple.split("/")]
-        assert len(parts) == 4
-        assert abs(sum(parts) - 8.0) <= 0.03
-        ratio_shapes.add(tuple(round(part / 8.0, 2) for part in parts))
-
-    assert len(ratio_shapes) >= 8
-
-
 def test_postfix_queue_ids_use_digest_entropy_without_zero_padding() -> None:
     """Postfix queue IDs should be stable native-width tokens without seed padding."""
     generator = object.__new__(ActivityGenerator)
@@ -898,6 +878,103 @@ def test_postfix_terminal_removal_releases_transient_queue_state(monkeypatch) ->
     assert emitted
     assert queue_state["removed"] is True
     assert generator._postfix_queue_states == {}
+
+
+def test_postfix_queue_observation_groups_local_delivery_relay_and_removal(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    generator = object.__new__(ActivityGenerator)
+    system = System(hostname="MAIL-01", ip="10.10.2.25", os="Ubuntu 22.04", type="server")
+    peer = system.model_copy(update={"hostname": "MAIL-02", "ip": "10.10.2.26"})
+    local_recipients = ["alice@corp.example", "bob@corp.example"]
+    remote_recipients = ["carol@corp.example", "devon@corp.example"]
+    actor = _email_scenario().environment.users[0]
+    started = datetime(2024, 1, 1, tzinfo=UTC)
+    message_id = "<message@corp.example>"
+    smtp = SmtpContext(
+        helo="mail.corp.example",
+        mailfrom=local_recipients[0],
+        rcptto=remote_recipients,
+        date="",
+        from_header=local_recipients[0],
+        to_header=remote_recipients,
+        msg_id=message_id,
+        subject="Queue observation",
+        last_reply="250 2.0.0 Ok",
+    )
+    emitted: list[tuple[datetime, str, dict[str, object]]] = []
+
+    def capture(_system: System, at: datetime, _app: str, message: str, **options: object) -> None:
+        emitted.append((at, message, options))
+
+    monkeypatch.setattr(generator, "generate_syslog_event", capture)
+    monkeypatch.setattr(generator, "_postfix_component_pid", lambda *_args: 3000)
+    monkeypatch.setattr(generator, "_email_responding_process_pid", lambda *_a, **_k: 3001)
+    monkeypatch.setattr(generator, "_postfix_peer_name", lambda device: device.hostname)
+    monkeypatch.setattr(generator, "_email_server_fqdn", lambda hostname: hostname)
+    monkeypatch.setattr(
+        generator, "_sample_activity_gap", lambda **_kwargs: timedelta(milliseconds=80)
+    )
+
+    generator._emit_postfix_receive_syslog(
+        system=system,
+        peer_system=peer,
+        time=started,
+        duration=1.0,
+        message_id=message_id,
+        sender=local_recipients[0],
+        actor=actor,
+        smtp=smtp,
+        size=1000,
+        submission=True,
+        queue_recipients=[*local_recipients, *remote_recipients],
+        local_recipients=local_recipients,
+        remove_after_local=False,
+    )
+    generator._emit_postfix_delivery_syslog(
+        system=system,
+        peer_system=peer,
+        time=started + timedelta(seconds=2),
+        duration=1.0,
+        message_id=message_id,
+        smtp=smtp,
+        delivery_reply=smtp.last_reply,
+        port=25,
+    )
+
+    queue_id = generator._postfix_queue_id(message_id, system)
+    queue_rows = [row for row in emitted if row[1].startswith(f"{queue_id}: ")]
+    assert len(queue_rows) == 8
+    group = queue_rows[0][2].get("lifecycle_group_id")
+    assert group
+    assert {row[2].get("lifecycle_group_id") for row in queue_rows} == {group}
+    assert {row[2].get("lifecycle_canonical_start") for row in queue_rows} == {queue_rows[0][0]}
+    assert queue_rows[-1][1] == f"{queue_id}: removed"
+    assert queue_rows[-1][0] > max(row[0] for row in queue_rows[:-1])
+    assert emitted[0][1].startswith("connect from ")
+    assert emitted[0][2].get("lifecycle_group_id") is None
+    assert generator._postfix_queue_states == {}
+
+    local_delays = []
+    remote_delays = []
+    for at, message, _ in queue_rows:
+        if "delays=" not in message:
+            continue
+        fields = re.search(r"delay=([\d.]+), delays=([\d./]+)", message)
+        assert fields is not None
+        parts = tuple(map(float, fields[2].split("/")))
+        assert sum(parts) == pytest.approx(float(fields[1]), abs=0.03)
+        assert float(fields[1]) == pytest.approx((at - queue_rows[0][0]).total_seconds(), abs=0.01)
+        destination = local_delays if "relay=local" in message else remote_delays
+        destination.append(parts)
+
+    assert len(local_delays) == len(remote_delays) == 2
+    assert local_delays[0][:3] == local_delays[1][:3]
+    assert remote_delays[0][:3] == remote_delays[1][:3]
+    assert {parts[0] for parts in (*local_delays, *remote_delays)} == {0.44}
+    assert local_delays[0][2] == 0 < remote_delays[0][2]
+    assert local_delays[0][3] < local_delays[1][3]
+    assert remote_delays[0][3] < remote_delays[1][3]
 
 
 @pytest.mark.soak
@@ -1107,6 +1184,10 @@ def test_outbound_route_group_override_and_global_isp_relay(tmp_path: Path, monk
     assert x509_ids
     assert set(cert_fuids) <= x509_ids
     conn_by_uid = {row["uid"]: row for row in conn_records}
+    assert all(conn_by_uid[uid]["service"] == "ssl,smtp" for uid in starttls_uids)
+    assert all(
+        conn_by_uid[row["uid"]]["service"] == "smtp" for row in smtp_records if not row["tls"]
+    )
     assert all(conn_by_uid[uid]["orig_bytes"] > 1000 for uid in starttls_uids)
     safe_isp_relay = public_safe_mail_hostname("smtp.isp.example")
     assert safe_isp_relay != "smtp.isp.example.net"
@@ -1195,7 +1276,7 @@ def test_smtp_starttls_certificate_files_fit_connection_response_budget(
             continue
         cert_bytes = sum(int(ssl_file_by_fuid[fuid]["seen_bytes"]) for fuid in cert_fuids)
         conn_row = conn_by_uid[ssl_row["uid"]]
-        assert conn_row["service"] == "smtp"
+        assert conn_row["service"] == "ssl,smtp"
         assert int(conn_row["resp_bytes"]) >= cert_bytes
         assert int(conn_row["resp_ip_bytes"]) >= cert_bytes
         assert float(conn_row["duration"]) >= 1.05 + (0.075 * len(cert_fuids))
@@ -1741,7 +1822,7 @@ def test_smtp_starttls_resumed_history_uses_abbreviated_handshake(tmp_path: Path
             hop_index=index,
             event_time=datetime(2026, 1, 5, 14, 0, tzinfo=UTC),
         )
-        assert ssl_ctx.ssl_history == "CSIFIFD"
+        assert ssl_ctx.ssl_history == "CsiI"
         assert cert_chain == []
         checked = True
         break
@@ -2509,6 +2590,124 @@ def test_linux_imaps_read_emits_dovecot_session_syslog(tmp_path: Path) -> None:
     assert "imap(bob)<" in syslog_text
     assert "Disconnected: Logged out in=" in syslog_text
     assert syslog_text.index("imap-login: Login") < syslog_text.index("Disconnected: Logged out")
+
+
+@pytest.mark.slow
+def test_denied_imaps_read_leaves_no_dovecot_session(tmp_path: Path) -> None:
+    """A firewall that denies the mailbox connection leaves only the attempt as evidence."""
+    scenario = _email_scenario()
+    systems = [
+        system.model_copy(update={"os": "Ubuntu 22.04"})
+        if system.hostname == "MAIL-FIN"
+        else system
+        for system in scenario.environment.systems
+    ]
+    subnet = {"10.10.0": "infra", "10.10.1": "users", "10.10.2": "servers"}
+    network = NetworkConfig.model_validate(
+        {
+            "segments": [
+                {
+                    "name": name,
+                    "cidr": f"{prefix}.0/24",
+                    "exposure": "internal",
+                    "systems": [s.hostname for s in systems if s.ip.startswith(prefix + ".")],
+                }
+                for prefix, name in subnet.items()
+            ],
+            "routing": {
+                "devices": {"fw": {"kind": "firewall", "firewall": "core-fw"}},
+                "links": {
+                    "internet": {
+                        "internet": True,
+                        "interfaces": {"fw": {"name": "outside", "ip": "203.0.113.2"}},
+                    },
+                    **{
+                        name: {
+                            "segment": name,
+                            "interfaces": {"fw": {"name": name, "ip": f"{prefix}.1"}},
+                        }
+                        for prefix, name in subnet.items()
+                    },
+                },
+                "gateways": {name: "fw" for name in subnet.values()},
+                "routes": {"fw": [{"destination": "0.0.0.0/0", "internet_link": "internet"}]},
+            },
+            "sensors": [
+                {
+                    "type": "network",
+                    "name": "core-zeek",
+                    "hostname": "zeek-core",
+                    "monitoring_segments": list(subnet.values()),
+                    "log_formats": ["zeek"],
+                    "capture_profile": "well_synced",
+                },
+                {
+                    "type": "firewall",
+                    "name": "core-fw",
+                    "monitoring_segments": list(subnet.values()),
+                    "placement": "tap",
+                    "log_formats": ["cisco_asa"],
+                    "interfaces": {name: name for name in subnet.values()},
+                    "policy": [
+                        {"src": "users", "dst": "servers", "ports": [993], "action": "deny"}
+                    ],
+                    "default_action": "permit",
+                },
+            ],
+        }
+    )
+    scenario = scenario.model_copy(
+        update={
+            "environment": scenario.environment.model_copy(
+                update={"systems": systems, "network": network}
+            ),
+            "output": OutputSpec(
+                logs=[{"format": "zeek"}, {"format": "syslog"}, {"format": "cisco_asa"}],
+                destination="./data",
+            ),
+            "storyline": [
+                StorylineEvent(
+                    id="read-imaps",
+                    time="+15m",
+                    actor="bob",
+                    system="WS-BOB",
+                    activity="Bob tries to read his mailbox over IMAPS",
+                    events=[
+                        EmailReadEventSpec(
+                            mailbox="bob@corp.example",
+                            server="fin",
+                            protocol="imaps",
+                            message_ids=["<message@example>"],
+                            count=1,
+                            duration=38.0,
+                        )
+                    ],
+                )
+            ],
+        }
+    )
+    engine = GenerationEngine(
+        scenario,
+        output_dir=tmp_path / "data",
+        ground_truth_dir=tmp_path,
+        artifact_dir=tmp_path / "artifacts",
+    )
+
+    engine.generate()
+
+    conn_records = _read_ndjson(tmp_path / "data" / "zeek-core" / "conn.json")
+    attempts = [
+        row
+        for row in conn_records
+        if row["id.orig_h"] == "10.10.1.11"
+        and row["id.resp_h"] == "10.10.2.26"
+        and row["id.resp_p"] == 993
+    ]
+    syslog_text = "\n".join(
+        path.read_text(encoding="utf-8") for path in (tmp_path / "data").rglob("syslog.log")
+    )
+    assert attempts and all(row["conn_state"] != "SF" for row in attempts)
+    assert "imap-login: Login: user=<bob>" not in syslog_text
 
 
 @pytest.mark.soak

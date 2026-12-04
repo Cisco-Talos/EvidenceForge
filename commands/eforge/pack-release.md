@@ -5,6 +5,10 @@ description: Build, inspect, import, hydrate, and verify immutable EvidenceForge
 
 # EvidenceForge Pack Release Operations
 
+For Schema 3 draft/published operations, read `/eforge:references:artifact-lifecycle` and use
+`pack publish`, `export` and `import-release`. The older workflow below remains supported for
+existing `.efpack` releases. Publication and export are separate operations.
+
 Use this skill for immutable pack release operations, not substantive catalog or organization edits.
 Use `/eforge pack` to discover/copy packs and the industry or organization skills to edit them.
 Read `/eforge:references:project-context` and `/eforge:references:pack-reference` before
@@ -29,6 +33,14 @@ set`; never derive identity from a username, hostname, repository, or pack name.
    `eforge pack hydrate publisher:type:name@version --scope project|user --json`.
 
 `.efpack` files are local release artifacts; this skill does not upload to a registry or remote host.
+
+`pack inspect` preserves the archive-validation JSON contract: `valid`, `root` and `members`,
+with `valid: false`, `error` and exit code 2 for an invalid archive. Pack Schema 2 archives retain
+their exact root and dependency-member identities. Schema 3 archives return the verified portable
+receipt as `root` and its single captured release as `members`; that receipt inventories frozen
+dependencies along with the source files. Use `pack inspect-artifact <path-or-reference> --json`
+for draft/release metadata, schema, notes, lineage and a digest for reviewed edits. The
+`inspect-legacy` alias remains available.
 
 ## Validation policy
 

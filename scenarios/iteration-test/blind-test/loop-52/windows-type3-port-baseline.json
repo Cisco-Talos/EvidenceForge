@@ -1,0 +1,23 @@
+{
+  "dc_and_file_server_4624": {
+    "local_5156_match": 221,
+    "network_match": 340,
+    "port_unavailable": 0,
+    "positive_port": 350,
+    "valid_remote_ip": 350
+  },
+  "workstations_4624": {
+    "local_5156_match": 0,
+    "network_match": 0,
+    "port_unavailable": 0,
+    "positive_port": 40,
+    "valid_remote_ip": 40
+  },
+  "workstations_4625": {
+    "local_5156_match": 4,
+    "network_match": 4,
+    "port_unavailable": 0,
+    "positive_port": 4,
+    "valid_remote_ip": 4
+  }
+}

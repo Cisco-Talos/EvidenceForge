@@ -1,0 +1,56 @@
+{
+  "schema_version": "eforge-assess-scores/v1",
+  "loop": 58,
+  "automated_eval": {
+    "score": 98.48589962748966,
+    "status": "PASS",
+    "records": 148185,
+    "interpretation": "PASS / high quality",
+    "pillars": {
+      "parseability": 100.0,
+      "plausibility": 96.82759666762863,
+      "causality": 99.77560620909624,
+      "timing": 98.37243841190909,
+      "ground_truth": 97.4538568488143
+    }
+  },
+  "blind_initial": {
+    "threat_hunter": {
+      "assessment": "Synthetic",
+      "verdict_confidence": 92.0,
+      "synthetic_confidence": 77.0,
+      "interpretation": "likely synthetic",
+      "report_path": "threat-hunter-report.md"
+    },
+    "detection_engineer": {
+      "assessment": "Synthetic",
+      "verdict_confidence": 74.0,
+      "synthetic_confidence": 65.0,
+      "interpretation": "likely synthetic",
+      "report_path": "detection-engineer-report.md"
+    },
+    "network_forensics": {
+      "assessment": "Synthetic",
+      "verdict_confidence": 87.0,
+      "synthetic_confidence": 72.0,
+      "interpretation": "likely synthetic",
+      "report_path": "network-forensics-report.md"
+    },
+    "host_forensics": {
+      "assessment": "Synthetic",
+      "verdict_confidence": 97.0,
+      "synthetic_confidence": 83.0,
+      "interpretation": "confidently synthetic",
+      "report_path": "host-forensics-report.md"
+    },
+    "average_synthetic_confidence": 74.25,
+    "average_interpretation": "likely synthetic"
+  },
+  "deliberation": {
+    "triggered": false,
+    "reason": null,
+    "average_synthetic_confidence": null,
+    "average_interpretation": null,
+    "report_path": null
+  }
+}

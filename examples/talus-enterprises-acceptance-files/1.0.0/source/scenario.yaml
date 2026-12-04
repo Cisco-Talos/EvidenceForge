@@ -1,0 +1,38 @@
+schema_version: '3.0'
+status: published
+
+publisher: evidenceforge
+parents:
+- kind: scenario
+  publisher: evidenceforge
+  name: talus-enterprises-acceptance-files
+  draft_id: 5a6d733c-c122-4162-bd11-345d1858db12
+  digest: 6b3da24798d7d8e2530e0f48f28541bea4e918dd963947d8bfbec5556d881088
+name: talus-enterprises-acceptance-files
+display_name: 'Talus Enterprises: The Acceptance Files'
+description: Investigate unusual network activity at a two-site robotics manufacturer.
+composition:
+  organization:
+    source: path
+    publisher: evidenceforge
+    name: talus-enterprises
+    version: 1.0.0
+    path: ../dependencies/evidenceforge/organization/talus-enterprises/1.0.0
+includes:
+- includes/sensors.yaml
+- includes/storage.yaml
+- includes/storyline.yaml
+time_window:
+  start: '2026-11-10T11:00:00Z'
+  duration: 48h
+  warmup: 1h
+output:
+  logs:
+  - format: windows
+  - format: ecar
+  - format: zeek
+  - format: cisco_asa
+  destination: ./output
+  compression: false
+scenario_version: 1.0.0
+configuration_context: ../configuration/context.yaml

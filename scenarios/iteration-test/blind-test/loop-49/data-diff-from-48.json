@@ -1,0 +1,27 @@
+{
+  "before": "loop-48",
+  "after": "loop-49",
+  "before_files": 117,
+  "after_files": 117,
+  "same": 113,
+  "changed": {
+    "MAC-MROSS-01.meridianhcs.local/macos_endpoint_security.ndjson": {
+      "before": "ac39d8a4a65997cc859e9d3bf2aaa0c4a56898e0e7468a0a8fdf870dcc4be27e",
+      "after": "c386a1b2c66fc18f532e984d613c3dfe851a5423c0c6a1cb5f75f1a0aeba8b2f"
+    },
+    "MAC-MROSS-01.meridianhcs.local/macos_unified_log.ndjson": {
+      "before": "6efdd747694d3d4835e0e8bd9c24995897e67726c69896f0b7d4b85ba228660d",
+      "after": "5325e7f08d75f30cadfa1d4d4ff3dfa982464d9137bdc97adc013f327fd103a2"
+    },
+    "MAC-MROSS-02.meridianhcs.local/macos_endpoint_security.ndjson": {
+      "before": "f9699388870af3cfb44dc623472253a2f483f32a2e29543617dcf4f15cb32f2a",
+      "after": "6005cc96b3ee5d995615522e773400cca65037ce03ef249c97a16655d15c3c92"
+    },
+    "MAC-MROSS-02.meridianhcs.local/macos_unified_log.ndjson": {
+      "before": "d38228817d003a00b19cb8e7d1520dbb46c20148e26c3ddfdf07a00a4ef601f9",
+      "after": "8ef39c493b25072dc0a74a26403a4bb67e8247379f23942ce41bfb78d9ccb0c8"
+    }
+  },
+  "added": [],
+  "removed": []
+}

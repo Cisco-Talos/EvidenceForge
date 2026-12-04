@@ -6,10 +6,14 @@
 from __future__ import annotations
 
 import random
+import shlex
 from datetime import datetime, timedelta
 from typing import TYPE_CHECKING, Any
 
+from evidenceforge.events.command_derivation import CommandDerivation
 from evidenceforge.events.content_identity import FileContentIdentity
+from evidenceforge.events.identity import local_file_identity
+from evidenceforge.generation.activity.direct_exec import catalog_direct_exec_arguments
 from evidenceforge.generation.activity.helpers import _get_os_category
 from evidenceforge.generation.activity.http_content import (
     apply_transfer_size_variance,
@@ -19,6 +23,15 @@ from evidenceforge.generation.activity.http_content import (
     response_size_for_status,
 )
 from evidenceforge.generation.activity.network import _is_private_ip
+from evidenceforge.generation.activity.process_helpers import (
+    _macos_foreground_lifetime,
+    _macos_process_uses_shell,
+)
+from evidenceforge.generation.command_derivation import (
+    posix_shell_argv,
+    posix_shell_program,
+)
+from evidenceforge.generation.command_derivation import step as derivation_step
 from evidenceforge.models.scenario import (
     CreateRemoteThreadEventSpec,
     ProcessAccessEventSpec,
@@ -38,10 +51,12 @@ def handle_process(
     self: StorylineMixin, spec: ProcessEventSpec, context: TypedEventContext
 ) -> dict[str, Any] | None:
     """Execute the process evidence path using the existing runtime owners."""
+    if getattr(spec, "outcome", "success") != "success":
+        return _handle_unsuccessful_process(self, spec, context)
+
     from evidenceforge.generation.engine.storyline_helpers.process import (
         _estimate_process_lifetime,
         _extract_schtasks_option,
-        _linux_shell_process_command_line,
         _normalize_storyline_process_image,
     )
 
@@ -74,6 +89,8 @@ def handle_process(
             time = available_at + timedelta(seconds=rng.uniform(0.3, 2.0))
 
     logon_id = self._resolve_storyline_process_logon_id(actor, system, time, rng)
+    if logon_id is None:
+        return context.malicious_event
     process_actor = self._storyline_local_process_actor_for_logon(
         process_actor,
         system,
@@ -85,36 +102,70 @@ def handle_process(
         username=process_actor.username,
     )
     command_line = spec.command_line or process_name
+    command_derivation = CommandDerivation(command_line)
+    image_available_at = getattr(self, "_storyline_file_available_at", {}).get(
+        self._storyline_local_file_key(system, process_name)
+    )
+    if image_available_at is not None and time <= image_available_at:
+        # A file the storyline is still creating cannot run before it exists.
+        ready_rng = random.Random(
+            _stable_seed(
+                f"storyline-image-ready:{system.hostname}:{process_name}:"
+                f"{image_available_at.isoformat()}"
+            )
+        )
+        time = image_available_at + timedelta(milliseconds=ready_rng.randint(1_200, 2_000))
+    provider = self.activity_generator.macos_execution_metadata if os_category == "macos" else None
+    launch_session = self.state_manager.get_session_at(logon_id, time) if provider else None
+    finder = getattr(spec, "launch_method", None) == "finder" or (
+        os_category == "macos"
+        and provider is not None
+        and process_name in provider.profile.finder_launch_images
+        and spec.parent_ref is None
+        and launch_session is not None
+        and launch_session.session_kind == "interactive"
+        and launch_session.logon_type == 2
+    )
+    if finder and os_category != "macos":
+        from evidenceforge.models.exceptions import StateError
+
+        raise StateError("Finder launch_method requires a supported Mac host")
     shell_key = (system.hostname, process_actor.username)
 
     if "<base64_encoded_command>" in command_line:
-        command_line = command_line.replace(
-            "<base64_encoded_command>",
-            self._generate_encoded_powershell(
-                _stable_seed(f"storyline_ps_{time.isoformat()}_{actor.username}")
+        encoded = self._generate_encoded_powershell(
+            _stable_seed(f"storyline_ps_{time.isoformat()}_{actor.username}")
+        )
+        substituted = command_line.replace("<base64_encoded_command>", encoded)
+        command_derivation = command_derivation.then(
+            command_line,
+            substituted,
+            derivation_step(
+                "placeholder_substitution", placeholder="<base64_encoded_command>", value=encoded
             ),
         )
+        command_line = substituted
 
     process_command_line = command_line
     if os_category == "linux":
-        from evidenceforge.generation.activity.generator import (
-            _linux_command_process_from_shell,
+        # The shell executes argv, not the authored text; record each rule it applies.
+        exec_argv = posix_shell_argv(
+            process_command_line, image=process_name, username=process_actor.username
         )
-
-        inferred_process = _linux_command_process_from_shell(
-            command_line,
-            username=process_actor.username,
-        )
-        if inferred_process is not None:
-            inferred_image, inferred_command_line = inferred_process
-            if inferred_image.rsplit("/", 1)[-1] == process_name.rsplit("/", 1)[-1]:
-                process_command_line = inferred_command_line
-        shell_command_line = _linux_shell_process_command_line(
-            process_name,
+        command_derivation = command_derivation.then(
             process_command_line,
+            exec_argv,
+            derivation_step(
+                "posix_shell_argv", image=process_name, username=process_actor.username
+            ),
         )
-        if shell_command_line is not None:
-            process_command_line = shell_command_line
+        shell_program = posix_shell_program(exec_argv, image=process_name)
+        command_derivation = command_derivation.then(
+            exec_argv,
+            shell_program,
+            derivation_step("posix_shell_program", image=process_name),
+        )
+        process_command_line = shell_program
 
     output_file = self._extract_output_file(command_line, os_category)
     process_logon_id = logon_id
@@ -139,9 +190,23 @@ def handle_process(
         malicious_event["skipped_reason"] = "no_live_parent_ref"
         return malicious_event
     requires_interactive_session = False
-    if explicit_parent is not None:
+    if finder:
+        parent_pid = 1
+        requires_interactive_session = True
+    elif explicit_parent is not None:
         parent_pid, _parent_image = explicit_parent
         requires_interactive_session = True
+    elif (
+        os_category == "macos"
+        and process_actor.username == "root"
+        and not process_logon_id
+        and (
+            foothold_pid := self.activity_generator._get_system_pid(
+                system.hostname, "preexisting-root-shell", 0
+            )
+        )
+    ):
+        parent_pid = foothold_pid
     elif service_process_identity is not None:
         process_actor, _service_name, service_lifecycle_group_id = service_process_identity
         process_logon_id = {
@@ -198,6 +263,14 @@ def handle_process(
             malicious_event["skipped_reason"] = "rdp_session_not_connected"
             return malicious_event
         time = max(time, interactive_ready_at)
+        if (
+            os_category == "macos"
+            and parent_pid is None
+            and _macos_process_uses_shell(process_name)
+        ):
+            parent_pid = self.activity_generator.ensure_macos_session_shell(
+                process_actor, system, process_logon_id, time, allow_deferred_start=True
+            )
         if parent_pid is None:
             parent_pid = self.activity_generator._resolve_parent(
                 system,
@@ -239,7 +312,7 @@ def handle_process(
                 reserved_start_time,
                 rng,
             )
-            if rebound_logon_id == process_logon_id:
+            if rebound_logon_id is None or rebound_logon_id == process_logon_id:
                 reserved_start_time = None
                 break
             process_logon_id = rebound_logon_id
@@ -257,6 +330,25 @@ def handle_process(
                 process_name,
                 process_command_line,
             )
+        if reserved_start_time is None and explicit_parent is None:
+            prepare_owner = getattr(
+                type(self.activity_generator), "_prepare_linux_authored_foreground_owner", None
+            )
+            prepared_owner = (
+                prepare_owner(
+                    self.activity_generator,
+                    system=system,
+                    user=process_actor,
+                    logon_id=process_logon_id,
+                    time=time,
+                    process_name=process_name,
+                    command_line=process_command_line,
+                )
+                if callable(prepare_owner)
+                else None
+            )
+            if prepared_owner is not None:
+                parent_pid, reserved_start_time = prepared_owner
         if reserved_start_time is None:
             malicious_event["process_name"] = process_name
             malicious_event["command_line"] = command_line
@@ -271,6 +363,7 @@ def handle_process(
             process_name=process_name,
             command_line=command_line,
             output_file=output_file,
+            logon_id=process_logon_id,
             rng=rng,
         )
         prepared_shell_command = self.activity_generator._prepare_bash_history_command(
@@ -282,7 +375,24 @@ def handle_process(
             system,
             time,
             prepared_shell_command,
+            logon_id=process_logon_id,
         )
+        malicious_event["time"] = time
+    if os_category == "macos" and not finder:
+        reserved_start = self.activity_generator.reserve_macos_foreground_process_start(
+            system=system,
+            username=process_actor.username,
+            logon_id=process_logon_id,
+            parent_pid=parent_pid,
+            requested_time=time,
+            command_line=process_command_line,
+        )
+        if reserved_start is None:
+            malicious_event["process_name"] = process_name
+            malicious_event["command_line"] = command_line
+            malicious_event["skipped_reason"] = "foreground_shell_unavailable"
+            return malicious_event
+        time = reserved_start
         malicious_event["time"] = time
     exe_name = process_name.rsplit("\\", 1)[-1].rsplit("/", 1)[-1].lower()
     service_backed_process = service_process_identity is not None or (
@@ -332,6 +442,35 @@ def handle_process(
             <= (timedelta(minutes=2) if exe_name == "psexesvc.exe" else timedelta(minutes=30))
         ):
             service_lifecycle_group_id = str(recent_service.get("lifecycle_group_id") or "")
+    finder_arguments = (
+        {
+            "arguments": catalog_direct_exec_arguments(process_name, process_command_line),
+            "macos_launch_kind": "finder",
+            "allow_existing_browser_reuse": False,
+            "allow_browser_launch_spacing": False,
+        }
+        if finder
+        else {}
+    )
+    if finder:
+        direct_exec = shlex.join(finder_arguments["arguments"])
+        command_derivation = command_derivation.then(
+            process_command_line,
+            direct_exec,
+            derivation_step("catalog_direct_exec", image=process_name),
+        )
+        process_command_line = direct_exec
+    if not service_backed_process:
+        _emit_implied_image_create(
+            self,
+            system=system,
+            process_name=process_name,
+            username=process_actor.username,
+            parent_pid=parent_pid,
+            launch_time=time,
+            os_category=os_category,
+            malicious_event=malicious_event,
+        )
     pid = self.activity_generator.generate_process(
         user=process_actor,
         system=system,
@@ -340,18 +479,77 @@ def handle_process(
         process_name=process_name,
         command_line=process_command_line,
         parent_pid=parent_pid,
-        require_exact_parent=explicit_parent is not None,
+        require_exact_parent=explicit_parent is not None or finder,
         ensure_file_event=not service_backed_process,
         from_storyline=True,
         suppress_command_file_effect=output_file is not None,
         lifecycle_group_id=service_lifecycle_group_id,
+        command_derivation=command_derivation,
+        **finder_arguments,
     )
+    if pid <= 0:
+        malicious_event["process_name"] = process_name
+        malicious_event["command_line"] = command_line
+        malicious_event["skipped_reason"] = "process_launch_unavailable"
+        return malicious_event
     running_process = self.state_manager.get_process(system.hostname, pid)
     if running_process is not None:
         time = max(ensure_utc(time), ensure_utc(running_process.start_time))
         malicious_event["time"] = time
+    if os_category == "macos":
+        if running_process is not None:
+            malicious_event["native_process_model"] = (
+                "gui_exec"
+                if finder and running_process.execution_ordinal > 0
+                else "fork_exec"
+                if running_process.execution_ordinal > 0
+                else "aggregate_birth"
+            )
+        submission_time = (
+            ensure_utc(running_process.start_time)
+            if running_process is not None and running_process.execution_ordinal > 0
+            else time
+        )
+        self.activity_generator.emit_macos_shell_history(
+            process_actor,
+            system,
+            submission_time,
+            command_line,
+            logon_id=process_logon_id,
+            shell_pid=parent_pid,
+        )
     self.activity_generator._record_user_process(system, process_actor, pid, process_name)
     self._record_last_storyline_process(system, pid, process_name, process_command_line)
+    pipeline_children = ()
+    if os_category == "linux":
+        from .process_pipeline import emit_storyline_linux_pipeline_children
+
+        # Child evidence is scoped to this pipeline and must not consume the
+        # storyline's shared RNG stream. In particular, the parent shell's
+        # planned lifetime must remain independent of how many pipeline stages
+        # are rendered.
+        pipeline_rng_state = rng.getstate()
+        try:
+            pipeline_children = emit_storyline_linux_pipeline_children(
+                self,
+                user=process_actor,
+                system=system,
+                start_time=time,
+                logon_id=process_logon_id,
+                shell_pid=pid,
+                shell_image=process_name,
+                command_line=process_command_line,
+            )
+        finally:
+            rng.setstate(pipeline_rng_state)
+        if pipeline_children:
+            effect_owner = pipeline_children[-1]
+            self._record_last_storyline_process(
+                system,
+                effect_owner.pid,
+                effect_owner.image,
+                effect_owner.command_line,
+            )
     process_ref = getattr(spec, "process_ref", None)
     if not isinstance(process_ref, str) or not process_ref:
         process_ref = None
@@ -474,10 +672,16 @@ def handle_process(
 
     # Mark as story process and schedule termination
     self.state_manager.mark_story_process(system.hostname, pid)
-    lifetime = _estimate_process_lifetime(process_name, process_command_line)
+    lifetime = (
+        _macos_foreground_lifetime(process_name, process_command_line)
+        if os_category == "macos"
+        else _estimate_process_lifetime(process_name, process_command_line)
+    )
+    pipeline_parent_termination_time: datetime | None = None
     if lifetime is not None:
         term_delay = rng.uniform(lifetime[0], lifetime[1])
         term_time = time + timedelta(seconds=term_delay)
+        pipeline_parent_termination_time = term_time
         shell_release_time = term_time
         terminate_immediately = False
         if os_category == "windows":
@@ -528,6 +732,74 @@ def handle_process(
                 future_specs,
             ):
                 terminate_immediately = False
+        if os_category == "macos":
+            canonical_close = self.activity_generator.foreground_process_termination_time(
+                system.hostname, pid
+            )
+            if (
+                canonical_close is None
+                and process_ref is None
+                and not self._process_has_following_same_host_connection(system, future_specs)
+            ):
+                canonical_close = (
+                    self.activity_generator._process_foreground().plan_macos_command_completion(
+                        system=system, pid=pid, preferred_at=term_time
+                    )
+                )
+            terminate_immediately = (
+                _macos_foreground_lifetime(process_name, process_command_line) is not None
+                and canonical_close is not None
+                and process_ref is None
+                and not self._process_has_following_same_host_connection(system, future_specs)
+            )
+            if canonical_close is not None:
+                term_time = ensure_utc(canonical_close)
+                shell_release_time = term_time
+        if pipeline_children:
+            owner_pid = pipeline_children[-1].pid
+            owner_close_getter = getattr(
+                self.activity_generator,
+                "foreground_process_termination_time",
+                None,
+            )
+            owner_close = (
+                owner_close_getter(system.hostname, owner_pid)
+                if callable(owner_close_getter)
+                else None
+            )
+            if owner_close is not None:
+                parent_release_delay = 80 + (
+                    _stable_seed(
+                        f"storyline_linux_pipeline_parent_wait:{system.hostname}:"
+                        f"{pid}:{owner_pid}:{ensure_utc(owner_close).isoformat()}"
+                    )
+                    % 921
+                )
+                pipeline_parent_termination_time = max(
+                    ensure_utc(term_time),
+                    ensure_utc(owner_close) + timedelta(milliseconds=parent_release_delay),
+                )
+                term_time = pipeline_parent_termination_time
+                shell_release_time = term_time
+                self.activity_generator._remember_foreground_process_finalizer(
+                    system=system,
+                    user=process_actor,
+                    pid=pid,
+                    process_name=process_name,
+                    logon_id=process_logon_id,
+                    termination_time=term_time,
+                )
+            from .process_pipeline import terminate_storyline_linux_pipeline_children
+
+            terminate_storyline_linux_pipeline_children(
+                self,
+                children=pipeline_children,
+                user=process_actor,
+                system=system,
+                logon_id=process_logon_id,
+                parent_termination_time=pipeline_parent_termination_time,
+                owner_pid=pipeline_children[-1].pid,
+            )
         if terminate_immediately:
             self.activity_generator.generate_process_termination(
                 user=process_actor,
@@ -537,6 +809,7 @@ def handle_process(
                 process_name=process_name,
                 logon_id=process_logon_id,
                 from_storyline=True,
+                **({"macos_command_completed": True} if os_category == "macos" else {}),
             )
         else:
             release_storyline_index = (
@@ -638,7 +911,88 @@ def _emit_process_output_file(
                 storyline_origin=True,
             )
         )
+        self._remember_storyline_file_available(
+            system=system,
+            path=output_file,
+            available_at=file_time,
+        )
         malicious_event["output_file"] = output_file
+
+
+def _emit_implied_image_create(
+    self: StorylineMixin,
+    *,
+    system: System,
+    process_name: str,
+    username: str,
+    parent_pid: int | None,
+    launch_time: datetime,
+    os_category: str,
+    malicious_event: dict[str, Any],
+) -> None:
+    """Create a launched image that no earlier evidence put on the host.
+
+    An executable already installed (system path, catalogued application or binary)
+    or produced earlier in the storyline (download, redirect, transfer) gets no
+    creation. Any other image was necessarily written before it ran: its launching
+    parent (dropper, exploited service, shell or desktop) is attributed with one
+    creation shortly before the launch. Ground truth records it as implied.
+    """
+    from evidenceforge.generation.activity.executable_provenance import executable_preexists
+
+    if executable_preexists(process_name, os_category, username):
+        return
+    file_key = self._storyline_local_file_key(system, process_name)
+    if file_key in getattr(self, "_storyline_file_available_at", {}):
+        return
+    parent = (
+        self.state_manager.get_process(system.hostname, parent_pid)
+        if parent_pid is not None and parent_pid > 0
+        else None
+    )
+    if parent is None:
+        return
+    launch = ensure_utc(launch_time)
+    parent_start = ensure_utc(parent.start_time)
+    if launch - parent_start < timedelta(milliseconds=20):
+        return
+    implied_rng = random.Random(
+        _stable_seed(f"implied-image-create:{system.hostname}:{process_name}:{launch.isoformat()}")
+    )
+    file_time = launch - timedelta(milliseconds=implied_rng.randint(350, 2_500))
+    floor = parent_start + timedelta(milliseconds=10)
+    if file_time <= floor:
+        file_time = parent_start + (launch - parent_start) / 2
+    from evidenceforge.events.base import OccurrenceBuilder
+    from evidenceforge.events.contexts import AuthContext, FileContext, ProcessContext
+
+    host_ctx = self.activity_generator._build_host_context(system)
+    self.dispatcher.dispatch_builder(
+        OccurrenceBuilder(
+            timestamp=file_time,
+            event_type="file_create",
+            src_host=host_ctx,
+            auth=AuthContext(username=parent.username),
+            process=ProcessContext(
+                pid=parent.pid,
+                parent_pid=parent.parent_pid,
+                image=parent.image,
+                command_line=parent.command_line,
+                username=parent.username,
+                integrity_level=parent.integrity_level,
+                logon_id=parent.logon_id,
+                start_time=parent.start_time,
+            ),
+            file=FileContext(path=process_name, action="create", pid=parent.pid),
+            storyline_origin=True,
+        )
+    )
+    self._remember_storyline_file_available(
+        system=system,
+        path=process_name,
+        available_at=file_time,
+    )
+    malicious_event["implied_image_create"] = process_name
 
 
 def _emit_process_http_companion(
@@ -915,10 +1269,9 @@ def _emit_process_scp_companion(
                     )
                 )
                 source_content = FileContentIdentity(
-                    file_object_id=stable_uuid(
-                        "file-identity",
-                        f"{system.hostname}:{source_path.casefold()}",
-                    ),
+                    file_object_id=local_file_identity(
+                        system.hostname, os_category, source_path
+                    ).object_id,
                     version=1,
                     size_bytes=content_rng.randint(600_000, 1_800_000),
                     mime_type=(
@@ -1123,4 +1476,74 @@ def handle_process_access(
         if not evidence_emitted:
             malicious_event["skipped_reason"] = "no_live_target_process"
 
+    return context.malicious_event
+
+
+def _handle_unsuccessful_process(
+    runtime: StorylineMixin, spec: ProcessEventSpec, context: TypedEventContext
+) -> dict[str, Any]:
+    """Record an explicit no-new-execution outcome on its exact existing caller."""
+    from evidenceforge.generation.actions.process_policy import (
+        generate_policy_refusal,
+        record_denied_process_launch,
+        record_failed_process_exec,
+    )
+    from evidenceforge.models.exceptions import StateError
+
+    label = {
+        "denied": "Denied launch",
+        "exec_failed": "Returning exec failure",
+        "policy_refused": "App-policy refusal",
+    }[spec.outcome]
+    if _get_os_category(context.system.os) != "macos":
+        raise StateError(f"{label} currently requires a Mac workstation")
+    reference = getattr(runtime, "_storyline_process_refs", {}).get(
+        (context.system.hostname, context.actor.username, spec.parent_ref)
+    )
+    if reference is None or len(reference) != 3:
+        raise StateError(f"{label} requires an earlier exact process_ref lifetime")
+    pid, image, object_id = reference
+    state = runtime.state_manager
+    parent = state.get_process_identity(context.system.hostname, pid)
+    if parent is None or parent.object_id != object_id or parent.image != image:
+        raise StateError(f"{label} parent_ref no longer names its original live process")
+    if spec.outcome == "policy_refused":
+        refusal = generate_policy_refusal(
+            runtime.activity_generator,
+            system=context.system,
+            actor=parent,
+            attempted_at=context.time,
+            image=spec.process_name,
+        )
+        context.malicious_event.update(
+            process_name=refusal.target.image,
+            command_line=spec.command_line or spec.process_name,
+            outcome=spec.outcome,
+            refused_target_pid=refusal.target.pid,
+            refusal_cause="unclassified",
+            execution_stage="unclassified",
+            expected_sources=["macos_unified_log"] if refusal.native else [],
+        )
+        return context.malicious_event
+    recorder = (
+        record_denied_process_launch if spec.outcome == "denied" else record_failed_process_exec
+    )
+    result = recorder(
+        state,
+        actor=parent,
+        attempted_at=context.time,
+        image=spec.process_name,
+        command_line=spec.command_line or spec.process_name,
+    )
+    context.malicious_event.update(
+        process_name=result.image,
+        command_line=result.command_line,
+        outcome=spec.outcome,
+        skipped_reason=(
+            "execution_denied_before_spawn"
+            if spec.outcome == "denied"
+            else "exec_failed_caller_preserved"
+        ),
+        expected_sources=[],
+    )
     return context.malicious_event

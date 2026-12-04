@@ -15,16 +15,100 @@ from evidenceforge.models.http import HttpMultipartEntitySpec
 from evidenceforge.models.scenario import (
     BaselineActivity,
     Environment,
+    EventSpacingConfig,
     NetworkConfig,
     NetworkSegment,
     NetworkSensor,
     OutputSpec,
+    ProxyConfig,
     Scenario,
     StorylineEvent,
     System,
     TimeWindow,
     User,
 )
+from tests.integration.test_ground_truth_reconciliation import _scenario
+
+
+@pytest.mark.parametrize("event_type", ["connection", "beacon"])
+def test_command_created_archive_supplies_multipart_size(tmp_path: Path, event_type: str) -> None:
+    archive = r"C:\Temp\board-review.zip"
+    scenario = _scenario(
+        tmp_path,
+        [
+            {
+                "type": "process",
+                "process_name": r"C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe",
+                "command_line": f'powershell.exe -Command "Compress-Archive -Path C:\\Reviews -DestinationPath {archive} -Force"',
+            }
+        ],
+        formats=["ecar", "zeek"],
+    )
+    scenario.time_window.duration = "3m"
+    upload: dict = {
+        "type": event_type,
+        "dst_ip": "198.51.100.92",
+        "dst_port": 80,
+        "hostname": "upload.workspace-sync.example",
+        "service": "http",
+        "method": "POST",
+        "uri": "/api/objects",
+        "status_code": 201,
+        "request_multipart": {
+            "parts": [
+                {
+                    "name": "file",
+                    "local_source_path": archive,
+                    "filename": "board-review.zip",
+                    "content_type": "application/zip",
+                }
+            ]
+        },
+    }
+    if event_type == "beacon":
+        upload.update(interval="5s", count=1)
+    scenario.storyline.append(
+        StorylineEvent(
+            id="upload-archive",
+            time="+90s",
+            actor="alice",
+            system="WS01",
+            activity="Upload the archive created by the earlier command",
+            events=[
+                {
+                    "type": "process",
+                    "process_name": r"C:\Windows\System32\curl.exe",
+                    "command_line": f'curl.exe -F "file=@{archive};type=application/zip" http://upload.workspace-sync.example/api/objects',
+                },
+                upload,
+            ],
+        )
+    )
+    GenerationEngine(scenario, tmp_path).generate()
+    http_row = next(
+        row
+        for row in _read_ndjson(tmp_path, "http.json")
+        if row.get("host") == "upload.workspace-sync.example" and row["request_body_len"] > 0
+    )
+    file_row = next(
+        row for row in _read_ndjson(tmp_path, "files.json") if row["fuid"] in http_row["orig_fuids"]
+    )
+    assert 0 < file_row["seen_bytes"] < http_row["request_body_len"]
+    if event_type == "connection":
+        truth = json.loads((tmp_path / "GROUND_TRUTH.json").read_text())
+        multipart = next(
+            event["attributes"]["http_multipart"]["request"]
+            for event in truth["events"]
+            if event.get("attributes", {}).get("http_multipart")
+        )
+        assert http_row["request_body_len"] == multipart["body_len"]
+        assert file_row["seen_bytes"] == multipart["parts"][0]["decoded_size"]
+    endpoint_files = [
+        row
+        for row in _read_ndjson(tmp_path, "ecar.json")
+        if row.get("object") == "FILE" and row.get("properties", {}).get("file_path") == archive
+    ]
+    assert {row["action"] for row in endpoint_files} >= {"CREATE", "READ"}
 
 
 def _read_ndjson(root: Path, filename: str) -> list[dict]:
@@ -34,6 +118,105 @@ def _read_ndjson(root: Path, filename: str) -> list[dict]:
         for line in path.read_text(encoding="utf-8").splitlines()
         if line
     ]
+
+
+@pytest.mark.parametrize("explicit_proxy", [False, True])
+def test_delayed_multipart_upload_keeps_its_foreground_client(
+    tmp_path: Path, explicit_proxy: bool
+) -> None:
+    """A typed multipart request retains its exact client through the response."""
+    host = "diagnostics.workspace-sync.example"
+    archive = "/tmp/support-diagnostics.tar.gz"
+    proxy_option = "--proxy http://10.0.20.10:8080 " if explicit_proxy else ""
+    command = f"curl {proxy_option}--form 'report=@{archive}' http://{host}/api/reports"
+    scenario = _scenario(
+        tmp_path,
+        [
+            {"type": "process", "process_name": "/usr/bin/curl", "command_line": command},
+            {
+                "type": "connection",
+                "hostname": host,
+                "dst_ip": "93.184.216.34",
+                "dst_port": 80,
+                "service": "http",
+                "uri": "/api/reports",
+                "method": "POST",
+                "status_code": 201,
+                "response_body_len": 96,
+                "request_multipart": {
+                    "parts": [
+                        {
+                            "name": "report",
+                            "local_source_path": archive,
+                            "filename": Path(archive).name,
+                            "body_len": 1572864,
+                        }
+                    ]
+                },
+            },
+        ],
+        formats=["ecar", "zeek"],
+    )
+    scenario.environment.systems[0].os = "Ubuntu 24.04"
+    # Include the foreground shell's scheduled start and the response close.
+    scenario.time_window.duration = "6m"
+    scenario.storyline[0].event_spacing = EventSpacingConfig(
+        mode="explicit_offsets", offsets=["0s", "32s"]
+    )
+    if explicit_proxy:
+        scenario.environment.proxy = ProxyConfig(mode="explicit")
+        scenario.environment.systems.append(
+            System(
+                hostname="PROXY",
+                ip="10.0.20.10",
+                os="Ubuntu 24.04",
+                type="server",
+                roles=["forward_proxy"],
+            )
+        )
+        scenario.environment.network.segments.append(
+            NetworkSegment(
+                name="proxy", cidr="10.0.20.0/24", exposure="internal", systems=["PROXY"]
+            )
+        )
+    GenerationEngine(scenario, tmp_path).generate()
+
+    http = next(
+        row
+        for row in _read_ndjson(tmp_path, "http.json")
+        if row.get("host") == host and row.get("method") == "POST"
+    )
+    response = next(
+        row for row in _read_ndjson(tmp_path, "files.json") if row["fuid"] in http["resp_fuids"]
+    )
+    connection = next(
+        row for row in _read_ndjson(tmp_path, "conn.json") if row["uid"] == http["uid"]
+    )
+    endpoint = _read_ndjson(tmp_path, "ecar.json")
+    launch = next(
+        row
+        for row in endpoint
+        if row["object"] == "PROCESS"
+        and row["action"] == "CREATE"
+        and archive in row["properties"].get("command_line", "")
+    )
+    exit_event = next(
+        row
+        for row in endpoint
+        if row["objectID"] == launch["objectID"] and row["action"] == "TERMINATE"
+    )
+    flow = next(
+        row
+        for row in endpoint
+        if row["object"] == "FLOW"
+        and row["hostname"] == launch["hostname"]
+        and row["properties"].get("src_port") == str(http["id.orig_p"])
+        and row["properties"].get("dst_ip") == http["id.resp_h"]
+        and row["properties"].get("dst_port") == str(http["id.resp_p"])
+    )
+    assert flow.get("actorID") == launch["objectID"]
+    assert (response["ts"] + response["duration"]) * 1000 < exit_event["timestamp_ms"]
+    assert (connection["ts"] + connection["duration"]) * 1000 < exit_event["timestamp_ms"]
 
 
 @pytest.mark.soak

@@ -1,0 +1,32 @@
+{
+  "before": {
+    "counts": {
+      "302020": 305,
+      "302021": 305
+    },
+    "unique_foreign_numbers": 1,
+    "min_reference": 8,
+    "max_reference": 8,
+    "unique_addresses": 269,
+    "paired_by_exact_endpoints": 305,
+    "explicit_type_code": {
+      "(None, None)": 610
+    },
+    "other_asa_records_sha256": "2ee4d261427a957171a9607ec912b1e1897f09c30da667f0cbe70023eb0bd0ce"
+  },
+  "after": {
+    "counts": {
+      "302020": 305,
+      "302021": 305
+    },
+    "unique_foreign_numbers": 304,
+    "min_reference": 497,
+    "max_reference": 65523,
+    "unique_addresses": 269,
+    "paired_by_exact_endpoints": 305,
+    "explicit_type_code": {
+      "('8', '0')": 610
+    },
+    "other_asa_records_sha256": "2ee4d261427a957171a9607ec912b1e1897f09c30da667f0cbe70023eb0bd0ce"
+  }
+}

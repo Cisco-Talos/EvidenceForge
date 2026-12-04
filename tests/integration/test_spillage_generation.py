@@ -173,7 +173,7 @@ class TestSpillageGeneration:
             "http_referrer",
         }
         for r in recs:
-            assert r["kind"] == "spillage" and r["schema_version"] == 3
+            assert r["kind"] == "spillage" and r["schema_version"] == 5
             assert r["surface"] in (
                 "shell_history",
                 "process_command_line",
@@ -292,6 +292,9 @@ class TestSpillageEval:
         assert pivot.passed is True
         assert pivot.actual is not None
         assert pivot.actual >= pivot.threshold
+        agreement = report.supplementary["ground_truth_agreement"]
+        assert agreement["score"] == 100, agreement
+        assert agreement["incorrect"] == 0
 
     def test_eval_reads_canonical_ground_truth_not_synthesis(
         self, spillage_scenario, generated_spillage, tmp_path
@@ -1228,7 +1231,10 @@ class TestSpillageValidation:
             }
         )
         msgs = _errors(scenario)
-        assert any("Linux-modeled" in m and "not Linux" in m for m in msgs), (actor_os, msgs)
+        if actor_os == "macOS 14" and surface == "shell_history":
+            assert any("needs output format 'zsh_history'" in m for m in msgs)
+        else:
+            assert any("Linux-modeled" in m and "not Linux" in m for m in msgs), (actor_os, msgs)
 
     def test_noninteractive_actor_is_error(self):
         errs = _errors(

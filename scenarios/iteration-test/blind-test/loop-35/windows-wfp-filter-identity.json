@@ -1,0 +1,91 @@
+{
+  "totals": {
+    "events": 11773,
+    "distinct_runtime_filter_ids": 103,
+    "cross_layer_ids": 4,
+    "cross_layer_id_observations": 700
+  },
+  "by_host": {
+    "DC-01.meridianhcs.local": {
+      "events": 4351,
+      "distinct_runtime_filter_ids": 13
+    },
+    "DC-02.meridianhcs.local": {
+      "events": 3496,
+      "distinct_runtime_filter_ids": 13,
+      "cross_layer_ids": 2,
+      "cross_layer_id_observations": 658
+    },
+    "FILE-SRV-01.meridianhcs.local": {
+      "events": 692,
+      "distinct_runtime_filter_ids": 10
+    },
+    "MAIL-FIN-01.meridianhcs.local": {
+      "events": 533,
+      "distinct_runtime_filter_ids": 10,
+      "cross_layer_ids": 1,
+      "cross_layer_id_observations": 40
+    },
+    "WS-AJOHNSON-01.meridianhcs.local": {
+      "events": 464,
+      "distinct_runtime_filter_ids": 12,
+      "cross_layer_ids": 1,
+      "cross_layer_id_observations": 2
+    },
+    "WS-DRAMIREZ-01.meridianhcs.local": {
+      "events": 400,
+      "distinct_runtime_filter_ids": 10
+    },
+    "WS-EBROOKS-01.meridianhcs.local": {
+      "events": 428,
+      "distinct_runtime_filter_ids": 9
+    },
+    "WS-MCHEN-01.meridianhcs.local": {
+      "events": 440,
+      "distinct_runtime_filter_ids": 9
+    },
+    "WS-PPATEL-01.meridianhcs.local": {
+      "events": 538,
+      "distinct_runtime_filter_ids": 9
+    },
+    "WS-SMARTINEZ-01.meridianhcs.local": {
+      "events": 431,
+      "distinct_runtime_filter_ids": 8
+    }
+  },
+  "cross_layer_collisions": [
+    {
+      "host": "DC-02.meridianhcs.local",
+      "id": "20780",
+      "counts_by_layer_and_protocol": {
+        "44/6": 308,
+        "48/17": 137,
+        "48/6": 46
+      }
+    },
+    {
+      "host": "DC-02.meridianhcs.local",
+      "id": "20811",
+      "counts_by_layer_and_protocol": {
+        "48/6": 75,
+        "44/6": 92
+      }
+    },
+    {
+      "host": "MAIL-FIN-01.meridianhcs.local",
+      "id": "27199",
+      "counts_by_layer_and_protocol": {
+        "44/6": 15,
+        "48/6": 25
+      }
+    },
+    {
+      "host": "WS-AJOHNSON-01.meridianhcs.local",
+      "id": "32173",
+      "counts_by_layer_and_protocol": {
+        "48/6": 1,
+        "44/6": 1
+      }
+    }
+  ]
+}

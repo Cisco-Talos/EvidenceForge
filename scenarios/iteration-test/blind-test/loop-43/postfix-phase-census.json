@@ -1,0 +1,17 @@
+{
+  "delivery_rows": 62,
+  "component_sums_outside_rounding": 0,
+  "local_rows_with_nonzero_connection_setup": 0,
+  "queue_arrival_to_active": {
+    "comparable_groups": 6,
+    "inconsistent_groups": []
+  },
+  "local_pickup": {
+    "comparable_groups": 3,
+    "inconsistent_groups": []
+  },
+  "smtp_setup": {
+    "comparable_groups": 2,
+    "inconsistent_groups": []
+  }
+}

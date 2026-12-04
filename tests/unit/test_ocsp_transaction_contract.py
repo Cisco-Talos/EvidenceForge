@@ -123,6 +123,51 @@ def test_ocsp_cache_bucket_is_stable_and_certificate_identity_changes_request() 
     assert other.request_der != first.request_der
 
 
+def test_shared_ocsp_responder_has_independent_issuer_refresh_phases(monkeypatch) -> None:
+    from evidenceforge.generation.actions import ocsp_transaction
+
+    monkeypatch.setattr(
+        ocsp_transaction,
+        "pick_ocsp_responder",
+        lambda _issuer, _rng: "status.example.test",
+    )
+    monkeypatch.setattr(
+        ocsp_transaction,
+        "ocsp_config",
+        lambda: {"cache_bucket_seconds": 14_400, "this_update_max_skew_seconds": 0},
+    )
+    registry = CryptographicMaterialRegistry()
+    tls_planner = TlsCertificatePlanner(registry)
+    planner = OcspTransactionPlanner(registry, tls_planner)
+    phases: set[int] = set()
+    for name in ("CN=Example Issuer One", "CN=Example Issuer Two"):
+        presentation = tls_planner.plan(
+            backend_identity="www.example.com",
+            cert_name="www.example.com",
+            issuer_config={**_ISSUER_CONFIG, "name": name},
+            event_time=_EVENT_TIME,
+            connection_identity="CTestTlsOne",
+            key_type="rsa",
+            key_size=2048,
+            san_dns=("www.example.com",),
+        )
+        issuer = tls_planner.authority_material(name)
+        request = OcspTransactionRequest(
+            _tls_event(presentation), presentation.leaf, issuer, "www.example.com"
+        )
+        before = planner.plan(request)
+        later_time = _EVENT_TIME + timedelta(hours=4)
+        after = planner.plan(
+            replace(request, tls_event=_tls_event(presentation, timestamp=later_time))
+        )
+        assert before.this_update <= _EVENT_TIME.timestamp() < before.next_update
+        assert after.this_update <= later_time.timestamp() < after.next_update
+        assert after.this_update - before.this_update == 14_400
+        assert after.request_der == before.request_der
+        phases.add(before.this_update % 14_400)
+    assert len(phases) == 2
+
+
 @pytest.mark.parametrize("status", ["unknown", "revoked"])
 def test_non_good_ocsp_status_requires_explicit_profile(monkeypatch, status: str) -> None:
     from evidenceforge.generation.actions import ocsp_transaction as ocsp_module

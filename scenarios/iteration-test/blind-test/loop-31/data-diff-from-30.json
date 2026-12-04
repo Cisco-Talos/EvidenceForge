@@ -1,0 +1,29 @@
+{
+  "previous_files": 115,
+  "current_files": 115,
+  "byte_identical": 95,
+  "changed": [
+    "APP-INT-01.meridianhcs.local/ecar.json",
+    "DB-PROD-01.meridianhcs.local/ecar.json",
+    "DC-01.meridianhcs.local/ecar.json",
+    "DC-02.meridianhcs.local/ecar.json",
+    "FILE-LNX-01.meridianhcs.local/ecar.json",
+    "FILE-SRV-01.meridianhcs.local/ecar.json",
+    "LOG-MON-01.meridianhcs.local/ecar.json",
+    "LT-MRIVERA-02.meridianhcs.local/ecar.json",
+    "MAC-MROSS-01.meridianhcs.local/ecar.json",
+    "MAC-MROSS-01.meridianhcs.local/macos_endpoint_security.ndjson",
+    "MAC-MROSS-02.meridianhcs.local/ecar.json",
+    "MAIL-EDGE-01.meridianhcs.local/ecar.json",
+    "PROXY-01.meridianhcs.local/ecar.json",
+    "WEB-EXT-01.meridianhcs.local/ecar.json",
+    "WS-AJOHNSON-01.meridianhcs.local/ecar.json",
+    "WS-DRAMIREZ-01.meridianhcs.local/ecar.json",
+    "WS-LNGUYEN-01.meridianhcs.local/ecar.json",
+    "WS-MCHEN-01.meridianhcs.local/ecar.json",
+    "WS-OHADDAD-01.meridianhcs.local/ecar.json",
+    "WS-PPATEL-01.meridianhcs.local/ecar.json"
+  ],
+  "added": [],
+  "missing": []
+}

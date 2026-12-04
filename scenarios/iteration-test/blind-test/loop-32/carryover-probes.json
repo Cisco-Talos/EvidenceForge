@@ -1,0 +1,71 @@
+{
+  "http_1x": {
+    "multi_transaction_counts_by_sensor": {
+      "zeek-core": 22,
+      "zeek-db": 0,
+      "zeek-dmz": 22
+    },
+    "response_entity_start_order_violations": [
+      {
+        "sensor": "zeek-core",
+        "uid": "CVZ14Uhc67AVJrYgbO",
+        "depths": [
+          1,
+          2
+        ],
+        "first_seen": [
+          1793627680.712795,
+          1793627680.631737
+        ],
+        "earlier_transaction_latest_entity_start": 1793627680.712795,
+        "later_transaction_earliest_entity_start": 1793627680.631737,
+        "tuple": [
+          "10.10.1.34",
+          51815,
+          "10.10.3.10",
+          80
+        ]
+      },
+      {
+        "sensor": "zeek-dmz",
+        "uid": "CUndz3AFi0yhIEnnis",
+        "depths": [
+          1,
+          2
+        ],
+        "first_seen": [
+          1793627680.501652,
+          1793627680.427936
+        ],
+        "earlier_transaction_latest_entity_start": 1793627680.501652,
+        "later_transaction_earliest_entity_start": 1793627680.427936,
+        "tuple": [
+          "10.10.1.34",
+          51815,
+          "10.10.3.10",
+          80
+        ]
+      }
+    ]
+  },
+  "smtp_analyzer_labels_by_sensor": {
+    "zeek-core": [
+      {
+        "smtp": "starttls",
+        "established_tls_row": true,
+        "conn_service": "ssl,smtp",
+        "count": 56
+      },
+      {
+        "smtp": "plaintext",
+        "established_tls_row": false,
+        "conn_service": "smtp",
+        "count": 23
+      }
+    ]
+  },
+  "dovecot": {
+    "visible_counters": 20,
+    "positive_bytes_zero_count": 0
+  }
+}

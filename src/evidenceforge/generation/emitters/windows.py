@@ -52,6 +52,7 @@ from weakref import ReferenceType, ref
 
 from jinja2.sandbox import SandboxedEnvironment
 
+from evidenceforge._sqlite_files import connect_sqlite
 from evidenceforge.events.base import CanonicalOccurrence
 from evidenceforge.events.contexts import AuthContext, HostContext
 from evidenceforge.formats.format_def import (
@@ -105,6 +106,7 @@ from evidenceforge.generation.emitters.windows_snare import (
     render_windows_security_snare_syslog,
 )
 from evidenceforge.generation.source_finalization import (
+    SOURCE_FINALIZATION_CHUNK_BYTES,
     ExactChunkPublisher,
     ExactSourceRow,
     SourceFinalizationEpoch,
@@ -128,16 +130,12 @@ _FROZEN_TIMING_MARKER = "windows-security-frozen-timing-v1"
 _DEFAULT_FINALIZATION_ROW_CAPACITY = 2_000_000
 _DEFAULT_FINALIZATION_BYTE_CAPACITY = 2 * 1024 * 1024 * 1024
 _DEFAULT_FINALIZATION_ROUTE_CAPACITY = 100_000
-_FINALIZATION_CHUNK_ROWS = 512
-_FINALIZATION_CHUNK_BYTES = 16 * 1024 * 1024
-_FINALIZATION_CHUNK_ROUTES = 128
 _NOFOLLOW = getattr(os, "O_NOFOLLOW", 0)
 _DIRECTORY = getattr(os, "O_DIRECTORY", 0)
 _SQLITE_COMPANION_SUFFIXES = ("-journal", "-wal", "-shm")
 
 # Well-known service accounts that always use "NT AUTHORITY" as their domain
 _NT_AUTHORITY_ACCOUNTS = {"SYSTEM", "NETWORK SERVICE", "LOCAL SERVICE", "ANONYMOUS LOGON"}
-_SECURITY_4689_NOISY_GUI_EXES = {"chrome.exe", "firefox.exe", "iexplore.exe", "msedge.exe"}
 _WFP_FILTER_BUCKET_OFFSETS = {
     "dns": 1,
     "kerberos": 2,
@@ -787,6 +785,10 @@ def _enforce_windows_lock_dwell_after_normalization(
     lock_time = rendered_lock_by_session.pop(key, None)
     if lock_time is None:
         return
+    if event.get("_TimingFinalized") == _FROZEN_TIMING_MARKER:
+        # The bundle/planner owns this interval. Delivery-time compatibility
+        # state must not move an already-authenticated source occurrence.
+        return
     minimum_unlock = lock_time + timedelta(seconds=min_unlock_gap_seconds())
     if normalized < minimum_unlock:
         event["TimeCreated"] = minimum_unlock
@@ -796,7 +798,7 @@ def _repair_windows_lock_lifecycle_rows(
     rows: list[tuple[int, dict[str, Any]]],
     prior_locks: dict[tuple[str, str, str], datetime],
 ) -> set[int]:
-    """Repair 4800 -> Type 7 -> 4801 source order in canonical admission order."""
+    """Repair raw compatibility rows without rewriting frozen source timing."""
 
     locks = dict(prior_locks)
     pending_reauth: dict[tuple[str, str], tuple[int, dict[str, Any]]] = {}
@@ -826,7 +828,7 @@ def _repair_windows_lock_lifecycle_rows(
             continue
         unlock_time = ensure_utc(timestamp)
         minimum_unlock = lock_time + timedelta(seconds=min_unlock_gap_seconds())
-        if unlock_time < minimum_unlock:
+        if unlock_time < minimum_unlock and event.get("_TimingFinalized") != _FROZEN_TIMING_MARKER:
             unlock_time = minimum_unlock
             event["TimeCreated"] = unlock_time
             changed.add(rowid)
@@ -835,6 +837,8 @@ def _repair_windows_lock_lifecycle_rows(
             continue
         reauth_rowid, reauth_event = reauth
         reauth_time = ensure_utc(reauth_event["TimeCreated"])
+        if reauth_event.get("_TimingFinalized") == _FROZEN_TIMING_MARKER:
+            continue
         if lock_time < reauth_time < unlock_time:
             continue
         gap_ms = 80 + (
@@ -928,37 +932,17 @@ def _kerberos_principal_source_key(event: dict[str, Any]) -> tuple[str, str, str
 
 
 def _special_privilege_fallback(username: str) -> str:
-    """Return a realistic 4672 privilege set when AuthContext omits one."""
+    """Use the same validated native profiles for compatibility callers."""
+    from evidenceforge.generation.activity.windows_auth_realism import special_privilege_profile
+
     normalized = username.upper()
     if normalized in {"LOCAL SERVICE", "NETWORK SERVICE"}:
-        return (
-            "SeAssignPrimaryTokenPrivilege\n\t\t\t"
-            "SeAuditPrivilege\n\t\t\t"
-            "SeImpersonatePrivilege\n\t\t\t"
-            "SeChangeNotifyPrivilege"
-        )
-    if normalized == "SYSTEM" or normalized.endswith("$"):
-        return (
-            "SeTcbPrivilege\n\t\t\t"
-            "SeSecurityPrivilege\n\t\t\t"
-            "SeTakeOwnershipPrivilege\n\t\t\t"
-            "SeLoadDriverPrivilege\n\t\t\t"
-            "SeBackupPrivilege\n\t\t\t"
-            "SeRestorePrivilege\n\t\t\t"
-            "SeDebugPrivilege\n\t\t\t"
-            "SeAuditPrivilege\n\t\t\t"
-            "SeSystemEnvironmentPrivilege\n\t\t\t"
-            "SeImpersonatePrivilege\n\t\t\t"
-            "SeDelegateSessionUserImpersonatePrivilege"
-        )
-    return (
-        "SeSecurityPrivilege\n\t\t\t"
-        "SeBackupPrivilege\n\t\t\t"
-        "SeRestorePrivilege\n\t\t\t"
-        "SeTakeOwnershipPrivilege\n\t\t\t"
-        "SeDebugPrivilege\n\t\t\t"
-        "SeImpersonatePrivilege"
-    )
+        profile = "service_account"
+    elif normalized == "SYSTEM" or normalized.endswith("$"):
+        profile = "system_account"
+    else:
+        profile = "workstation_admin"
+    return "\n\t\t\t".join(special_privilege_profile(profile))
 
 
 _SPOOL_FIELDS_KEY = "fields"
@@ -1124,15 +1108,6 @@ class _WindowsSourceFinalizationEpoch(SourceFinalizationEpoch):
         self._output_target = output_target
         self._header = header
         self._footer = footer
-
-
-@dataclass(frozen=True, slots=True)
-class _WindowsFinalChunk:
-    """One bounded page loaded from immutable Windows final-row storage."""
-
-    chunk_id: int
-    end_sequence: int
-    rows: tuple[ExactSourceRow, ...]
 
 
 @dataclass(slots=True)
@@ -1724,10 +1699,10 @@ class WindowsEventEmitter(LogEmitter):
             "Level": 0,
             "ExecutionProcessID": 4,
             "ExecutionThreadID": rng.randint(100, 9999),
-            "SubjectUserSid": auth.user_sid,
-            "SubjectUserName": auth.username,
-            "SubjectDomainName": _subject_domain(auth.username, host.netbios_domain),
-            "SubjectLogonId": proc.logon_id,
+            "SubjectUserSid": auth.subject_sid or auth.user_sid,
+            "SubjectUserName": auth.subject_username or auth.username,
+            "SubjectDomainName": _auth_subject_domain(auth, host.netbios_domain),
+            "SubjectLogonId": auth.subject_logon_id or proc.logon_id,
             "NewProcessId": f"0x{proc.pid:x}",
             "NewProcessName": proc.image,
             "TokenElevationType": proc.token_elevation or "%%1938",
@@ -1748,9 +1723,6 @@ class WindowsEventEmitter(LogEmitter):
         proc = event.process
         auth = event.auth
         host = self._get_host(event)
-        if _windows_path_basename(proc.image) in _SECURITY_4689_NOISY_GUI_EXES:
-            return
-
         event_data = {
             "EventID": 4689,
             "TimeCreated": event.timestamp,
@@ -1915,6 +1887,10 @@ class WindowsEventEmitter(LogEmitter):
         krb = event.kerberos
         host = self._get_host(event)
         is_failure = krb.ticket_status != "0x0"
+        account_name = krb.target_username
+        if account_name not in {"", "-"} and krb.target_domain not in {"", "-"}:
+            sam_account = account_name.split("@", 1)[0]
+            account_name = f"{sam_account}@{krb.target_domain}"
 
         event_data = {
             "EventID": 4769,
@@ -1925,7 +1901,7 @@ class WindowsEventEmitter(LogEmitter):
             "Keywords": "0x8010000000000000" if is_failure else "0x8020000000000000",
             "ExecutionProcessID": self._security_provider_pid(host, krb.reporting_pid),
             "ExecutionThreadID": rng.randint(100, 500),
-            "TargetUserName": krb.target_username.split("@", 1)[0],
+            "TargetUserName": account_name,
             "TargetDomainName": krb.target_domain,
             "ServiceName": krb.service_account_name or krb.service_name,
             "ServiceSid": krb.service_sid,
@@ -1975,6 +1951,7 @@ class WindowsEventEmitter(LogEmitter):
             "Computer": host.fqdn,
             "Channel": "Security",
             "Level": 0,
+            "Keywords": "0x8010000000000000" if auth.result == "failure" else "0x8020000000000000",
             "ExecutionProcessID": self._security_provider_pid(host, auth.reporting_pid),
             "ExecutionThreadID": rng.randint(100, 500),
             "PackageName": "MICROSOFT_AUTHENTICATION_PACKAGE_V1_0",
@@ -2081,7 +2058,12 @@ class WindowsEventEmitter(LogEmitter):
             running = state_manager.get_process(host.hostname, process_id)
             if running is not None:
                 process_name = running.image
-        handle_id = f"0x{_stable_seed(smb.handle_id or smb.tree_id) & 0xFFFFFFFF:x}"
+        from evidenceforge.events.evidence_source_rules import windows_smb_handle_id
+        from evidenceforge.utils.rng import current_generation_seed
+
+        handle_id = windows_smb_handle_id(
+            {"handle_id": smb.handle_id, "tree_id": smb.tree_id}, current_generation_seed()
+        )
         share_local_path = smb.share_local_path.rstrip("\\")
         if share_local_path and not share_local_path.startswith("\\??\\"):
             share_local_path = f"\\??\\{share_local_path}"
@@ -2224,16 +2206,18 @@ class WindowsEventEmitter(LogEmitter):
         image: str,
         is_outbound: bool,
     ) -> int:
-        """Return a stable WFP runtime filter ID for a host policy bucket."""
+        """Return a stable WFP runtime filter ID bound to one layer on the host."""
         bucket = cls._wfp_filter_bucket(net, image, is_outbound)
         direction = "out" if is_outbound else "in"
         proto = (net.protocol or "").lower() or str(net.ip_proto)
         base = 20000 + (_stable_seed(f"wfp_filter_base:{host.hostname}") % 30000)
         bucket_offset = _WFP_FILTER_BUCKET_OFFSETS.get(bucket, 99)
+        # Each bucket reserves separate slots for the receive/accept and connect layers.
+        layer_offset = 8 if is_outbound else 0
         variant = (
             _stable_seed(f"wfp_filter_policy:{host.hostname}:{direction}:{proto}:{bucket}") % 5
         )
-        return base + (bucket_offset * 16) + variant
+        return base + (bucket_offset * 16) + layer_offset + variant
 
     @staticmethod
     def _wfp_filter_bucket(net: Any, image: str, is_outbound: bool) -> str:
@@ -2949,7 +2933,7 @@ class WindowsEventEmitter(LogEmitter):
                     "Legacy Windows candidate cannot retain finalization capacity"
                 )
             return
-        if payload_bytes > _FINALIZATION_CHUNK_BYTES:
+        if payload_bytes > SOURCE_FINALIZATION_CHUNK_BYTES:
             raise SourceFinalizationError(
                 "Windows candidate row exceeds the finalization chunk byte capacity"
             )
@@ -3577,7 +3561,7 @@ class WindowsEventEmitter(LogEmitter):
             Path(path).unlink(missing_ok=True)
             self._spool_path = Path(path)
             self._spool_filename = self._spool_path.name
-            self._spool_conn = sqlite3.connect(path, check_same_thread=False)
+            self._spool_conn = connect_sqlite(path, check_same_thread=False)
             self._initialize_spool_schema_unlocked(self._spool_conn)
             return self._spool_conn
 
@@ -3843,7 +3827,7 @@ class WindowsEventEmitter(LogEmitter):
             payload_bytes = len(payload.encode("utf-8"))
             if (
                 _windows_source_finalization_bound(self)
-                and payload_bytes > _FINALIZATION_CHUNK_BYTES
+                and payload_bytes > SOURCE_FINALIZATION_CHUNK_BYTES
             ):
                 raise SourceFinalizationError(
                     "Windows candidate row exceeds the finalization chunk byte capacity"
@@ -5858,7 +5842,7 @@ class WindowsEventEmitter(LogEmitter):
                     route_kind, route_key, writer, rendered = final
                     self._route_id_unlocked(route_kind, route_key, writer)
                     rendered_bytes = len(rendered.encode("utf-8"))
-                    if rendered_bytes > _FINALIZATION_CHUNK_BYTES:
+                    if rendered_bytes > SOURCE_FINALIZATION_CHUNK_BYTES:
                         raise SourceFinalizationError(
                             "Windows final row exceeds the exact publication byte capacity"
                         )
@@ -6002,44 +5986,6 @@ class WindowsEventEmitter(LogEmitter):
 
         return source_journal.read_final_row_unlocked(self, ordinal, provider="Windows")
 
-    def _read_final_chunk_unlocked(self, cursor: int, final_rows: int) -> _WindowsFinalChunk | None:
-        """Load one bounded immutable chunk from the private journal."""
-
-        if cursor >= final_rows:
-            return None
-        connection = self._spool_conn
-        if connection is None:
-            raise SourceFinalizationError("Windows source journal is not open")
-        rows: list[ExactSourceRow] = []
-        retained_bytes = 0
-        route_ids: set[int] = set()
-        while len(rows) < _FINALIZATION_CHUNK_ROWS and cursor + len(rows) < final_rows:
-            ordinal = cursor + len(rows)
-            row = self._read_final_row_unlocked(ordinal)
-            encoded_size = len(row.content.encode("utf-8"))
-            writer = row.writer
-            next_bytes = retained_bytes + encoded_size
-            next_route_ids = route_ids | {id(writer)}
-            if rows and (
-                next_bytes > _FINALIZATION_CHUNK_BYTES
-                or len(next_route_ids) > _FINALIZATION_CHUNK_ROUTES
-            ):
-                break
-            if next_bytes > _FINALIZATION_CHUNK_BYTES:
-                raise SourceFinalizationError(
-                    "Windows immutable row exceeds exact chunk byte capacity"
-                )
-            retained_bytes = next_bytes
-            route_ids = next_route_ids
-            rows.append(row)
-        if not rows:
-            raise SourceFinalizationError("Windows source chunk could not make bounded progress")
-        return _WindowsFinalChunk(
-            chunk_id=cursor,
-            end_sequence=cursor + len(rows),
-            rows=tuple(rows),
-        )
-
     def _source_checkpoint_at_least_unlocked(self, cursor: int) -> bool:
         """Return whether the durable source cursor covers one exact child."""
 
@@ -6124,8 +6070,10 @@ class WindowsEventEmitter(LogEmitter):
                     raise SourceFinalizationError(
                         "Windows source journal left its exact publication phase"
                     )
-                chunk = self._read_final_chunk_unlocked(cursor, final_rows)
-            if chunk is None:
+                rows = source_journal.read_final_chunk_unlocked(
+                    self, cursor, final_rows, limits=publisher.chunk_limits, provider="Windows"
+                )
+            if not rows:
                 with self._file_lock:
                     if self._spool_conn is None:
                         raise SourceFinalizationError("Windows source journal is not open")
@@ -6150,16 +6098,13 @@ class WindowsEventEmitter(LogEmitter):
                 self._set_source_lifecycle_state("published")
                 return
 
+            end = cursor + len(rows)
             publisher.publish_chunk(
                 epoch,
-                chunk.chunk_id,
-                chunk.rows,
-                is_checkpointed=lambda end=chunk.end_sequence: self._source_checkpoint_at_least(
-                    end
-                ),
-                checkpoint=lambda start=chunk.chunk_id, end=chunk.end_sequence: (
-                    self._checkpoint_source_chunk(start, end)
-                ),
+                cursor,
+                rows,
+                is_checkpointed=lambda end=end: self._source_checkpoint_at_least(end),
+                checkpoint=lambda start=cursor, end=end: self._checkpoint_source_chunk(start, end),
             )
 
     def exact_candidate_census(self) -> WindowsExactCandidateCensus:

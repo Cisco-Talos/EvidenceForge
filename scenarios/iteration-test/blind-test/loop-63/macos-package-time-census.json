@@ -1,0 +1,230 @@
+{
+  "before": {
+    "count": 15,
+    "distinct_mtime": 1,
+    "distinct_birth": 3,
+    "all_three_equal": 13,
+    "anchor_mtime": 15,
+    "anchor_birth": 13
+  },
+  "after": {
+    "count": 15,
+    "distinct_mtime": 12,
+    "distinct_birth": 15,
+    "all_three_equal": 0,
+    "anchor_mtime": 0,
+    "anchor_birth": 0
+  },
+  "placements": [
+    {
+      "host": "MAC-MROSS-01.meridianhcs.local",
+      "path": "/Applications/Google Chrome.app/Contents/Frameworks/Google Chrome Framework.framework/Versions/155.0.8059.80/Helpers/Google Chrome Helper (Renderer).app/Contents/MacOS/Google Chrome Helper (Renderer)",
+      "before": [
+        "2026-10-15T00:00:00.000000000Z",
+        "2026-10-15T00:00:00.000000000Z",
+        "2026-10-15T00:00:00.000000000Z"
+      ],
+      "after": [
+        "2026-09-12T16:53:46.000000000Z",
+        "2026-10-28T05:47:57.446152367Z",
+        "2026-10-28T05:47:57.446152367Z"
+      ]
+    },
+    {
+      "host": "MAC-MROSS-01.meridianhcs.local",
+      "path": "/Applications/Google Chrome.app/Contents/Frameworks/Google Chrome Framework.framework/Versions/155.0.8059.80/Helpers/Google Chrome Helper.app/Contents/MacOS/Google Chrome Helper",
+      "before": [
+        "2026-10-15T00:00:00.000000000Z",
+        "2026-10-15T00:00:00.000000000Z",
+        "2026-10-15T00:00:00.000000000Z"
+      ],
+      "after": [
+        "2026-09-21T16:37:34.000000000Z",
+        "2026-10-29T08:49:36.983039155Z",
+        "2026-10-29T08:49:36.983039155Z"
+      ]
+    },
+    {
+      "host": "MAC-MROSS-01.meridianhcs.local",
+      "path": "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
+      "before": [
+        "2026-10-15T00:00:00.000000000Z",
+        "2026-10-15T00:00:00.000000000Z",
+        "2026-10-15T00:00:00.000000000Z"
+      ],
+      "after": [
+        "2026-09-18T07:35:44.339025967Z",
+        "2026-10-18T09:26:51.476945953Z",
+        "2026-10-18T09:26:51.476945953Z"
+      ]
+    },
+    {
+      "host": "MAC-MROSS-01.meridianhcs.local",
+      "path": "/Applications/Slack.app/Contents/MacOS/Slack",
+      "before": [
+        "2026-10-15T00:00:00.000000000Z",
+        "2026-10-15T00:00:00.000000000Z",
+        "2026-10-15T00:00:00.000000000Z"
+      ],
+      "after": [
+        "2026-08-18T08:09:46.241398744Z",
+        "2026-10-15T11:56:52.050382593Z",
+        "2026-10-15T11:56:52.050382593Z"
+      ]
+    },
+    {
+      "host": "MAC-MROSS-01.meridianhcs.local",
+      "path": "/Applications/Visual Studio Code.app/Contents/MacOS/Code",
+      "before": [
+        "2026-10-15T00:00:00.000000000Z",
+        "2026-10-15T00:00:00.000000000Z",
+        "2026-10-15T00:00:00.000000000Z"
+      ],
+      "after": [
+        "2026-09-22T21:49:24.000000000Z",
+        "2026-10-29T18:16:09.062479423Z",
+        "2026-10-29T18:16:09.062479423Z"
+      ]
+    },
+    {
+      "host": "MAC-MROSS-01.meridianhcs.local",
+      "path": "/opt/homebrew/opt/curl/bin/curl",
+      "before": [
+        "2026-10-15T00:00:00.000000000Z",
+        "2026-10-15T00:00:00.000000000Z",
+        "2026-10-15T00:00:00.000000000Z"
+      ],
+      "after": [
+        "2026-09-15T21:09:17.683386666Z",
+        "2026-10-30T22:57:02.577801129Z",
+        "2026-10-30T22:57:02.577801129Z"
+      ]
+    },
+    {
+      "host": "MAC-MROSS-02.meridianhcs.local",
+      "path": "/Applications/Google Chrome.app/Contents/Frameworks/Google Chrome Framework.framework/Versions/155.0.8059.80/Helpers/Google Chrome Helper (Renderer).app/Contents/MacOS/Google Chrome Helper (Renderer)",
+      "before": [
+        "2026-10-15T00:00:00.000000000Z",
+        "2026-10-15T00:00:00.000000000Z",
+        "2026-10-15T00:00:00.000000000Z"
+      ],
+      "after": [
+        "2026-09-12T16:53:46.000000000Z",
+        "2026-10-17T02:47:07.707051445Z",
+        "2026-10-17T02:47:07.707051445Z"
+      ]
+    },
+    {
+      "host": "MAC-MROSS-02.meridianhcs.local",
+      "path": "/Applications/Google Chrome.app/Contents/Frameworks/Google Chrome Framework.framework/Versions/155.0.8059.80/Helpers/Google Chrome Helper.app/Contents/MacOS/Google Chrome Helper",
+      "before": [
+        "2026-10-15T00:00:00.000000000Z",
+        "2026-10-15T00:00:00.000000000Z",
+        "2026-10-15T00:00:00.000000000Z"
+      ],
+      "after": [
+        "2026-09-21T16:37:34.000000000Z",
+        "2026-10-21T22:42:53.483704739Z",
+        "2026-10-21T22:42:53.483704739Z"
+      ]
+    },
+    {
+      "host": "MAC-MROSS-02.meridianhcs.local",
+      "path": "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
+      "before": [
+        "2026-10-15T00:00:00.000000000Z",
+        "2026-10-29T08:38:59.213944507Z",
+        "2026-10-29T08:38:59.213944507Z"
+      ],
+      "after": [
+        "2026-09-18T07:35:44.339025967Z",
+        "2026-11-01T01:42:23.213944507Z",
+        "2026-11-01T01:42:23.213944507Z"
+      ]
+    },
+    {
+      "host": "MAC-MROSS-02.meridianhcs.local",
+      "path": "/Applications/Microsoft Outlook.app/Contents/MacOS/Microsoft Outlook",
+      "before": [
+        "2026-10-15T00:00:00.000000000Z",
+        "2026-10-15T00:00:00.000000000Z",
+        "2026-10-15T00:00:00.000000000Z"
+      ],
+      "after": [
+        "2026-10-07T05:11:53.118219327Z",
+        "2026-10-26T13:18:04.036660309Z",
+        "2026-10-26T13:18:04.036660309Z"
+      ]
+    },
+    {
+      "host": "MAC-MROSS-02.meridianhcs.local",
+      "path": "/Applications/Microsoft Word.app/Contents/MacOS/Microsoft Word",
+      "before": [
+        "2026-10-15T00:00:00.000000000Z",
+        "2026-10-15T00:00:00.000000000Z",
+        "2026-10-15T00:00:00.000000000Z"
+      ],
+      "after": [
+        "2026-09-04T13:49:41.241711877Z",
+        "2026-10-31T22:24:20.210778964Z",
+        "2026-10-31T22:24:20.210778964Z"
+      ]
+    },
+    {
+      "host": "MAC-MROSS-02.meridianhcs.local",
+      "path": "/Applications/iTerm.app/Contents/MacOS/ShellLauncher",
+      "before": [
+        "2026-10-15T00:00:00.000000000Z",
+        "2026-10-30T22:12:40.148331276Z",
+        "2026-10-30T22:12:40.148331276Z"
+      ],
+      "after": [
+        "2026-09-02T09:43:35.673707470Z",
+        "2026-11-01T06:24:05.148331276Z",
+        "2026-11-01T06:24:05.148331276Z"
+      ]
+    },
+    {
+      "host": "MAC-MROSS-02.meridianhcs.local",
+      "path": "/Applications/iTerm.app/Contents/MacOS/iTerm2",
+      "before": [
+        "2026-10-15T00:00:00.000000000Z",
+        "2026-10-15T00:00:00.000000000Z",
+        "2026-10-15T00:00:00.000000000Z"
+      ],
+      "after": [
+        "2026-08-17T06:46:44.000000000Z",
+        "2026-10-19T16:56:10.612993266Z",
+        "2026-10-19T16:56:10.612993266Z"
+      ]
+    },
+    {
+      "host": "MAC-MROSS-02.meridianhcs.local",
+      "path": "/Applications/zoom.us.app/Contents/MacOS/zoom.us",
+      "before": [
+        "2026-10-15T00:00:00.000000000Z",
+        "2026-10-15T00:00:00.000000000Z",
+        "2026-10-15T00:00:00.000000000Z"
+      ],
+      "after": [
+        "2026-09-23T03:44:50.915186047Z",
+        "2026-10-26T22:45:26.110225835Z",
+        "2026-10-26T22:45:26.110225835Z"
+      ]
+    },
+    {
+      "host": "MAC-MROSS-02.meridianhcs.local",
+      "path": "/Users/maya.ross/Library/Application Support/iTerm2/iTermServer-3.7.6",
+      "before": [
+        "2026-10-15T00:00:00.000000000Z",
+        "2026-10-15T00:00:00.000000000Z",
+        "2026-10-15T00:00:00.000000000Z"
+      ],
+      "after": [
+        "2026-09-20T00:04:18.218267189Z",
+        "2026-10-25T17:36:35.007928189Z",
+        "2026-10-25T17:36:35.007928189Z"
+      ]
+    }
+  ]
+}

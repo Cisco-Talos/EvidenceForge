@@ -16,6 +16,7 @@ from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING, Any, Protocol
 from weakref import ReferenceType, ref
 
+from evidenceforge.events.collection_policy import canonical_source_hostname
 from evidenceforge.events.network import (
     DirectionalTrafficLedger,
     FileSensorObservation,
@@ -24,6 +25,10 @@ from evidenceforge.events.network import (
     NetworkTrafficLedger,
     NetworkTransactionPlan,
     NetworkTuple,
+    TcpStreamExtent,
+    tcp_history_packet_minima,
+    tcp_stream_boundaries,
+    validate_tcp_history_packets,
 )
 from evidenceforge.generation.activity.timing_profiles import (
     FirewallObservationTiming,
@@ -33,6 +38,7 @@ from evidenceforge.generation.activity.timing_profiles import (
     network_sensor_observation_timing,
 )
 from evidenceforge.generation.activity.tls_realism import certificate_file_size
+from evidenceforge.generation.asa_semantics import asa_tcp_close_reason
 from evidenceforge.generation.source_timing import (
     SourceTimingPlan,
     SourceTimingPlanner,
@@ -44,6 +50,7 @@ from evidenceforge.generation.timing import (
     ConstantDistribution,
     SourceClockKey,
     SourceClockSpec,
+    TemporalConstraintGraph,
     TimingDistributionError,
     TimingRuntime,
     TimingScope,
@@ -84,6 +91,16 @@ def network_source_timing_key(format_name: str, object_id: str = "") -> str:
     return format_name if not object_id else f"{format_name}:{object_id}"
 
 
+def plan_tcp_stream_extent(
+    canonical: NetworkTrafficLedger, protocol: str, history: str
+) -> TcpStreamExtent | None:
+    """Retain full-wire sequence extent only for source-visible complete boundaries."""
+    orig_complete, resp_complete = tcp_stream_boundaries(protocol, history)
+    orig = canonical.orig.payload_bytes if orig_complete else None
+    resp = canonical.resp.payload_bytes if resp_complete else None
+    return None if orig is None and resp is None else TcpStreamExtent(orig, resp)
+
+
 _PERSISTENT_SMB_MAX_SCALAR = (1 << 63) - 1
 _PERSISTENT_SMB_MAX_TEXT_CHARACTERS = 4_096
 _PERSISTENT_SMB_MAX_TEXT_BYTES = 4_096
@@ -96,6 +113,7 @@ _PERSISTENT_SMB_TCP_HISTORY_MARKERS = frozenset("SsHhAaDdFfRrCcGgTtWwIiQq^")
 _CANONICAL_ZEEK_CONN_STATES = frozenset(
     {"S0", "S1", "SF", "REJ", "S2", "S3", "RSTO", "RSTR", "RSTOS0", "RSTRH", "SH", "SHR", "OTH"}
 )
+_ASA_UDP_IDLE_PROCESSING_MAX_US = 8_500
 
 _DIRECTIONAL_TRAFFIC_FIELDS = ("payload_bytes", "packets", "ip_bytes")
 _NETWORK_TRAFFIC_FIELDS = ("orig", "resp", "missed_orig_bytes", "missed_resp_bytes")
@@ -141,6 +159,7 @@ _NETWORK_OBSERVATION_FIELDS = (
     "nat",
     "source_times",
     "source_durations",
+    "tcp_stream",
 )
 _NETWORK_TRANSACTION_FIELDS = (
     "stable_id",
@@ -189,6 +208,7 @@ def _persistent_smb_schema_preflight() -> None:
         (NatSensorObservation, _NAT_OBSERVATION_FIELDS),
         (FileSensorObservation, _FILE_OBSERVATION_FIELDS),
         (NetworkSensorObservation, _NETWORK_OBSERVATION_FIELDS),
+        (TcpStreamExtent, ("orig_bytes", "resp_bytes")),
         (NetworkTransactionPlan, _NETWORK_TRANSACTION_FIELDS),
         (PersistentSmbTrafficRebindBinding, _PERSISTENT_SMB_BINDING_FIELDS),
     )
@@ -287,6 +307,7 @@ def _persistent_smb_validate_final_tcp_history(
         raise ValueError(f"{label} omits originator data claimed by its traffic ledger")
     if traffic.resp_payload and "d" not in history:
         raise ValueError(f"{label} omits responder data claimed by its traffic ledger")
+    validate_tcp_history_packets(history, traffic.orig_packets, traffic.resp_packets)
 
 
 def _persistent_smb_source_key_is_visible(key: str, formats: tuple[str, ...]) -> bool:
@@ -639,6 +660,9 @@ def _preflight_persistent_smb_observation(
         f"{label}.traffic",
         budget,
     )
+    _snapshot_persistent_smb_tcp_stream(
+        object.__getattribute__(value, "tcp_stream"), f"{label}.tcp_stream", budget
+    )
     formats = object.__getattribute__(value, "visible_formats")
     budget.consume_work()
     if type(formats) is not frozenset:
@@ -881,6 +905,7 @@ class _PersistentSmbObservationFacts:
     nat: _PersistentSmbNatFacts | None = None
     source_times: tuple[tuple[str, datetime], ...] = ()
     source_durations: tuple[tuple[str, float], ...] = ()
+    tcp_stream: tuple[int | None, int | None] | None = None
 
 
 @dataclass(frozen=True, slots=True, weakref_slot=True)
@@ -913,6 +938,39 @@ class _PersistentSmbTrafficAuthorityRecord:
     transport: NetworkTransactionPlan
     observations: tuple[NetworkSensorObservation, ...]
     lossless_ordinals: tuple[int, ...]
+
+
+def _snapshot_persistent_smb_tcp_stream(
+    value: object,
+    label: str,
+    budget: _PersistentSmbAggregateBudget | None = None,
+) -> tuple[int | None, int | None] | None:
+    if budget is not None:
+        budget.consume_work()
+    if value is None:
+        return None
+    orig, resp = _persistent_smb_slots(value, TcpStreamExtent, ("orig_bytes", "resp_bytes"), label)
+    if budget is not None:
+        budget.consume_work(2)
+    return (
+        None if orig is None else _persistent_smb_int(orig, f"{label}.orig_bytes"),
+        None if resp is None else _persistent_smb_int(resp, f"{label}.resp_bytes"),
+    )
+
+
+def _persistent_smb_validate_tcp_stream(
+    canonical: NetworkTrafficLedger,
+    history: str,
+    extent: tuple[int | None, int | None] | None,
+) -> None:
+    if extent is None:
+        return
+    expected = plan_tcp_stream_extent(canonical, "tcp", history)
+    expected_values = (
+        (None, None) if expected is None else (expected.orig_bytes, expected.resp_bytes)
+    )
+    if extent != expected_values:
+        raise ValueError("Persistent TCP stream extent lost canonical boundary truth")
 
 
 def _snapshot_persistent_smb_traffic(
@@ -1355,6 +1413,7 @@ def _snapshot_persistent_smb_observation(
         nat,
         source_times,
         source_durations,
+        tcp_stream,
     ) = _persistent_smb_slots(
         value,
         NetworkSensorObservation,
@@ -1452,6 +1511,7 @@ def _snapshot_persistent_smb_observation(
             f"{label}.source_durations",
             budget,
         ),
+        tcp_stream=_snapshot_persistent_smb_tcp_stream(tcp_stream, f"{label}.tcp_stream", budget),
     )
     if facts.sensor_identity != facts.sensor_identity.strip():
         raise ValueError(f"{label} requires a canonical sensor identity")
@@ -1661,7 +1721,7 @@ def _persistent_smb_observation_digest(
     lossless: bool,
 ) -> str:
     digest = hashlib.sha256()
-    _persistent_smb_stream_field(digest, b"persistent-smb-traffic-observation-v2")
+    _persistent_smb_stream_field(digest, b"persistent-smb-traffic-observation-v3")
     _persistent_smb_stream_int(digest, ordinal)
     _persistent_smb_stream_bool(digest, lossless)
     _persistent_smb_stream_text(digest, value.sensor_identity)
@@ -1688,6 +1748,12 @@ def _persistent_smb_observation_digest(
     for key, duration in value.source_durations:
         _persistent_smb_stream_text(digest, key)
         _persistent_smb_stream_text(digest, duration.hex())
+    _persistent_smb_stream_bool(digest, value.tcp_stream is not None)
+    if value.tcp_stream is not None:
+        for extent in value.tcp_stream:
+            _persistent_smb_stream_bool(digest, extent is not None)
+            if extent is not None:
+                _persistent_smb_stream_int(digest, extent)
     return digest.hexdigest()
 
 
@@ -1963,6 +2029,7 @@ def _materialize_persistent_smb_observation(
         nat=None if facts.nat is None else facts.nat.materialize(),
         source_times=tuple(facts.source_times),
         source_durations=tuple(facts.source_durations),
+        tcp_stream=None if facts.tcp_stream is None else TcpStreamExtent(*facts.tcp_stream),
     )
 
 
@@ -2055,6 +2122,9 @@ class PersistentSmbTrafficRebindAuthority:
                 snapshot.traffic,
                 f"observations[{ordinal}]",
             )
+            _persistent_smb_validate_tcp_stream(
+                canonical.traffic.materialize(), snapshot.history, snapshot.tcp_stream
+            )
             lossless = _persistent_smb_traffic_values_equal(
                 canonical.traffic,
                 snapshot.traffic,
@@ -2118,10 +2188,20 @@ class PersistentSmbTrafficRebindAuthority:
             sensor_identities.add(sensor)
             connection_uids.add(observation.connection_uid)
             observed_traffic = _snapshot_materialized_traffic(observation.traffic)
+            validate_tcp_history_packets(
+                observation.history, observed_traffic.orig_packets, observed_traffic.resp_packets
+            )
             _persistent_smb_validate_capture(
                 canonical_traffic,
                 observed_traffic,
                 f"observations[{ordinal}]",
+            )
+            _persistent_smb_validate_tcp_stream(
+                transport.traffic,
+                observation.history,
+                _snapshot_persistent_smb_tcp_stream(
+                    observation.tcp_stream, f"observations[{ordinal}].tcp_stream"
+                ),
             )
             lossless = _persistent_smb_traffic_values_equal(
                 canonical_traffic,
@@ -2228,6 +2308,9 @@ class PersistentSmbTrafficRebindAuthority:
                     observation,
                     traffic=rebound_candidate,
                     history=_persistent_smb_history(observation.history, final_candidate),
+                    tcp_stream=plan_tcp_stream_extent(
+                        rebound_traffic, transport.protocol, observation.history
+                    ),
                 )
             )
         rebound_transport = replace(
@@ -2269,8 +2352,8 @@ class NetworkObservationPlanner:
         support. When both endpoint addresses are present it covers the configured
         observing sensors; callers planning before endpoint selection receive a
         conservative bound across every configured capture profile. Supplying transport
-        facts selects the exact firewall branch; omitted facts conservatively include the
-        active embryonic-TCP timeout.
+        facts selects the exact firewall branch; omitted facts include the relevant
+        embryonic TCP and ASA UDP idle timeouts.
         """
 
         if any(type(value) is not str for value in (src_ip, dst_ip, protocol, conn_state)):
@@ -2286,7 +2369,7 @@ class NetworkObservationPlanner:
         reference_time = ensure_utc(runtime.clocks.reference_time)
         elapsed_seconds = (canonical_time - reference_time).total_seconds()
         candidates: list[timedelta] = []
-        for sensor_identity, profile_name in self._deadline_sensor_profiles(
+        for sensor_identity, profile_name, observes_asa in self._deadline_sensor_profiles(
             src_ip=src_ip,
             dst_ip=dst_ip,
         ):
@@ -2306,6 +2389,7 @@ class NetworkObservationPlanner:
                     protocol=protocol,
                     conn_state=conn_state,
                     payload_bytes=payload_bytes,
+                    observes_asa=observes_asa,
                 )
             )
             candidates.append(
@@ -2320,12 +2404,12 @@ class NetworkObservationPlanner:
         *,
         src_ip: str,
         dst_ip: str,
-    ) -> tuple[tuple[str, str], ...]:
+    ) -> tuple[tuple[str, str, bool], ...]:
         """Return sensor identities/profiles relevant to a deadline check."""
 
         visibility = self.visibility_engine
         if visibility is None:
-            return (("", ""),)
+            return (("", "", True),)
         if src_ip and dst_ip:
             sensors = visibility.get_observing_sensors(src_ip, dst_ip)
         else:
@@ -2334,10 +2418,11 @@ class NetworkObservationPlanner:
             (
                 str(getattr(sensor, "hostname", "") or getattr(sensor, "name", "") or ""),
                 str(getattr(sensor, "capture_profile", "") or ""),
+                "cisco_asa" in (getattr(sensor, "log_formats", None) or ()),
             )
             for sensor in sensors
         }
-        return tuple(sorted(profiles)) or (("", ""),)
+        return tuple(sorted(profiles)) or (("", "", False),)
 
     @staticmethod
     def _firewall_close_positive_headroom_microseconds(
@@ -2346,9 +2431,15 @@ class NetworkObservationPlanner:
         protocol: str,
         conn_state: str,
         payload_bytes: int | None,
+        observes_asa: bool,
     ) -> int:
         """Return the maximum native firewall timestamp after sensor projection."""
 
+        if protocol == "udp" and observes_asa:
+            return (
+                firewall_observation_timing(sensor_identity).udp_idle_timeout_seconds * 1_000_000
+                + _ASA_UDP_IDLE_PROCESSING_MAX_US
+            )
         if protocol and protocol != "tcp":
             return 8_500
         if protocol == "tcp":
@@ -2366,6 +2457,11 @@ class NetworkObservationPlanner:
             8_500,
             12_500,
             timing.tcp_embryonic_timeout_seconds * 1_000_000 + 18_500,
+            (
+                timing.udp_idle_timeout_seconds * 1_000_000 + _ASA_UDP_IDLE_PROCESSING_MAX_US
+                if observes_asa
+                else 0
+            ),
         )
 
     def plan(
@@ -2381,7 +2477,7 @@ class NetworkObservationPlanner:
         if network is None:
             return ()
         transaction = network
-        planned_sensor_formats = (
+        requested_sensor_formats = (
             {
                 sensor_identity: set(formats) & visible_formats
                 for sensor_identity, formats in sensor_formats.items()
@@ -2390,6 +2486,14 @@ class NetworkObservationPlanner:
             if sensor_formats is not None
             else self._sensor_formats(event, visible_formats)
         )
+        # Callers name sensors by authored hostname or by deployed source identity. Sensor
+        # UIDs, capture views and output routing all derive from this identity, so plan
+        # exactly one canonical spelling per sensor whichever path supplied it.
+        planned_sensor_formats: dict[str, set[str]] = {}
+        for sensor_identity, formats in requested_sensor_formats.items():
+            planned_sensor_formats.setdefault(
+                canonical_source_hostname(sensor_identity), set()
+            ).update(formats)
         canonical_file_ids = self._canonical_file_ids(event)
         canonical_connection_ids = self._canonical_connection_ids(event)
         runtime = self._runtime_for_event(transaction.started_at)
@@ -2412,6 +2516,20 @@ class NetworkObservationPlanner:
                 if self.visibility_engine is not None
                 else "unspecified"
             )
+            directional_role = (
+                self.visibility_engine.tap_path_role(
+                    sensor, transaction.src_ip, transaction.dst_ip, transaction.dst_port
+                )
+                if self.visibility_engine is not None and sensor is not None
+                else ""
+            )
+            if directional_role:
+                if directional_role == "return_only" and transaction.resp_pkts == 0:
+                    continue
+                path_role = directional_role
+                formats = formats & {"zeek_conn"}
+                if not formats:
+                    continue
             tuple_view, local_orig, local_resp = self._sensor_view(event, sensor)
             observed_start, observed_close = self._observed_interval(
                 transaction.started_at,
@@ -2432,6 +2550,15 @@ class NetworkObservationPlanner:
                 source=sensor_identity.casefold(),
                 lifecycle_id=path_role,
             )
+            src_interface, dst_interface = (
+                self.visibility_engine.forwarding_interfaces(
+                    sensor_identity, transaction.src_ip, transaction.dst_ip
+                )
+                if self.visibility_engine is not None
+                and sensor is not None
+                and sensor.type == "firewall"
+                else ("", "")
+            )
             firewall_reason, firewall_teardown = self._firewall_teardown_plan(
                 event,
                 formats,
@@ -2440,18 +2567,63 @@ class NetworkObservationPlanner:
                 observed_close,
                 scope=observation_scope,
                 runtime=runtime,
+                source_interface=(
+                    event.firewall.src_interface if event.firewall is not None else ""
+                )
+                or src_interface,
+                destination_interface=(
+                    event.firewall.dst_interface if event.firewall is not None else ""
+                )
+                or dst_interface,
+                security_levels=sensor.interface_security_levels if sensor is not None else None,
             )
             firewall_teardown_observed = self._before_output_end(firewall_teardown)
+            http = event.protocol.http
+            capture_traffic = (
+                http.capture_traffic
+                if http is not None and http.capture_traffic is not None
+                else transaction.traffic
+            )
+            capture_history = (
+                http.capture_history
+                if http is not None and http.capture_traffic is not None
+                else transaction.history
+            )
+            capture_identity = (
+                http.capture_transaction_id
+                if http is not None and http.capture_transaction_id
+                else transaction.stable_id
+            )
             observed_traffic = self._observed_traffic(
-                transaction.traffic,
+                capture_traffic,
                 timing,
                 sensor_identity,
-                transaction.stable_id,
+                capture_identity,
                 transaction.protocol,
+                capture_history,
             )
             history, file_observations, request_body_len, response_body_len = (
                 self._observed_protocol(event, observed_traffic)
             )
+            if directional_role:
+                forward_only = directional_role == "forward_only"
+                if forward_only:
+                    observed_traffic = replace(
+                        observed_traffic,
+                        resp=DirectionalTrafficLedger(),
+                        missed_resp_bytes=capture_traffic.missed_resp_bytes
+                        + capture_traffic.resp.payload_bytes,
+                    )
+                else:
+                    observed_traffic = replace(
+                        observed_traffic,
+                        orig=DirectionalTrafficLedger(),
+                        missed_orig_bytes=capture_traffic.missed_orig_bytes
+                        + capture_traffic.orig.payload_bytes,
+                    )
+                history = "".join(flag for flag in history if flag.isupper() == forward_only)
+                file_observations = ()
+                request_body_len = response_body_len = None
             source_times, source_durations = self._source_native_protocol_timing(
                 event,
                 canonical_start=ensure_utc(transaction.started_at),
@@ -2509,6 +2681,9 @@ class NetworkObservationPlanner:
                     ),
                     source_times=source_times,
                     source_durations=source_durations,
+                    tcp_stream=plan_tcp_stream_extent(
+                        capture_traffic, transaction.protocol, history
+                    ),
                 )
             )
         return tuple(observations)
@@ -2562,7 +2737,17 @@ class NetworkObservationPlanner:
         if network is None:
             return "", (), None, None
 
-        history = network.history
+        http = event.protocol.http
+        canonical_traffic = (
+            http.capture_traffic
+            if http is not None and http.capture_traffic is not None
+            else network.traffic
+        )
+        history = (
+            http.capture_history
+            if http is not None and http.capture_traffic is not None
+            else network.history
+        )
         if network.protocol.lower() == "tcp":
             if traffic.missed_orig_bytes > 0 and "G" not in history:
                 history += "G"
@@ -2570,18 +2755,52 @@ class NetworkObservationPlanner:
                 history += "g"
 
         orig_ratio = cls._payload_observation_ratio(
-            network.traffic.orig.payload_bytes,
+            canonical_traffic.orig.payload_bytes,
             traffic.orig.payload_bytes,
         )
         resp_ratio = cls._payload_observation_ratio(
-            network.traffic.resp.payload_bytes,
+            canonical_traffic.resp.payload_bytes,
             traffic.resp.payload_bytes,
         )
         files: list[FileSensorObservation] = []
         for transfer in event.protocol.file_transfers:
             ratio = orig_ratio if transfer.is_orig else resp_ratio
             total = transfer.total_bytes
-            if (
+            if transfer.source == "HTTP" and http is not None:
+                canonical_direction = (
+                    canonical_traffic.orig if transfer.is_orig else canonical_traffic.resp
+                )
+                directional_missed = (
+                    traffic.missed_orig_bytes if transfer.is_orig else traffic.missed_resp_bytes
+                )
+                offset = (
+                    http.request_stream_offset if transfer.is_orig else http.response_stream_offset
+                )
+                span = transfer.wire_length or transfer.seen_bytes
+                offset += transfer.wire_offset or 0
+                extent = canonical_direction.payload_bytes + (
+                    canonical_traffic.missed_orig_bytes
+                    if transfer.is_orig
+                    else canonical_traffic.missed_resp_bytes
+                )
+                # Disjoint canonical byte spans share one directional gap budget.
+                # Integer cumulative allocation avoids per-message rounding inflation.
+                if extent > 0:
+                    start = min(offset, extent)
+                    end = min(offset + span, extent)
+                    missing_wire = end * directional_missed // extent - (
+                        start * directional_missed // extent
+                    )
+                else:
+                    missing_wire = 0
+                decoded_missing = (
+                    min(transfer.seen_bytes, missing_wire * transfer.seen_bytes // span)
+                    if span > 0
+                    else 0
+                )
+                seen = transfer.seen_bytes - decoded_missing
+                missing = transfer.missing_bytes + decoded_missing
+            elif (
                 transfer.entity_body_len is not None
                 and transfer.wire_offset is not None
                 and transfer.wire_length is not None
@@ -2622,22 +2841,11 @@ class NetworkObservationPlanner:
 
         request_body_len = None
         response_body_len = None
-        http = event.protocol.http
         if http is not None:
-            canonical_request = max(
-                0,
-                http.flow_request_body_len
-                if http.flow_request_body_len is not None
-                else http.request_body_len,
-            )
-            canonical_response = max(
-                0,
-                http.flow_response_body_len
-                if http.flow_response_body_len is not None
-                else http.response_body_len,
-            )
-            request_body_len = min(http.request_body_len, int(canonical_request * orig_ratio))
-            response_body_len = min(http.response_body_len, int(canonical_response * resp_ratio))
+            # Zeek's recognized content-length/chunk gaps count toward message
+            # body length (HTTP_Entity::Undelivered), unlike file seen_bytes.
+            request_body_len = http.request_body_len
+            response_body_len = http.response_body_len
 
         return history, tuple(files), request_body_len, response_body_len
 
@@ -2755,6 +2963,9 @@ class NetworkObservationPlanner:
         *,
         scope: TimingScope,
         runtime: TimingRuntime | SourceTimingPlanningRuntime,
+        source_interface: str = "",
+        destination_interface: str = "",
+        security_levels: Mapping[str, int] | None = None,
     ) -> tuple[str, datetime | None]:
         """Plan source-native ASA teardown time from canonical state and policy."""
 
@@ -2763,19 +2974,42 @@ class NetworkObservationPlanner:
         network = event.network
         if network is None:
             return "", None
+        timing: FirewallObservationTiming = firewall_observation_timing(sensor_identity)
+        if network.protocol == "udp":
+            activity_end = observed_close or observed_start
+            expiry = activity_end + timedelta(seconds=timing.udp_idle_timeout_seconds)
+            return (
+                "",
+                runtime.sampler.after(
+                    expiry,
+                    cls._right_skew_distribution(137, _ASA_UDP_IDLE_PROCESSING_MAX_US),
+                    relationship_key="source.firewall.udp_idle_processing",
+                    scope=scope,
+                    sample_key="udp-idle",
+                ),
+            )
         if network.protocol != "tcp":
             anchor = observed_close or observed_start
+            window = get_timing_window(
+                "source.firewall.datagram_teardown",
+                default_min_ms=1000,
+                default_max_ms=120000,
+                default_position="after",
+                default_class="teardown",
+            )
             return (
                 "",
                 runtime.sampler.after(
                     anchor,
-                    cls._right_skew_distribution(83, 8_500),
+                    cls._right_skew_distribution(
+                        window.min_ms * 1000,
+                        window.max_ms * 1000,
+                    ),
                     relationship_key="source.firewall.datagram_teardown",
                     scope=scope,
                     sample_key="datagram",
                 ),
             )
-        timing: FirewallObservationTiming = firewall_observation_timing(sensor_identity)
         state = network.conn_state
         traffic = network.traffic
         payload_bytes = traffic.orig.payload_bytes + traffic.resp.payload_bytes
@@ -2793,12 +3027,9 @@ class NetworkObservationPlanner:
                     sample_key="syn-timeout",
                 ),
             )
-        reason = {
-            "REJ": "TCP Reset-O",
-            "RSTO": "TCP Reset-O",
-            "RSTR": "TCP Reset-I",
-            "OTH": "TCP Reset-O",
-        }.get(state, "TCP FINs")
+        reason = asa_tcp_close_reason(
+            state, network.history, source_interface, destination_interface, security_levels or {}
+        )
         if observed_close is not None:
             anchor = observed_close
             minimum_us, maximum_us = (91, 12_500)
@@ -2856,6 +3087,13 @@ class NetworkObservationPlanner:
         ):
             return tuple_view, local_orig, local_resp
 
+        external_tap = (
+            self.visibility_engine.tap_uses_external_tuple(
+                sensor, transaction.src_ip, transaction.dst_ip, nat
+            )
+            if sensor.link_tap is not None
+            else None
+        )
         sensor_segments = set(sensor.monitoring_segments)
         inbound = nat.nat_type == "static" and bool(
             nat.pre_nat_dst_ip or (nat.mapped_dst_ip and nat.mapped_dst_ip != transaction.dst_ip)
@@ -2866,7 +3104,11 @@ class NetworkObservationPlanner:
             global_dst_ip = nat.pre_nat_dst_ip or transaction.dst_ip
             global_dst_port = nat.pre_nat_dst_port or transaction.dst_port
             local_segments = self.visibility_engine._resolve_ip_segments(local_dst_ip)
-            inside = bool(sensor_segments & local_segments)
+            inside = (
+                not external_tap
+                if external_tap is not None
+                else bool(sensor_segments & local_segments)
+            )
             tuple_view = NetworkTuple(
                 src_ip=transaction.src_ip,
                 src_port=transaction.src_port,
@@ -2877,7 +3119,12 @@ class NetworkObservationPlanner:
             return tuple_view, local_orig, local_resp or inside
 
         source_segments = self.visibility_engine._resolve_ip_segments(transaction.src_ip)
-        if sensor_segments & source_segments:
+        inside = (
+            not external_tap
+            if external_tap is not None
+            else bool(sensor_segments & source_segments)
+        )
+        if inside:
             return tuple_view, local_orig, local_resp
         tuple_view = NetworkTuple(
             src_ip=nat.mapped_src_ip or transaction.src_ip,
@@ -3220,23 +3467,34 @@ class NetworkObservationPlanner:
             or event.protocol.leaf_certificate is not None
         )
         if needs_tls_timing:
-            ssl_window = get_timing_window(
-                "source.zeek_ssl_analyzer",
-                default_min_ms=3,
-                default_max_ms=650,
-                default_position="after",
-                default_class="same_observation",
-            )
-            ssl_time = cls._sample_after_within(
-                observed_start,
-                observed_close,
-                minimum_us=ssl_window.min_ms * 1_000,
-                maximum_us=ssl_window.max_ms * 1_000,
-                relationship_key="source.zeek_ssl_analyzer",
-                scope=scope,
-                sample_key="ssl",
-                runtime=runtime,
-            )
+            canonical_tls_time = dict(event.network.phase_times).get("tls_detected")
+            if canonical_tls_time is not None:
+                ssl_time = cls._project_phase_time(
+                    canonical_tls_time,
+                    canonical_start=canonical_start,
+                    observed_start=observed_start,
+                    sensor_identity=sensor_identity,
+                    timing=timing,
+                    runtime=runtime,
+                )
+            else:
+                ssl_window = get_timing_window(
+                    "source.zeek_ssl_analyzer",
+                    default_min_ms=3,
+                    default_max_ms=650,
+                    default_position="after",
+                    default_class="same_observation",
+                )
+                ssl_time = cls._sample_after_within(
+                    observed_start,
+                    observed_close,
+                    minimum_us=ssl_window.min_ms * 1_000,
+                    maximum_us=ssl_window.max_ms * 1_000,
+                    relationship_key="source.zeek_ssl_analyzer",
+                    scope=scope,
+                    sample_key="ssl",
+                    runtime=runtime,
+                )
             if "zeek_ssl" in visible_formats and event.protocol.ssl is not None:
                 source_times[network_source_timing_key("zeek_ssl")] = ssl_time
 
@@ -3248,22 +3506,12 @@ class NetworkObservationPlanner:
             default_class="same_observation",
         )
         ocsp = event.protocol.ocsp
-        ocsp_transfer = (
-            next(
-                (
-                    transfer
-                    for transfer in event.protocol.file_transfers
-                    if ocsp is not None and transfer.fuid == ocsp.id
-                ),
-                None,
-            )
-            if ocsp is not None
-            else None
-        )
-        ocsp_duration_floor_us = (
-            max(4, round(max(0.0, ocsp_transfer.duration) * 0.55 * 1_000_000))
-            if ocsp_transfer is not None
-            else 0
+        projected_file_durations = cls._project_file_elapsed_durations(
+            event,
+            canonical_start=canonical_start,
+            sensor_identity=sensor_identity,
+            timing=timing,
+            runtime=runtime,
         )
         http_time: datetime | None = None
         http = event.protocol.http
@@ -3292,13 +3540,24 @@ class NetworkObservationPlanner:
                 default_class="same_observation",
             )
             http_upper = observed_close
-            if observed_close is not None and ocsp_duration_floor_us:
-                downstream_reserve_us = file_window.min_ms * 1_000 + ocsp_duration_floor_us + 3
-                http_upper = observed_close - timedelta(microseconds=downstream_reserve_us)
+            if observed_close is not None:
+                linked = set((*http.orig_fuids, *http.resp_fuids))
+                longest_file_us = max(
+                    (
+                        round(projected_file_durations[t.fuid] * 1_000_000)
+                        for t in event.protocol.file_transfers
+                        if t.fuid in linked
+                    ),
+                    default=0,
+                )
+                if longest_file_us:
+                    http_upper = observed_close - timedelta(microseconds=longest_file_us + 3)
             if canonical_request is not None:
                 http_time = request_anchor
-                if http_upper is not None:
-                    http_time = min(http_time, http_upper)
+                if http_upper is not None and http_time > http_upper:
+                    raise TimingDistributionError(
+                        "HTTP request leaves no room for its canonical file interval"
+                    )
             else:
                 http_time = cls._sample_after_within(
                     request_anchor,
@@ -3315,17 +3574,11 @@ class NetworkObservationPlanner:
 
         transfers = sorted(event.protocol.file_transfers, key=lambda transfer: not transfer.is_orig)
         natural_file_uppers = [
-            (
-                observed_close - timedelta(microseconds=ocsp_duration_floor_us)
-                if (
-                    observed_close is not None
-                    and ocsp is not None
-                    and transfer.fuid == ocsp.id
-                    and ocsp_duration_floor_us
-                )
-                else observed_close
-            )
-            for transfer in transfers
+            observed_close
+            - timedelta(microseconds=round(projected_file_durations[t.fuid] * 1_000_000) + 1)
+            if observed_close is not None and projected_file_durations[t.fuid] > 0
+            else observed_close
+            for t in transfers
         ]
         reserved_file_uppers = list(natural_file_uppers)
         next_file_upper: datetime | None = None
@@ -3400,13 +3653,14 @@ class NetworkObservationPlanner:
                 sample_key=f"file:{ordinal}:{transfer.fuid}",
                 runtime=runtime,
             )
-            duration = cls._sample_file_duration(
-                transfer.duration,
-                source=transfer.source,
-                start=file_time,
-                close=observed_close,
+            file_time, duration = cls._file_analysis_span(
+                file_time,
+                not_before=anchor,
+                start_upper=file_upper,
+                observed_close=observed_close,
+                duration=projected_file_durations[transfer.fuid],
                 scope=scope,
-                sample_key=f"duration:{ordinal}:{transfer.fuid}",
+                file_id=transfer.fuid,
                 runtime=runtime,
             )
             file_times[transfer.fuid] = file_time
@@ -3608,67 +3862,87 @@ class NetworkObservationPlanner:
             raise
 
     @classmethod
-    def _sample_file_duration(
+    def _project_file_elapsed_durations(
         cls,
-        canonical_duration: float,
+        event: CanonicalOccurrence,
         *,
-        source: str,
-        start: datetime,
-        close: datetime | None,
-        scope: TimingScope,
-        sample_key: str,
+        canonical_start: datetime,
+        sensor_identity: str,
+        timing: NetworkSensorObservationTiming,
         runtime: TimingRuntime | SourceTimingPlanningRuntime,
-    ) -> float:
-        """Sample a file-analysis duration with interior transport-close slack."""
+    ) -> dict[str, float]:
+        """Project shared elapsed values, independently of analyzer emission delay."""
+        durations: dict[str, float] = {}
+        clock_key = cls._sensor_clock_key(sensor_identity, timing.profile_name)
+        clock_spec = cls._sensor_clock_spec(timing)
+        for transfer in event.protocol.file_transfers:
+            if transfer.duration <= 0:
+                durations[transfer.fuid] = 0.0
+                continue
+            canonical_anchor = max(canonical_start, ensure_utc(event.timestamp))
+            if transfer.observation_not_before is not None:
+                canonical_anchor = max(
+                    canonical_anchor, ensure_utc(transfer.observation_not_before)
+                )
+            canonical_end = canonical_anchor + timedelta(
+                microseconds=max(1, round(transfer.duration * 1_000_000))
+            )
+            projected_start = runtime.clocks.project(
+                canonical_anchor, key=clock_key, spec=clock_spec
+            )
+            projected_end = runtime.clocks.project(canonical_end, key=clock_key, spec=clock_spec)
+            elapsed_us = round((projected_end - projected_start).total_seconds() * 1_000_000)
+            if elapsed_us < 0:
+                runtime.audit.record_saturation("source.zeek_file.clock_interval")
+                raise TimingDistributionError(
+                    "Sensor clock inverted a canonical file-analysis interval"
+                )
+            durations[transfer.fuid] = max(1, elapsed_us) / 1_000_000
+        return durations
 
-        if canonical_duration <= 0:
-            return 0.0
-        canonical_us = max(1, round(canonical_duration * 1_000_000))
-        if close is None:
-            maximum_us = max(canonical_us + 3, round(canonical_us * 1.45))
-        else:
-            available_us = round((close - start).total_seconds() * 1_000_000)
-            if available_us <= 3:
-                runtime.audit.record_saturation("source.zeek_file.duration_window")
-                return 0.0
-            cap_us = {
-                "HTTP": 120_000,
-                "SMB": 160_000,
-                "SMTP": 280_000,
-            }.get(source.upper(), 100_000)
-            margin_maximum = min(cap_us, max(3, available_us // 3))
-            margin = runtime.sampler.sample_microseconds(
-                cls._right_skew_distribution(1, margin_maximum),
-                relationship_key="source.zeek_file.close_slack",
-                scope=scope,
-                sample_key=f"{sample_key}:close",
+    @staticmethod
+    def _file_analysis_span(
+        preferred_start: datetime,
+        *,
+        not_before: datetime,
+        start_upper: datetime | None,
+        observed_close: datetime | None,
+        duration: float,
+        scope: TimingScope,
+        file_id: str,
+        runtime: TimingRuntime | SourceTimingPlanningRuntime,
+    ) -> tuple[datetime, float]:
+        """Constrain the full projected span without resampling its speed."""
+        if duration <= 0:
+            return preferred_start, 0.0
+        graph = TemporalConstraintGraph(
+            timing_runtime=runtime,
+            scope=TimingScope(
+                stable_id=scope.stable_id,
+                source=scope.source,
+                lifecycle_id=f"{scope.lifecycle_id}:file:{file_id}",
+            ),
+            relationship_key="source.zeek_file.elapsed.constraints",
+        )
+        graph.add_node(
+            "file_start",
+            preferred_start,
+            not_before=not_before,
+            not_after=start_upper - timedelta(microseconds=1) if start_upper is not None else None,
+        )
+        graph.add_node("file_end", preferred_start + timedelta(seconds=duration))
+        graph.constrain_after("file_end", "file_start", min_gap=timedelta(seconds=duration))
+        if observed_close is not None:
+            graph.add_node(
+                "transport_close",
+                observed_close,
+                not_before=observed_close,
+                not_after=observed_close,
             )
-            maximum_us = available_us - margin
-            if maximum_us <= 2:
-                runtime.audit.record_saturation("source.zeek_file.duration_window")
-                return 0.0
-        lower_us = max(0, min(maximum_us - 2, round(canonical_us * 0.55)))
-        preferred_us = min(canonical_us, max(1, round(maximum_us * 0.82)))
-        upper_us = min(maximum_us, max(preferred_us + 3, round(canonical_us * 1.55)))
-        if upper_us <= lower_us + 2:
-            lower_us = 0
-            upper_us = maximum_us
-        try:
-            duration_us = runtime.sampler.sample_microseconds(
-                TruncatedLognormalDistribution(
-                    median=float(max(1, preferred_us)),
-                    sigma=0.42,
-                    minimum=float(lower_us),
-                    maximum=float(upper_us),
-                ),
-                relationship_key="source.zeek_file.duration",
-                scope=scope,
-                sample_key=sample_key,
-            )
-        except TimingDistributionError:
-            runtime.audit.record_saturation("source.zeek_file.duration_window")
-            duration_us = max(1, maximum_us // 2)
-        return duration_us / 1_000_000
+            graph.constrain_after("transport_close", "file_end", min_gap=timedelta(microseconds=1))
+        resolved = graph.resolve()
+        start, end = resolved["file_start"], resolved["file_end"]
+        return start, (end - start).total_seconds()
 
     @classmethod
     def _observed_traffic(
@@ -3678,6 +3952,7 @@ class NetworkObservationPlanner:
         sensor_identity: str,
         transaction_id: str,
         protocol: str,
+        history: str = "",
     ) -> NetworkTrafficLedger:
         if protocol.lower() != "tcp":
             # The canonical ledger does not retain individual datagram sizes.
@@ -3712,10 +3987,15 @@ class NetworkObservationPlanner:
         else:
             lose_orig = has_orig
             lose_resp = has_resp
+        minimum_orig, minimum_resp = tcp_history_packet_minima(history)
         if lose_orig:
-            orig, missed_orig = cls._lose_direction(canonical.orig, timing, rng)
+            orig, missed_orig = cls._lose_direction(
+                canonical.orig, timing, rng, minimum_packets=max(1, minimum_orig)
+            )
         if lose_resp:
-            resp, missed_resp = cls._lose_direction(canonical.resp, timing, rng)
+            resp, missed_resp = cls._lose_direction(
+                canonical.resp, timing, rng, minimum_packets=max(1, minimum_resp)
+            )
         if missed_orig + missed_resp <= 0:
             return canonical
         return NetworkTrafficLedger(
@@ -3730,33 +4010,51 @@ class NetworkObservationPlanner:
         canonical: DirectionalTrafficLedger,
         timing: NetworkSensorObservationTiming,
         rng: random.Random,
+        *,
+        minimum_packets: int = 1,
     ) -> tuple[DirectionalTrafficLedger, int]:
-        if canonical.payload_bytes <= 0:
+        if canonical.payload_bytes <= 1 or canonical.packets <= minimum_packets:
+            return canonical, 0
+        # This family models partial capture. Unknown/raw ledgers lacking TCP
+        # header or MTU truth cannot authorize a new physical loss projection.
+        overhead = canonical.ip_bytes - canonical.payload_bytes
+        if overhead < 40 * canonical.packets or canonical.ip_bytes > 1500 * canonical.packets:
             return canonical, 0
         fraction = rng.uniform(
             timing.capture_loss_min_fraction,
             timing.capture_loss_max_fraction,
         )
         missed = min(
-            canonical.payload_bytes,
+            canonical.payload_bytes - 1,
             timing.capture_loss_max_missed_bytes,
             max(1, int(round(canonical.payload_bytes * fraction))),
         )
         payload = canonical.payload_bytes - missed
+        minimum_lost = max(1, math.ceil(missed / 1460))
+        maximum_lost = min(
+            canonical.packets - minimum_packets,
+            canonical.packets - max(minimum_packets, math.ceil(payload / 1460)),
+        )
+        if maximum_lost < minimum_lost:
+            return canonical, 0
         lost_packets = min(
-            canonical.packets,
-            max(1, int(round(canonical.packets * fraction))),
+            maximum_lost, max(minimum_lost, int(round(canonical.packets * fraction)))
         )
         packets = canonical.packets - lost_packets
-        header_bytes = max(0, canonical.ip_bytes - canonical.payload_bytes)
-        lost_headers = min(
-            header_bytes,
-            int(round(header_bytes * fraction)),
-        )
-        ip_bytes = canonical.ip_bytes - missed - lost_headers
-        if ip_bytes > 0 and packets == 0:
-            packets = 1
-        return DirectionalTrafficLedger(payload, packets, max(payload, ip_bytes)), missed
+        # Non-unique wire bytes include headers and any retransmitted payload.
+        # Bound both sides of the partition, instead of scaling headers by a
+        # byte fraction independently of the integer number of lost packets.
+        lower = max(40 * lost_packets, canonical.ip_bytes - missed - 1500 * packets)
+        upper = min(overhead - 40 * packets, 1500 * lost_packets - missed)
+        quantum = 4 if overhead % 4 == 0 else 1
+        lower = math.ceil(lower / quantum) * quantum
+        upper = math.floor(upper / quantum) * quantum
+        if lower > upper:
+            return canonical, 0
+        preferred = round(overhead * lost_packets / canonical.packets / quantum) * quantum
+        lost_nonunique = min(upper, max(lower, preferred))
+        ip_bytes = canonical.ip_bytes - missed - lost_nonunique
+        return DirectionalTrafficLedger(payload, packets, ip_bytes), missed
 
 
 RUNTIME_OWNED_ZEEK_FORMATS = frozenset(

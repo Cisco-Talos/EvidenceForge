@@ -3,6 +3,7 @@
 
 """Only recognized immutable validation snapshots receive compatibility decoding."""
 
+import json
 from copy import deepcopy
 from pathlib import Path
 from types import SimpleNamespace
@@ -10,6 +11,7 @@ from types import SimpleNamespace
 import pytest
 
 from evidenceforge.config import get_config_directory, provider
+from evidenceforge.examples import examples_directory
 from evidenceforge.formats.snapshot_compatibility import decode_validation_snapshot
 from evidenceforge.models.exceptions import ConfigurationError
 from evidenceforge.utils.yaml_loader import load_yaml_text
@@ -67,3 +69,31 @@ def test_decoder_refuses_changed_rendering(monkeypatch) -> None:
     monkeypatch.setattr(decoder, "load_yaml_text", lambda *args, **kwargs: runtime)
     with pytest.raises(ConfigurationError, match="rendering-compatible"):
         decoder.decode_validation_snapshot(path, legacy)
+
+
+@pytest.mark.parametrize("version", ["1.0.0", "1.1.0"])
+def test_frozen_northstar_uses_exact_cisco_asa_format(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, version: str
+) -> None:
+    from evidenceforge.formats.loader import clear_cache, load_format
+    from evidenceforge.generation.emitters.cisco_asa import (
+        CiscoAsaEmitter,
+        _supports_cisco_asa_exact_projection_publication,
+    )
+
+    frozen_path = examples_directory() / "northstar-stolen-credentials" / version / "frozen.json"
+    packaged_defaults = json.loads(frozen_path.read_text(encoding="utf-8"))["effective_config"][
+        "packaged_defaults"
+    ]
+    effective = SimpleNamespace(ambient_overlay_compat=False, packaged_defaults=packaged_defaults)
+    monkeypatch.setattr(provider, "current_effective_config", lambda: effective)
+    clear_cache()
+    try:
+        format_def = load_format("cisco_asa")
+        owner = CiscoAsaEmitter(format_def, tmp_path, threaded=False)
+        assert _supports_cisco_asa_exact_projection_publication(owner)
+        legacy_output = packaged_defaults["formats/cisco_asa.yaml"]["output"]
+        runtime_output = format_def.output.model_dump(exclude_unset=True)
+        assert runtime_output == legacy_output
+    finally:
+        clear_cache()

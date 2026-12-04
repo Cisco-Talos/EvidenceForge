@@ -1,0 +1,11 @@
+{
+  "FILE-LNX-01.meridianhcs.local": {
+    "unique_matches": 52,
+    "syslog_before_ecar_create": 41,
+    "syslog_minus_ecar_create_seconds": {
+      "min": -0.381757,
+      "median": -0.09042549999999999,
+      "max": 0.180059
+    }
+  }
+}

@@ -23,11 +23,14 @@
 """Tests for Timing and Causality scoring (merged from temporal)."""
 
 from datetime import UTC, datetime, timedelta
+from pathlib import Path
 
 from evidenceforge.evaluation._shared import _extract_username
+from evidenceforge.evaluation.ingestion import IngestionStatistics
 from evidenceforge.evaluation.parsers import ParsedRecord
 from evidenceforge.evaluation.pillars.causality import CausalityScorer
 from evidenceforge.evaluation.pillars.timing import TimingScorer, _group_by_user
+from evidenceforge.evaluation.storage import EvaluationWorkspace, evaluation_workspace
 
 # Alias for tests that use the old TemporalRealismScorer name
 TemporalRealismScorer = TimingScorer
@@ -102,6 +105,13 @@ class TestUsernameExtraction:
         r = _record("windows_event_security", {"TargetUserName": "jsmith"})
         assert _extract_username(r) == "jsmith"
 
+    def test_kerberos_service_ticket_uses_the_existing_account_pivot(self) -> None:
+        for principal in ("JSmith", "JSmith@CORP.LOCAL"):
+            record = _record(
+                "windows_event_security", {"EventID": 4769, "TargetUserName": principal}
+            )
+            assert _extract_username(record) == "jsmith"
+
     def test_bash_history(self):
         r = _record("bash_history", {"username": "admin"})
         assert _extract_username(r) == "admin"
@@ -146,6 +156,15 @@ class TestRemoteAuthenticationOrderingProbe:
         )
 
         assert CausalityScorer._score_ecar_remote_auth_ordering([flow, login])[:2] == (1, 1)
+
+    def test_treats_same_millisecond_flow_and_login_as_order_ambiguous(self):
+        flow = _record("ecar", self._fields("FLOW"), ts=T0)
+        login = _record("ecar", self._fields("USER_SESSION"), ts=T0)
+
+        total, correct, failures = CausalityScorer._score_ecar_remote_auth_ordering([login, flow])
+
+        assert (total, correct) == (1, 1)
+        assert not failures
 
     def test_reports_exact_flow_login_inversion(self):
         flow = _record(
@@ -228,12 +247,20 @@ class TestHumanBurstiness:
 
 class TestSystemRegularity:
     def test_periodic_system_events(self):
-        """Regular periodic system events should have high autocorrelation."""
-        # System events every 60 seconds exactly
+        """A qualified cron command retains its documented fixed schedule."""
         timestamps = [T0 + timedelta(seconds=i * 60) for i in range(30)]
         records = {
-            "windows_event_security": [
-                _record("windows_event_security", {"TargetUserName": "SYSTEM"}, ts=t)
+            "syslog": [
+                _record(
+                    "syslog",
+                    {
+                        "username": "root",
+                        "hostname": "LNX01",
+                        "app_name": "cron",
+                        "message": "(root) CMD (/usr/bin/true)",
+                    },
+                    ts=t,
+                )
                 for t in timestamps
             ]
         }
@@ -242,7 +269,7 @@ class TestSystemRegularity:
         assert result.score >= 80.0
 
     def test_too_few_events(self):
-        """Fewer than 20 system events → skip, score 100."""
+        """Unidentified activity cannot establish a measured service cadence."""
         records = {
             "windows_event_security": [
                 _record(
@@ -255,7 +282,7 @@ class TestSystemRegularity:
         }
         scorer = TemporalRealismScorer()
         result = scorer._score_system_regularity(records)
-        assert result.score == 100.0
+        assert result.score is None and result.skipped
 
 
 class TestCausalOrdering:
@@ -613,8 +640,7 @@ class TestTimingPlausibility:
             ]
         }
         scorer = TemporalRealismScorer()
-        user_events = _group_by_user(records)
-        result = scorer._score_rate_plausibility(user_events, records)
+        result = scorer._score_rate_plausibility(records)
         assert result.score == 100.0
 
     def test_impossible_rate(self):
@@ -627,9 +653,88 @@ class TestTimingPlausibility:
             ]
         }
         scorer = TemporalRealismScorer()
-        user_events = _group_by_user(records)
-        result = scorer._score_rate_plausibility(user_events, records)
+        result = scorer._score_rate_plausibility(records)
         assert result.score < 100.0
+
+    def test_windows_process_projections_count_one_action_across_sources(self, tmp_path: Path):
+        windows = [
+            _record(
+                "windows_event_security",
+                {
+                    "Computer": "workstation",
+                    "TargetUserName": "jsmith",
+                    "EventID": 4688,
+                    "NewProcessId": hex(pid),
+                },
+                ts=T0 + timedelta(milliseconds=25),
+            )
+            for pid in range(100, 120)
+        ]
+        endpoint = [
+            _record(
+                "ecar",
+                {
+                    "hostname": "workstation",
+                    "principal": "jsmith",
+                    "object": "PROCESS",
+                    "action": "CREATE",
+                    "pid": pid,
+                },
+                ts=T0,
+            )
+            for pid in range(100, 120)
+        ]
+        records = {"windows_event_security": windows, "ecar": endpoint}
+        scorer = TimingScorer()
+        expected = scorer._score_rate_plausibility(records)
+        assert expected.score == 100
+        workspace = EvaluationWorkspace(1, tmp_path)
+        try:
+            with evaluation_workspace(workspace):
+                statistics = IngestionStatistics(_make_scenario())
+                for source, rows in records.items():
+                    for record in rows:
+                        statistics.consume(source, record)
+                workspace.shared["statistics"] = statistics
+                assert scorer._score_rate_plausibility(records) == expected
+        finally:
+            workspace.close()
+        endpoint.append(endpoint[0])
+        assert scorer._score_rate_plausibility(records).score == 0
+
+    def test_shared_account_name_has_an_independent_budget_per_endpoint(
+        self, tmp_path: Path
+    ) -> None:
+        records = {
+            "ecar": [
+                _record(
+                    "ecar",
+                    {
+                        "hostname": hostname,
+                        "principal": "scheduled-worker",
+                        "object": "PROCESS",
+                        "action": "CREATE",
+                    },
+                    ts=T0 + timedelta(milliseconds=i * 20),
+                )
+                for hostname in ("server-a.example.test", "server-b.example.test")
+                for i in range(15)
+            ]
+        }
+        scorer = TimingScorer()
+        expected = scorer._score_rate_plausibility(records)
+        assert expected.score == 100
+
+        workspace = EvaluationWorkspace(1, tmp_path)
+        try:
+            with evaluation_workspace(workspace):
+                statistics = IngestionStatistics(_make_scenario())
+                for record in records["ecar"]:
+                    statistics.consume("ecar", record)
+                workspace.shared["statistics"] = statistics
+                assert scorer._score_rate_plausibility(records) == expected
+        finally:
+            workspace.close()
 
     def test_lifecycle_teardown_fanout_not_user_action_rate(self):
         """Many teardown records in a small window should not count as user actions."""
@@ -663,8 +768,7 @@ class TestTimingPlausibility:
             ],
         }
         scorer = TemporalRealismScorer()
-        user_events = _group_by_user(records)
-        result = scorer._score_rate_plausibility(user_events, records)
+        result = scorer._score_rate_plausibility(records)
         assert result.score == 100.0
 
 

@@ -1,0 +1,12 @@
+{
+  "counts": {
+    "opaque_successes": 916,
+    "unique_joins_both_sides": 811,
+    "confirmed_originator_payload": 727,
+    "confirmed_client_payload": 727,
+    "no_reported_gaps": 552,
+    "exact_downstream_match": 516,
+    "upstream_exceeds_relay": 36
+  },
+  "downstream_excess": []
+}

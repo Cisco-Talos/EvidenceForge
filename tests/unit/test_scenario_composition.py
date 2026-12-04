@@ -83,7 +83,10 @@ _FINANCE = Path("tests/fixtures/scenarios/finance-industry-pack.yaml")
 _NORTHSTAR = Path("tests/fixtures/scenarios/northstar-health-pack.yaml")
 _NORTHSTAR_LINUX = Path("tests/fixtures/scenarios/northstar-health-linux-pack.yaml")
 _PROJECT_ROOT = Path(__file__).resolve().parents[2]
-_ITERATION_ARCHIVE = _PROJECT_ROOT / "scenarios/iteration-test-1_0/scenario.yaml"
+_ITERATION_ARCHIVE = _PROJECT_ROOT / "tests/fixtures/scenarios/iteration-test-1_0/scenario.yaml"
+_ITERATION_PRE_MACOS = (
+    _PROJECT_ROOT / "tests/fixtures/scenarios/iteration-test-pre-macos/scenario.yaml"
+)
 _ITERATION_PACKED = _PROJECT_ROOT / "scenarios/iteration-test/scenario.yaml"
 
 
@@ -130,7 +133,7 @@ def test_iteration_pack_expansion_preserves_archived_assessment_lineage() -> Non
     """The current assessment retains its archive while adding explicit coverage."""
 
     archived = compile_scenario(_ITERATION_ARCHIVE, project_root=_PROJECT_ROOT)
-    packed = compile_scenario(_ITERATION_PACKED, project_root=_PROJECT_ROOT)
+    packed = compile_scenario(_ITERATION_PRE_MACOS, project_root=_PROJECT_ROOT)
 
     assert packed.scenario.environment.users == archived.scenario.environment.users
     assert packed.scenario.baseline_activity == archived.scenario.baseline_activity
@@ -187,6 +190,45 @@ def test_iteration_pack_expansion_preserves_archived_assessment_lineage() -> Non
         assigned_personas.isdisjoint(traffic["data"]["audience"])
         for traffic in packed.effective_config.catalogs["traffic_catalog"].values()
     )
+
+    current = compile_scenario(_ITERATION_PACKED, project_root=_PROJECT_ROOT)
+    current_users = {user.username: user for user in current.scenario.environment.users}
+    assert all(current_users[user.username] == user for user in packed.scenario.environment.users)
+    assert set(current_users) - {user.username for user in packed.scenario.environment.users} == {
+        "maya.ross"
+    }
+    current_hosts = {system.hostname for system in current.scenario.environment.systems}
+    assert current_hosts - packed_hosts == {"MAC-MROSS-01", "MAC-MROSS-02"}
+    assert packed_hosts <= current_hosts
+    assert current.scenario.baseline_activity == packed.scenario.baseline_activity
+    assert current.scenario.time_window.duration == packed.scenario.time_window.duration
+    assert current.scenario.time_window.warmup == packed.scenario.time_window.warmup
+    current_storyline = {event.id: event for event in current.scenario.storyline}
+    packed_storyline = {event.id: event for event in packed.scenario.storyline}
+    assert packed_storyline_ids <= current_storyline.keys()
+    assert all(
+        current_storyline[event.id] == event
+        for event in packed.scenario.storyline
+        # The raw Apache record follows the new epoch. Explicit RDP ownership
+        # replaces a coerced root login and its redundant context prerequisite.
+        if event.id not in {"evt-005", "evt-012", "evt-013"}
+    )
+    assert current_storyline["evt-012"] == packed_storyline["evt-012"].model_copy(
+        update={"events": packed_storyline["evt-012"].events[:-1]}
+    )
+    assert current_storyline["evt-013"] == packed_storyline["evt-013"].model_copy(
+        update={"events": packed_storyline["evt-013"].events[1:]}
+    )
+    rdp = current_storyline["evt-012-rdp"]
+    assert rdp.actor == packed_storyline["evt-013"].actor
+    assert rdp.system == packed_storyline["evt-012"].system
+    assert rdp.time == "+3h01m"
+    assert rdp.events == packed_storyline["evt-012"].events[-1:]
+    assert current.scenario.red_herrings == packed.scenario.red_herrings
+    assert {log["format"] for log in current.scenario.output.logs} == {
+        log["format"] for log in packed.scenario.output.logs
+    } | {"macos_endpoint_security", "macos_unified_log", "zsh_history"}
+    assert current.selected_packs == packed.selected_packs
 
 
 def test_organization_pack_brings_exact_industry_and_environment() -> None:
@@ -394,6 +436,7 @@ def test_all_packaged_samples_have_the_fixed_catalog_contract() -> None:
         "technology",
         "northstar-health",
         "metrolink-specialty-care",
+        "talus-enterprises",
     }
     expected_catalogs = {name for name, _path, _model in CATALOG_FILES}
     assert all(set(pack.catalogs) == expected_catalogs for pack in packs)
@@ -917,6 +960,12 @@ def test_generation_manifest_and_ground_truth_reject_removed_effect_reconciliati
     data.mkdir()
     (data / "events.json").write_text("{}\n", encoding="utf-8")
     snapshot = ExecutionEffectAuditCounter().snapshot()
+    from evidenceforge.events.ground_truth_occurrence import GroundTruthEventStream
+
+    (tmp_path / "GROUND_TRUTH_EVENTS.jsonl").write_bytes(b"")
+    event_stream = GroundTruthEventStream(
+        schema_version=1, count=0, sha256=hashlib.sha256(b"").hexdigest()
+    )
     ground_truth_path = tmp_path / GROUND_TRUTH_JSON_FILENAME
     write_ground_truth_document(
         ground_truth_path,
@@ -924,7 +973,10 @@ def test_generation_manifest_and_ground_truth_reject_removed_effect_reconciliati
             compiled.scenario,
             [],
             execution_effect_audit_snapshot=snapshot,
-        ).build_document(),
+            event_stream=event_stream,
+        )
+        .build_document()
+        .model_copy(update={"schema_version": 4}),
     )
     write_resolved_scenario(compiled, tmp_path)
     write_generation_manifest(

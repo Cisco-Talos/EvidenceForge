@@ -17,18 +17,11 @@
 # Authoring reference: commands/eforge/references/config-host-activity.md
 
 programs:
-  - app: NetworkManager
-    system_types: [workstation]
-    weight: 3
-    messages:
-      - "<info>  [{}] dhcp4 ({interface}): state changed renew -> bound"
-      - "<info>  [{}] device ({interface}): state change: disconnected -> prepare"
-      - "<info>  [{}] device ({interface}): state change: ip-config -> activated"
-      - "<info>  [{}] manager: NetworkManager state is now CONNECTED_GLOBAL"
-
   - app: dbus-daemon
     weight: 1
     max_per_host_window: 8
+    window_occurrence_probability: 0.65
+    window_arrival_mode: 0.5
     messages:
       - "[system] Activating via systemd: service name='org.freedesktop.hostname1' unit='dbus-org.freedesktop.hostname1.service' requested by ':1.{}'"
       - "[system] Successfully activated service 'org.freedesktop.resolve1' for ':1.{}'"
@@ -236,6 +229,8 @@ programs:
     system_types: [workstation]
     weight: 2
     max_per_host_window: 6
+    window_occurrence_probability: 0.65
+    window_arrival_mode: 0.5
     params:
       action_id:
         - org.freedesktop.systemd1.manage-units
@@ -280,6 +275,8 @@ programs:
     system_types: [server]
     weight: 1
     max_per_host_window: 3
+    window_occurrence_probability: 0.65
+    window_arrival_mode: 0.5
     params:
       action_id:
         - org.freedesktop.systemd1.manage-units
@@ -419,10 +416,12 @@ programs:
       queue_name:
         - ipp_everywhere
         - driverless
+      printer_endpoint:
+        - "ipp://{printer_name}.local:631/ipp/print"
     messages:
       - "Created local queue {printer_name} ({queue_name})"
       - "Printer {printer_name} was not found by DNS-SD, keeping stale queue for now"
-      - "Browse remote printer {printer_name} at {}"
+      - "Browse remote printer {printer_name} at {printer_endpoint}"
 
   - app: avahi-daemon
     system_types: [workstation]

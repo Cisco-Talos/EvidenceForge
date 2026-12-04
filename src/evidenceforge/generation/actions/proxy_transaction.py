@@ -140,12 +140,30 @@ class ExplicitProxyOpenPreparation:
     proxy_context: ProxyContext
     tunnel_group_id: str
     planned_request_count: int
+    setup_request_wire_bytes: int | None = None
+    setup_response_wire_bytes: int | None = None
+    owns_opaque_relay_payload: bool = False
 
     @property
     def client_transport_id(self) -> str:
         """Return the exact committed client prerequisite transport identity."""
 
         return self.client_root.result.transaction.stable_id
+
+    @property
+    def opaque_response_payload_floor(self) -> int:
+        """Return the minimum upstream bytes needed for the relayed response."""
+
+        proxy = self.proxy_context
+        if (
+            proxy.method != "CONNECT"
+            or proxy.proxy_action not in {"", "tunnel"}
+            or not 200 <= proxy.status_code < 300
+            or self.phase_plan.terminal_outcome != "success"
+        ):
+            return 0
+        client = self.client_root.result.transaction
+        return max(0, (client.resp_bytes or 0) - max(0, proxy.sc_bytes or 0))
 
     def prepare_token(
         self,
@@ -174,6 +192,10 @@ class ExplicitProxyOpenPreparation:
                 0,
                 int(self.proxy_context.sc_bytes or 0),
             )
+            if self.setup_request_wire_bytes is not None:
+                setup_request_bytes = self.setup_request_wire_bytes
+            if self.setup_response_wire_bytes is not None:
+                setup_response_bytes = self.setup_response_wire_bytes
             future_request_count = max(0, self.planned_request_count - 1)
         else:
             setup_started_at = self.phase_plan.client_connect_at
@@ -370,12 +392,37 @@ class ProxyTransactionExecutor(Protocol):
         proxy_sys: System,
         http: HttpContext | None,
         explicit_mode: bool = False,
+        time: datetime | None = None,
+        client_user_agent: str | None = None,
     ) -> ProxyContext:
         """Build proxy context for a logical origin request."""
         ...
 
+    def browser_user_agent_for_process(
+        self,
+        source_system: System,
+        pid: int,
+        *,
+        hostname: str = "",
+        domain_tags: list[str] | None = None,
+    ) -> str:
+        """Return the exact process's canonical browser identity."""
+        ...
+
     def _proxy_fqdn(self, proxy_sys: System) -> str:
         """Return the FQDN used for proxy access logs."""
+        ...
+
+    def _opaque_connect_tls12_payload_bound(
+        self,
+        *,
+        hostname: str,
+        origin_ip: str,
+        proxy_ip: str,
+        origin_time: datetime,
+        stable_id: str,
+    ) -> int:
+        """Bound a full server handshake before client transport publication."""
         ...
 
     def _caller_explicit_proxy_process_image(
@@ -522,6 +569,21 @@ class ProxyTransactionActionBundle:
         dst_ip = request.dst_ip
         src_port = request.src_port
 
+        visibility = getattr(executor.dispatcher, "visibility_engine", None)
+        if visibility is not None and visibility.routing is not None:
+            flow = visibility.routed_connection(request.src_ip, proxy_sys.ip, listener_port)
+            if not flow.reachable:
+                return executor.generate_connection(
+                    src_ip=request.src_ip,
+                    dst_ip=proxy_sys.ip,
+                    dst_port=listener_port,
+                    time=request.time,
+                    source_system=request.source_system,
+                    src_port=request.src_port,
+                    proxy_bypass=True,
+                    emit_dns=False,
+                )
+
         planned_request_count = max(
             1,
             int(request.http.flow_transaction_count or 1) if request.http is not None else 1,
@@ -544,6 +606,22 @@ class ProxyTransactionActionBundle:
                 generator_utils._http_flow_payload_bytes(request_local_http)
             )
 
+        client_user_agent: str | None = None
+        if request.proxy is None and request.source_system is not None and request.pid > 0:
+            supplied_http = request.http
+            if supplied_http is None or (
+                not supplied_http.user_agent_known_absent and not supplied_http.user_agent
+            ):
+                client_user_agent = executor.browser_user_agent_for_process(
+                    request.source_system,
+                    request.pid,
+                    hostname=request.hostname or "",
+                )
+                if supplied_http is not None and not client_user_agent:
+                    # An explicit HTTP request keeps its supplied header/default.
+                    # A bare CONNECT from an owned non-browser has no asserted
+                    # User-Agent; do not manufacture a desktop browser identity.
+                    client_user_agent = None
         proxy_context = request.proxy or executor._build_proxy_context(
             src_ip=request.src_ip,
             dst_ip=dst_ip,
@@ -558,6 +636,7 @@ class ProxyTransactionActionBundle:
             http=request.http,
             explicit_mode=True,
             time=request.time,
+            client_user_agent=client_user_agent,
         )
         if proxy_context.method == "CONNECT" and proxy_context.status_code >= 400:
             proxy_context = self._shape_failed_connect(proxy_context)
@@ -588,6 +667,21 @@ class ProxyTransactionActionBundle:
                 elif not request.preserve_explicit_proxy_dst_ip:
                     dst_ip = resolve_domain_ip(proxy_context.host, src_host=proxy_sys.hostname)
 
+        if visibility is not None and visibility.routing is not None:
+            flow = visibility.routed_connection(proxy_sys.ip, dst_ip, request.dst_port)
+            if not flow.reachable:
+                executor.generate_connection(
+                    src_ip=proxy_sys.ip,
+                    dst_ip=dst_ip,
+                    dst_port=request.dst_port,
+                    time=request.time,
+                    source_system=proxy_sys,
+                    proxy_bypass=True,
+                    emit_dns=False,
+                )
+                proxy_context = replace(proxy_context, status_code=502)
+                if proxy_context.method == "CONNECT":
+                    proxy_context = self._shape_failed_connect(proxy_context)
         affinity = self._channel_affinity(
             proxy_context=proxy_context,
             proxy_sys=proxy_sys,
@@ -700,7 +794,23 @@ class ProxyTransactionActionBundle:
         child_sc_bytes = max(0, int(proxy_context.sc_bytes or 0))
         client_orig_bytes = child_cs_bytes
         client_resp_bytes = child_sc_bytes
-        if phase_plan.terminal_outcome == "success" and request.dst_port == 443:
+        setup_request_wire_bytes: int | None = None
+        setup_response_wire_bytes: int | None = None
+        opaque_tls_relay = (
+            proxy_context.method == "CONNECT"
+            and proxy_context.proxy_action in {"", "tunnel"}
+            and 200 <= proxy_context.status_code < 300
+            and phase_plan.terminal_outcome == "success"
+            and request.dst_port == 443
+            and request.proto == "tcp"
+            and request.http is None
+            and request.file_transfer is None
+        )
+        if (
+            phase_plan.terminal_outcome in {"success", "cache_hit"}
+            and request.dst_port == 443
+            and (proxy_context.method != "CONNECT" or phase_plan.terminal_outcome == "success")
+        ):
             if proxy_context.method == "CONNECT":
                 framing_rng = random.Random(
                     _stable_seed(
@@ -711,7 +821,21 @@ class ProxyTransactionActionBundle:
                 )
                 client_orig_bytes += max(request.orig_bytes or 0, framing_rng.randint(180, 900))
                 client_resp_bytes += max(request.resp_bytes or 0, framing_rng.randint(900, 4500))
+                if opaque_tls_relay and phase_plan.origin_connect_at is not None:
+                    response_bound = executor._opaque_connect_tls12_payload_bound(
+                        hostname=proxy_context.host,
+                        origin_ip=dst_ip,
+                        proxy_ip=proxy_sys.ip,
+                        origin_time=phase_plan.origin_connect_at,
+                        stable_id=request.stable_id,
+                    )
+                    client_resp_bytes = max(client_resp_bytes, child_sc_bytes + response_bound)
             else:
+                from evidenceforge.generation.activity.tls_realism import (
+                    inspected_tls_handshake_budget,
+                    tls13_application_payload_budget,
+                )
+
                 # Inspected HTTPS shares one client/proxy transport. Its ledger
                 # reserves the browser group's aggregate payload while each
                 # proxy row retains request-local byte semantics.
@@ -728,11 +852,22 @@ class ProxyTransactionActionBundle:
                 remaining_count = planned_request_count - 1
                 future_orig_bytes += remaining_count * generator_utils._PROXY_CS_OVERHEAD[1]
                 future_resp_bytes += remaining_count * generator_utils._PROXY_SC_OVERHEAD[1]
-                client_orig_bytes = (
-                    phase_plan.tunnel_setup_cs_bytes + child_cs_bytes + future_orig_bytes
+                handshake_orig, handshake_resp = inspected_tls_handshake_budget(request.stable_id)
+                setup_request_wire_bytes = (
+                    phase_plan.tunnel_setup_cs_bytes
+                    + handshake_orig
+                    + tls13_application_payload_budget(child_cs_bytes)
                 )
-                client_resp_bytes = (
-                    phase_plan.tunnel_setup_sc_bytes + child_sc_bytes + future_resp_bytes
+                setup_response_wire_bytes = (
+                    phase_plan.tunnel_setup_sc_bytes
+                    + handshake_resp
+                    + tls13_application_payload_budget(child_sc_bytes)
+                )
+                client_orig_bytes = setup_request_wire_bytes + tls13_application_payload_budget(
+                    future_orig_bytes, message_count=remaining_count
+                )
+                client_resp_bytes = setup_response_wire_bytes + tls13_application_payload_budget(
+                    future_resp_bytes, message_count=remaining_count
                 )
 
         client_http_orig_floor, client_http_resp_floor = generator_utils._http_flow_payload_bytes(
@@ -840,7 +975,11 @@ class ProxyTransactionActionBundle:
         if egress_time is None or egress_duration is None:
             return client_uid
 
+        egress_orig_bytes = request.orig_bytes
         egress_resp_bytes = request.resp_bytes
+        if opaque_tls_relay:
+            egress_orig_bytes = max(0, (client_transaction.orig_bytes or 0) - child_cs_bytes)
+            egress_resp_bytes = max(0, (client_transaction.resp_bytes or 0) - child_sc_bytes)
         if egress_http is not None:
             egress_resp_bytes = max(request.resp_bytes or 0, egress_http.response_body_len)
         if (
@@ -876,6 +1015,9 @@ class ProxyTransactionActionBundle:
                 proxy_context=proxy_context,
                 tunnel_group_id=self.anchor.stable_id,
                 planned_request_count=planned_request_count,
+                setup_request_wire_bytes=setup_request_wire_bytes,
+                setup_response_wire_bytes=setup_response_wire_bytes,
+                owns_opaque_relay_payload=opaque_tls_relay,
             )
 
         origin_identity = NetworkConnectionIdentityCapture()
@@ -887,10 +1029,10 @@ class ProxyTransactionActionBundle:
                 time=egress_time,
                 dst_port=request.dst_port,
                 proto=request.proto,
-                service=request.service,
+                service=request.service if will_emit_origin_transaction else "",
                 duration=egress_duration,
-                orig_bytes=request.orig_bytes,
-                resp_bytes=egress_resp_bytes,
+                orig_bytes=egress_orig_bytes if will_emit_origin_transaction else 0,
+                resp_bytes=egress_resp_bytes if will_emit_origin_transaction else 0,
                 emit_dns=False,
                 pid=-1,
                 source_system=proxy_sys,
@@ -908,7 +1050,9 @@ class ProxyTransactionActionBundle:
                 proxy_bypass=True,
                 suppress_direct_http_channel=True,
                 preserve_http_outcome=True,
+                preserve_explicit_payload=opaque_tls_relay,
                 suppress_prereq_dns=True,
+                suppress_application_side_effects=not will_emit_origin_transaction,
                 parent_action_group_id=self.anchor.stable_id,
                 preserve_start_time=True,
                 identity_capture=origin_identity,
@@ -984,6 +1128,13 @@ class ProxyTransactionActionBundle:
             return None
         child_cs_bytes = max(0, int(proxy_context.cs_bytes or 0))
         child_sc_bytes = max(0, int(proxy_context.sc_bytes or 0))
+        if self.request.dst_port == 443 and proxy_context.method != "CONNECT":
+            from evidenceforge.generation.activity.tls_realism import (
+                tls13_application_payload_budget,
+            )
+
+            child_cs_bytes = tls13_application_payload_budget(child_cs_bytes)
+            child_sc_bytes = tls13_application_payload_budget(child_sc_bytes)
         proxy_hostname = self.request.proxy_chain[0].hostname if self.request.proxy_chain else ""
         return ExplicitProxyRequestPreparation(
             affinity=affinity,
@@ -1149,6 +1300,9 @@ class ProxyTransactionActionBundle:
                     request.http.request_multipart if preserve_request_entity else None
                 ),
                 response_body_len=response_body_len,
+                response_content_identity=(
+                    request.http.response_content_identity if preserve_response_entity else ""
+                ),
                 response_multipart=(
                     request.http.response_multipart if preserve_response_entity else None
                 ),
@@ -1263,6 +1417,24 @@ class ProxyTransactionActionBundle:
         finalized_cs_bytes = max(proxy_context.cs_bytes, request_body + request_overhead)
         if request.http is not None and request_body > 0:
             finalized_cs_bytes = request_body + request_overhead
+        # Source request totals must contain the fields the proxy actually
+        # observed, even for a bodyless GET or a caller-provided byte estimate.
+        # Use one local request, not the browser group's aggregate HTTP counts.
+        from evidenceforge.generation.activity.network_http import _http_request_header_len
+
+        local_http = HttpContext(
+            method=proxy_context.method,
+            host=proxy_context.host,
+            uri=proxy_context.url,
+            version="1.1",
+            user_agent=proxy_context.user_agent,
+            referrer=proxy_context.referrer,
+            request_body_len=request_body,
+            request_content_type=(request.http.request_content_type if request.http else ""),
+        )
+        finalized_cs_bytes = max(
+            finalized_cs_bytes, request_body + _http_request_header_len(local_http, 1)
+        )
         return replace(
             proxy_context,
             request_body_bytes=request_body,
@@ -1396,9 +1568,10 @@ class ProxyTransactionActionBundle:
             if egress_http.response_multipart is not None
             else "application/octet-stream"
         )
-        content_identity = (
-            f"proxy-http-response:{egress_http.host}:{egress_http.uri}:"
-            f"{egress_http.status_code}:{egress_http.response_body_len}:{mime_type}"
+        from evidenceforge.generation.actions.file_transfer import _http_content_seed_material
+
+        content_identity = egress_http.response_content_identity or _http_content_seed_material(
+            egress_http.host, egress_http.uri, egress_http.response_body_len, mime_type
         )
         egress_result = HttpResponseFileTransferActionBundle(
             HttpResponseFileTransferRequest(

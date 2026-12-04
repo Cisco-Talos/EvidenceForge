@@ -1,0 +1,33 @@
+{
+  "promoted_on": "2026-11-20",
+  "history_epoch": "2026-11-20-realism",
+  "source_variant": "scenarios/iteration-test-realism-candidate",
+  "source_authored_sha256": {
+    "scenario.yaml": "d52f40cf6232acba6804dd730ddc4f552c76f4d217ed279d36d8e2d308b8ce29",
+    "environment.yaml": "05f421a6bca7557c4f86230dfdd40a71cdfda0afbc4d626209a42eed149e59f6",
+    "baseline_activity.yaml": "26349715dfc21e990af889c2af2eadc609b0b7619d356c75f575fe7aa4b60861",
+    "email_corpus.yaml": "0d7429209923c521556e93f84c6e028745e027849b54ac5c820837a562cf3002",
+    "ENVIRONMENT.md": "46af3b05e84cb559ecdaf36825c0d6e31c23a087f24161603d2d773c96435154"
+  },
+  "previous_version": "scenarios/iteration-test-previous-2026-11-20",
+  "previous_authored_sha256": {
+    "scenario.yaml": "7866034d7bf502b0797a3e19749dde828a03f6f68bb2d566f4ec8cb89ce61d85",
+    "environment.yaml": "0d303660bc5c069b2fbe0236520aa33025b7d15c6b4a132fd727c2feb33a0121",
+    "baseline_activity.yaml": "26349715dfc21e990af889c2af2eadc609b0b7619d356c75f575fe7aa4b60861",
+    "email_corpus.yaml": "0d7429209923c521556e93f84c6e028745e027849b54ac5c820837a562cf3002"
+  },
+  "promotion_changes": [
+    "canonical name",
+    "canonical destination",
+    "description identifies active benchmark"
+  ],
+  "assessment_history": {
+    "directory": "scenarios/iteration-test/blind-test",
+    "starts_at_loop": 1,
+    "inherited_scores": false,
+    "candidate_trial_history": "scenarios/iteration-test-realism-candidate/blind-test",
+    "previous_history": null,
+    "comparison_policy": "Do not combine scores or trends across these histories"
+  },
+  "older_assessment_artifacts_removed_on": "2026-11-20"
+}

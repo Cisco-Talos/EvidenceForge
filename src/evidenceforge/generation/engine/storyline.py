@@ -44,6 +44,8 @@ from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 from typing import Any
 
+from pydantic import BaseModel, ConfigDict
+
 from evidenceforge.events.content_identity import FileContentIdentity
 from evidenceforge.events.lifecycle import SessionEndPlan
 from evidenceforge.events.network import SignaturePredicate
@@ -78,6 +80,7 @@ from evidenceforge.generation.engine.storyline_helpers import periodic as period
 from evidenceforge.generation.engine.storyline_helpers import process as process_helpers
 from evidenceforge.generation.intent_ledger import IntentSection
 from evidenceforge.generation.storage_world import CompiledStorageFile
+from evidenceforge.generation.storyline_timing import StorylineTimingPlanner
 from evidenceforge.generation.world_model import (
     RDP_BOOTSTRAP_MAX_LEAD_SECONDS,
     RDP_BOOTSTRAP_MIN_LEAD_SECONDS,
@@ -90,6 +93,7 @@ from evidenceforge.models.scenario import (
     EventSpacingConfig,
     SmbClientLocation,
     SmbShareLocation,
+    StorylineEvent,
     System,
     User,
 )
@@ -123,8 +127,6 @@ _render_beacon_template = periodic_helpers._render_beacon_template
 _render_dns_tunnel_response_template = periodic_helpers._render_dns_tunnel_response_template
 _weighted_profile_entry = periodic_helpers._weighted_profile_entry
 _IPV4_LITERAL_RE = process_helpers._IPV4_LITERAL_RE
-_LONG_RUNNING_EXES = process_helpers._LONG_RUNNING_EXES
-_LONG_RUNNING_PATTERNS = process_helpers._LONG_RUNNING_PATTERNS
 _MEDIUM_COMMANDS = process_helpers._MEDIUM_COMMANDS
 _SHORT_COMMANDS = process_helpers._SHORT_COMMANDS
 _estimate_process_lifetime = process_helpers._estimate_process_lifetime
@@ -611,6 +613,17 @@ def _sample_network_hosts(
     return [str(ipaddress.ip_address(first_address + offset)) for offset in offsets]
 
 
+class ScanTransportOutcome(BaseModel):
+    """A target transport result, independent of any enforcing policy."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+    conn_state: str
+    service: str
+    duration: float
+    orig_bytes: int
+    resp_bytes: int
+
+
 def _port_scan_connection_profile(
     rng,
     *,
@@ -618,27 +631,25 @@ def _port_scan_connection_profile(
     target_system: System | None,
     external: bool,
     default_deny_state: str,
-) -> tuple[bool, str | None, str, float, int, int]:
-    """Return firewall/action and conn fields for one storyline port-scan probe."""
+) -> ScanTransportOutcome:
+    """Return target response/no-response facts without claiming enforcement."""
     if _scan_target_exposes_port(target_system, port, external=external) and rng.random() > 0.14:
         conn_state = rng.choices(["SF", "RSTO", "RSTR"], weights=[78, 12, 10], k=1)[0]
         service = _SCAN_PORT_SERVICES.get(port, "")
         if conn_state == "SF":
-            return (
-                False,
-                conn_state,
-                service,
-                rng.uniform(0.04, 0.95),
-                rng.randint(0, 160),
-                rng.randint(0, 900),
+            return ScanTransportOutcome(
+                conn_state=conn_state,
+                service=service,
+                duration=rng.uniform(0.04, 0.95),
+                orig_bytes=rng.randint(0, 160),
+                resp_bytes=rng.randint(0, 900),
             )
-        return (
-            False,
-            conn_state,
-            service,
-            rng.uniform(0.01, 0.35),
-            rng.randint(0, 120),
-            rng.randint(0, 240),
+        return ScanTransportOutcome(
+            conn_state=conn_state,
+            service=service,
+            duration=rng.uniform(0.01, 0.35),
+            orig_bytes=rng.randint(0, 120),
+            resp_bytes=rng.randint(0, 240),
         )
 
     if default_deny_state == "REJ":
@@ -646,8 +657,20 @@ def _port_scan_connection_profile(
     else:
         conn_state = rng.choices(["S0", "REJ"], weights=[72, 28], k=1)[0]
     if conn_state == "S0":
-        return True, conn_state, "", rng.uniform(1.2, 7.0), rng.randint(0, 64), 0
-    return True, conn_state, "", rng.uniform(0.003, 0.2), rng.randint(0, 96), rng.randint(0, 80)
+        return ScanTransportOutcome(
+            conn_state=conn_state,
+            service="",
+            duration=rng.uniform(1.2, 7.0),
+            orig_bytes=rng.randint(0, 64),
+            resp_bytes=0,
+        )
+    return ScanTransportOutcome(
+        conn_state=conn_state,
+        service="",
+        duration=rng.uniform(0.003, 0.2),
+        orig_bytes=rng.randint(0, 96),
+        resp_bytes=rng.randint(0, 80),
+    )
 
 
 def _observed_web_scan_status(path_entry: dict[str, Any], rng) -> int:
@@ -715,6 +738,44 @@ POWERSHELL_COMMANDS = [
 ]
 
 
+_SHORT_O_OUTPUT_TOOLS: frozenset[str] = frozenset(
+    {"curl", "wget", "nmap", "tar", "zip", "7z", "7za", "mysql", "mysqldump", "psql", "sqlcmd"}
+)
+_COPY_COMMANDS: frozenset[str] = frozenset({"cp", "mv", "copy", "move", "xcopy"})
+_SHELL_OPERATORS: frozenset[str] = frozenset({"&&", "||", ";", "|", "&"})
+
+
+def _command_token_name(token: str) -> str:
+    """Return a command token's lowercase basename without a Windows ``.exe`` suffix."""
+    name = token.replace("\\", "/").rsplit("/", 1)[-1].lower()
+    return name.removesuffix(".exe")
+
+
+def _copy_destination(parts: list[str], os_category: str) -> str | None:
+    """Return the destination a copy or move command writes, when it names one."""
+    for index, token in enumerate(parts):
+        if _command_token_name(token) not in _COPY_COMMANDS:
+            continue
+        operands: list[str] = []
+        for operand in parts[index + 1 :]:
+            if operand in _SHELL_OPERATORS:
+                break
+            if operand.startswith("-") or (os_category == "windows" and operand.startswith("/")):
+                continue
+            operands.append(operand.strip("\"'"))
+        if len(operands) < 2:
+            return None
+        destination = operands[-1]
+        separator = "\\" if os_category == "windows" else "/"
+        if destination.endswith(("/", "\\")):
+            source_name = operands[0].replace("\\", "/").rsplit("/", 1)[-1]
+            return f"{destination}{source_name}" if source_name else None
+        if separator not in destination.replace("/", separator):
+            return None
+        return destination
+    return None
+
+
 class StorylineMixin:
     """Mixin providing storyline event scheduling and execution methods."""
 
@@ -770,8 +831,17 @@ class StorylineMixin:
     ) -> None:
         """Record an explicit storyline process reference for later parentage."""
         if not hasattr(self, "_storyline_process_refs"):
-            self._storyline_process_refs: dict[tuple[str, str, str], tuple[int, str]] = {}
-        self._storyline_process_refs[(system.hostname, actor.username, process_ref)] = (pid, image)
+            self._storyline_process_refs: dict[
+                tuple[str, str, str], tuple[int, str] | tuple[int, str, str]
+            ] = {}
+        state = getattr(self, "state_manager", None)
+        if state is None:
+            state = getattr(getattr(self, "activity_generator", None), "state_manager", None)
+        resolver = getattr(state, "get_process_identity", None)
+        identity = resolver(system.hostname, pid) if callable(resolver) else None
+        self._storyline_process_refs[(system.hostname, actor.username, process_ref)] = (
+            (pid, image, identity.object_id) if identity is not None else (pid, image)
+        )
 
     def _storyline_process_ref_for_parent(
         self,
@@ -788,18 +858,22 @@ class StorylineMixin:
         resolved = refs.get(key)
         if resolved is None:
             return None
-        pid, image = resolved
+        pid, image = resolved[:2]
         state_manager = getattr(self, "state_manager", None)
         if state_manager is None:
             activity_generator = getattr(self, "activity_generator", None)
             state_manager = getattr(activity_generator, "state_manager", None)
         if state_manager is None:
-            return resolved
+            return resolved[:2]
         process = state_manager.get_process(system.hostname, pid)
-        if process is None or process.image != image:
+        if (
+            process is None
+            or process.image != image
+            or (len(resolved) == 3 and process.ecar_object_id != resolved[2])
+        ):
             refs.pop(key, None)
             return None
-        return resolved
+        return resolved[:2]
 
     def _storyline_process_ref_release_index(
         self,
@@ -832,6 +906,16 @@ class StorylineMixin:
                     if candidate_ref is not None:
                         active_ref_by_actor_system[actor_system] = candidate_ref
                         release_indices.setdefault((*actor_system, candidate_ref), event_index)
+                elif candidate_type == "macos_launch_item":
+                    caller_key = (*actor_system, candidate.caller_ref)
+                    release_indices[caller_key] = max(
+                        event_index, release_indices.get(caller_key, event_index)
+                    )
+                    if candidate.process_ref is not None:
+                        active_ref_by_actor_system[actor_system] = candidate.process_ref
+                        release_indices.setdefault(
+                            (*actor_system, candidate.process_ref), event_index
+                        )
                 elif candidate_type in {"create_remote_thread", "process_access"}:
                     active_ref = active_ref_by_actor_system.get(actor_system)
                     if active_ref is not None:
@@ -1280,7 +1364,6 @@ class StorylineMixin:
             password_last_set_to_event_time=True,
             old_uac_value="0x15",
             new_uac_value="0x10",
-            user_account_control="\n\t\t\t%%2081",
             primary_group_id="-",
         )
 
@@ -2146,7 +2229,7 @@ class StorylineMixin:
         system: System,
         time: datetime,
         rng: random.Random,
-    ) -> str:
+    ) -> str | None:
         """Resolve process session ownership for typed events and command spills."""
         if not hasattr(self, "world_planner"):
             sessions = self.state_manager.get_sessions_for_user(actor.username)
@@ -2169,6 +2252,10 @@ class StorylineMixin:
         os_category = _get_os_category(system.os)
         service_accounts = set(self.scenario.environment.service_accounts)
         is_local_account = actor.username in BUILTIN_ACCOUNTS or actor.username in service_accounts
+        if os_category == "macos" and actor.username == "root":
+            # A modeled launchd/root process has no implicit authentication event.
+            # Its process credentials and POSIX ownership are resolved by State.
+            return ""
         is_interactive_linux_root = os_category == "linux" and actor.username == "root"
         if is_local_account and not is_interactive_linux_root:
             linux_daemon_users = {"apache", "www-data", "nginx", "httpd", "tomcat"}
@@ -2204,6 +2291,8 @@ class StorylineMixin:
             storyline_protected=True,
             required_until=required_until,
         )
+        if target_session is None:
+            return None
         self._record_storyline_logon(actor, system, target_session.logon_id)
         return target_session.logon_id
 
@@ -2213,7 +2302,7 @@ class StorylineMixin:
         system: System,
         time: datetime,
         rng: random.Random,
-    ) -> str:
+    ) -> str | None:
         """Forward the existing spill entrypoint to shared session resolution."""
         return self._resolve_storyline_process_logon_id(actor, system, time, rng)
 
@@ -2304,6 +2393,76 @@ class StorylineMixin:
             if any(spec.type == "logoff" for spec in storyline_event.events):
                 future_logoffs.append(event_time)
         return min(future_logoffs) if future_logoffs else None
+
+    def _storyline_ssh_required_until(
+        self,
+        group: StorylineEvent,
+        event_time: datetime,
+        cadence_offsets: Sequence[float],
+        event_index: int,
+    ) -> datetime | None:
+        """Reserve the SSH transport through explicitly referenced later children."""
+        following = group.events[event_index + 1 :]
+        required = _storyline_session_required_until(
+            event_time, cadence_offsets, event_index, following
+        )
+        refs = {
+            spec.process_ref
+            for spec in following
+            if spec.type == "process" and spec.process_ref is not None
+        }
+        nominal = ensure_utc(self._parse_storyline_time(group.time))
+        planner = StorylineTimingPlanner(self.activity_generator.timing_runtime)
+        later_groups = sorted(
+            (
+                (ensure_utc(self._parse_storyline_time(candidate.time)), candidate)
+                for candidate in self.scenario.storyline
+                if candidate.id != group.id
+                and candidate.actor.casefold() == group.actor.casefold()
+                and candidate.system.casefold() == group.system.casefold()
+            ),
+            key=lambda item: item[0],
+        )
+        for group_time, candidate in later_groups:
+            if group_time <= nominal:
+                continue
+            placed = planner.place_event(
+                group_time, event_id=candidate.id, host=candidate.system, section="storyline"
+            )
+            for index, spec in enumerate(candidate.events):
+                if spec.type in {"ssh_session", "rdp_session", "logon"}:
+                    return required
+                if spec.type != "process":
+                    continue
+                if spec.parent_ref is None and spec.process_ref is not None:
+                    # An unqualified process on this actor and host inherits the
+                    # live authored session and can become a later named parent.
+                    refs.add(spec.process_ref)
+                if spec.parent_ref not in refs:
+                    continue
+                spacing = candidate.event_spacing
+                if spacing is not None and spacing.mode == "explicit_offsets":
+                    child_offset = parse_duration(spacing.offsets[index])
+                elif spacing is not None and spacing.mode == "automated":
+                    child_offset = index * parse_duration(spacing.max_delay or "2s")
+                elif spacing is not None and spacing.mode == "interval":
+                    child_offset = (index + spacing.jitter) * parse_duration(
+                        spacing.interval or "1s"
+                    )
+                else:
+                    child_offset = timedelta(seconds=15 * index)
+                lifetime = process_helpers._estimate_process_lifetime(
+                    spec.process_name, spec.command_line or spec.process_name
+                )
+                child_end = (
+                    placed
+                    + child_offset
+                    + timedelta(seconds=(lifetime[1] if lifetime is not None else 0.0) + 2.0)
+                )
+                required = max(required or child_end, child_end)
+                if spec.process_ref is not None:
+                    refs.add(spec.process_ref)
+        return required
 
     @staticmethod
     def _extract_compress_archive_destination(command_line: str) -> str | None:
@@ -2649,6 +2808,31 @@ class StorylineMixin:
             local_source_filename=local_filename,
             wire_filename=wire_filename,
         )
+
+    def _http_multipart_source_sizes(
+        self,
+        spec: Any,
+        *,
+        source_ip: str,
+        principal: str,
+    ) -> dict[str, int]:
+        """Resolve file sizes from exact canonical host/principal/path placements."""
+        registry = getattr(getattr(self, "dispatcher", None), "local_artifact_registry", None)
+        system = getattr(self.activity_generator, "_ip_to_system", {}).get(source_ip)
+        if registry is None or system is None or spec is None:
+            return {}
+        from evidenceforge.models.http import HttpMultipartEntitySpec
+
+        if isinstance(spec, dict):
+            spec = HttpMultipartEntitySpec.model_validate(spec)
+        sizes: dict[str, int] = {}
+        for path in spec.local_source_paths():
+            record = registry.resolve_record_for_execution_path(
+                system.hostname, principal, path, _get_os_category(system.os)
+            )
+            if record is not None:
+                sizes[path] = record.content.size_bytes
+        return sizes
 
     @staticmethod
     def _http_request_multipart_from_command(
@@ -3134,14 +3318,19 @@ class StorylineMixin:
         """Return the newest live named process when an unreferenced process has ended."""
 
         refs = getattr(self, "_storyline_process_refs", {})
-        for key, (pid, image) in reversed(tuple(refs.items())):
+        for key, reference in reversed(tuple(refs.items())):
+            pid, image = reference[:2]
             hostname, _username, _process_ref = key
             if hostname != system.hostname or (
                 actor is not None and _username.casefold() != actor.username.casefold()
             ):
                 continue
             process = self.state_manager.get_process(system.hostname, pid)
-            if process is not None and process.image == image:
+            if (
+                process is not None
+                and process.image == image
+                and (len(reference) == 2 or process.ecar_object_id == reference[2])
+            ):
                 return pid, image
             refs.pop(key, None)
         return -1, None
@@ -3192,9 +3381,18 @@ class StorylineMixin:
         process_name: str,
         command_line: str,
         output_file: str | None,
+        logon_id: str,
         rng: random.Random,
     ) -> datetime | None:
-        """Emit bounded bash-history texture before an authored Linux process."""
+        """Emit session-owned bash-history preparation before an authored Linux process."""
+        session = self.state_manager.get_session_at(logon_id, time)
+        if (
+            session is None
+            or session.system != system.hostname
+            or session.username != actor.username
+            or str(getattr(session, "session_kind", "")).casefold() not in {"interactive", "ssh"}
+        ):
+            return None
         commands = _linux_storyline_shell_friction_commands(
             username=actor.username,
             process_name=process_name,
@@ -3205,12 +3403,17 @@ class StorylineMixin:
         if not commands:
             return None
 
+        ready_at = ensure_utc(session.source_ready_time or session.start_time)
         lead_seconds = max(18.0, len(commands) * rng.uniform(8.0, 18.0)) + rng.uniform(
             5.0,
             35.0,
         )
         first_anchor = time - timedelta(seconds=lead_seconds)
         spacing_seconds = lead_seconds / (len(commands) + 1)
+        session_floor = ready_at + timedelta(milliseconds=250 + rng.randint(0, 650))
+        if first_anchor < session_floor:
+            first_anchor = session_floor
+            spacing_seconds = rng.uniform(1.2, 3.4)
         shell_key = (system.hostname, actor.username)
         prior_completion = getattr(self, "_storyline_shell_available_at", {}).get(shell_key)
         if prior_completion is not None:
@@ -3218,9 +3421,9 @@ class StorylineMixin:
             if first_anchor < earliest_anchor:
                 first_anchor = earliest_anchor
                 spacing_seconds = rng.uniform(1.6, 4.8)
-            latest_candidate = first_anchor + timedelta(seconds=spacing_seconds * len(commands))
-            if latest_candidate >= ensure_utc(time) - timedelta(seconds=1):
-                return None
+        latest_candidate = first_anchor + timedelta(seconds=spacing_seconds * len(commands))
+        if latest_candidate >= ensure_utc(time) - timedelta(milliseconds=700):
+            return None
         latest_scheduled: datetime | None = None
         for command_index, command in enumerate(commands):
             scheduled = first_anchor + timedelta(seconds=spacing_seconds * (command_index + 1))
@@ -3233,6 +3436,7 @@ class StorylineMixin:
                 system,
                 scheduled,
                 prepared_command,
+                logon_id=logon_id,
             )
             latest_scheduled = scheduled
         return latest_scheduled
@@ -3283,6 +3487,15 @@ class StorylineMixin:
         """Defer termination until same-step and cross-step authored dependents run."""
         if not hasattr(self, "_pending_story_process_terminations"):
             self._pending_story_process_terminations = []
+        completion: dict[str, object] = {}
+        if _get_os_category(system.os) == "macos":
+            process = self.state_manager.get_process_identity(system.hostname, pid)
+            if process is not None:
+                completion = {
+                    "macos_command_completed": True,
+                    "completion_process_object_id": process.object_id,
+                    "completion_execution_id": process.execution_id,
+                }
         self._pending_story_process_terminations.append(
             {
                 "actor": actor.username,
@@ -3292,6 +3505,7 @@ class StorylineMixin:
                 "process_name": process_name,
                 "logon_id": logon_id,
                 "release_storyline_index": release_storyline_index,
+                **completion,
             }
         )
 
@@ -3347,11 +3561,32 @@ class StorylineMixin:
             proc = self.state_manager.get_process(system.hostname, item["pid"])
             if proc is None:
                 continue
+            completed_command = item.get("macos_command_completed", False)
+            if type(completed_command) is not bool:
+                raise StateError("Deferred Mac command completion marker is invalid")
+            if completed_command:
+                identity = self.state_manager.get_process_identity(system.hostname, item["pid"])
+                if identity is None or identity.object_id != item.get(
+                    "completion_process_object_id"
+                ):
+                    raise StateError("Deferred Mac command completion lost its exact lifetime")
+                completed_command = identity.execution_id == item.get("completion_execution_id")
             termination_time = item["time"]
             if release_time is not None:
                 termination_time = max(
                     termination_time,
                     ensure_utc(release_time) + timedelta(milliseconds=1),
+                )
+            if _get_os_category(system.os) == "linux":
+                from evidenceforge.generation.engine.typed_handlers.process_pipeline import (
+                    linux_pipeline_parent_termination_time,
+                )
+
+                termination_time = linux_pipeline_parent_termination_time(
+                    self,
+                    system=system,
+                    shell_pid=item["pid"],
+                    requested_time=termination_time,
                 )
             self.activity_generator.generate_process_termination(
                 user=actor,
@@ -3361,6 +3596,7 @@ class StorylineMixin:
                 process_name=item["process_name"],
                 logon_id=item["logon_id"],
                 from_storyline=True,
+                **({"macos_command_completed": True} if completed_command else {}),
             )
         self._pending_story_process_terminations = retained
 
@@ -3696,13 +3932,14 @@ class StorylineMixin:
         self._ensure_account_sid_tracking()
 
         for event_num, storyline_event in enumerate(self.scenario.storyline, start=1):
-            event_time = self._parse_storyline_time(storyline_event.time)
+            nominal_time = self._parse_storyline_time(storyline_event.time)
             rng = _get_rng()
-            jitter = timedelta(
-                seconds=rng.uniform(-30, 30),
-                microseconds=rng.randint(0, 999999),
+            event_time = StorylineTimingPlanner(self.activity_generator.timing_runtime).place_event(
+                nominal_time,
+                event_id=storyline_event.id,
+                host=storyline_event.system,
+                section="storyline",
             )
-            event_time = event_time + jitter
             if _prev_event_time and event_time <= _prev_event_time:
                 event_time = _prev_event_time + timedelta(milliseconds=rng.randint(100, 5000))
 
@@ -3779,11 +4016,11 @@ class StorylineMixin:
                         )
                         self.state_manager.set_current_time(event_t)
                         session_required_until = (
-                            _storyline_session_required_until(
+                            self._storyline_ssh_required_until(
+                                storyline_event,
                                 event_t,
                                 cadence_offsets,
                                 i,
-                                storyline_event.events[i + 1 :],
                             )
                             if spec.type == "ssh_session"
                             else None
@@ -3802,7 +4039,14 @@ class StorylineMixin:
                             ),
                             authored_time_shift=cumulative_rdp_shift,
                             session_required_until=session_required_until,
+                            authored_nominal_time=nominal_time
+                            + timedelta(seconds=cadence_offsets[i])
+                            + cumulative_rdp_shift,
                         )
+                        if self.intent_execution_ledger.ground_truth is not None:
+                            self.intent_execution_ledger.ground_truth.finish_intent(
+                                intent.intent_id, malicious_event, spec.type
+                            )
                         if malicious_event:
                             malicious_event["intent_id"] = intent.intent_id
                             self.malicious_events.append(malicious_event)
@@ -3835,13 +4079,14 @@ class StorylineMixin:
         storyline_event = self.scenario.storyline[event_idx]
         event_idx + 1
 
-        event_time = self._parse_storyline_time(storyline_event.time)
+        nominal_time = self._parse_storyline_time(storyline_event.time)
         rng = _get_rng()
-        jitter = timedelta(
-            seconds=rng.uniform(-30, 30),
-            microseconds=rng.randint(0, 999999),
+        event_time = StorylineTimingPlanner(self.activity_generator.timing_runtime).place_event(
+            nominal_time,
+            event_id=storyline_event.id,
+            host=storyline_event.system,
+            section="storyline",
         )
-        event_time = event_time + jitter
 
         actor = self._find_actor(storyline_event.actor)
         system = self._find_system(storyline_event.system)
@@ -3897,11 +4142,11 @@ class StorylineMixin:
                     )
                     self.state_manager.set_current_time(event_t)
                     session_required_until = (
-                        _storyline_session_required_until(
+                        self._storyline_ssh_required_until(
+                            storyline_event,
                             event_t,
                             cadence_offsets,
                             i,
-                            storyline_event.events[i + 1 :],
                         )
                         if spec.type == "ssh_session"
                         else None
@@ -3920,7 +4165,14 @@ class StorylineMixin:
                         ),
                         authored_time_shift=cumulative_rdp_shift,
                         session_required_until=session_required_until,
+                        authored_nominal_time=nominal_time
+                        + timedelta(seconds=cadence_offsets[i])
+                        + cumulative_rdp_shift,
                     )
+                    if self.intent_execution_ledger.ground_truth is not None:
+                        self.intent_execution_ledger.ground_truth.finish_intent(
+                            intent.intent_id, malicious_event, spec.type
+                        )
                     if malicious_event:
                         malicious_event["intent_id"] = intent.intent_id
                         self.malicious_events.append(malicious_event)
@@ -3952,13 +4204,14 @@ class StorylineMixin:
         self._ensure_account_sid_tracking()
         rh_event = self.scenario.red_herrings[event_idx]
 
-        event_time = self._parse_storyline_time(rh_event.time)
+        nominal_time = self._parse_storyline_time(rh_event.time)
         rng = _get_rng()
-        jitter = timedelta(
-            seconds=rng.uniform(-30, 30),
-            microseconds=rng.randint(0, 999999),
+        event_time = StorylineTimingPlanner(self.activity_generator.timing_runtime).place_event(
+            nominal_time,
+            event_id=rh_event.id,
+            host=rh_event.system,
+            section="red_herring",
         )
-        event_time = event_time + jitter
 
         actor = self._find_actor(rh_event.actor)
         system = self._find_system(rh_event.system)
@@ -4030,7 +4283,14 @@ class StorylineMixin:
                         future_specs=itertools.islice(rh_event.events, i + 1, None),
                         authored_time_shift=cumulative_rdp_shift,
                         session_required_until=session_required_until,
+                        authored_nominal_time=nominal_time
+                        + timedelta(seconds=cadence_offsets[i])
+                        + cumulative_rdp_shift,
                     )
+                    if self.intent_execution_ledger.ground_truth is not None:
+                        self.intent_execution_ledger.ground_truth.finish_intent(
+                            intent.intent_id, result, spec.type
+                        )
                     if result:
                         # Track as red herring, not malicious
                         result["intent_id"] = intent.intent_id
@@ -4056,6 +4316,7 @@ class StorylineMixin:
         future_specs: Sequence[Any] = (),
         authored_time_shift: timedelta = timedelta(0),
         session_required_until: datetime | None = None,
+        authored_nominal_time: datetime | None = None,
     ) -> dict | None:
         """Execute a single typed event from the storyline events list.
 
@@ -4098,6 +4359,7 @@ class StorylineMixin:
             self,
             spec,
             TypedEventContext(
+                authored_nominal_time=authored_nominal_time,
                 actor=actor,
                 system=system,
                 time=time,
@@ -4250,11 +4512,19 @@ class StorylineMixin:
             from evidenceforge.events.contexts import FirewallContext
 
             policy_denied = False
-            if (
-                is_external_scan
-                and fw_sensor is not None
-                and hasattr(self, "_evaluate_firewall_policy")
-            ):
+            path_firewalls = (
+                [
+                    sensor
+                    for sensor in self.dispatcher.visibility_engine.get_observing_sensors(
+                        scan_src_ip, real_target_ip
+                    )
+                    if sensor.type == "firewall"
+                ]
+                if self.dispatcher.visibility_engine
+                else []
+            )
+            fw_sensor = next(iter(path_firewalls), None)
+            if fw_sensor is not None and hasattr(self, "_evaluate_firewall_policy"):
                 policy_denied = (
                     self._evaluate_firewall_policy(
                         scan_src_ip,
@@ -4266,8 +4536,7 @@ class StorylineMixin:
                     == "deny"
                 )
             if policy_denied:
-                denied = True
-                scan_conn_state = conn_state
+                scan_conn_state = "REJ" if fw_sensor.drop_mode == "reject" else "S0"
                 service = ""
                 if scan_conn_state == "REJ":
                     duration = scan_profile_rng.uniform(0.003, 0.18)
@@ -4278,14 +4547,19 @@ class StorylineMixin:
                     orig_bytes = scan_profile_rng.randint(40, 96)
                     resp_bytes = 0
             else:
-                denied, scan_conn_state, service, duration, orig_bytes, resp_bytes = (
-                    _port_scan_connection_profile(
-                        scan_profile_rng,
-                        port=port,
-                        target_system=target_system,
-                        external=is_external_scan,
-                        default_deny_state=conn_state,
-                    )
+                transport = _port_scan_connection_profile(
+                    scan_profile_rng,
+                    port=port,
+                    target_system=target_system,
+                    external=is_external_scan,
+                    default_deny_state=conn_state,
+                )
+                scan_conn_state, service, duration, orig_bytes, resp_bytes = (
+                    transport.conn_state,
+                    transport.service,
+                    transport.duration,
+                    transport.orig_bytes,
+                    transport.resp_bytes,
                 )
             firewall = (
                 FirewallContext(
@@ -4295,8 +4569,9 @@ class StorylineMixin:
                     src_interface=src_iface,
                     dst_interface=dst_iface,
                     access_group=f"{src_iface}_access_in",
+                    enforcing_entities=(str(fw_sensor.hostname or fw_sensor.name),),
                 )
-                if denied
+                if policy_denied
                 else None
             )
 
@@ -4682,43 +4957,39 @@ class StorylineMixin:
 
     @staticmethod
     def _extract_output_file(command_line: str, os_category: str) -> str | None:
-        """Extract output file path from a command line string.
+        """Extract the file a storyline command writes, if its syntax names one.
 
-        Detects common output file patterns in PowerShell, cmd, and Linux commands.
+        Covers PowerShell output cmdlets, shell redirects, downloader and archiver
+        output flags, Windows transfer utilities, and copy/move destinations.
         Returns the file path if found, None otherwise.
         """
         try:
             parts = shlex.split(command_line, posix=os_category != "windows")
         except ValueError:
             parts = command_line.split()
-        command_name = parts[0].rsplit("\\", 1)[-1].rsplit("/", 1)[-1].lower() if parts else ""
+        command_name = _command_token_name(parts[0]) if parts else ""
 
         patterns = [
             r'Export-Csv\s+[\'"]?([^\s\'">;]+)',  # PowerShell Export-Csv
             r'-OutFile\s+[\'"]?([^\s\'">;]+)',  # PowerShell -OutFile
             r'Out-File\s+[\'"]?([^\s\'">;]+)',  # PowerShell Out-File
-            r'>\s*[\'"]?([^\s\'">;]+)',  # Shell redirect >
+            # Shell redirect; descriptor duplication (2>&1) is not a file.
+            r'(?<![0-9&])>>?\s*(?!&)[\'"]?([^\s\'">;&|]+)',
             r'--output[= ]\s*[\'"]?([^\s\'">;]+)',  # --output flag
+            r'Start-BitsTransfer\b.*?-Destination\s+[\'"]?([^\s\'">;]+)',
+            r'Copy-Item\b.*?-Destination\s+[\'"]?([^\s\'">;]+)',
+            # certutil -urlcache [-split] [-f] URL OUTFILE
+            r'certutil(?:\.exe)?\s+(?:-\w+\s+)*-urlcache\s+(?:-\w+\s+)*\S+://\S+\s+[\'"]?([^\s\'">;]+)',
+            # bitsadmin /transfer JOB [/priority P] URL OUTFILE
+            r'bitsadmin(?:\.exe)?\s+/transfer\s+\S+\s+(?:/\w+\s+\w+\s+)*\S+://\S+\s+[\'"]?([^\s\'">;]+)',
         ]
-        short_o_output_tools = {
-            "curl",
-            "wget",
-            "nmap",
-            "tar",
-            "zip",
-            "7z",
-            "mysql",
-            "mysqldump",
-            "psql",
-            "sqlcmd",
-        }
-        if command_name in short_o_output_tools:
+        if command_name in _SHORT_O_OUTPUT_TOOLS:
             patterns.append(r'-o\s+[\'"]?([^\s\'">;]+)')  # Tool-specific output flag
         for pattern in patterns:
             match = re.search(pattern, command_line, re.IGNORECASE)
-            if match:
+            if match and not match.group(1).lower().startswith(("/dev/", "nul", "$null")):
                 return match.group(1)
-        return None
+        return _copy_destination(parts, os_category)
 
     @staticmethod
     def _extract_scp_destination(

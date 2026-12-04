@@ -1,0 +1,14 @@
+{
+  "actions": {
+    "CREATE": 5,
+    "OPEN": 7,
+    "CLOSE": 7,
+    "DELETE": 1,
+    "RENAME": 3
+  },
+  "matched_objects": 5,
+  "changed_records": 23,
+  "changed_timestamps": 10,
+  "minimum_shift_ms": -1,
+  "maximum_shift_ms": 1
+}

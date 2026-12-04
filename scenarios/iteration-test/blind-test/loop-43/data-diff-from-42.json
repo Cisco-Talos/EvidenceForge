@@ -1,0 +1,19 @@
+{
+  "before": "loop-42",
+  "after": "loop-43",
+  "before_files": 117,
+  "after_files": 117,
+  "same": 115,
+  "changed": {
+    "MAIL-CLIN-01.meridianhcs.local/syslog.log": {
+      "before": "a94352bd6d384f460bc1d31253b0574b73d29b4cabff649f75b3ebe727bcf7e2",
+      "after": "7b314e712b57e4847e43e10075bb45abd8b3bd1ee97b312b7118d5bc618c9616"
+    },
+    "MAIL-EDGE-01.meridianhcs.local/syslog.log": {
+      "before": "3358c7b8079440d5a1372d8e4af4e6cd79dc0d9df0072e00b38e02a004c8a0ff",
+      "after": "ada1958d1312a823b9bb9aba502ac43fcdddee3ca9c025ccb462e85806dd4092"
+    }
+  },
+  "added": [],
+  "removed": []
+}

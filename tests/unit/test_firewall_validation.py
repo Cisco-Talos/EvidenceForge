@@ -78,8 +78,8 @@ def _make_scenario(sensors=None) -> Scenario:
 
 
 class TestFirewallValidation:
-    def test_valid_firewall_config_no_warnings(self):
-        """Well-configured firewall sensor should produce no firewall-specific warnings."""
+    def test_valid_legacy_firewall_config_only_reports_routing_advisory(self):
+        """A valid legacy firewall policy only needs the routing advisory."""
         scenario = _make_scenario(
             sensors=[
                 NetworkSensor(
@@ -102,10 +102,16 @@ class TestFirewallValidation:
             for issue in issues
             if "firewall" in issue.message.lower() or "policy" in issue.message.lower()
         ]
-        assert len(fw_issues) == 0
+        assert [(issue.severity, issue.field_path, issue.message) for issue in fw_issues] == [
+            (
+                "warning",
+                "environment.network.routing",
+                "Firewall sources 'fw01' use legacy segment-based visibility.",
+            )
+        ]
 
-    def test_firewall_without_cisco_asa_warns_and_errors_when_asa_requested(self):
-        """Firewall sensor without cisco_asa should warn and fail requested ASA output."""
+    def test_firewall_without_cisco_asa_informs_and_errors_when_asa_requested(self):
+        """Optional coverage is informational; impossible requested ASA output is an error."""
         scenario = _make_scenario(
             sensors=[
                 NetworkSensor(
@@ -120,7 +126,7 @@ class TestFirewallValidation:
         issues = validator.validate()
         fw_issues = [issue for issue in issues if "cisco_asa" in issue.message]
         assert len(fw_issues) == 2
-        assert {issue.severity for issue in fw_issues} == {"warning", "error"}
+        assert {issue.severity for issue in fw_issues} == {"info", "error"}
 
     def test_non_firewall_with_policy_warns(self):
         """Non-firewall sensor with policy rules should warn."""

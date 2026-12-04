@@ -28,8 +28,14 @@ from evidenceforge.events.contexts import (
     ProcessAccessContext,
     ProcessContext,
     SmbContext,
+    SyslogContext,
 )
-from evidenceforge.events.identity import EventIdentityPlan, ProcessIdentity, ThreadIdentity
+from evidenceforge.events.identity import (
+    EventIdentityPlan,
+    ProcessIdentity,
+    SessionIdentity,
+    ThreadIdentity,
+)
 from evidenceforge.events.lifecycle import ActionLifecycleContext
 from evidenceforge.events.network import NetworkTransactionPlan, NetworkTuple
 from evidenceforge.formats import load_format
@@ -51,6 +57,25 @@ from tests.network_factories import network_plan
 
 def _base_time() -> datetime:
     return datetime(2024, 1, 15, 10, 0, 0, tzinfo=UTC)
+
+
+@pytest.mark.parametrize("source", ["bash_history", "zsh_history"])
+def test_history_execution_timestamp_survives_out_of_order_delivery(source: str) -> None:
+    planner = SourceTimingPlanner()
+    at = _base_time()
+    lifecycle = ActionLifecycleContext(
+        group_id="interactive-session", canonical_start=at, phase="dependent"
+    )
+    late = OccurrenceBuilder(
+        timestamp=at + timedelta(minutes=8), event_type="zsh_command", lifecycle=lifecycle
+    )
+    early = OccurrenceBuilder(
+        timestamp=at + timedelta(minutes=2), event_type="zsh_command", lifecycle=lifecycle
+    )
+    planner.plan_event(late, source)
+    result = planner.plan_event(early, source)
+    assert result.timestamp == early.timestamp
+    assert planner._latest_session_dependent_times[(source, lifecycle.group_id)] == late.timestamp
 
 
 def _network_context(duration: float = 0.05) -> NetworkTransactionPlan:
@@ -434,6 +459,91 @@ def test_samba_session_and_file_follow_admitted_ecar_flow() -> None:
     assert planned_file.timestamp == base + timedelta(milliseconds=200)
 
 
+def test_samba_syslog_projects_through_the_receiver_clock() -> None:
+    """Samba observations use the Linux receiver's clock, even with a different client."""
+    base = _base_time()
+    planner = SourceTimingPlanner(
+        "enterprise_standard",
+        timing_runtime=TimingRuntime(reference_time=base, namespace="samba-receiver-clock"),
+    )
+    server = HostContext(
+        hostname="FILER-01",
+        ip="10.30.0.20",
+        os="Ubuntu Server 24.04",
+        os_category="linux",
+        system_type="server",
+    )
+    client = replace(server, hostname="CLIENT-01", ip="10.30.0.10")
+    event = OccurrenceBuilder(
+        timestamp=base,
+        event_type="logon",
+        src_host=client,
+        dst_host=server,
+        auth=AuthContext(username="viewer", session_kind="smb"),
+        lifecycle=ActionLifecycleContext("share-access", base, "start"),
+    )
+    delay = timedelta(milliseconds=127)
+    planned = planner.plan_event(event, "syslog", observation_delay=delay)
+    server_clock = planner.endpoint_clock_adjustment_for_host(
+        hostname=server.hostname, os_category=server.os_category, timestamp=base + delay
+    )
+    client_clock = planner.endpoint_clock_adjustment_for_host(
+        hostname=client.hostname, os_category=client.os_category, timestamp=base + delay
+    )
+    assert server_clock not in {timedelta(0), client_clock}
+    assert planned.timestamp == base + delay + server_clock
+    assert planned.source_timing is not None and planned.source_timing.canonical_timestamp == base
+
+
+@pytest.mark.parametrize(
+    ("app", "kind", "message"),
+    [
+        ("sshd", "syslog", "Accepted publickey for analyst from 10.30.0.10 port 40123 ssh2"),
+        ("systemd-logind", "syslog", "New session 42 of user analyst."),
+        ("sshd", "logoff", "pam_unix(sshd:session): session closed for user analyst"),
+    ],
+)
+def test_linux_ssh_syslog_projects_through_the_receiver_clock(
+    app: str, kind: str, message: str
+) -> None:
+    base = _base_time()
+    planner = SourceTimingPlanner(
+        "enterprise_standard",
+        timing_runtime=TimingRuntime(reference_time=base, namespace="samba-receiver-clock"),
+    )
+    host = HostContext(
+        hostname="FILER-01",
+        ip="10.30.0.20",
+        os="Ubuntu Server 24.04",
+        os_category="linux",
+        system_type="server",
+    )
+    event = OccurrenceBuilder(
+        timestamp=base,
+        event_type=kind,
+        src_host=host if kind == "syslog" else None,
+        dst_host=host if kind == "logoff" else None,
+        auth=AuthContext(
+            username="analyst",
+            logon_type=10,
+            logon_id="0x1234",
+            source_ip="10.30.0.10",
+            source_port=40123,
+            session_id=42,
+        ),
+        syslog=SyslogContext(app_name=app, pid=1942, message=message),
+    )
+    delay = timedelta(milliseconds=127)
+    planned = planner.plan_event(event, "syslog", observation_delay=delay)
+    adjustment = planner.endpoint_clock_adjustment_for_host(
+        hostname=host.hostname, os_category=host.os_category, timestamp=base
+    )
+    assert adjustment != timedelta(0)
+    assert planned.timestamp == base + adjustment
+    assert planned.source_timing is not None and planned.source_timing.canonical_timestamp == base
+    assert planned.source_timing.observation_delays["syslog"] == delay
+
+
 def test_ecar_logout_finalized_time_consumes_bundle_closure_plan() -> None:
     """eCAR must clamp an unplanned closure after delayed remote authentication."""
 
@@ -465,6 +575,13 @@ def test_ecar_logout_finalized_time_consumes_bundle_closure_plan() -> None:
     assert planned_logoff.timestamp == canonical_end
     assert logout_time > login_time
     assert logout_time - login_time >= canonical_end - login_event.timestamp
+    receipt = planned_logoff.source_timing.validation_receipts[
+        f"ecar:{login_event.dst_host.hostname.casefold()}"
+    ]
+    assert receipt["group_id"] == lifecycle.group_id
+    assert receipt["source_login"] == login_time.isoformat()
+    assert receipt["native_time"] == logout_time.isoformat()
+    assert receipt in planned_logoff.source_timing._clone().validation_receipts.values()
 
 
 def test_machine_logon_follows_visible_kerberos_service_ticket() -> None:
@@ -1218,6 +1335,26 @@ def test_network_sensor_timing_is_independent_from_endpoint_clock_profile() -> N
     assert enterprise_time == complete_time
 
 
+def test_macos_unified_log_keeps_wall_time_on_its_native_mach_clock() -> None:
+    timestamp = _base_time()
+    host = replace(_host_context(), hostname="MAC-TEST-00", os="macOS 27", os_category="macos")
+    event = OccurrenceBuilder(
+        timestamp=timestamp,
+        event_type="macos_ssh_authentication",
+        src_host=host,
+    )
+    planner = SourceTimingPlanner(clock_profile_name="enterprise_standard")
+
+    projected = planner.source_time(event, "source.macos_unified_log")
+
+    assert planner.endpoint_clock_adjustment_for_host(
+        hostname=host.hostname,
+        os_category="macos",
+        timestamp=timestamp,
+    ) != timedelta(0)
+    assert projected == timestamp
+
+
 def test_windows_endpoint_process_sources_are_not_globally_one_directional() -> None:
     """Security and Sysmon may reorder narrowly without broad occurrence-time jitter."""
     planner = SourceTimingPlanner(clock_profile_name="enterprise_standard")
@@ -1567,6 +1704,84 @@ def test_ecar_dependent_timestamp_follows_process_create(tmp_path: Path) -> None
     dependent_time = emitter._after_process_create_timestamp(dependent_event, proc)
 
     assert dependent_time > process_time
+
+
+def test_process_exec_timing_scope_distinguishes_execution_epochs() -> None:
+    """Repeated exec repairs for one PID use distinct, ordered visible epochs."""
+
+    base = _base_time()
+    host = _host_context()
+    initial = _process_identity(
+        hostname=host.hostname,
+        pid=42171,
+        parent_pid=1,
+        started_at=base,
+        image="/sbin/launchd",
+    )
+    first = replace(
+        initial,
+        execution_ordinal=1,
+        executed_at=base + timedelta(milliseconds=10),
+        lifetime_image=initial.image,
+        image="/usr/libexec/xpcproxy",
+    )
+    second = replace(
+        initial,
+        execution_ordinal=2,
+        executed_at=base + timedelta(milliseconds=20),
+        lifetime_image=initial.image,
+        image="/System/Applications/Utilities/Terminal.app/Contents/MacOS/Terminal",
+    )
+    first_event = OccurrenceBuilder(
+        timestamp=first.execution_started_at,
+        event_type="process_exec",
+        src_host=host,
+        identity_plan=EventIdentityPlan(subject=first, actor=initial),
+    )
+    second_event = OccurrenceBuilder(
+        timestamp=second.execution_started_at,
+        event_type="process_exec",
+        src_host=host,
+        identity_plan=EventIdentityPlan(subject=second, actor=first),
+    )
+
+    first_scope = SourceTimingPlanner._endpoint_event_object_id(first_event, host.hostname, "base")
+    second_scope = SourceTimingPlanner._endpoint_event_object_id(
+        second_event, host.hostname, "base"
+    )
+
+    assert first_scope == f"{first.execution_id}:base"
+    assert second_scope == f"{second.execution_id}:base"
+    assert first_scope != second_scope
+
+    planner = SourceTimingPlanner()
+    source_instance = f"ecar:{host.hostname.casefold()}"
+    process_floor = base + timedelta(seconds=1)
+    planner._process_dependent_create_times[("ecar", source_instance, initial.object_id)] = (
+        process_floor
+    )
+    first_time = planner._apply_process_execution_constraints(
+        first_event,
+        family="ecar",
+        source_instance=source_instance,
+        hostname=host.hostname,
+        preferred=process_floor + timedelta(microseconds=100),
+    )
+    planner._runtime_process_execution_times[("ecar", source_instance, first.execution_id)] = (
+        first_time
+    )
+    second_time = planner._apply_process_execution_constraints(
+        second_event,
+        family="ecar",
+        source_instance=source_instance,
+        hostname=host.hostname,
+        preferred=process_floor + timedelta(microseconds=200),
+    )
+
+    assert first_time >= process_floor + timedelta(milliseconds=1)
+    assert second_time >= first_time + timedelta(milliseconds=1)
+    assert int(first_time.timestamp() * 1_000) > int(process_floor.timestamp() * 1_000)
+    assert int(second_time.timestamp() * 1_000) > int(first_time.timestamp() * 1_000)
 
 
 def test_ecar_startup_modules_preserve_loader_order_after_process_create(tmp_path: Path) -> None:
@@ -2875,6 +3090,53 @@ def test_ecar_session_process_create_follows_admitted_session_login() -> None:
     assert process_time > login_time
 
 
+@pytest.mark.parametrize(
+    "event_type", ["workstation_locked", "workstation_unlocked", "account_changed"]
+)
+def test_independent_session_observation_does_not_follow_unrelated_later_dependent(
+    event_type: str,
+) -> None:
+    planner = SourceTimingPlanner()
+    start = _base_time()
+    host = _host_context()
+    session = SessionIdentity(
+        hostname=host.hostname,
+        object_id="durable-session-object",
+        logon_id="0x12345",
+        session_id=2,
+        principal="alice",
+        session_kind="interactive",
+        started_at=start,
+        lifecycle_group_id="durable-session-group",
+    )
+    event_time = start + timedelta(minutes=5)
+    later_dependent = start + timedelta(minutes=25)
+    event = OccurrenceBuilder(
+        timestamp=event_time,
+        event_type=event_type,
+        dst_host=host,
+        auth=AuthContext(username="alice", logon_id=session.logon_id, session_id=2),
+        identity_plan=EventIdentityPlan(session=session),
+        lifecycle=ActionLifecycleContext(
+            group_id=session.lifecycle_group_id,
+            canonical_start=start,
+            phase="dependent",
+        ),
+    )
+    key = ("windows_security", session.lifecycle_group_id)
+    planner._latest_session_start_times[key] = start
+    planner._latest_session_dependent_times[key] = later_dependent
+
+    planner.plan_event(event, "windows_event_security")
+
+    assert event.source_timing is not None
+    rendered = event.source_timing.finalized_times[
+        endpoint_event_render_key("windows_security", host.hostname, "base")
+    ]
+    assert abs((rendered - event_time).total_seconds()) < 1
+    assert planner._latest_session_dependent_times[key] == later_dependent
+
+
 def test_process_create_does_not_follow_later_session_dependent() -> None:
     """A retained session frontier cannot move a prerequisite process start later."""
 
@@ -3032,6 +3294,71 @@ def test_remote_auth_failed_ecar_login_follows_transport_without_session() -> No
     assert timedelta(milliseconds=8) <= failure_time - flow_time <= timedelta(milliseconds=140)
     assert failed_event.remote_auth.session_object_id == ""
     assert failed_event.remote_auth.logon_id == ""
+
+
+def test_failed_linux_ssh_ecar_auth_follows_exact_admitted_flow() -> None:
+    """Failed SSH auth uses its exact tuple's inbound FLOW as the timing floor."""
+
+    planner = SourceTimingPlanner()
+    start = _base_time()
+    source = _host_context()
+    target = replace(
+        _host_context(),
+        hostname="APP-LINUX-01",
+        ip="10.0.0.40",
+        fqdn="APP-LINUX-01.corp.local",
+        os="Ubuntu Linux",
+        os_category="linux",
+        system_type="server",
+    )
+    network = network_plan(
+        src_ip=source.ip,
+        src_port=53123,
+        dst_ip=target.ip,
+        dst_port=22,
+        protocol="tcp",
+        service="ssh",
+        zeek_uid="CfailedSshAuthTiming",
+        duration=3.0,
+        source_visible_start_time=start,
+        source_visible_close_time=start + timedelta(seconds=3),
+        orig_bytes=700,
+        resp_bytes=500,
+        conn_state="SF",
+    )
+    flow_event = OccurrenceBuilder(
+        timestamp=start,
+        event_type="connection",
+        src_host=source,
+        dst_host=target,
+        network=network,
+    )
+    failed_event = OccurrenceBuilder(
+        timestamp=start + timedelta(milliseconds=350),
+        event_type="failed_logon",
+        dst_host=target,
+        auth=AuthContext(
+            username="svc_mgmt",
+            logon_type=10,
+            result="failure",
+            source_ip=source.ip,
+            source_port=53123,
+            auth_protocol="ssh",
+            session_kind="ssh",
+        ),
+    )
+
+    planner.plan_event(flow_event, "ecar")
+    planner.record_admitted_source_event(flow_event, "ecar")
+    planner.plan_event(failed_event, "ecar")
+
+    flow_time = flow_event.source_timing.finalized_times[
+        ecar_flow_render_key("inbound", target.hostname)
+    ]
+    failure_time = failed_event.source_timing.finalized_times[
+        ecar_session_render_key("failed_login")
+    ]
+    assert timedelta(milliseconds=8) <= failure_time - flow_time <= timedelta(milliseconds=140)
 
 
 def test_remote_auth_timing_does_not_correlate_wrong_transaction() -> None:
@@ -3309,3 +3636,85 @@ def test_migrated_emitters_do_not_use_local_timing_helpers() -> None:
     for path in migrated_files:
         text = path.read_text(encoding="utf-8")
         assert not any(marker in text for marker in forbidden), path
+
+
+@pytest.mark.parametrize(
+    "event_type",
+    [
+        "process_exec",
+        "process_audit_bind",
+        "process_privilege_drop",
+        "process_service_drop",
+        "process_job_control",
+    ],
+)
+@pytest.mark.parametrize("canonical_gap_ms", [8, 55, 140])
+def test_ecar_process_state_changes_preserve_canonical_elapsed_time(
+    event_type: str, canonical_gap_ms: int
+) -> None:
+    planner = SourceTimingPlanner()
+    host = HostContext(
+        hostname="MAC-TIMING",
+        ip="10.0.0.30",
+        os="macOS 27",
+        os_category="macos",
+        system_type="workstation",
+    )
+    canonical_start = _base_time()
+    before = _process_identity(
+        hostname=host.hostname,
+        pid=42171,
+        parent_pid=42155,
+        started_at=canonical_start,
+        image="/bin/zsh",
+    )
+    changed_at = canonical_start + timedelta(milliseconds=canonical_gap_ms)
+    after = (
+        replace(
+            before,
+            execution_ordinal=1,
+            executed_at=changed_at,
+            lifetime_image=before.image,
+            image="/usr/bin/id",
+        )
+        if event_type == "process_exec"
+        else before
+    )
+    creation = OccurrenceBuilder(
+        timestamp=canonical_start,
+        event_type="process_fork",
+        src_host=host,
+        process=_context_from_identity(before),
+        identity_plan=EventIdentityPlan(subject=before),
+    )
+    transition = OccurrenceBuilder(
+        timestamp=changed_at,
+        event_type=event_type,
+        src_host=host,
+        process=_context_from_identity(after),
+        identity_plan=EventIdentityPlan(subject=after, actor=before),
+    )
+
+    planner.plan_event(creation, "ecar")
+    planner.plan_event(transition, "ecar")
+    observed_start = creation.source_timing.finalized_times[
+        endpoint_event_render_key("ecar", host.hostname, "process_create")
+    ]
+    observed_change = transition.source_timing.finalized_times[
+        endpoint_event_render_key("ecar", host.hostname, "base")
+    ]
+
+    # One coherent collector queue preserves short native intervals. Its smooth
+    # source component and bounded event residual may change elapsed time by a
+    # few milliseconds, rather than forcing every exec to the ordering floor.
+    assert abs((observed_change - observed_start).total_seconds() * 1000 - canonical_gap_ms) < 4
+    assert observed_change > observed_start
+    assert creation.source_timing.canonical_timestamp == canonical_start
+    assert transition.source_timing.canonical_timestamp == changed_at
+
+
+def test_ecar_file_events_retain_their_independent_source_profile() -> None:
+    event = OccurrenceBuilder(timestamp=_base_time(), event_type="file_read")
+    assert SourceTimingPlanner._endpoint_event_source_key(event, "ecar", "base") == (
+        "source.ecar_dependent_after_process_create"
+    )

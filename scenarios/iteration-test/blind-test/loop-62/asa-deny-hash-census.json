@@ -1,0 +1,16 @@
+{
+  "before": {
+    "total": 445,
+    "zero_pairs": 364,
+    "nonzero_records": 81,
+    "distinct_nonzero_pairs": 81,
+    "highest_nonzero_pair_reuse": 1
+  },
+  "after": {
+    "total": 425,
+    "zero_pairs": 425,
+    "nonzero_records": 0,
+    "distinct_nonzero_pairs": 0,
+    "highest_nonzero_pair_reuse": 0
+  }
+}

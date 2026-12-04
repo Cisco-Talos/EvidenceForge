@@ -1,0 +1,844 @@
+{
+  "user": {
+    "description": "User definition (simplified for Phase 1).\n\nRepresents a user in the simulated environment who may generate log activity.\n\nAttributes:\n    username: Username (alphanumeric, dot, dollar sign, dash, underscore)\n    full_name: User's full name\n    email: Email address (basic format validation)\n    groups: List of group names this user belongs to\n    enabled: If False, user generates no activity\n    persona: Reference to a persona name (if None, no activity generated)\n    primary_system: Primary system hostname for this user (optional)",
+    "properties": {
+      "username": {
+        "pattern": "^[a-zA-Z0-9._$-]+$",
+        "title": "Username",
+        "type": "string"
+      },
+      "full_name": {
+        "title": "Full Name",
+        "type": "string"
+      },
+      "email": {
+        "title": "Email",
+        "type": "string",
+        "format": "email"
+      },
+      "groups": {
+        "items": {
+          "type": "string"
+        },
+        "title": "Groups",
+        "type": "array",
+        "x-asset-choices": "groups",
+        "x-asset-custom": false
+      },
+      "enabled": {
+        "default": true,
+        "title": "Enabled",
+        "type": "boolean"
+      },
+      "persona": {
+        "anyOf": [
+          {
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "description": "Reference to persona name",
+        "title": "Persona",
+        "x-asset-choices": "personas",
+        "x-asset-custom": false
+      },
+      "primary_system": {
+        "anyOf": [
+          {
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "description": "Primary system hostname",
+        "title": "Primary System",
+        "x-asset-choices": "systems",
+        "x-asset-custom": false
+      },
+      "browsing_intensity": {
+        "anyOf": [
+          {
+            "pattern": "^(light|normal|heavy)$",
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "description": "Per-user browsing intensity override (takes precedence over persona)",
+        "title": "Browsing Intensity"
+      }
+    },
+    "required": [
+      "username",
+      "full_name",
+      "email"
+    ],
+    "title": "User",
+    "type": "object"
+  },
+  "application": {
+    "$defs": {
+      "ApplicationDeploymentEntry": {
+        "additionalProperties": false,
+        "description": "Path-independent release and placement policy for one application platform.",
+        "properties": {
+          "kind": {
+            "const": "managed",
+            "title": "Kind",
+            "type": "string"
+          },
+          "product_id": {
+            "pattern": "^[a-z0-9][a-z0-9._-]*$",
+            "title": "Product Id",
+            "type": "string"
+          },
+          "version": {
+            "maxLength": 128,
+            "minLength": 1,
+            "title": "Version",
+            "type": "string"
+          },
+          "build": {
+            "maxLength": 128,
+            "minLength": 1,
+            "title": "Build",
+            "type": "string"
+          },
+          "architectures": {
+            "default": [
+              "x64"
+            ],
+            "items": {
+              "enum": [
+                "x86",
+                "x64",
+                "arm64",
+                "neutral"
+              ],
+              "type": "string"
+            },
+            "title": "Architectures",
+            "type": "array"
+          },
+          "scope": {
+            "enum": [
+              "machine",
+              "user"
+            ],
+            "title": "Scope",
+            "type": "string"
+          },
+          "variant": {
+            "default": "stable",
+            "maxLength": 64,
+            "minLength": 1,
+            "title": "Variant",
+            "type": "string"
+          },
+          "fleet_prevalence": {
+            "default": 1.0,
+            "maximum": 1.0,
+            "minimum": 0.0,
+            "title": "Fleet Prevalence",
+            "type": "number"
+          }
+        },
+        "required": [
+          "kind",
+          "product_id",
+          "version",
+          "build",
+          "scope"
+        ],
+        "title": "ApplicationDeploymentEntry",
+        "type": "object"
+      },
+      "CatalogApplicationDeploymentEntry": {
+        "additionalProperties": false,
+        "description": "Current catalog-owned release policy without an authored package version.\n\n``pe_metadata`` takes the exact source-native version from the adjacent\nplatform metadata. ``host_build`` binds an OS-owned/package-manager image\nto the scenario host build or distribution release. ``unspecified`` keeps\na stable explicit legacy-native release dimension without fabricating a\nversion.",
+        "properties": {
+          "kind": {
+            "const": "catalog",
+            "title": "Kind",
+            "type": "string"
+          },
+          "release_policy": {
+            "enum": [
+              "pe_metadata",
+              "host_build",
+              "unspecified"
+            ],
+            "title": "Release Policy",
+            "type": "string"
+          },
+          "scope": {
+            "enum": [
+              "machine",
+              "user"
+            ],
+            "title": "Scope",
+            "type": "string"
+          },
+          "product_id": {
+            "anyOf": [
+              {
+                "pattern": "^[a-z0-9][a-z0-9._-]*$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Product Id"
+          },
+          "architectures": {
+            "default": [
+              "x64"
+            ],
+            "items": {
+              "enum": [
+                "x86",
+                "x64",
+                "arm64",
+                "neutral"
+              ],
+              "type": "string"
+            },
+            "title": "Architectures",
+            "type": "array"
+          },
+          "variant": {
+            "default": "stable",
+            "maxLength": 64,
+            "minLength": 1,
+            "title": "Variant",
+            "type": "string"
+          },
+          "fleet_prevalence": {
+            "default": 1.0,
+            "maximum": 1.0,
+            "minimum": 0.0,
+            "title": "Fleet Prevalence",
+            "type": "number"
+          }
+        },
+        "required": [
+          "kind",
+          "release_policy",
+          "scope"
+        ],
+        "title": "CatalogApplicationDeploymentEntry",
+        "type": "object"
+      },
+      "LegacyStaticApplicationDeploymentEntry": {
+        "additionalProperties": false,
+        "description": "Explicit compatibility descriptor for applications not yet release-managed.",
+        "properties": {
+          "kind": {
+            "const": "legacy_static",
+            "title": "Kind",
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind"
+        ],
+        "title": "LegacyStaticApplicationDeploymentEntry",
+        "type": "object"
+      },
+      "LoadedModuleEntry": {
+        "additionalProperties": false,
+        "description": "A DLL/module entry in a loaded_modules list.",
+        "properties": {
+          "path": {
+            "title": "Path",
+            "type": "string"
+          },
+          "release_policy": {
+            "anyOf": [
+              {
+                "enum": [
+                  "owner_release",
+                  "pe_metadata",
+                  "host_build",
+                  "unspecified"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Release Policy"
+          },
+          "product_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Product Id"
+          },
+          "signed": {
+            "default": true,
+            "title": "Signed",
+            "type": "boolean"
+          },
+          "signature": {
+            "default": "Microsoft Windows",
+            "title": "Signature",
+            "type": "string"
+          },
+          "signature_status": {
+            "default": "Valid",
+            "title": "Signature Status",
+            "type": "string"
+          },
+          "pe_metadata": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "type": "string"
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Pe Metadata"
+          },
+          "load_phase": {
+            "anyOf": [
+              {
+                "enum": [
+                  "startup",
+                  "runtime"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Load Phase"
+          },
+          "startup_probability": {
+            "default": 1.0,
+            "maximum": 1.0,
+            "minimum": 0.0,
+            "title": "Startup Probability",
+            "type": "number"
+          }
+        },
+        "required": [
+          "path"
+        ],
+        "title": "LoadedModuleEntry",
+        "type": "object"
+      },
+      "MacCodeSignatureEntry": {
+        "additionalProperties": false,
+        "description": "Explicit signer facts for the cataloged main executable, not its helpers.",
+        "properties": {
+          "signing_id": {
+            "maxLength": 512,
+            "minLength": 1,
+            "title": "Signing Id",
+            "type": "string"
+          },
+          "team_id": {
+            "anyOf": [
+              {
+                "maxLength": 128,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Team Id"
+          },
+          "entitlements": {
+            "anyOf": [
+              {
+                "const": "absent",
+                "type": "string"
+              },
+              {
+                "additionalProperties": {
+                  "$ref": "#/$defs/NativeEntitlementValue"
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Explicit absence or a bounded Boolean/integer/string/string-array/nested object; null is unknown",
+            "title": "Entitlements"
+          }
+        },
+        "required": [
+          "signing_id"
+        ],
+        "title": "MacCodeSignatureEntry",
+        "type": "object"
+      },
+      "NativeEntitlementValue": {
+        "anyOf": [
+          {
+            "type": "boolean"
+          },
+          {
+            "type": "integer"
+          },
+          {
+            "type": "string"
+          },
+          {
+            "items": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "integer"
+                }
+              ]
+            },
+            "type": "array"
+          },
+          {
+            "additionalProperties": {
+              "$ref": "#/$defs/NativeEntitlementValue"
+            },
+            "type": "object"
+          }
+        ]
+      },
+      "PlatformConfig": {
+        "additionalProperties": false,
+        "description": "Per-OS platform config within an application entry.",
+        "properties": {
+          "image_path": {
+            "title": "Image Path",
+            "type": "string"
+          },
+          "available_from": {
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Available From"
+          },
+          "available_until": {
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Available Until"
+          },
+          "deployment": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/ApplicationDeploymentEntry"
+              },
+              {
+                "$ref": "#/$defs/CatalogApplicationDeploymentEntry"
+              },
+              {
+                "$ref": "#/$defs/LegacyStaticApplicationDeploymentEntry"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Deployment"
+          },
+          "pe_metadata": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "type": "string"
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Pe Metadata"
+          },
+          "code_signature": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/MacCodeSignatureEntry"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          },
+          "executable_format": {
+            "anyOf": [
+              {
+                "const": "mach_o",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Known main-executable image format; absent means unknown, not a script",
+            "title": "Executable Format"
+          },
+          "command_templates": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Command Templates"
+          },
+          "singleton_per_session": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Override the application instance policy for this platform",
+            "title": "Singleton Per Session"
+          },
+          "command_parameter_pools": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Command Parameter Pools"
+          },
+          "children": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Children"
+          },
+          "loaded_modules": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/$defs/LoadedModuleEntry"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Loaded Modules"
+          }
+        },
+        "required": [
+          "image_path"
+        ],
+        "title": "PlatformConfig",
+        "type": "object"
+      }
+    },
+    "additionalProperties": false,
+    "description": "A single application entry in application_catalog.yaml.",
+    "properties": {
+      "id": {
+        "title": "Id",
+        "type": "string"
+      },
+      "display_name": {
+        "title": "Display Name",
+        "type": "string"
+      },
+      "platforms": {
+        "additionalProperties": {
+          "$ref": "#/$defs/PlatformConfig"
+        },
+        "title": "Platforms",
+        "type": "object",
+        "propertyNames": {
+          "enum": [
+            "windows",
+            "linux",
+            "macos"
+          ]
+        },
+        "minProperties": 1
+      },
+      "categories": {
+        "items": {
+          "type": "string"
+        },
+        "title": "Categories",
+        "type": "array",
+        "x-asset-choices": "categories",
+        "x-asset-custom": true
+      },
+      "personas": {
+        "items": {
+          "type": "string"
+        },
+        "title": "Personas",
+        "type": "array",
+        "x-asset-choices": "personas",
+        "x-asset-custom": false
+      },
+      "system_types": {
+        "anyOf": [
+          {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "title": "System Types",
+        "x-asset-enum": [
+          "workstation",
+          "server",
+          "domain_controller"
+        ]
+      },
+      "selection_weight": {
+        "default": 10,
+        "exclusiveMinimum": 0,
+        "title": "Selection Weight",
+        "type": "integer"
+      },
+      "compatibility_group": {
+        "anyOf": [
+          {
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "title": "Compatibility Group"
+      },
+      "compatibility_option": {
+        "anyOf": [
+          {
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "title": "Compatibility Option"
+      },
+      "singleton_per_session": {
+        "default": false,
+        "title": "Singleton Per Session",
+        "type": "boolean"
+      },
+      "installed_with": {
+        "anyOf": [
+          {
+            "maxLength": 256,
+            "minLength": 1,
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "description": "Helper installed with one independent application; inherits its placement eligibility",
+        "title": "Installed With"
+      }
+    },
+    "required": [
+      "id",
+      "display_name",
+      "platforms",
+      "categories",
+      "personas"
+    ],
+    "title": "ApplicationEntry",
+    "type": "object"
+  },
+  "system": {
+    "description": "System definition (simplified for Phase 1).\n\nRepresents a computer system (workstation, server, domain controller)\nin the simulated environment.\n\nAttributes:\n    hostname: Hostname (RFC 1123 compliant)\n    ip: IPv4 or IPv6 address\n    os: Operating system name/version (e.g., \"Windows 10\", \"Linux Ubuntu 20.04\")\n    type: System type (workstation|server|domain_controller)\n    os_build: Optional exact OS build identity\n    architecture: Optional host CPU architecture\n    assigned_user: Username of assigned user (for workstations)\n    services: List of running services (e.g., [\"IIS\", \"SSH\", \"SQL Server\"])",
+    "properties": {
+      "hostname": {
+        "pattern": "^[a-zA-Z0-9][a-zA-Z0-9.-]*$",
+        "title": "Hostname",
+        "type": "string"
+      },
+      "ip": {
+        "title": "Ip",
+        "type": "string"
+      },
+      "os": {
+        "title": "Os",
+        "type": "string"
+      },
+      "os_build": {
+        "anyOf": [
+          {
+            "maxLength": 128,
+            "minLength": 1,
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "description": "Optional exact OS build identity, such as '10.0.22631.3880' or '6.8.0-45-generic'.",
+        "title": "Os Build"
+      },
+      "architecture": {
+        "anyOf": [
+          {
+            "enum": [
+              "x86",
+              "x64",
+              "arm64"
+            ],
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "description": "Optional host CPU architecture used for deployment and binary identity.",
+        "title": "Architecture"
+      },
+      "type": {
+        "pattern": "^(workstation|server|domain_controller)$",
+        "title": "Type",
+        "type": "string"
+      },
+      "assigned_user": {
+        "anyOf": [
+          {
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "title": "Assigned User",
+        "x-asset-choices": "users",
+        "x-asset-custom": false
+      },
+      "services": {
+        "items": {
+          "type": "string"
+        },
+        "title": "Services",
+        "type": "array",
+        "x-asset-choices": "services",
+        "x-asset-custom": true
+      },
+      "roles": {
+        "description": "System roles: forward_proxy, web_server, dns_server, mail_server, etc.",
+        "items": {
+          "type": "string"
+        },
+        "title": "Roles",
+        "type": "array",
+        "x-asset-choices": "roles",
+        "x-asset-custom": true
+      },
+      "public_hostnames": {
+        "description": "Public DNS names for internet-facing services (e.g., 'ehr-portal.example.com'). Used for TLS SNI / HTTP Host in external inbound traffic.",
+        "items": {
+          "type": "string"
+        },
+        "title": "Public Hostnames",
+        "type": "array"
+      }
+    },
+    "required": [
+      "hostname",
+      "ip",
+      "os",
+      "type"
+    ],
+    "title": "System",
+    "type": "object"
+  }
+}

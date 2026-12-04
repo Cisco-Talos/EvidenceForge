@@ -1,0 +1,24 @@
+{
+  "host": "DC-02",
+  "peer_pid": 7548,
+  "peer_sysmon_create": "2026-11-02T14:45:46.5422100Z",
+  "peer_sysmon_terminate": "2026-11-02T15:40:06.5201859Z",
+  "same_host_thread_rows": [
+    {
+      "pid": 7820,
+      "tid": 7548,
+      "objectID": "da71caed-5e04-47a3-905d-9d134f6a8683",
+      "action": "CREATE",
+      "timestamp_ms": 1793631948423,
+      "timestamp_utc": "2026-11-02T15:05:48.423000+00:00"
+    },
+    {
+      "pid": 7820,
+      "tid": 7548,
+      "objectID": "da71caed-5e04-47a3-905d-9d134f6a8683",
+      "action": "TERMINATE",
+      "timestamp_ms": 1793632102432,
+      "timestamp_utc": "2026-11-02T15:08:22.432000+00:00"
+    }
+  ]
+}

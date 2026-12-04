@@ -14,6 +14,7 @@ from evidenceforge.events.rdp import RdpSessionSnapshot
 from evidenceforge.generation.activity.generator import ActivityGenerator
 from evidenceforge.generation.indexes import ExpiringIndex
 from evidenceforge.generation.process_runtime_cache import BoundedRuntimeCache
+from evidenceforge.generation.world_model import resolve_declared_service_actor
 from evidenceforge.models.exceptions import StateError
 from evidenceforge.models.scenario import System, User
 
@@ -110,6 +111,9 @@ _TRANSIENT_EMPTY_FIELDS = (
     "_failed_logon_attempt_pending",
     "_linux_sudo_tty_capacity_claims",
     "_pending_linux_sudo_logoffs",
+    "_macos_finder_startups",
+    "_macos_filesystem_workflows",
+    "_macos_terminal_startups",
     "_pending_ssh_manager_closures",
     "_postfix_queue_states",
     "_prepared_rdp_lifecycle_continuations",
@@ -119,6 +123,7 @@ _TRANSIENT_EMPTY_FIELDS = (
     "_sid_reservations",
 )
 _REBUILT_FIELDS = (
+    "macos_execution_metadata",
     "_all_system_ips",
     "_db_servers",
     "_dc_hostnames",
@@ -386,6 +391,11 @@ def _capture_rdp_lifecycles(generator: ActivityGenerator) -> list[list[object]]:
             if prepared.userinit_identity is None or prepared.userinit_terminate_at is None:
                 raise CheckpointError("RDP checkpoint userinit progress lost its owner")
             expected_phases.add(f"process:{prepared.userinit_identity.object_id}")
+        if entry.session_manager_terminated:
+            manager = prepared.session_manager_identity
+            if manager is None or prepared.session_manager_terminate_at is None:
+                raise CheckpointError("RDP checkpoint SMSS progress lost its owner")
+            expected_phases.add(f"process:{manager.object_id}")
         if set(completed_phases) != expected_phases or set(timing_proofs) != (
             expected_phases - {"disconnect"}
         ):
@@ -435,6 +445,9 @@ def _capture_rdp_lifecycles(generator: ActivityGenerator) -> list[list[object]]:
                 encode_state_value(prepared.userinit_identity),
                 encode_state_value(prepared.userinit_terminate_at),
                 entry.userinit_terminated,
+                encode_state_value(prepared.session_manager_identity),
+                encode_state_value(prepared.session_manager_terminate_at),
+                entry.session_manager_terminated,
             ]
         )
     return rows
@@ -488,11 +501,12 @@ def _restore_rdp_lifecycles(generator: ActivityGenerator, rows: object) -> None:
     environment = generator._scenario_environment
     systems = {system.hostname: system for system in environment.systems}
     users = {user.username: user for user in getattr(environment, "users", ())}
+    service_accounts = frozenset(getattr(environment, "service_accounts", ()))
     restored: dict[str, _RdpLifecycleJournalEntry] = {}
     for row in rows:
         if (
             type(row) is not list
-            or len(row) != 23
+            or len(row) not in {23, 26}
             or type(row[0]) is not str
             or not row[0]
             or type(row[2]) is not str
@@ -511,11 +525,14 @@ def _restore_rdp_lifecycles(generator: ActivityGenerator, rows: object) -> None:
             or len(row[18]) != len(set(row[18]))
             or type(row[19]) is not list
             or type(row[22]) is not bool
+            or (len(row) == 26 and type(row[25]) is not bool)
             or row[0] in restored
         ):
             raise CheckpointCorruptionError("RDP checkpoint journal row is invalid")
         target_system = systems.get(row[2])
-        user = users.get(row[3])
+        user = users.get(row[3]) or resolve_declared_service_actor(row[3], service_accounts)
+        if not isinstance(user, User):
+            raise CheckpointCorruptionError("RDP checkpoint actor is absent from the environment")
         source_system = systems.get(row[4]) if row[4] is not None else None
         session_identity = _canonical_session_identity(generator, row[1])
         source_identity = _canonical_process_identity(generator, row[5])
@@ -527,9 +544,13 @@ def _restore_rdp_lifecycles(generator: ActivityGenerator, rows: object) -> None:
         source_termination_at = decode_state_value(row[15])
         userinit_identity = _canonical_process_identity(generator, row[20])
         userinit_terminate_at = decode_state_value(row[21])
+        manager_identity = (
+            _canonical_process_identity(generator, row[23]) if len(row) == 26 else None
+        )
+        manager_terminate_at = decode_state_value(row[24]) if len(row) == 26 else None
+        manager_terminated = len(row) == 26 and row[25]
         if (
             not isinstance(target_system, System)
-            or not isinstance(user, User)
             or (row[4] is not None and not isinstance(source_system, System))
             or session_identity is None
             or type(hard_deadline) is not datetime
@@ -558,6 +579,17 @@ def _restore_rdp_lifecycles(generator: ActivityGenerator, rows: object) -> None:
                 )
             )
             or ((userinit_identity is None) != (userinit_terminate_at is None))
+            or ((manager_identity is None) != (manager_terminate_at is None))
+            or (
+                manager_identity is not None
+                and (
+                    type(manager_terminate_at) is not datetime
+                    or manager_terminate_at.tzinfo is not UTC
+                    or manager_identity.hostname != target_system.hostname
+                    or manager_identity.initial_image.casefold() != r"c:\windows\system32\smss.exe"
+                    or not manager_identity.started_at < manager_terminate_at
+                )
+            )
         ):
             raise CheckpointCorruptionError("RDP checkpoint journal row changed type")
         manager_session = generator._rdp_session_manager.get(
@@ -565,6 +597,8 @@ def _restore_rdp_lifecycles(generator: ActivityGenerator, rows: object) -> None:
         )
         if manager_session != stored_session:
             raise CheckpointCorruptionError("RDP checkpoint journal lost manager authority")
+        if stored_session.identity.affinity.principal != user.username.casefold():
+            raise CheckpointCorruptionError("RDP checkpoint actor changed manager principal")
         identity_capture = NetworkConnectionIdentityCapture()
         identity_capture.publish(transaction, lifecycle_mode="deferred_session")
         prepared = _PreparedRdpLifecycleContinuation(
@@ -583,6 +617,8 @@ def _restore_rdp_lifecycles(generator: ActivityGenerator, rows: object) -> None:
             source_tag=row[10],
             userinit_identity=userinit_identity,
             userinit_terminate_at=userinit_terminate_at,
+            session_manager_identity=manager_identity,
+            session_manager_terminate_at=manager_terminate_at,
         )
         continuation = _RdpLifecycleContinuation(
             prepared=prepared,
@@ -657,6 +693,14 @@ def _restore_rdp_lifecycles(generator: ActivityGenerator, rows: object) -> None:
             if userinit_identity is None or userinit_terminate_at is None:
                 raise CheckpointCorruptionError("RDP checkpoint userinit progress lost its owner")
             expected_phases.add(f"process:{userinit_identity.object_id}")
+        if manager_terminated:
+            if manager_identity is None or manager_terminate_at is None:
+                raise CheckpointCorruptionError("RDP checkpoint SMSS progress lost its owner")
+            manager_phase = f"process:{manager_identity.object_id}"
+            manager_proof = proofs.get(manager_phase)
+            if manager_proof is None or manager_proof.canonical_time != manager_terminate_at:
+                raise CheckpointCorruptionError("RDP checkpoint SMSS progress lost its exact time")
+            expected_phases.add(manager_phase)
         if set(row[18]) != expected_phases or set(proofs) != (expected_phases - {"disconnect"}):
             raise CheckpointCorruptionError(
                 "RDP checkpoint terminal ledger disagrees with journal progress"
@@ -682,6 +726,7 @@ def _restore_rdp_lifecycles(generator: ActivityGenerator, rows: object) -> None:
         restored_entry = _RdpLifecycleJournalEntry(
             continuation,
             userinit_terminated=row[22],
+            session_manager_terminated=manager_terminated,
             disconnect_published=row[13],
             source_terminated=row[14],
             source_termination_at=source_termination_at,
@@ -908,6 +953,12 @@ def _capture_ssh_lifecycles(generator: ActivityGenerator) -> list[list[object]]:
                 "activity checkpoint _pending_ssh_session_closures contains a foreign continuation"
             )
         prepared = continuation.prepared
+        try:
+            prepared.require_startup_checkpoint_ready()
+        except StateError as error:
+            raise CheckpointError(
+                "SSH checkpoint barrier retains unfinished receiver startup"
+            ) from error
         progress = prepared._progress
         descendants = prepared._receiver_descendants
         retirement = prepared._application_retirement
@@ -927,7 +978,19 @@ def _capture_ssh_lifecycles(generator: ActivityGenerator) -> list[list[object]]:
             raise CheckpointError(
                 "SSH checkpoint barrier retains a partially published lifecycle continuation"
             )
+        try:
+            prepared.verify_completed_receiver_startup(generator.state_manager)
+        except StateError as error:
+            raise CheckpointError("SSH checkpoint lost completed receiver startup") from error
         plan = continuation.plan
+        if (
+            plan.source_identity is not None
+            and generator.state_manager.get_process_identity_by_object_id(
+                plan.source_identity.object_id
+            )
+            != plan.source_identity
+        ):
+            raise CheckpointError("SSH checkpoint source process lost State authority")
         rows.append(
             [
                 plan.continuation_id,
@@ -957,21 +1020,103 @@ def _capture_ssh_lifecycles(generator: ActivityGenerator) -> list[list[object]]:
                 _ssh_host_row(plan.source_host),
                 _ssh_host_row(plan.target_host),
                 encode_state_value(plan.source_identity),
-                [
-                    plan.auth_state.sshd_pid,
-                    plan.auth_state.logind_session_id,
-                    encode_state_value(plan.auth_state.syslog_seed),
-                    encode_state_value(plan.auth_state.connection_time),
-                    encode_state_value(plan.auth_state.accepted_time),
-                    encode_state_value(plan.auth_state.pam_time),
-                    encode_state_value(plan.auth_state.logind_time),
-                ],
+                _ssh_auth_row(plan.auth_state),
                 plan.source_tag,
                 list(completed_phases),
                 encode_state_value(continuation.transaction),
+                *(
+                    [encode_state_value(plan.authoritative_end_plan)]
+                    if plan.authoritative_end_plan is not None
+                    else []
+                ),
             ]
         )
     return rows
+
+
+def _ssh_auth_row(value: object) -> list[object]:
+    """Retain historical Linux rows and encode an explicitly tagged Mac profile."""
+    from evidenceforge.generation.actions.ssh_session import _SshLinuxAuthState, _SshMacAuthState
+
+    if type(value) not in {_SshLinuxAuthState, _SshMacAuthState}:
+        raise CheckpointError("SSH checkpoint authentication profile is unsupported")
+    receiver = value.receiver
+    times = [
+        encode_state_value(time)
+        for time in (
+            receiver.connection_time,
+            receiver.authenticated_at,
+            receiver.session_open_time,
+            receiver.ready_at,
+        )
+    ]
+    if type(value) is _SshLinuxAuthState:
+        return [
+            receiver.responder_pid,
+            receiver.session_id,
+            encode_state_value(value.syslog_seed),
+            *times,
+        ]
+    return [
+        "macos-v3-pty" if value.pty else "macos-v2" if value.owns_posix_session else "macos-v1",
+        receiver.responder_pid,
+        receiver.session_id,
+        times,
+        value.initial_receiver_image,
+        value.receiver_image,
+    ]
+
+
+def _decode_ssh_auth(value: object) -> object:
+    """Decode closed platform profiles without changing existing Linux semantics."""
+    from evidenceforge.generation.actions.ssh_session import (
+        SshReceiverAuthentication,
+        _SshLinuxAuthState,
+        _SshMacAuthState,
+    )
+
+    if type(value) is not list:
+        raise CheckpointCorruptionError("SSH checkpoint authentication profile is malformed")
+    macos = len(value) == 6 and value[0] in ("macos-v1", "macos-v2", "macos-v3-pty")
+    if macos:
+        pid, session_id = value[1:3]
+        if type(value[3]) is not list or len(value[3]) != 4:
+            raise CheckpointCorruptionError("Mac SSH checkpoint authentication times are malformed")
+        raw_times = value[3]
+        seed = None
+    elif len(value) == 7 and type(value[0]) is int:
+        pid, session_id = value[:2]
+        seed = decode_state_value(value[2])
+        if type(seed) is not tuple:
+            raise CheckpointCorruptionError("Linux SSH checkpoint syslog seed is malformed")
+        raw_times = value[3:]
+    else:
+        raise CheckpointCorruptionError("SSH checkpoint authentication profile is unsupported")
+    times = [decode_state_value(time) for time in raw_times]
+    if any(type(time) is not datetime or time.tzinfo is not UTC for time in times):
+        raise CheckpointCorruptionError("SSH checkpoint authentication times changed type")
+    try:
+        receiver = SshReceiverAuthentication(
+            responder_pid=pid,
+            session_id=session_id,
+            connection_time=times[0],
+            authenticated_at=times[1],
+            session_open_time=times[2],
+            ready_at=times[3],
+        )
+        if macos:
+            return _SshMacAuthState(
+                receiver,
+                value[4],
+                value[5],
+                owns_posix_session=value[0] != "macos-v1",
+                pty=value[0] == "macos-v3-pty",
+            )
+        return _SshLinuxAuthState(receiver, seed)
+    except (TypeError, ValueError) as error:
+        raise CheckpointCorruptionError(
+            "SSH checkpoint authentication phases are invalid"
+        ) from error
 
 
 def _decode_ssh_user(value: object) -> object:
@@ -1062,6 +1207,7 @@ def _restore_legacy_ssh_lifecycle(
     from evidenceforge.events.lifecycle import SessionEndPlan
     from evidenceforge.generation.actions.base import ActionAnchor
     from evidenceforge.generation.actions.ssh_session import (
+        SshReceiverAuthentication,
         SshSessionActionBundle,
         SshSessionRequest,
         _SshLinuxAuthState,
@@ -1235,17 +1381,24 @@ def _restore_legacy_ssh_lifecycle(
         or session_identity.object_id != state.session_obj_id
     ):
         raise CheckpointCorruptionError("SSH checkpoint legacy session lost State authority")
-    auth_state = _SshLinuxAuthState(
-        sshd_pid=auth_row[0],
-        logind_session_id=auth_row[1],
-        syslog_seed=auth_seed,
-        connection_time=auth_times[0],
-        accepted_time=auth_times[1],
-        pam_time=auth_times[2],
-        logind_time=auth_times[3],
-    )
+    try:
+        auth_state = _SshLinuxAuthState(
+            receiver=SshReceiverAuthentication(
+                responder_pid=auth_row[0],
+                session_id=auth_row[1],
+                connection_time=auth_times[0],
+                authenticated_at=auth_times[1],
+                session_open_time=auth_times[2],
+                ready_at=auth_times[3],
+            ),
+            syslog_seed=auth_seed,
+        )
+    except (TypeError, ValueError) as error:
+        raise CheckpointCorruptionError(
+            "SSH checkpoint authentication phases are invalid"
+        ) from error
     bundle = SshSessionActionBundle(request=request, executor=generator)
-    event = bundle._build_session_event(state, auth_state)
+    event = bundle._build_session_event(state, auth_state.receiver)
     return close_time, bundle, state, event, auth_state
 
 
@@ -1256,7 +1409,6 @@ def _restore_ssh_lifecycles(generator: ActivityGenerator, rows: object) -> None:
     from evidenceforge.generation.actions.ssh_session import (
         _PreparedSshCloseContinuation,
         _PreparedSshClosePlan,
-        _SshLinuxAuthState,
     )
 
     if type(rows) is not list:
@@ -1274,18 +1426,13 @@ def _restore_ssh_lifecycles(generator: ActivityGenerator, rows: object) -> None:
             continue
         if (
             type(row) is not list
-            or len(row) != 31
+            or len(row) not in {31, 32}
             or type(row[0]) is not str
             or not row[0]
             or row[0] in seen
             or type(row[4]) is not int
             or type(row[17]) is not int
             or type(row[27]) is not list
-            or len(row[27]) != 7
-            or type(row[27][0]) is not int
-            or row[27][0] <= 0
-            or type(row[27][1]) is not int
-            or row[27][1] < 0
             or type(row[28]) is not str
             or not row[28]
             or type(row[29]) is not list
@@ -1295,28 +1442,16 @@ def _restore_ssh_lifecycles(generator: ActivityGenerator, rows: object) -> None:
         seen.add(row[0])
         source_identity = _canonical_process_identity(generator, row[26])
         transaction = decode_state_value(row[30])
-        auth_seed = decode_state_value(row[27][2])
-        auth_times = [decode_state_value(value) for value in row[27][3:]]
+        auth_state = _decode_ssh_auth(row[27])
         times = [decode_state_value(value) for value in row[5:15]]
-        if (
-            type(transaction) is not NetworkTransactionPlan
-            or type(auth_seed) is not tuple
-            or any(type(value) is not datetime or value.tzinfo is not UTC for value in auth_times)
-            or any(
-                value is not None and (type(value) is not datetime or value.tzinfo is not UTC)
-                for value in times
-            )
+        if type(transaction) is not NetworkTransactionPlan or any(
+            value is not None and (type(value) is not datetime or value.tzinfo is not UTC)
+            for value in times
         ):
             raise CheckpointCorruptionError("SSH checkpoint journal row changed type")
-        auth_state = _SshLinuxAuthState(
-            sshd_pid=row[27][0],
-            logind_session_id=row[27][1],
-            syslog_seed=auth_seed,
-            connection_time=auth_times[0],
-            accepted_time=auth_times[1],
-            pam_time=auth_times[2],
-            logind_time=auth_times[3],
-        )
+        authoritative_end_plan = decode_state_value(row[31]) if len(row) == 32 else None
+        if len(row) == 32 and authoritative_end_plan is None:
+            raise CheckpointCorruptionError("SSH authored close journal lacks its end owner")
         plan = _PreparedSshClosePlan(
             continuation_id=row[0],
             username=row[1],
@@ -1347,6 +1482,7 @@ def _restore_ssh_lifecycles(generator: ActivityGenerator, rows: object) -> None:
             source_identity=source_identity,
             auth_state=auth_state,
             source_tag=row[28],
+            authoritative_end_plan=authoritative_end_plan,
         )
         capture = NetworkConnectionIdentityCapture()
         capture.publish(transaction, lifecycle_mode="deferred_session")
@@ -1363,6 +1499,7 @@ def _restore_ssh_lifecycles(generator: ActivityGenerator, rows: object) -> None:
             application_registry_owner=generator._application_channel_registry,
         )
         try:
+            prepared.verify_completed_receiver_startup(generator.state_manager)
             continuation = prepared.bind(transaction)
         except (StateError, TypeError, ValueError) as error:
             raise CheckpointCorruptionError(
@@ -1370,7 +1507,7 @@ def _restore_ssh_lifecycles(generator: ActivityGenerator, rows: object) -> None:
             ) from error
         try:
             for phase in row[29]:
-                prepared._progress._validate_phase(phase)
+                prepared.require_projection_phase(phase)
         except (StateError, TypeError, ValueError) as error:
             raise CheckpointCorruptionError("SSH checkpoint completed phase is invalid") from error
         if len(row[29]) != len(set(row[29])):

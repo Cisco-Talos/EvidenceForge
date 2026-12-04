@@ -269,7 +269,7 @@ files or another installation.
 | Collection/timing | `observation_profiles.yaml`, `timing_profiles.yaml` |
 | Generated identities | `public_identity_profiles.yaml`, `email_background.yaml`, `suspicious_benign.yaml`, `command_parameter_pools.yaml` |
 | SMB provider/process profiles | `smb_profiles.yaml` |
-| SMB corpus defaults | `storage_catalog.yaml`; portable storage vocabulary belongs in a pack |
+| SMB corpus defaults | `storage_catalog.yaml`; automatic `file_size_policy` and native `policy_repository` are separate from portable pack vocabulary |
 
 The config skill's focused references document schemas, merge behavior, and dependencies. Always
 prefer current package data and CLI inventories over copied lists in prose.
@@ -298,3 +298,54 @@ source-code development task with matching tests—not a per-project tuning work
 For Scenario 2.0, effective precedence is packaged defaults, selected industry packs, organization
 pack, project overlay, then scenario-local fields. Peer pack collisions fail deterministically; a
 project overlay cannot change engine-owned safety, evaluation, resource, runtime, or OOB policy.
+
+
+## Mac source and workload configuration
+
+The current source tree's Mac target is macOS 27 arm64 workstations; see the
+[Mac guide](../macos.md) for admitted process/file families and remaining limits.
+Application catalog presence is separate from native startup qualification. Adding a catalog
+entry does not establish its helper graph, launch method, runtime security or descriptors.
+
+Existing activity overlays include `macos_endpoint_security_profiles.yaml`,
+`macos_unified_log_profiles.yaml`, `macos_installed_files.yaml` and
+`macos_execution_metadata.yaml`. They are frozen into resolved inputs and resumes retain
+that captured configuration. Older snapshots do not acquire new file subscriptions or launch
+capabilities just because the installed defaults changed.
+
+The execution profile's `filesystem_workload` controls nominal Code-owned document activity.
+For example, `.eforge/config/activity/macos_execution_metadata.yaml` can reduce its frequency:
+
+```yaml
+filesystem_workload:
+  count_min: 0
+  count_max: 1
+  idle_probability: 0.5
+```
+
+This deep-merges with the packaged profile. The workload still needs an eligible live app and
+session and retains qualified source stat semantics. Count/size/delay bounds and save/cleanup
+probabilities model activity; they do not claim an empirical Code save strategy or APFS
+allocation. No new scenario field or generic native-file conversion is implied. Source/native
+metadata and operation admission are contracts to preserve, not knobs for bypassing unsupported
+facts. Run `uv run eforge validate-config` after overlay edits and validate affected scenarios
+from the same project root.
+
+Successful remote NTLM validation uses optional
+`windows_auth_realism.yaml.success_ntlm_validation` with positive ordered
+`minimum_ms`/`maximum_ms` (defaults 8.0/120.0). The auth family shrinks this
+preferred support inside the actual transport before sampling; missing whole
+subtrees preserve the historical support, while malformed present values fail.
+
+`macos_execution_metadata.yaml.filesystem_root_identity: apfs_presented_root`
+selects the qualified presented `/` inode2 in the canonical directory provider.
+Absent policy retains legacy ordinary-directory allocation; ordinary directories
+and installed files must not alias the reserved identity. This selects a bounded
+root identity, not a full APFS layout or calibrated filesystem history.
+
+`macos_execution_metadata.yaml.native_generation_history: posix_hidden_births`
+resolves native audit generations from canonical fork/exec chronology plus the
+existing modeled POSIX hidden-birth count since each host boot. It does not add
+random gaps or infer hidden exec counts. Missing policy keeps legacy dense
+resolution. Native ES and eCAR share the map; source filtering never allocates
+generations. This is modeled history, not a calibrated kernel workload.

@@ -37,7 +37,7 @@ import os
 import re
 import tempfile
 from collections import deque
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from pathlib import Path
@@ -45,6 +45,7 @@ from threading import RLock
 from typing import Any, cast
 from weakref import ReferenceType, ref
 
+from evidenceforge._windows_paths import filesystem_path
 from evidenceforge.events.base import CanonicalOccurrence
 from evidenceforge.events.network import (
     NatSensorObservation,
@@ -59,6 +60,7 @@ from evidenceforge.formats.format_def import (
     FormatDefinition,
     OutputTemplate,
 )
+from evidenceforge.generation.asa_semantics import asa_connection_direction, asa_tcp_close_reason
 from evidenceforge.generation.emitters.base import ExactPublicationError, fsync_directory
 from evidenceforge.generation.emitters.sorted_writer import ExternalSortedLineWriter
 from evidenceforge.generation.emitters.syslog_family import (
@@ -499,6 +501,7 @@ class CiscoAsaEmitter(SensorMultiplexEmitter):
         self._sensor_security_levels: dict[str, dict[str, int]] = {}
         # VIP→real_ip for interface resolution (set by emitter_setup)
         self._vip_to_real_ip: dict[str, str] = {}
+        self.physical_interfaces: Callable[[str, str, str], tuple[str, str]] | None = None
         # Threat detection: per-(sensor, src_ip) deny rate tracking
         self._deny_timestamps: dict[tuple[str, str], deque[datetime]] = {}
         self._last_alert_time: dict[tuple[str, str], datetime | None] = {}
@@ -527,7 +530,7 @@ class CiscoAsaEmitter(SensorMultiplexEmitter):
 
         builds: dict[str, list[tuple[int, Any, int, int]]] = {}
         for writer in self._writers.values():
-            path = writer.output_path
+            path = filesystem_path(writer.output_path)
             if not path.exists():
                 continue
             year = self._source_year(path)
@@ -560,11 +563,12 @@ class CiscoAsaEmitter(SensorMultiplexEmitter):
         if self._connection_ids_finalized or self._final_connection_id_replacements is not None:
             raise RuntimeError("Cisco ASA checkpoint restore requires unfinalized emitter state")
         for path in paths:
+            path = filesystem_path(path)
             lines = path.read_text(encoding="utf-8").splitlines()
             ordered = sorted(lines, key=_cisco_asa_sort_key)
             if lines != ordered:
                 descriptor, raw_pending = tempfile.mkstemp(
-                    prefix=f".{path.name}.",
+                    prefix=".efasa-",
                     suffix=".asa-order",
                     dir=path.parent,
                 )
@@ -600,7 +604,7 @@ class CiscoAsaEmitter(SensorMultiplexEmitter):
             self._final_connection_id_replacements = self._build_final_connection_id_replacements()
         replacements = self._final_connection_id_replacements
         for writer in self._writers.values():
-            path = writer.output_path
+            path = filesystem_path(writer.output_path)
             if not path.exists():
                 continue
             changed = False
@@ -624,7 +628,7 @@ class CiscoAsaEmitter(SensorMultiplexEmitter):
             if not changed:
                 continue
             descriptor, raw_pending = tempfile.mkstemp(
-                prefix=f".{path.name}.",
+                prefix=".efasa-",
                 suffix=".connection-ids",
                 dir=path.parent,
             )
@@ -717,7 +721,13 @@ class CiscoAsaEmitter(SensorMultiplexEmitter):
         return 1_000_000 + int.from_bytes(compatibility_digest[:8], "big") % 999_000_000
 
     @staticmethod
-    def _compatibility_teardown_plan(net: Any, protocol: str) -> tuple[str, float]:
+    def _compatibility_teardown_plan(
+        net: Any,
+        protocol: str,
+        source: str = "",
+        destination: str = "",
+        security_levels: Mapping[str, int] | None = None,
+    ) -> tuple[str, float]:
         """Project legacy direct-emitter calls without per-flow random synthesis."""
 
         if protocol != "tcp":
@@ -726,13 +736,12 @@ class CiscoAsaEmitter(SensorMultiplexEmitter):
         payload_bytes = (getattr(net, "orig_bytes", 0) or 0) + (getattr(net, "resp_bytes", 0) or 0)
         if state in {"S0", "S1", "SH", "SHR"} and payload_bytes == 0:
             return "SYN Timeout", 30.0
-        if state in {"REJ", "RSTO"}:
-            return "TCP Reset-O", float(getattr(net, "duration", None) or 0)
-        if state == "RSTR":
-            return "TCP Reset-I", float(getattr(net, "duration", None) or 0)
-        if state == "OTH":
-            return "TCP Reset-O", float(getattr(net, "duration", None) or 0)
-        return "TCP FINs", float(getattr(net, "duration", None) or 0)
+        return (
+            asa_tcp_close_reason(
+                state, getattr(net, "history", "") or "", source, destination, security_levels or {}
+            ),
+            float(getattr(net, "duration", None) or 0),
+        )
 
     def _resolve_interface(self, ip: str, sensor_hostname: str) -> str:
         """Resolve an IP address to an ASA interface name.
@@ -791,10 +800,13 @@ class CiscoAsaEmitter(SensorMultiplexEmitter):
 
     def can_handle(self, event: CanonicalOccurrence) -> bool:
         """Handle all connection events with network context."""
-        return (
-            event.event_type in self._supported_types
-            and event.network is not None
-            and not event.network.application_layer_only
+        from evidenceforge.events.evidence_source_rules import (
+            semantic_source_admission,
+            source_admission_facts,
+        )
+
+        return event.event_type in self._supported_types and semantic_source_admission(
+            "cisco_asa", str(event.event_type), source_admission_facts(event)
         )
 
     def _route_projection(
@@ -815,8 +827,17 @@ class CiscoAsaEmitter(SensorMultiplexEmitter):
             projected_network = _AsaNetworkProjection.from_observation(network, observation)
         src_interface = self._resolve_interface(projected_network.src_ip, sensor_hostname)
         dst_interface = self._resolve_interface(projected_network.dst_ip, sensor_hostname)
+        if self.physical_interfaces is not None:
+            src_interface, dst_interface = self.physical_interfaces(
+                sensor_hostname, network.src_ip, network.dst_ip
+            )
         firewall = event.firewall
-        if firewall is not None:
+        if firewall is not None and (
+            self.physical_interfaces is None
+            or not firewall.enforcing_entities
+            or sensor_hostname.casefold()
+            in {name.casefold() for name in firewall.enforcing_entities}
+        ):
             src_interface = firewall.src_interface or src_interface
             dst_interface = firewall.dst_interface or dst_interface
         return _AsaRouteProjection(
@@ -855,6 +876,7 @@ class CiscoAsaEmitter(SensorMultiplexEmitter):
                 return
             sensor_hosts = self._sensor_hostnames or [""]
 
+        echo_reference = net.icmp_echo_reference if protocol == "icmp" else 0
         for sensor_hostname in sensor_hosts:
             observation = observations.get(sensor_hostname)
             route = self._route_projection(event, sensor_hostname, observation)
@@ -867,7 +889,11 @@ class CiscoAsaEmitter(SensorMultiplexEmitter):
             nat_view = route.nat
             fw_hostname = sensor_hostname or "fw01"
 
-            if is_deny:
+            if is_deny and (
+                self.physical_interfaces is None
+                or not fw.enforcing_entities
+                or sensor_hostname.casefold() in {name.casefold() for name in fw.enforcing_entities}
+            ):
                 if self._should_suppress_outside_private_deny(
                     sensor_net, src_iface, dst_iface, sensor_hostname
                 ):
@@ -882,6 +908,14 @@ class CiscoAsaEmitter(SensorMultiplexEmitter):
                     fw_hostname,
                 )
             else:
+                icmp_endpoints = ""
+                if protocol == "icmp":
+                    icmp_endpoints = self._icmp_connection_endpoints(
+                        sensor_net,
+                        self._connection_direction(src_iface, dst_iface, sensor_hostname),
+                        nat_view,
+                        echo_reference,
+                    )
                 conn_id = (
                     fw.connection_id
                     if fw is not None and fw.connection_id > 0
@@ -910,6 +944,7 @@ class CiscoAsaEmitter(SensorMultiplexEmitter):
                     sensor_hostname,
                     fw_hostname,
                     nat_view,
+                    icmp_endpoints=icmp_endpoints,
                 )
                 teardown_emitted = self._emit_teardown(
                     sensor_timestamp,
@@ -922,6 +957,7 @@ class CiscoAsaEmitter(SensorMultiplexEmitter):
                     fw_hostname,
                     observation,
                     nat_view,
+                    icmp_endpoints=icmp_endpoints,
                 )
                 if nat_view is not None and nat_view.nat_type != "static":
                     if teardown_emitted:
@@ -982,6 +1018,25 @@ class CiscoAsaEmitter(SensorMultiplexEmitter):
             )
         return None
 
+    @staticmethod
+    def _icmp_connection_endpoints(
+        net: Any,
+        direction: str,
+        nat: NatSensorObservation | None,
+        echo_reference: int,
+    ) -> str:
+        """Render one ASA ICMP endpoint view shared by build and teardown."""
+
+        foreign_ip, internal_ip = (
+            (net.src_ip, net.dst_ip) if direction == "inbound" else (net.dst_ip, net.src_ip)
+        )
+        global_ip = nat.global_ip if nat is not None else internal_ip
+        local_ip = nat.local_ip if nat is not None else internal_ip
+        return (
+            f"faddr {foreign_ip}/{echo_reference} gaddr {global_ip}/0 laddr {local_ip}/0 "
+            f"type {net.dst_port or 8} code 0"
+        )
+
     def _emit_built(
         self,
         timestamp: datetime,
@@ -993,27 +1048,15 @@ class CiscoAsaEmitter(SensorMultiplexEmitter):
         sensor_hostname: str,
         fw_hostname: str,
         nat: NatSensorObservation | None,
+        *,
+        icmp_endpoints: str,
     ) -> None:
         """Emit a Built connection record (302013/302015/302020)."""
         direction = self._connection_direction(src_iface, dst_iface, sensor_hostname)
 
         if protocol == "icmp":
             msg_id = 302020
-            icmp_type = net.dst_port if net.dst_port else 8  # Default echo request
-            if direction == "inbound":
-                foreign_ip = net.src_ip
-                global_ip = nat.global_ip if nat is not None else net.dst_ip
-                local_ip = nat.local_ip if nat is not None else net.dst_ip
-            else:
-                foreign_ip = net.dst_ip
-                global_ip = nat.global_ip if nat is not None else net.src_ip
-                local_ip = nat.local_ip if nat is not None else net.src_ip
-            message = (
-                f"Built {direction} ICMP connection for faddr "
-                f"{foreign_ip}/{icmp_type} "
-                f"gaddr {global_ip}/0 "
-                f"laddr {local_ip}/0"
-            )
+            message = f"Built {direction} ICMP connection for {icmp_endpoints}"
         else:
             msg_id = 302013 if protocol == "tcp" else 302015
             proto_upper = protocol.upper()
@@ -1030,12 +1073,17 @@ class CiscoAsaEmitter(SensorMultiplexEmitter):
                 mapped_src_ip, mapped_src_port = nat.global_ip, nat.global_port
             else:
                 mapped_src_ip, mapped_src_port = net.src_ip, net.src_port
+            originator = (
+                f"{src_iface}:{net.src_ip}/{net.src_port} ({mapped_src_ip}/{mapped_src_port})"
+            )
+            responder = (
+                f"{dst_iface}:{display_dst_ip}/{display_dst_port} ({paren_dst_ip}/{paren_dst_port})"
+            )
+            foreign, local = (
+                (originator, responder) if direction == "inbound" else (responder, originator)
+            )
             message = (
-                f"Built {direction} {proto_upper} connection {conn_id} for "
-                f"{src_iface}:{net.src_ip}/{net.src_port} "
-                f"({mapped_src_ip}/{mapped_src_port}) to "
-                f"{dst_iface}:{display_dst_ip}/{display_dst_port} "
-                f"({paren_dst_ip}/{paren_dst_port})"
+                f"Built {direction} {proto_upper} connection {conn_id} for {foreign} to {local}"
             )
 
         event_data = {
@@ -1061,6 +1109,8 @@ class CiscoAsaEmitter(SensorMultiplexEmitter):
         fw_hostname: str,
         observation: Any | None = None,
         nat: NatSensorObservation | None = None,
+        *,
+        icmp_endpoints: str,
     ) -> bool:
         """Emit a Teardown connection record (302014/302016/302021)."""
         if observation is not None and not observation.firewall_teardown_observed:
@@ -1070,29 +1120,20 @@ class CiscoAsaEmitter(SensorMultiplexEmitter):
             teardown_ts = observation.firewall_teardown_time
             duration_seconds = max(0.0, (teardown_ts - timestamp).total_seconds())
         else:
-            reason, duration_seconds = self._compatibility_teardown_plan(net, protocol)
+            reason, duration_seconds = self._compatibility_teardown_plan(
+                net,
+                protocol,
+                src_iface,
+                dst_iface,
+                self._sensor_security_levels.get(sensor_hostname, {}),
+            )
             teardown_ts = timestamp + timedelta(seconds=duration_seconds)
         duration = self._format_duration(duration_seconds)
         total_bytes = self._teardown_byte_count(net, protocol, conn_id)
 
         if protocol == "icmp":
             msg_id = 302021
-            icmp_type = net.dst_port if net.dst_port else 8
-            direction = self._connection_direction(src_iface, dst_iface, sensor_hostname)
-            if direction == "inbound":
-                foreign_ip = net.src_ip
-                global_ip = nat.global_ip if nat is not None else net.dst_ip
-                local_ip = nat.local_ip if nat is not None else net.dst_ip
-            else:
-                foreign_ip = net.dst_ip
-                global_ip = nat.global_ip if nat is not None else net.src_ip
-                local_ip = nat.local_ip if nat is not None else net.src_ip
-            message = (
-                f"Teardown ICMP connection for faddr "
-                f"{foreign_ip}/{icmp_type} "
-                f"gaddr {global_ip}/0 "
-                f"laddr {local_ip}/0"
-            )
+            message = f"Teardown ICMP connection for {icmp_endpoints}"
         else:
             msg_id = 302014 if protocol == "tcp" else 302016
             proto_upper = protocol.upper()
@@ -1100,10 +1141,14 @@ class CiscoAsaEmitter(SensorMultiplexEmitter):
             is_inbound_nat = nat is not None and nat.direction == "destination"
             td_dst_ip = nat.local_ip if is_inbound_nat else net.dst_ip
             td_dst_port = nat.local_port if is_inbound_nat else net.dst_port
+            direction = self._connection_direction(src_iface, dst_iface, sensor_hostname)
+            originator = f"{src_iface}:{net.src_ip}/{net.src_port}"
+            responder = f"{dst_iface}:{td_dst_ip}/{td_dst_port}"
+            foreign, local = (
+                (originator, responder) if direction == "inbound" else (responder, originator)
+            )
             message = (
-                f"Teardown {proto_upper} connection {conn_id} for "
-                f"{src_iface}:{net.src_ip}/{net.src_port} to "
-                f"{dst_iface}:{td_dst_ip}/{td_dst_port} "
+                f"Teardown {proto_upper} connection {conn_id} for {foreign} to {local} "
                 f"duration {duration} bytes {total_bytes}"
             )
             if reason:
@@ -1129,15 +1174,9 @@ class CiscoAsaEmitter(SensorMultiplexEmitter):
     ) -> str:
         """Return ASA direction from the initiating interface security relationship."""
 
-        configured = self._sensor_security_levels.get(sensor_hostname, {})
-        conventional = {"outside": 0, "dmz": 50, "inside": 100}
-        src_level = configured.get(src_iface, conventional.get(src_iface.lower()))
-        dst_level = configured.get(dst_iface, conventional.get(dst_iface.lower()))
-        if src_level is not None and dst_level is not None and src_level != dst_level:
-            return "inbound" if src_level < dst_level else "outbound"
-        # Preserve compatibility for custom and same-security interfaces whose
-        # relationship was not declared.
-        return "inbound" if src_iface.lower() == "outside" else "outbound"
+        return asa_connection_direction(
+            src_iface, dst_iface, self._sensor_security_levels.get(sensor_hostname, {})
+        )
 
     def _emit_deny(
         self,

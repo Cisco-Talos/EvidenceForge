@@ -21,8 +21,9 @@ from dataclasses import asdict, dataclass
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
-from evidenceforge.generation.state_manager import StateManager
+from evidenceforge.generation.state_manager import _WINDOWS_PID_MAX, StateManager
 from evidenceforge.utils.paths import safe_write_text
+from evidenceforge.utils.windows_ids import sysmon_provider_ids
 
 _DURATIONS_HOURS = (24, 7 * 24, 30 * 24)
 _RETENTION_HOURS_WITH_BOUNDARY = 49
@@ -170,9 +171,16 @@ def _run_duration(duration_hours: int, processes_per_hour: int) -> DurationResul
         for key in ("open_allocations", "open_ordinals", "transient_reservations")
     ):
         raise RuntimeError(f"Allocator open-window state did not seal: {allocator_census}")
-    if allocator_census["candidate_probes"] != allocator_census["allocations"]:
+    # Each Windows cursor can encounter each persistent provider reservation once per sweep.
+    provider_probe_budget = sum(
+        len(sysmon_provider_ids(hostname).reserved) * (1 + position // _WINDOWS_PID_MAX)
+        for hostname, position in state._pid_counters.items()
+        if state._pid_os[hostname] == "windows"
+    )
+    extra_probes = allocator_census["candidate_probes"] - allocator_census["allocations"]
+    if not 0 <= extra_probes <= provider_probe_budget:
         raise RuntimeError(
-            f"Allocator probe work grew despite no live collisions: {allocator_census}"
+            f"Allocator probe work exceeded the provider reservation budget: {allocator_census}"
         )
 
     final_window = hour_costs[-min(24, len(hour_costs)) :]

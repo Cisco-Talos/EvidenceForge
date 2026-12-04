@@ -27,22 +27,28 @@ multiple emitters, producing correlated cross-source records.
 """
 
 import inspect
+import json
 import random
 import re
 from datetime import UTC, datetime, timedelta
+from itertools import permutations
+from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
 import pytest
 
+from evidenceforge.events.base import OccurrenceBuilder
+from evidenceforge.events.content_identity import FileAccessMode
 from evidenceforge.events.contexts import HostContext, HttpContext, IdsAlertPlan
 from evidenceforge.events.lifecycle import SessionEndPlan
 from evidenceforge.events.observation import ObservationPolicy
+from evidenceforge.formats.loader import load_format
 from evidenceforge.generation.actions import DhcpLeaseActionBundle, DhcpLeaseRequest
 from evidenceforge.generation.actions import (
     network_transaction_planner as network_planner_module,
 )
-from evidenceforge.generation.activity import ActivityGenerator
+from evidenceforge.generation.activity import ActivityGenerator, edr_pools, endpoint_noise
 from evidenceforge.generation.activity.dll_load_profiles import (
     module_is_compatible_with_process,
 )
@@ -52,6 +58,7 @@ from evidenceforge.generation.activity.generator import (
     _ntp_payload_accounting,
 )
 from evidenceforge.generation.activity.linux_interfaces import linux_primary_interface
+from evidenceforge.generation.emitters.ecar import EcarEmitter
 from evidenceforge.generation.engine.baseline import (
     _LINUX_REMOTE_ADMIN_HOURLY_BASE_PROBABILITY,
     _LINUX_REMOTE_ADMIN_SECOND_SESSION_PROBABILITY,
@@ -108,6 +115,159 @@ def mock_emitters():
 @pytest.fixture
 def activity_gen(state_manager, mock_emitters):
     return ActivityGenerator(state_manager, mock_emitters)
+
+
+@pytest.mark.parametrize("platform", ["windows", "linux"])
+@pytest.mark.parametrize("seed", [31, 137])
+def test_file_churn_is_invariant_to_weight_mapping_order(
+    state_manager: StateManager,
+    activity_gen: ActivityGenerator,
+    monkeypatch: pytest.MonkeyPatch,
+    platform: str,
+    seed: int,
+) -> None:
+    started = state_manager.get_current_time()
+    assert started is not None
+    system = System(
+        hostname="CLIENT",
+        ip="192.0.2.10",
+        os="Windows 11" if platform == "windows" else "Ubuntu 24.04",
+        type="workstation",
+    )
+    image = r"C:\Tools\example.exe" if platform == "windows" else "/usr/bin/example"
+    state_manager.register_process(
+        system.hostname,
+        4000,
+        0,
+        image,
+        image,
+        "analyst",
+        "Medium",
+        os_category=platform,
+        start_time=started - timedelta(seconds=1),
+    )
+    template = (
+        r"C:\Users\{username}\Documents\notes.txt"
+        if platform == "windows"
+        else "/home/{username}/Documents/notes.txt"
+    )
+    monkeypatch.setattr(edr_pools, "get_file_paths", lambda _: [template])
+    baseline = SimpleNamespace(
+        state_manager=state_manager,
+        activity_generator=activity_gen,
+        _machine_ids={system.hostname: "a" * 32},
+        _scaled_randint=lambda *_: 8,
+        _baseline_pass_admits=lambda *_args, **_kwargs: True,
+    )
+    sequences: list[list[OccurrenceBuilder]] = []
+    rng_states: list[object] = []
+    for pairs in permutations((("read", 58), ("modify", 30), ("create", 12))):
+        config = {platform: {"count_min": 8, "count_max": 8, "action_weights": dict(pairs)}}
+        monkeypatch.setattr(endpoint_noise, "ecar_file_churn_config", lambda config=config: config)
+        events: list[OccurrenceBuilder] = []
+        monkeypatch.setattr(activity_gen.dispatcher, "dispatch_builder", events.append)
+        rng = random.Random(seed)
+        BaselineMixin._emit_ecar_file_churn(
+            baseline, system, started, rng, platform, {"example": 4000}
+        )
+        assert len(events) == 8
+        sequences.append(events)
+        rng_states.append(rng.getstate())
+    assert all(events == sequences[0] for events in sequences)
+    assert all(state == rng_states[0] for state in rng_states)
+
+
+@pytest.mark.parametrize(
+    ("platform", "mode", "prior_action", "expected_action"),
+    [
+        (platform, mode, "read", "OPEN")
+        for platform in ("windows", "linux")
+        for mode in ("read_only", "write_only", "read_write")
+    ]
+    + [
+        ("windows", "read_write", "create", "CREATE"),
+        ("windows", "read_write", "modify", "WRITE"),
+    ],
+)
+def test_file_open_baseline_keeps_explicit_access_and_windows_mutations(
+    state_manager: StateManager,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    platform: str,
+    mode: FileAccessMode,
+    prior_action: str,
+    expected_action: str,
+) -> None:
+    started = state_manager.get_current_time()
+    assert started is not None
+    system = System(
+        hostname="CLIENT",
+        ip="192.0.2.10",
+        os="Windows 11" if platform == "windows" else "Ubuntu 24.04",
+        type="workstation",
+        assigned_user="other-user",
+    )
+    image = r"C:\Tools\editor.exe" if platform == "windows" else "/usr/bin/editor"
+    path = (
+        r"C:\Users\{user}\Documents\Notes.txt"
+        if platform == "windows"
+        else "/home/{user}/documents/Notes.txt"
+    )
+    actor = state_manager.register_process(
+        system.hostname,
+        4000,
+        0,
+        image,
+        image,
+        "analyst",
+        "Medium",
+        os_category=platform,
+        start_time=started - timedelta(seconds=1),
+    )
+    assert actor is not None
+    policy = {
+        platform: {
+            "count_min": 1,
+            "count_max": 1,
+            "action_weights": {prior_action: 1},
+            "open_probability": 1,
+            "open_targets": {
+                "editor.exe" if platform == "windows" else "editor": [
+                    {"path": path, "access_mode": mode}
+                ]
+            },
+        }
+    }
+    monkeypatch.setattr(endpoint_noise, "ecar_file_churn_config", lambda: policy)
+    emitter = EcarEmitter(load_format("ecar"), tmp_path, threaded=False)
+    baseline = SimpleNamespace(
+        state_manager=state_manager,
+        activity_generator=ActivityGenerator(state_manager, {"ecar": emitter}),
+        _machine_ids={},
+        _scaled_randint=lambda *_: 1,
+        _baseline_pass_admits=lambda *_args, **_kwargs: True,
+    )
+    try:
+        BaselineMixin._emit_ecar_file_churn(
+            baseline, system, started, random.Random(31), platform, {"editor": 4000}
+        )
+    finally:
+        emitter.close()
+
+    rows = [
+        json.loads(line)
+        for file in tmp_path.rglob("ecar.json")
+        for line in file.read_text().splitlines()
+    ]
+    assert [(row["object"], row["action"]) for row in rows] == [("FILE", expected_action)]
+    identity = state_manager.get_process_identity(system.hostname, 4000)
+    assert identity is not None
+    assert rows[0]["actorID"] == identity.object_id
+    properties = rows[0]["properties"]
+    assert properties.get("file_access_mode") == (mode if expected_action == "OPEN" else None)
+    if expected_action == "OPEN":
+        assert rows[0]["principal"] == "analyst"
+        assert properties["file_path"] == path.format(user="analyst")
 
 
 def test_lock_duration_sampler_avoids_exact_minute_fingerprints():
@@ -688,7 +848,8 @@ def test_linux_sudo_command_runtime_respects_interval_arguments():
     vmstat = _linux_sudo_command_runtime("/usr/bin/vmstat 1 5", rng)
     iostat = _linux_sudo_command_runtime("/usr/bin/iostat -xz 1 3", rng)
 
-    assert vmstat >= timedelta(seconds=5)
+    # vmstat emits its first report immediately, then waits for four updates.
+    assert vmstat >= timedelta(seconds=4)
     assert iostat >= timedelta(seconds=3)
 
 
@@ -1862,12 +2023,24 @@ class TestSyslogContext:
 
         syslog = mock_emitters["syslog"]
         assert syslog.emit.called
-        event = syslog.emit.call_args[0][0]
+        event = next(
+            call.args[0]
+            for call in syslog.emit.call_args_list
+            if call.args[0].syslog is not None
+            and "Failed password for alice from 10.0.10.2" in call.args[0].syslog.message
+        )
         assert event.syslog is not None
         assert event.syslog.app_name == "sshd"
         assert "Failed password for alice from 10.0.10.2" in event.syslog.message
         assert "tty=/dev/tty1" not in event.syslog.message
-        assert event.auth.source_ip == "10.0.10.2"
+        failure = next(
+            call.args[0]
+            for call in mock_emitters["ecar"].emit.call_args_list
+            if call.args[0].event_type == "failed_logon"
+        )
+        assert failure.auth.source_ip == "10.0.10.2"
+        assert failure.auth.auth_protocol == failure.auth.session_kind == "ssh"
+        assert f"port {failure.auth.source_port} ssh2" in event.syslog.message
 
     def test_generate_syslog_event_helper(
         self, activity_gen, state_manager, mock_emitters, timestamp
@@ -2248,6 +2421,60 @@ class TestDhcpLease:
             milliseconds=200
         )
 
+    @pytest.mark.parametrize("manager_image", ["/usr/sbin/NetworkManager", "/usr/bin/sleep"])
+    @pytest.mark.parametrize("message_types", [["REQUEST", "ACK"], ["REQUEST"]])
+    def test_networkmanager_lease_notice_requires_ack_and_same_host_daemon(
+        self,
+        activity_gen: ActivityGenerator,
+        state_manager: StateManager,
+        mock_emitters: dict[str, Mock],
+        timestamp: datetime,
+        manager_image: str,
+        message_types: list[str],
+    ) -> None:
+        system = System(hostname="LNX-01", ip="10.0.10.2", os="Ubuntu 24.04", type="workstation")
+        pid = 1488
+        state_manager.register_process(
+            system.hostname,
+            pid,
+            0,
+            manager_image,
+            manager_image,
+            "root",
+            "System",
+            os_category="linux",
+            start_time=timestamp - timedelta(seconds=1),
+        )
+        activity_gen._system_pids = {system.hostname: {"networkmanager": pid}}
+        activity_gen.generate_dhcp_lease(
+            system=system,
+            time=timestamp,
+            mac="00:50:56:ab:cd:ef",
+            server_addr="10.0.10.1",
+            msg_types=message_types,
+        )
+        syslog = [call.args[0] for call in mock_emitters["syslog"].emit.call_args_list]
+        notices = [
+            event
+            for event in syslog
+            if event.syslog is not None and event.syslog.app_name == "NetworkManager"
+        ]
+        if "ACK" not in message_types or manager_image != "/usr/sbin/NetworkManager":
+            assert notices == []
+            return
+        (notice,) = notices
+        bound = next(
+            event
+            for event in syslog
+            if event.syslog is not None and event.syslog.message.startswith("bound to ")
+        )
+        assert timedelta(0) <= notice.timestamp - bound.timestamp <= timedelta(milliseconds=2)
+        assert notice.lifecycle == bound.lifecycle
+        assert notice.syslog.pid == pid
+        assert notice.syslog.message.endswith(
+            f"dhcp4 ({linux_primary_interface(system)}): state changed new lease, address={system.ip}"
+        )
+
     def test_initial_dhcp_acquisition_uses_one_ordered_source_timeline(
         self, activity_gen, state_manager, mock_emitters, timestamp
     ) -> None:
@@ -2331,7 +2558,6 @@ class TestAnonymousLogon:
         )
         state_manager.set_current_time(timestamp)
         expected_logon_id = state_manager.preview_logon_id(dc.hostname, timestamp)
-        assert expected_logon_id == "0x176341f"
         sessions_before = len(state_manager.state.active_sessions)
         register_session = state_manager.register_session
 

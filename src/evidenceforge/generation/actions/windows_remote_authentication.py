@@ -23,6 +23,8 @@ from evidenceforge.generation.actions.network_connection import (
     NetworkConnectionRequest,
 )
 from evidenceforge.generation.activity.windows_auth_realism import (
+    REMOTE_AUTH_FAILURE_MINIMUM_TAIL_SECONDS,
+    remote_auth_transport_config,
     sample_remote_auth_transport_duration,
 )
 from evidenceforge.generation.baseline_timing import BaselineTimingPlanner
@@ -209,6 +211,7 @@ class WindowsRemoteAuthenticationPlanner:
         )
         rng = random.Random(seed)
         timing = self._timing_planner()
+        payload = None
         if request.outcome == "success":
             start_gap_seconds = timing.right_skew_seconds(
                 relationship_key="windows.remote_auth.transport_lead",
@@ -248,10 +251,12 @@ class WindowsRemoteAuthenticationPlanner:
                 rng=rng,
                 timing_runtime=timing.runtime,
                 stable_id=request.stable_id,
+                minimum_seconds=start_gap_seconds + REMOTE_AUTH_FAILURE_MINIMUM_TAIL_SECONDS,
             )
             conn_state = rng.choices(["SF", "RSTR"], weights=[70, 30], k=1)[0]
-            orig_bytes = rng.randint(120, 900)
-            resp_bytes = rng.randint(0, 500)
+            payload = remote_auth_transport_config().failure_payloads.get(request.destination_port)
+            orig_bytes = rng.randint(*(payload.originator_bytes if payload else (120, 900)))
+            resp_bytes = rng.randint(*(payload.responder_bytes if payload else (0, 500)))
 
         started_at = request.time - timedelta(seconds=start_gap_seconds)
         service = {
@@ -275,6 +280,7 @@ class WindowsRemoteAuthenticationPlanner:
             conn_state=conn_state,
             parent_action_group_id=request.stable_id,
             preserve_start_time=True,
+            completed_tcp_exchange=payload is not None,
             source="windows_remote_authentication",
         )
 

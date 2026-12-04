@@ -1,0 +1,48 @@
+{
+  "loop-68": {
+    "starttls": {
+      "flows": 50,
+      "responder_four_packets": 7,
+      "insufficient_orig_packets": 50,
+      "insufficient_resp_packets": 50,
+      "bad_orig_ip_bytes": 0,
+      "bad_resp_ip_bytes": 0
+    },
+    "plaintext": {
+      "flows": 20,
+      "responder_four_packets": 7,
+      "insufficient_orig_packets": 2,
+      "insufficient_resp_packets": 20,
+      "bad_orig_ip_bytes": 0,
+      "bad_resp_ip_bytes": 0
+    }
+  },
+  "loop-69": {
+    "starttls": {
+      "flows": 49,
+      "responder_four_packets": 0,
+      "insufficient_orig_packets": 0,
+      "insufficient_resp_packets": 0,
+      "bad_orig_ip_bytes": 0,
+      "bad_resp_ip_bytes": 0
+    },
+    "plaintext": {
+      "flows": 20,
+      "responder_four_packets": 0,
+      "insufficient_orig_packets": 0,
+      "insufficient_resp_packets": 0,
+      "bad_orig_ip_bytes": 0,
+      "bad_resp_ip_bytes": 0
+    }
+  },
+  "shared_no_gap_flows": {
+    "total": 69,
+    "changed": 69,
+    "changed_fields": {
+      "resp_ip_bytes": 69,
+      "orig_ip_bytes": 50,
+      "resp_pkts": 69,
+      "orig_pkts": 51
+    }
+  }
+}

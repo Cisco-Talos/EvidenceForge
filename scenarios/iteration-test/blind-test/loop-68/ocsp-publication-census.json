@@ -1,0 +1,74 @@
+{
+  "loop-67": {
+    "pre_16_utc_this_update_hours": {
+      "2026-11-02 11": 54
+    },
+    "post_16_utc_this_update_hours": {
+      "2026-11-02 15": 68
+    },
+    "observations": 122,
+    "distinct_status_objects": 74,
+    "issuer_count": 10,
+    "invalid_visible_intervals": 0,
+    "this_update_hours_per_issuer": [
+      1,
+      2,
+      2,
+      2,
+      2,
+      2,
+      2,
+      2,
+      2,
+      2
+    ]
+  },
+  "loop-68": {
+    "pre_16_utc_this_update_hours": {
+      "2026-11-02 12": 14,
+      "2026-11-02 11": 20,
+      "2026-11-02 09": 2,
+      "2026-11-02 10": 6,
+      "2026-11-02 13": 14,
+      "2026-11-02 14": 1
+    },
+    "post_16_utc_this_update_hours": {
+      "2026-11-02 12": 1,
+      "2026-11-02 16": 14,
+      "2026-11-02 15": 31,
+      "2026-11-02 13": 12,
+      "2026-11-02 11": 1,
+      "2026-11-02 14": 12,
+      "2026-11-02 17": 1
+    },
+    "observations": 129,
+    "distinct_status_objects": 80,
+    "issuer_count": 10,
+    "invalid_visible_intervals": 0,
+    "this_update_hours_per_issuer": [
+      1,
+      2,
+      2,
+      2,
+      3,
+      3,
+      4,
+      4,
+      4,
+      5
+    ]
+  },
+  "shared_observation_field_changes": {
+    "nextUpdate": 118,
+    "thisUpdate": 118,
+    "ts": 118
+  },
+  "shared_observations": 118,
+  "removed_observations": 4,
+  "added_observations": 11,
+  "shared_observation_timestamp_shift_ms": {
+    "minimum": -199.800014,
+    "median": -0.701427,
+    "maximum": 197.082996
+  }
+}

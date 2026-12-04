@@ -119,6 +119,40 @@ def test_system_dhcp_authored_lease_skips_remaining_host_families(
     assert baseline._dhcp_lease_state[system.hostname]["next_renewal"] == authored_time.timestamp()
 
 
+@pytest.mark.parametrize("needs_tgt", [False, True])
+def test_dc_authentication_plans_as_transport_only_when_cache_requires_it(
+    needs_tgt: bool,
+) -> None:
+    baseline, activity, _state, _linux = _minimal_linux_system_traffic(
+        _WINDOW_START + timedelta(hours=2)
+    )
+    client = System(hostname="WKS-01", ip="10.0.0.25", os="Windows 11", type="workstation")
+    dc = System(
+        hostname="DC-01", ip="10.0.0.10", os="Windows Server 2022", type="domain_controller"
+    )
+    baseline.scenario.environment.systems = [client, dc]
+    baseline._system_pids = {client.hostname: {"lsass": 500}}
+    baseline._activity_multiplier = lambda *_args: 1.0
+    baseline._baseline_network_close_bound_seconds = lambda **kwargs: kwargs[
+        "requested_duration_max"
+    ]
+    activity._should_emit_visible_kerberos_tgt.return_value = needs_tgt
+
+    baseline._generate_system_dc_authentication(
+        current_hour=_WINDOW_START,
+        dc_hostnames=[dc.hostname],
+        dc_ips=[dc.ip],
+        rng=random.Random(22),
+    )
+
+    modes = [
+        call.kwargs["kerberos_audit_mode"] for call in activity.generate_connection.call_args_list
+    ]
+    assert "tgs" in modes
+    assert ("tgt" in modes) is needs_tgt
+    assert activity._should_emit_visible_kerberos_tgt.called
+
+
 @pytest.mark.parametrize(
     "layout", ("two", "reversed", "windows-last", "single", "windows-only", "empty")
 )
@@ -396,7 +430,7 @@ def test_terminal_network_admission_census_has_no_unreviewed_canonical_only_owne
         owner for owner, _call in _calls("_baseline_persona_connection_close_bounds_seconds")
     ) == Counter(
         {
-            "_generate_profile_traffic": 2,
+            "_generate_profile_traffic": 3,
             "_generate_pack_persona_traffic": 2,
         }
     )
@@ -457,6 +491,7 @@ def test_optional_baseline_smb_omits_first_exact_plan_that_closes_after_window()
         orig_bytes=10_000,
         resp_bytes=2_000,
         emit_dns=True,
+        selector=None,
     )
     baseline._plan_baseline_smb_activity = Mock(return_value=(intent,))
     exact_plan = SimpleNamespace(
@@ -506,6 +541,7 @@ def test_baseline_smb_drops_process_owner_from_disconnected_rdp_session() -> Non
         orig_bytes=2_000,
         resp_bytes=8_000,
         emit_dns=True,
+        selector=None,
     )
     baseline._plan_baseline_smb_activity = Mock(return_value=(intent,))
 
@@ -1657,6 +1693,10 @@ def test_terminal_user_activity_applies_selected_network_family_bound_before_exe
             return 0
 
         @staticmethod
+        def uniform(_minimum: float, _maximum: float) -> float:
+            return 0.0
+
+        @staticmethod
         def choice(values: list[object]) -> object:
             return values[0]
 
@@ -1698,6 +1738,7 @@ def test_terminal_user_activity_applies_selected_network_family_bound_before_exe
         set_current_time=Mock(),
     )
     activity = Mock()
+    activity._sample_profile_activity_gap.return_value = timedelta()
     activity._proxy_mode = "transparent"
     activity._proxy_routes = {}
     activity.get_baseline_pattern.return_value = [("connection_web", 1.0)]
@@ -1745,6 +1786,10 @@ def test_terminal_user_activity_recomputes_rendered_bound_after_startup_pacing(
             return 0
 
         @staticmethod
+        def uniform(_minimum: float, _maximum: float) -> float:
+            return 0.0
+
+        @staticmethod
         def choice(values: list[object]) -> object:
             return values[0]
 
@@ -1765,6 +1810,7 @@ def test_terminal_user_activity_recomputes_rendered_bound_after_startup_pacing(
         explorer_pid=222,
     )
     activity = Mock()
+    activity._sample_profile_activity_gap.return_value = timedelta()
     activity._proxy_mode = "transparent"
     activity._proxy_routes = {}
     activity.get_baseline_pattern.return_value = [("connection_web", 1.0)]
@@ -1826,10 +1872,15 @@ def test_terminal_user_activity_does_not_create_unowned_local_session(
         def randint(_minimum: int, _maximum: int) -> int:
             return 0
 
+        @staticmethod
+        def uniform(_minimum: float, _maximum: float) -> float:
+            return 0.0
+
     user = User(username="analyst", full_name="Alicia Analyst", email="analyst@example.test")
     system = System(hostname="WS-01", ip="10.0.0.20", os="Windows 11", type="workstation")
     end_time = _WINDOW_START + timedelta(minutes=10)
     activity = Mock()
+    activity._sample_profile_activity_gap.return_value = timedelta()
     activity._proxy_mode = "transparent"
     activity._proxy_routes = {}
     activity.get_baseline_pattern.return_value = [("connection_web", 1.0)]
@@ -1862,11 +1913,13 @@ def test_terminal_user_activity_does_not_create_unowned_local_session(
 
 
 @pytest.mark.parametrize("activity_type", ["logon", "process_build", "process_user_apps"])
+@pytest.mark.parametrize("os_name", ["Windows 11", "Ubuntu 24.04", "macOS 27"])
 def test_terminal_user_activity_omits_families_without_owner_deadlines(
     monkeypatch: pytest.MonkeyPatch,
     activity_type: str,
+    os_name: str,
 ) -> None:
-    """Terminal generic activity cannot realize an unbounded start/lifecycle family."""
+    """Mac process owners admit starts; other unbounded families keep their gates."""
 
     class SelectionRng:
         def __init__(self) -> None:
@@ -1883,8 +1936,12 @@ def test_terminal_user_activity_omits_families_without_owner_deadlines(
         def randint(_minimum: int, _maximum: int) -> int:
             return 0
 
+        @staticmethod
+        def uniform(_minimum: float, _maximum: float) -> float:
+            return 0.0
+
     user = User(username="analyst", full_name="Alicia Analyst", email="analyst@example.test")
-    system = System(hostname="WS-01", ip="10.0.0.20", os="Windows 11", type="workstation")
+    system = System(hostname="WS-01", ip="10.0.0.20", os=os_name, type="workstation")
     end_time = _WINDOW_START + timedelta(minutes=10)
     session = SimpleNamespace(
         system=system.hostname,
@@ -1897,6 +1954,7 @@ def test_terminal_user_activity_omits_families_without_owner_deadlines(
         network_close_time=None,
     )
     activity = Mock()
+    activity._sample_profile_activity_gap.return_value = timedelta()
     activity.get_baseline_pattern.return_value = [(activity_type, 1.0)]
     baseline = BaselineMixin()
     baseline.start_time = _WINDOW_START
@@ -1915,13 +1973,20 @@ def test_terminal_user_activity_omits_families_without_owner_deadlines(
     baseline._get_user_persona = lambda _user: None
     monkeypatch.setattr(baseline_module, "_get_rng", SelectionRng)
 
+    baseline.scenario.storyline = []
+    baseline.scenario.red_herrings = []
     baseline._generate_user_activity(
         user,
         end_time - timedelta(seconds=90),
         current_hour=_WINDOW_START,
     )
 
-    activity.execute_baseline_activity.assert_not_called()
+    if os_name == "macOS 27" and activity_type.startswith("process_"):
+        activity.execute_baseline_activity.assert_called_once()
+        assert activity.execute_baseline_activity.call_args.kwargs["activity_type"] == activity_type
+        assert activity.execute_baseline_activity.call_args.kwargs["time"] < end_time
+    else:
+        activity.execute_baseline_activity.assert_not_called()
 
 
 def test_terminal_process_family_is_suppressed_before_real_generator_output(

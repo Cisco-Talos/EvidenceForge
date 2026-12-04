@@ -1,0 +1,5 @@
+# Published receipts seal every release file byte across checkouts.
+*/*/** -text
+
+# Authored mail uses CRLF on the wire.
+*.eml whitespace=cr-at-eol

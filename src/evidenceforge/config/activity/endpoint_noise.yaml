@@ -62,6 +62,15 @@ ecar_file_churn:
       read: 58
       modify: 30
       create: 12
+    # Nominal collection budget for these modeled targets. Vendor documentation
+    # qualifies the event semantics, while probability depends on the exercise.
+    open_probability: 0.25
+    open_targets:
+      msmpeng.exe:
+        - {path: 'C:\Windows\System32\drivers\etc\hosts', access_mode: read_only}
+      explorer.exe:
+        - {path: 'C:\Users\{user}\AppData\Roaming\Microsoft\Windows\Recent\report.docx.lnk', access_mode: read_write}
+        - {path: 'C:\Users\{user}\AppData\Roaming\Microsoft\Windows\Recent\meeting-notes.txt.lnk', access_mode: write_only}
   linux:
     count_min: 2
     count_max: 6
@@ -69,3 +78,13 @@ ecar_file_churn:
       read: 62
       modify: 28
       create: 10
+    open_probability: 0.25
+    open_targets:
+      sshd:
+        - {path: '/etc/ssh/sshd_config', access_mode: read_only}
+      apache2:
+        - {path: '/var/log/apache2/access.log', access_mode: write_only}
+      httpd:
+        - {path: '/var/log/httpd/access_log', access_mode: write_only}
+      systemd-journald:
+        - {path: '/var/log/journal/{machine_id}/system.journal', access_mode: read_write}

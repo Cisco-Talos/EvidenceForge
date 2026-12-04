@@ -311,9 +311,34 @@ class ObservationPolicy:
             and not event.process.concurrency_group_id
         ):
             return self._coherent_process_delay(event, source, min_ms, max_ms)
-        seed = _stable_seed(f"observation.delay|{self.profile_name}|{source}|{identity}")
-        delay_ms = random.Random(seed).randint(min_ms, max_ms)
-        return timedelta(milliseconds=delay_ms)
+        if min_ms == max_ms:
+            return timedelta(milliseconds=min_ms)
+        from evidenceforge.generation.timing import (
+            TimingSampler,
+            TimingScope,
+            TriangularDistribution,
+        )
+        from evidenceforge.utils.rng import current_generation_seed
+
+        # Profile units specify bounds, not source timestamp resolution.
+        # Preserve continuous collection delay when canonical events happen
+        # on whole seconds, and keep lifecycle/exact-source identity coherent.
+        minimum_us = min_ms * 1_000
+        maximum_us = max_ms * 1_000
+        return TimingSampler(
+            namespace="source-observation", generation_seed=current_generation_seed()
+        ).sample_timedelta(
+            TriangularDistribution(
+                minimum=minimum_us,
+                mode=minimum_us + (maximum_us - minimum_us) * 0.35,
+                maximum=maximum_us,
+            ),
+            relationship_key=f"observation.{self.profile_name}.delay",
+            scope=TimingScope(
+                stable_id=identity, host=self._host_key_for_event(event), source=source
+            ),
+            sample_key="delay",
+        )
 
     @staticmethod
     def _coherent_process_delay(
@@ -462,10 +487,28 @@ class ObservationPolicy:
             src_port = int(event.network.src_port or 0)
             dst_ip = dst_ip or str(event.network.dst_ip or "")
         elif event.auth is not None and event.auth.source_ip and event.auth.source_port:
-            if event.event_type == "ssh_session":
+            if event.event_type not in {"ssh_session", "logon", "logoff"}:
+                return ""
+            identity = event.identity_plan.session if event.identity_plan is not None else None
+            kind = (
+                identity.session_kind
+                if identity is not None
+                else event.auth.session_kind
+                or (event.auth.auth_protocol if event.auth.auth_protocol in {"ssh", "rdp"} else "")
+            )
+            if kind == "ssh" or event.event_type == "ssh_session":
                 dst_port = 22
-            elif event.event_type == "logon" and event.auth.logon_type == 10:
+            elif kind == "rdp":
                 dst_port = 3389
+            elif not kind and event.auth.logon_type == 10:
+                # Compatibility Type 10 intents are platform-specific: POSIX
+                # remote interactive sessions are SSH, Windows sessions are RDP.
+                if host.os_category == "windows":
+                    dst_port = 3389
+                elif host.os_category in {"linux", "macos"}:
+                    dst_port = 22
+                else:
+                    return ""
             else:
                 return ""
             src_ip = str(event.auth.source_ip or "")

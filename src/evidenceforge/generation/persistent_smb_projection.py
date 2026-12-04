@@ -37,7 +37,7 @@ from evidenceforge.models.exceptions import EventContractError, StateError
 _MAX_OPERATION_ID_UTF8_BYTES = 512
 _MAX_PROJECTION_CAPSULE_BYTES = 4 * 1024 * 1024
 _MAX_CAPSULE_PARTS = 16_384
-_MAX_TARGET_FORMATS = 6
+_MAX_TARGET_FORMATS = 7
 _MAX_TARGET_FORMAT_UTF8_BYTES = 128
 _GROUP_RETAINED_BASE_BYTES = 768
 _MEMBER_RETAINED_BASE_BYTES = 1_024
@@ -50,6 +50,7 @@ class PersistentSmbProjectionPhase(StrEnum):
     CLIENT_PROCESS = "client_process"
     TRANSPORT = "transport"
     TYPE3_LOGON = "type3_logon"
+    CREDENTIAL_VALIDATION = "credential_validation"
     TREE_OR_FILE = "tree_or_file"
     TREE_DISCONNECT = "tree_disconnect"
     LOGOFF = "logoff"

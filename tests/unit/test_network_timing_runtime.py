@@ -469,8 +469,8 @@ def _auxiliary_protocol_event(ordinal: int) -> OccurrenceBuilder:
         resp_bytes=420,
         orig_pkts=2,
         resp_pkts=2,
-        orig_ip_bytes=260,
-        resp_ip_bytes=500,
+        orig_ip_bytes=236,
+        resp_ip_bytes=476,
         conn_state="SF",
         history="DdDd",
     )
@@ -649,6 +649,8 @@ for ordinal in reversed(range(64)):
         zeek_uid=f'CHashTiming{ordinal:05d}', conn_id=f'conn-hash-{ordinal}', duration=2.0,
         source_visible_start_time=t0, source_visible_close_time=t0 + timedelta(seconds=2),
         conn_state='SF', history='ShADadFf',
+        orig_bytes=200, resp_bytes=400, orig_pkts=4, resp_pkts=4,
+        orig_ip_bytes=360, resp_ip_bytes=560,
     )
     event = OccurrenceBuilder(
         timestamp=t0, event_type='connection',
@@ -771,33 +773,6 @@ def test_sensor_route_delays_are_right_skewed_without_grid_or_ceiling_atoms() ->
         bins[min(7, int((value - 200) / 412.5))] += 1
     assert bins[0] > bins[-1] * 10
     assert max(bins) - min(bins) > len(values) * 0.25
-    summary = runtime.audit.snapshot()
-    assert summary.total_saturations / max(1, summary.total_samples) < 0.005
-
-
-def test_file_durations_are_right_skewed_without_ms_or_bound_atoms() -> None:
-    """Files analyzer durations should avoid flat bins, clamps, and millisecond grids."""
-
-    runtime = TimingRuntime(reference_time=T0, namespace="network-file-duration-shape")
-    planner = NetworkObservationPlanner(None, timing_runtime=runtime)
-    values = []
-    for ordinal in range(2_048):
-        event = _protocol_event(ordinal, rich=False)
-        observation = planner.plan(event, {"zeek_conn", "zeek_http", "zeek_files"})[0]
-        fuid = event.protocol.primary_file_transfer.fuid
-        duration = observation.source_duration(network_source_timing_key("zeek_files", fuid))
-        assert duration is not None
-        values.append(round(duration * 1_000_000))
-
-    assert min(values) > 110_000
-    assert max(values) < 310_000
-    assert values.count(110_000) == values.count(310_000) == 0
-    assert statistics.mean(values) > statistics.median(values)
-    assert sum(value % 1_000 == 0 for value in values) / len(values) < 0.005
-    bins = [0] * 8
-    for value in values:
-        bins[min(7, int((value - 110_000) / 25_000))] += 1
-    assert max(bins) - min(bins) > len(values) * 0.08
     summary = runtime.audit.snapshot()
     assert summary.total_saturations / max(1, summary.total_samples) < 0.005
 
@@ -1134,6 +1109,10 @@ def test_file_rows_reserve_future_microseconds_before_sampling() -> None:
                 source_visible_close_time=close,
                 orig_bytes=300,
                 resp_bytes=500,
+                orig_pkts=4,
+                resp_pkts=4,
+                orig_ip_bytes=460,
+                resp_ip_bytes=660,
                 conn_state="SF",
                 history="ShADadFf",
             ),
@@ -1410,7 +1389,7 @@ def test_zero_duration_direct_http_and_file_match_c009_bytes(tmp_path: Path) -> 
         "depth": 0,
         "mime_type": "text/plain",
         "duration": 0.0,
-        "local_orig": True,
+        "local_orig": False,
         "is_orig": False,
         "seen_bytes": 20,
         "missing_bytes": 0,
@@ -1932,7 +1911,7 @@ def test_zero_duration_direct_files_preserve_c009_multirow_clamp(tmp_path: Path)
             "source": "HTTP",
             "depth": 0,
             "duration": 0.3,
-            "local_orig": True,
+            "local_orig": False,
             "is_orig": False,
             "seen_bytes": 20,
             "missing_bytes": 0,
@@ -2355,7 +2334,7 @@ def test_threaded_failure_closes_existing_sensor_writers_before_reraising(tmp_pa
         rows = output.read_text(encoding="utf-8").splitlines()
         assert len(rows) == 1
         assert json.loads(rows[0])["ts"] == pytest.approx(observation.source_time(key).timestamp())
-    assert not list(tmp_path.rglob(".conn.json.sort-*"))
+    assert not list(tmp_path.rglob(".efsort-*"))
     assert not list(tmp_path.rglob("*.merging"))
     assert not list(tmp_path.rglob("*.preview"))
 

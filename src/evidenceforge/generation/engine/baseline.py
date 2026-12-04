@@ -38,6 +38,7 @@ import math
 import random
 import shlex
 import string
+from bisect import bisect_left
 from collections.abc import Callable, Mapping
 from contextlib import AbstractContextManager, nullcontext
 from dataclasses import dataclass
@@ -57,6 +58,7 @@ from evidenceforge.generation.actions import (
     ScheduledScanOverlapRequest,
     dhcp_renewal_interval_seconds,
     dns_transport_close_headroom_seconds,
+    http_completed_transport_close_bound_seconds,
     http_response_parent_duration_floor,
     linux_sudo_intrinsic_close_headroom,
     network_transport_open_positive_headroom_seconds,
@@ -89,7 +91,6 @@ from evidenceforge.generation.activity.generator import (
     _dns_base_ttl,
     _dns_is_internal_name,
     _dns_rtt,
-    _linux_foreground_lifetime,
     _linux_uid_for_user,
     _nmap_probe_profile,
     _nmap_target_exposes_port,
@@ -114,12 +115,16 @@ from evidenceforge.generation.activity.linux_interfaces import linux_primary_int
 from evidenceforge.generation.activity.network import _generate_random_external_ip, _is_private_ip
 from evidenceforge.generation.activity.network_params import (
     activity_dns_resolver_ips,
+    database_payload_bytes,
     external_scanner_port_for_source,
 )
 from evidenceforge.generation.activity.process_access_patterns import (
     load_process_access_patterns,
     pick_granted_access,
 )
+from evidenceforge.generation.activity.process_helpers import _posix_foreground_lifetime
+from evidenceforge.generation.activity.process_lifetimes import requested_report_lifetime
+from evidenceforge.generation.activity.proxy_uri import is_browser_like_proxy_domain
 from evidenceforge.generation.activity.suspicious_benign import (
     generate_after_hours_admin,
     generate_failed_logon_burst,
@@ -140,7 +145,13 @@ from evidenceforge.generation.activity.windows_auth_realism import (
     machine_account_authentication_close_bound_seconds,
     remote_auth_transport_max_duration_seconds,
 )
-from evidenceforge.generation.timing import TimingScope, uniform_distribution
+from evidenceforge.generation.storyline_timing import STORYLINE_EVENT_JITTER_SECONDS
+from evidenceforge.generation.timing import (
+    TimingSampler,
+    TimingScope,
+    TriangularDistribution,
+    uniform_distribution,
+)
 from evidenceforge.generation.world_model import (
     HostCapability,
     WorldModel,
@@ -149,9 +160,21 @@ from evidenceforge.generation.world_model import (
     normalize_database_service,
 )
 from evidenceforge.models.exceptions import StateError
-from evidenceforge.models.scenario import EmailMessageEventSpec, Persona, System, User
+from evidenceforge.models.scenario import (
+    EmailMessageEventSpec,
+    FirewallRule,
+    NetworkSensor,
+    Persona,
+    SmbActivityEventSpec,
+    SmbFileSelector,
+    SmbShareLocation,
+    System,
+    User,
+)
+from evidenceforge.models.state import ActiveSession
 from evidenceforge.utils.rng import _get_rng, _stable_seed
 from evidenceforge.utils.time import ensure_utc
+from evidenceforge.utils.timing import hawkes_timestamps
 
 if TYPE_CHECKING:
     from evidenceforge.generation.checkpoints.models import CheckpointCursor
@@ -245,6 +268,7 @@ class _BaselineSmbIntent:
     orig_bytes: int
     resp_bytes: int
     emit_dns: bool
+    selector: SmbFileSelector | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -428,8 +452,13 @@ def _profile_connection_payload_bytes(
 
     orig_bytes = rng.randint(200, 5000)
     sampled_resp_bytes = rng.randint(500, 50000)
-    if connection.get("proto", "tcp") == "udp" and connection.get("service") == "syslog":
+    if connection.get("service") == "syslog":
         return orig_bytes, 0
+    if (
+        connection.get("proto", "tcp") == "tcp"
+        and normalize_database_service(connection.get("service")) is not None
+    ):
+        return database_payload_bytes(orig_bytes, sampled_resp_bytes)
     return orig_bytes, sampled_resp_bytes
 
 
@@ -497,6 +526,39 @@ def _baseline_success_target_for_guarded_port(
     if not candidates:
         return None
     return rng.choice(candidates)
+
+
+def _baseline_smb_arrival_offsets(
+    hostname: str,
+    current_hour: datetime,
+    interval_low: float,
+    interval_high: float,
+    generation_seed: int,
+) -> tuple[float, ...]:
+    """Plan bounded host-hour SMB opportunities independently of traversal."""
+    from evidenceforge.generation.activity.host_activity_profiles import smb_arrival_profile
+
+    profile = smb_arrival_profile()
+    width = max(1, int(interval_high - interval_low))
+    interval = max(1.0, interval_low + _stable_seed(f"smb_iv_{hostname}") % width)
+    expected = 3600.0 / interval
+    beta = 1.0 / profile.excitation_decay_seconds
+    alpha = beta * profile.branching_ratio
+    arrival_rng = random.Random(
+        _stable_seed(
+            f"baseline_smb_arrivals:{generation_seed}:{hostname}:{ensure_utc(current_hour).isoformat()}"
+        )
+    )
+    offsets, _state = hawkes_timestamps(
+        num_events=math.ceil(expected * profile.candidate_ceiling_multiplier)
+        + profile.minimum_candidate_ceiling,
+        duration=3600.0,
+        mu=(1.0 - profile.branching_ratio) / interval,
+        alpha=alpha,
+        beta=beta,
+        rng=arrival_rng,
+    )
+    return tuple(offsets)
 
 
 def _ntp_sync_interval_seconds(
@@ -863,7 +925,9 @@ def _linux_sudo_command_runtime(command: str, rng: random.Random) -> timedelta:
         tokens = command.split()
     exe = tokens[0].rsplit("/", 1)[-1].lower() if tokens else ""
 
-    if exe in {"vmstat", "iostat"}:
+    report_bounds = requested_report_lifetime(exe, command, os_category="linux")
+
+    if report_bounds is not None or exe in {"vmstat", "iostat"}:
         numeric_args: list[float] = []
         for token in tokens[1:]:
             try:
@@ -873,7 +937,9 @@ def _linux_sudo_command_runtime(command: str, rng: random.Random) -> timedelta:
         if len(numeric_args) >= 2:
             delay = max(0.25, numeric_args[-2])
             count = max(1.0, numeric_args[-1])
-            return timedelta(seconds=delay * count + rng.uniform(0.18, 0.95))
+            base = 0.0 if report_bounds is not None else delay * count
+            completion_bounds = report_bounds if report_bounds is not None else (0.18, 0.95)
+            return timedelta(seconds=base + rng.uniform(*completion_bounds))
         if len(numeric_args) == 1:
             return timedelta(seconds=max(0.8, numeric_args[0]) + rng.uniform(0.2, 1.4))
 
@@ -985,10 +1051,47 @@ def _extra_syslog_effective_limit(
     return max(1, min(configured_limit, target))
 
 
-def _networkmanager_message_timestamp(ts: datetime) -> str:
-    """Return the source-native NetworkManager bracket timestamp."""
-    timestamp = ts if ts.tzinfo is not None else ts.replace(tzinfo=UTC)
-    return f"{timestamp.timestamp():.4f}"
+def _extra_syslog_arrival_offsets(
+    system: System,
+    entry: dict[str, Any],
+    window_start: datetime,
+    window_end: datetime,
+    sampler: TimingSampler,
+) -> tuple[float, ...] | None:
+    """Plan optional bounded-noise opportunities without consuming admission state.
+
+    The count is a binomial target beneath the cap. Sorted timing draws make the
+    next admitted ordinal eligible throughout the window rather than at its start.
+    Actual selection opportunities may leave part of this target unobserved.
+    """
+    probability = entry.get("window_occurrence_probability")
+    if probability is None:
+        return None
+    ceiling = int(entry.get("max_per_host_window", 0) or 0)
+    span = (ensure_utc(window_end) - ensure_utc(window_start)).total_seconds()
+    if ceiling <= 0 or span <= 0:
+        return ()
+    key = _extra_syslog_limit_key(system.hostname, entry)
+    identity = f"{key}:{ensure_utc(window_start).isoformat()}:{span}"
+    count_rng = random.Random(
+        _stable_seed(f"syslog_window_count:{sampler.generation_seed}:{identity}")
+    )
+    target = sum(count_rng.random() < float(probability) for _ in range(ceiling))
+    mode = float(entry.get("window_arrival_mode", 0.5))
+    distribution = TriangularDistribution(minimum=0.0, mode=span * mode, maximum=span)
+    return tuple(
+        sorted(
+            sampler.sample_value(
+                distribution,
+                relationship_key="baseline.syslog.bounded_window_arrival",
+                scope=TimingScope(
+                    stable_id=identity, host=system.hostname, source="syslog", ordinal=i
+                ),
+                sample_key="arrival_offset_seconds",
+            )
+            for i in range(target)
+        )
+    )
 
 
 def _session_started_by(session: Any, time: datetime) -> bool:
@@ -1819,6 +1922,8 @@ def _cron_workload_process(
 
 def _schedule_applies_to_system(sched: dict[str, Any], system: Any, has_web_role: bool) -> bool:
     """Return whether a Linux schedule matches host role and service/package state."""
+    if sched.get("execution_scope", "system") != "system":
+        return False
     roles = {str(role).lower() for role in (getattr(system, "roles", []) or [])}
     services = {str(service).lower() for service in (getattr(system, "services", []) or [])}
 
@@ -1915,6 +2020,21 @@ def _is_kerberos_member_server(system: Any) -> bool:
         str(value).lower().replace("_", "-") for value in (getattr(system, "roles", None) or [])
     }
     return bool((services | roles) & _KERBEROS_MEMBER_SERVICE_MARKERS)
+
+
+@dataclass(frozen=True, slots=True)
+class _PersonaConnectionIntent:
+    """One bounded hourly persona request, planned before network publication."""
+
+    time: datetime
+    seed: int
+    session: ActiveSession
+    user: User | None
+    connection: dict[str, Any]
+    destination_ip: str
+    hostname: str | None
+    session_deadline: datetime
+    server_admin: bool
 
 
 class BaselineMixin:
@@ -2490,6 +2610,8 @@ class BaselineMixin:
         system_pids = self._system_pids.get(sender.hostname, {})
         if _get_os_category(sender.os) == "linux":
             return system_pids.get("rsyslogd", -1), "/usr/sbin/rsyslogd"
+        if _get_os_category(sender.os) == "macos":
+            return system_pids.get("syslogd", -1), "/usr/sbin/syslogd"
         return (
             system_pids.get("svchost_net_svc", system_pids.get("svchost_netsvcs", -1)),
             r"C:\Windows\System32\svchost.exe",
@@ -2549,7 +2671,7 @@ class BaselineMixin:
             service="syslog",
             duration=duration,
             orig_bytes=transport_rng.randint(180, 3200),
-            resp_bytes=0 if route.protocol == "udp" else transport_rng.randint(40, 180),
+            resp_bytes=0,
             source_system=sender,
             pid=forwarder_pid,
             process_image=forwarder_image,
@@ -3354,14 +3476,29 @@ class BaselineMixin:
         if _get_os_category(system.os) == "windows":
             lifetime = _windows_foreground_lifetime(running.image, running.command_line)
         else:
-            lifetime = _linux_foreground_lifetime(running.image, running.command_line)
+            lifetime = _posix_foreground_lifetime(
+                _get_os_category(system.os), running.image, running.command_line
+            )
         if lifetime is None:
             return
         canonical_start = max(ensure_utc(start_time), ensure_utc(running.start_time))
+        if _get_os_category(system.os) == "macos":
+            self.activity_generator._generate_bounded_foreground_process_termination(
+                user=user,
+                system=system,
+                start_time=canonical_start,
+                pid=pid,
+                process_name=running.image,
+                logon_id=running.logon_id or logon_id,
+                lifetime=lifetime,
+                rng=rng,
+            )
+            return
+        duration = timedelta(seconds=rng.uniform(*lifetime))
         self.activity_generator.generate_process_termination(
             user=user,
             system=system,
-            time=canonical_start + timedelta(seconds=rng.uniform(*lifetime)),
+            time=canonical_start + duration,
             pid=pid,
             process_name=running.image,
             logon_id=running.logon_id or logon_id,
@@ -3410,6 +3547,11 @@ class BaselineMixin:
     def _use_server_admin_persona(self, system: Any, session: Any) -> bool:
         """Return whether this session should use the server-admin traffic overlay."""
 
+        if (
+            _get_os_category(getattr(system, "os", "")) == "macos"
+            and getattr(session, "session_kind", None) == "ssh"
+        ):
+            return True
         host_type = (getattr(system, "type", None) or "workstation").lower()
         assigned_user = getattr(system, "assigned_user", None)
         is_own_workstation = host_type == "workstation" and assigned_user == session.username
@@ -3620,9 +3762,9 @@ class BaselineMixin:
                     session_end_plan=request.session_end_plan,
                     _prepared_rdp_bootstrap=request.prepared_bootstrap,
                 )
-            session_time = (
-                result.session.start_time if result.session is not None else execution_anchor
-            )
+            if result.session is None:
+                continue
+            session_time = result.session.start_time
             self._remember_baseline_rdp_session(
                 target_hostname=target_system.hostname,
                 source_hostname=source_hostname,
@@ -3918,14 +4060,21 @@ class BaselineMixin:
                 # Fires twice per hour at fixed offsets
                 fire_minute_1 = jitter_offset_min % 30
                 fire_minute_2 = fire_minute_1 + 30
+                fire_minutes = (fire_minute_1, fire_minute_2)
                 fire_minute = fire_minute_1  # use first slot
+            elif frequency == "10min":
+                # Debian sysstat cron runs on ten-minute slots; keep one stable
+                # minute phase per host while retaining cron's minute alignment.
+                phase_minute = (int(sched.get("typical_minute", 0)) + jitter_offset_min) % 10
+                fire_minutes = tuple(phase_minute + 10 * slot for slot in range(6))
+                fire_minute = fire_minutes[0]
             else:
                 continue
 
             # Compute event timestamp
-            if frequency == "30min":
-                # Generate two events per hour
-                for fm in (fire_minute_1, fire_minute_2):
+            if frequency in {"30min", "10min"}:
+                # Generate each configured recurring slot in this hour.
+                for fm in fire_minutes:
                     slot_key = (
                         f"sched_slot:{system.hostname}:{service}:{current_hour.isoformat()}:{fm}"
                     )
@@ -3959,13 +4108,32 @@ class BaselineMixin:
         # a cron parent/child pair then has no adjacent room below that PID and
         # produces visibly reversing process IDs. Execute the planned task
         # anchors chronologically so lifecycle state follows occurrence time.
+        debian_sa1_shared_rng_uses = 0
         for ts, _service, sched in sorted(pending_occurrences, key=lambda item: item[:2]):
             pass_admission = getattr(self, "_baseline_pass_admits", None)
             if callable(pass_admission) and not pass_admission(
                 current_hour, start=ts, end=ts + timedelta(seconds=15.0)
             ):
                 continue
-            self._emit_scheduled_event(sched, system, ts, rng, sys_pids, is_rhel_like)
+            event_rng = rng
+            if sched.get("service") == "debian-sa1":
+                # Preserve two legacy shared-stream invocations per hour; isolate added slots so
+                # the higher-frequency job cannot perturb unrelated baseline workflows.
+                if debian_sa1_shared_rng_uses >= 2:
+                    event_rng = random.Random(
+                        _stable_seed(
+                            f"scheduled_event:{system.hostname}:{sched['service']}:{ts.isoformat()}"
+                        )
+                    )
+                debian_sa1_shared_rng_uses += 1
+            self._emit_scheduled_event(
+                sched,
+                system,
+                ts,
+                event_rng,
+                sys_pids,
+                is_rhel_like,
+            )
 
     def _emit_scheduled_event(
         self,
@@ -4205,7 +4373,9 @@ class BaselineMixin:
             concurrency_group_id=lifecycle_group_id,
         )
 
-    def _execute_authored_events_for_hour(self, current_hour: datetime) -> None:
+    def _execute_authored_events_for_hour(
+        self, current_hour: datetime, *, through: datetime | None = None
+    ) -> None:
         """Execute same-hour storyline and red-herring entries in nominal time order."""
 
         hour_key = int(current_hour.timestamp())
@@ -4221,6 +4391,8 @@ class BaselineMixin:
         scheduled.sort(key=lambda item: (item[0], item[1] == "red_herring"))
 
         for event_time, event_kind, event_idx in scheduled:
+            if through is not None and event_time > through:
+                break
             if event_kind == "storyline":
                 executed = self._storyline_executed
                 execute = self._execute_single_storyline_event
@@ -4243,8 +4415,9 @@ class BaselineMixin:
     ) -> None:
         """Generate one hour of baseline activity.
 
-        Used by both the warm-up loop and the real baseline loop. During warm-up,
-        storyline/red-herring execution and emitter flushing are skipped.
+        Used by both the warm-up loop and the real baseline loop. Explicitly
+        authored warm-up entries establish state before collection; output
+        admission still suppresses their pre-window evidence.
         """
         self.state_manager.set_current_time(current_hour)
 
@@ -4278,6 +4451,10 @@ class BaselineMixin:
                 local_weekday=local_weekday,
                 is_weekend=is_weekend,
                 planned_logoffs=planned_logoffs,
+                interleave_authored=emit_storylines
+                and any(
+                    _get_os_category(s.os) == "macos" for s in self.scenario.environment.systems
+                ),
             )
 
         with BaselineMixin._baseline_profile_span(self, "baseline.smb"):
@@ -4295,7 +4472,7 @@ class BaselineMixin:
         with BaselineMixin._baseline_profile_span(self, "baseline.lateral_movement"):
             self._generate_lateral_movement_noise(current_hour)
         with BaselineMixin._baseline_profile_span(self, "baseline.suspicious_noise"):
-            self._generate_suspicious_noise(current_hour)
+            self._generate_suspicious_noise(current_hour, interleave_authored=emit_storylines)
         with BaselineMixin._baseline_profile_span(self, "baseline.firewall_denies"):
             self._generate_firewall_deny_baseline(current_hour)
 
@@ -4320,9 +4497,11 @@ class BaselineMixin:
         local_weekday: int,
         is_weekend: bool,
         planned_logoffs: dict[tuple[str, str], float],
+        interleave_authored: bool = False,
     ) -> None:
         """Generate the per-user portion of one baseline hour."""
 
+        scheduled: list[tuple[datetime, User]] = []
         for user in enabled_users:
             persona = self._get_user_persona(user)
             user_offsets = self._user_time_offsets.get(user.username)
@@ -4367,7 +4546,23 @@ class BaselineMixin:
                 )
 
                 for event_time in event_times:
-                    self._generate_user_activity(user, event_time, current_hour, planned_logoffs)
+                    if interleave_authored:
+                        scheduled.append((event_time, user))
+                    else:
+                        self._generate_user_activity(
+                            user, event_time, current_hour, planned_logoffs
+                        )
+
+        # A Mac's authored GUI/SSH owner must exist before background activity
+        # at the same simulated time. Leave future logoffs/execs pending until
+        # their own timestamp; the normal end-of-pass call drains the remainder.
+        for event_time, user in sorted(scheduled, key=lambda item: item[0]):
+            if event_time >= self._baseline_pass_end(current_hour):
+                continue
+            self._execute_authored_events_for_hour(current_hour, through=event_time)
+            self._generate_user_activity(
+                user, event_time, current_hour, planned_logoffs, interleave_authored=True
+            )
 
     def _baseline_pass_end(self, current_hour: datetime) -> datetime:
         """Return the exclusive end of this full warm-up or bounded output pass."""
@@ -4464,6 +4659,13 @@ class BaselineMixin:
             direct_bound = max(
                 direct_bound,
                 tls_generated_family_close_bound_seconds(
+                    caller_duration_maximum=requested_duration_max
+                ),
+            )
+        elif normalized_service == "http":
+            direct_bound = max(
+                direct_bound,
+                http_completed_transport_close_bound_seconds(
                     caller_duration_maximum=requested_duration_max
                 ),
             )
@@ -5815,9 +6017,7 @@ class BaselineMixin:
                 )
 
                 BaselineMixin._profile_begin_hour(self, "warmup", current_hour)
-                self._generate_hour(
-                    current_hour, enabled_users, emit_storylines=False, flush_emitters=False
-                )
+                self._generate_hour(current_hour, enabled_users, flush_emitters=False)
                 next_hour = self._baseline_pass_end(current_hour)
                 with BaselineMixin._baseline_profile_span(self, "baseline.post_hour_cleanup"):
                     self.state_manager.sweep_closed_connections(next_hour)
@@ -5972,6 +6172,9 @@ class BaselineMixin:
             if rng.random() < 0.15 and dcs:
                 dc = rng.choice(dcs)
                 source_system = rng.choice(target_systems)
+                if source_system.ip == dc.ip:
+                    remote_clients = [target for target in target_systems if target.ip != dc.ip]
+                    source_system = rng.choice(remote_clients) if remote_clients else None
                 event_time = current_hour + timedelta(seconds=rng.uniform(0, 3599))
                 if self._baseline_pass_admits(
                     current_hour,
@@ -5981,11 +6184,11 @@ class BaselineMixin:
                     self.state_manager.set_current_time(event_time)
                     self.activity_generator.generate_kerberos_preauth_failed(
                         username=stale.username,
-                        source_ip=source_system.ip,
+                        source_ip=source_system.ip if source_system is not None else "",
                         dc_hostname=dc.hostname,
                         time=event_time,
                         status="0x12",  # KDC_ERR_CLIENT_REVOKED (disabled account)
-                        emit_connection=True,
+                        emit_connection=source_system is not None,
                     )
 
             # Pattern 3: Scheduled task failure (~3%/hour)
@@ -6279,6 +6482,10 @@ class BaselineMixin:
             ):
                 return
             self.state_manager.set_current_time(ts)
+            duration = rng.uniform(0.1, 30.0)
+            orig_bytes, resp_bytes = _profile_connection_payload_bytes(
+                {"service": service, "proto": proto}, rng
+            )
             self.activity_generator.generate_connection(
                 src_ip=src_sys.ip,
                 dst_ip=dst_sys.ip,
@@ -6286,9 +6493,9 @@ class BaselineMixin:
                 dst_port=port,
                 proto=proto,
                 service=service,
-                duration=rng.uniform(0.1, 30.0),
-                orig_bytes=rng.randint(200, 5000),
-                resp_bytes=rng.randint(500, 50000),
+                duration=duration,
+                orig_bytes=orig_bytes,
+                resp_bytes=resp_bytes,
                 emit_dns=True,
                 source_system=src_sys,
             )
@@ -6549,7 +6756,7 @@ class BaselineMixin:
                     service="syslog",
                     duration=rng.uniform(1.0, 60.0),
                     orig_bytes=rng.randint(500, 10000),
-                    resp_bytes=0 if route.protocol == "udp" else rng.randint(50, 200),
+                    resp_bytes=0,
                     source_system=sender,
                     pid=forwarder_pid,
                     process_image=forwarder_image,
@@ -6666,7 +6873,7 @@ class BaselineMixin:
                     session_end_plan=session_end_plan,
                     allow_existing=False,
                 )
-            return session.logon_id
+            return session.logon_id if session is not None else None
 
         sessions = self.state_manager.get_sessions_for_user(user.username)
         session_on_system = next(
@@ -6713,7 +6920,9 @@ class BaselineMixin:
             return None
         return max(candidates, key=lambda session: session.start_time)
 
-    def _generate_suspicious_noise(self, current_hour: datetime) -> None:
+    def _generate_suspicious_noise(
+        self, current_hour: datetime, *, interleave_authored: bool = False
+    ) -> None:
         """Generate suspicious-but-benign ambient noise events.
 
         Creates events that look suspicious in isolation but have legitimate
@@ -6732,6 +6941,16 @@ class BaselineMixin:
         enabled_users = [u for u in self.scenario.environment.users if u.enabled]
         systems = self.scenario.environment.systems
         personas = self.scenario.personas
+
+        def before_macos_activity(result: dict[str, Any]) -> None:
+            system = result.get("system")
+            if (
+                interleave_authored
+                and system is not None
+                and _get_os_category(system.os) == "macos"
+                and self._baseline_pass_admits(current_hour, start=result["time"])
+            ):
+                self._execute_authored_events_for_hour(current_hour, through=result["time"])
 
         for event_ordinal in range(num_events):
             pattern_info = pick_suspicious_pattern(
@@ -6752,6 +6971,7 @@ class BaselineMixin:
                     event_ordinal,
                 )
                 if result:
+                    before_macos_activity(result)
                     event_time = result["time"]
                     if not self._baseline_pass_admits(current_hour, start=event_time):
                         continue
@@ -6788,6 +7008,7 @@ class BaselineMixin:
                     self.scenario.environment.domain or "corp.local",
                     self.activity_generator.timing_runtime,
                     event_ordinal,
+                    world_model=getattr(self, "world_model", None),
                 )
                 if result:
                     if not self._baseline_pass_admits(current_hour, start=result["time"]):
@@ -6805,6 +7026,7 @@ class BaselineMixin:
                     ):
                         continue
                     result["time"] = aligned_time
+                    before_macos_activity(result)
                     logon_id = self._ensure_session_on_system(
                         result["user"],
                         result["system"],
@@ -6843,6 +7065,7 @@ class BaselineMixin:
                     event_ordinal,
                 )
                 if result:
+                    before_macos_activity(result)
                     # Generate failed logons followed by a success
                     user = result["user"]
                     system = result["system"]
@@ -6871,6 +7094,7 @@ class BaselineMixin:
                         current_hour,
                         start=success_time,
                     ):
+                        before_macos_activity({**result, "time": success_time})
                         self.activity_generator.generate_logon(
                             user=user,
                             system=system,
@@ -6895,6 +7119,7 @@ class BaselineMixin:
                     current_hour,
                     start=result["time"],
                 ):
+                    before_macos_activity(result)
                     self.activity_generator.generate_logon(
                         user=result["user"],
                         system=result["system"],
@@ -6919,6 +7144,7 @@ class BaselineMixin:
                         seconds=dns_transport_close_headroom_seconds(caller_rtt_maximum=0.35)
                     ),
                 ):
+                    before_macos_activity(result)
                     # Emit DNS query via a UDP/53 connection with DnsContext
                     from evidenceforge.events.contexts import DnsContext
 
@@ -6992,6 +7218,7 @@ class BaselineMixin:
                     event_ordinal,
                 )
                 if result:
+                    before_macos_activity(result)
                     requested_duration_max = 120.0 if result.get("large_transfer") else 10.0
                     maximum_duration = self._baseline_network_close_bound_seconds(
                         src_ip=result["system"].ip,
@@ -7076,6 +7303,7 @@ class BaselineMixin:
                         self.scenario.environment.domain or "corp.local",
                         self.activity_generator.timing_runtime,
                         event_ordinal,
+                        world_model=getattr(self, "world_model", None),
                     )
                 else:
                     result = gen_fn(
@@ -7085,11 +7313,13 @@ class BaselineMixin:
                         current_hour,
                         self.activity_generator.timing_runtime,
                         event_ordinal,
+                        world_model=getattr(self, "world_model", None),
                     )
                 if result and self._baseline_pass_admits(
                     current_hour,
                     start=result["time"],
                 ):
+                    before_macos_activity(result)
                     self.state_manager.set_current_time(result["time"])
                     logon_id = self._ensure_session_on_system(
                         result["user"],
@@ -7257,6 +7487,10 @@ class BaselineMixin:
 
         rng = _get_rng()
         for system in self.scenario.environment.systems:
+            # Mac foreground plans and session/operation owners already own close.
+            # Windows fallback durations must not retroactively end those lifetimes.
+            if _get_os_category(system.os) == "macos":
+                continue
             protected_pids = set(seeded_pids.get(system.hostname, ()))
             # Session teardown owns explicit anchors, and no generic stale close may
             # consume a process while a live child still depends on it.
@@ -7442,61 +7676,29 @@ class BaselineMixin:
         sensor,
         segment_cidrs: dict,
     ) -> str:
-        """Evaluate a connection against the firewall's policy rules.
+        """Return the policy action for an endpoint tuple."""
+        action, _rule = self._resolve_firewall_policy(
+            src_ip, dst_ip, dst_port, sensor, segment_cidrs
+        )
+        return action
 
-        Walks rules in order (first match wins). Returns 'permit' or 'deny'.
-        If no rule matches, returns sensor.default_action.
-        """
-        import ipaddress as _ipaddress
+    def _resolve_firewall_policy(
+        self,
+        src_ip: str,
+        dst_ip: str,
+        dst_port: int,
+        sensor: NetworkSensor,
+        segment_cidrs: dict,
+    ) -> tuple[str, FirewallRule | None]:
+        """Resolve both the action and any matching rule in the proper address view."""
+        from evidenceforge.generation.firewall_policy import resolve_firewall_policy
 
-        def _resolve_segment(ip: str) -> str:
-            """Resolve an IP to a segment name, or 'external' if not in any."""
-            for seg_name, cidr in segment_cidrs.items():
-                try:
-                    if _ipaddress.ip_address(ip) in cidr:
-                        return seg_name
-                except (ValueError, KeyError):
-                    continue
-            return "external"
-
-        def _matches_specifier(ip: str, ip_segment: str, spec: str) -> bool:
-            """Check if an IP/segment matches a rule specifier."""
-            if spec == "any":
-                return True
-            if spec == "external":
-                return ip_segment == "external"
-            if spec == ip_segment:
-                return True
-            # Try IP match
-            try:
-                if _ipaddress.ip_address(ip) == _ipaddress.ip_address(spec):
-                    return True
-            except ValueError:
-                pass
-            # Try CIDR match
-            try:
-                if _ipaddress.ip_address(ip) in _ipaddress.ip_network(spec, strict=False):
-                    return True
-            except ValueError:
-                pass
-            return False
-
-        src_seg = _resolve_segment(src_ip)
-        dst_seg = _resolve_segment(dst_ip)
-
-        for rule in sensor.policy:
-            if not _matches_specifier(src_ip, src_seg, rule.src):
-                continue
-            if not _matches_specifier(dst_ip, dst_seg, rule.dst):
-                continue
-            # Check port (empty list = any)
-            if rule.ports:
-                port_list = [int(p) if isinstance(p, int) else p for p in rule.ports]
-                if "any" not in port_list and dst_port not in port_list:
-                    continue
-            return rule.action
-
-        return sensor.default_action
+        visibility = getattr(getattr(self, "dispatcher", None), "visibility_engine", None)
+        if visibility is not None and visibility.routing is not None:
+            segment_cidrs = visibility.routing.segments
+            src_ip = visibility.resolve_endpoint_ip(src_ip)
+            dst_ip = visibility.resolve_endpoint_ip(dst_ip)
+        return resolve_firewall_policy(src_ip, dst_ip, dst_port, sensor, segment_cidrs)
 
     def _firewall_controls_connection_path(
         self,
@@ -7514,6 +7716,13 @@ class BaselineMixin:
             except ValueError:
                 return set()
             return {seg_name for seg_name, cidr in segment_cidrs.items() if address in cidr}
+
+        visibility = getattr(getattr(self, "dispatcher", None), "visibility_engine", None)
+        if visibility is not None and not visibility.firewall_traverses(sensor, src_ip, dst_ip):
+            return False
+
+        if visibility is not None and visibility.routing is not None:
+            return True
 
         src_segments = _resolve_segments(src_ip)
         dst_segments = _resolve_segments(dst_ip)
@@ -7757,12 +7966,10 @@ class BaselineMixin:
                     src_ip, policy_dst_ip, sensor, segment_cidrs
                 ):
                     continue
-                if (
-                    self._evaluate_firewall_policy(
-                        src_ip, policy_dst_ip, dst_port, sensor, segment_cidrs
-                    )
-                    != "deny"
-                ):
+                action, deny_rule = self._resolve_firewall_policy(
+                    src_ip, policy_dst_ip, dst_port, sensor, segment_cidrs
+                )
+                if action != "deny":
                     continue
 
                 offset_sec = pick_firewall_deny_offset(
@@ -7800,7 +8007,9 @@ class BaselineMixin:
                 src_iface = _resolve_iface(src_ip)
                 dst_iface = _resolve_iface(dst_ip)
                 acl_name = f"{src_iface}_access_in"
-                deny_hash_a, deny_hash_b = firewall_deny_hash_values(rng)
+                deny_hash_a, deny_hash_b = firewall_deny_hash_values(
+                    sensor.hostname or sensor.name, acl_name, deny_rule
+                )
 
                 fw_ctx = FirewallContext(
                     action="deny",
@@ -8034,6 +8243,9 @@ class BaselineMixin:
         Ensures temporal consistency: all events for hour N are written
         before hour N+1 begins.
         """
+        ingress = getattr(getattr(self, "dispatcher", None), "macos_es_ingress", None)
+        if ingress is not None:
+            ingress.barrier_flush()
         logger.debug("Barrier flush: waiting for all emitters to complete")
         profiler = getattr(self, "profiler", None)
         if profiler is None or not profiler.active:
@@ -8436,12 +8648,64 @@ class BaselineMixin:
             return None
         return adjusted_time
 
+    def _macos_authored_foreground_deadline(
+        self, user: User, system: System, time: datetime
+    ) -> datetime | None:
+        """Reserve pending authored shell use before admitting optional foreground work."""
+        index: dict[tuple[str, str], tuple[tuple[datetime, str, int], ...]] | None = getattr(
+            self, "_authored_macos_foreground_deadlines", None
+        )
+        if index is None:
+            pending: dict[tuple[str, str], list[tuple[datetime, str, int]]] = {}
+            systems_by_ip = {host.ip: host.hostname for host in self.scenario.environment.systems}
+            for section, entries in (
+                ("storyline", self.scenario.storyline),
+                ("red_herring", self.scenario.red_herrings),
+            ):
+                for ordinal, entry in enumerate(entries):
+                    hosts: set[str] = set()
+                    for spec in entry.events:
+                        if spec.type == "smb_activity" or (
+                            spec.type == "process" and spec.launch_method != "finder"
+                        ):
+                            hosts.add(entry.system)
+                        elif spec.type == "ssh_session":
+                            source = systems_by_ip.get(spec.source_ip)
+                            if source is not None:
+                                hosts.add(source)
+                    deadline = self._parse_storyline_time(entry.time) - timedelta(
+                        seconds=STORYLINE_EVENT_JITTER_SECONDS
+                    )
+                    for hostname in hosts:
+                        key = (entry.actor.casefold(), hostname.casefold())
+                        pending.setdefault(key, []).append((deadline, section, ordinal))
+            index = {key: tuple(sorted(rows)) for key, rows in pending.items()}
+            self._authored_macos_foreground_deadlines = index
+        rows = index.get((user.username.casefold(), system.hostname.casefold()), ())
+        # Nominal-time interleaving has already executed older entries. Only the
+        # jitter window immediately before this timestamp can still be pending.
+        start = bisect_left(
+            rows,
+            ensure_utc(time) - timedelta(seconds=STORYLINE_EVENT_JITTER_SECONDS),
+            key=lambda row: row[0],
+        )
+        for position in range(start, len(rows)):
+            deadline, section, ordinal = rows[position]
+            executed = (
+                self._storyline_executed if section == "storyline" else self._red_herring_executed
+            )
+            if ordinal not in executed:
+                return max(ensure_utc(time), deadline)
+        return None
+
     def _generate_user_activity(
         self,
         user: User,
         event_time: datetime,
         current_hour: datetime | None = None,
         planned_logoffs: dict[tuple[str, str], float] | None = None,
+        *,
+        interleave_authored: bool = False,
     ) -> None:
         """Generate activity for user at specified time."""
         terminal_pass = current_hour is not None and self._baseline_pass_is_terminal(current_hour)
@@ -8492,8 +8756,15 @@ class BaselineMixin:
         if terminal_pass:
             assert current_hour is not None
             terminal_activity_plans = []
-            for activity_type in activities:
-                jitter = timedelta(seconds=rng.randint(0, 55))
+            for activity_index, activity_type in enumerate(activities):
+                jitter = self.activity_generator._sample_profile_activity_gap(
+                    "baseline.user_activity_dispatch",
+                    stable_id=f"{system.hostname}:{user.username}:{event_time.isoformat()}",
+                    host=system.hostname,
+                    source="baseline",
+                    lifecycle_id=activity_type,
+                    ordinal=activity_index,
+                )
                 planned_time = event_time + jitter
                 close_bound = self._baseline_user_activity_close_bound_seconds(
                     activity_type=activity_type,
@@ -8501,12 +8772,15 @@ class BaselineMixin:
                     current_hour=current_hour,
                     start=planned_time,
                 )
-                if close_bound is None:
+                start_only = _get_os_category(system.os) == "macos" and activity_type.startswith(
+                    "process_"
+                )
+                if close_bound is None and not start_only:
                     continue
                 if self._baseline_pass_admits(
                     current_hour,
                     start=planned_time,
-                    end=planned_time + timedelta(seconds=close_bound),
+                    end=None if start_only else planned_time + timedelta(seconds=close_bound),
                 ):
                     terminal_activity_plans.append((activity_type, jitter))
             activities = [activity_type for activity_type, _jitter in terminal_activity_plans]
@@ -8534,7 +8808,7 @@ class BaselineMixin:
                 terminal_activity_plans = []
             if activities and hasattr(self, "world_planner"):
                 if session_end_plan is None:
-                    self.world_planner.ensure_user_session(
+                    session = self.world_planner.ensure_user_session(
                         user,
                         system,
                         event_time,
@@ -8547,7 +8821,7 @@ class BaselineMixin:
                         ),
                     )
                 else:
-                    self.world_planner.ensure_user_session(
+                    session = self.world_planner.ensure_user_session(
                         user,
                         system,
                         event_time,
@@ -8556,6 +8830,8 @@ class BaselineMixin:
                         session_end_plan=session_end_plan,
                         allow_existing=False,
                     )
+                if session is None:
+                    return
             elif activities:
                 self._ensure_session_on_system(user, system, event_time, rng)
 
@@ -8563,7 +8839,14 @@ class BaselineMixin:
             jitter = (
                 terminal_activity_plans[activity_index][1]
                 if terminal_activity_plans is not None
-                else timedelta(seconds=rng.randint(0, 55))
+                else self.activity_generator._sample_profile_activity_gap(
+                    "baseline.user_activity_dispatch",
+                    stable_id=f"{system.hostname}:{user.username}:{event_time.isoformat()}",
+                    host=system.hostname,
+                    source="baseline",
+                    lifecycle_id=activity_type,
+                    ordinal=activity_index,
+                )
             )
             t = event_time + jitter
             active_session = next(
@@ -8610,19 +8893,45 @@ class BaselineMixin:
                     current_hour=current_hour,
                     start=t,
                 )
-                if close_bound is None:
+                # Mac process owners already retain natural lifetimes beyond
+                # collection. Admit their start, rather than requiring a
+                # fictitious completed lifetime inside the final pass.
+                start_only = _get_os_category(system.os) == "macos" and activity_type.startswith(
+                    "process_"
+                )
+                if close_bound is None and not start_only:
                     continue
             else:
                 close_bound = 60.000001
+                start_only = False
             if current_hour is not None and not self._baseline_pass_admits(
                 current_hour,
                 start=t,
-                end=t + timedelta(seconds=close_bound),
+                end=None if start_only else t + timedelta(seconds=close_bound),
             ):
                 continue
+            if interleave_authored and _get_os_category(system.os) == "macos":
+                assert current_hour is not None
+                # Startup pacing can advance this action past other authored
+                # work. Drain that frontier before publishing future process
+                # parents that an earlier authored operation could otherwise select.
+                self._execute_authored_events_for_hour(current_hour, through=t)
             self.state_manager.set_current_time(t)
             self.activity_generator.execute_baseline_activity(
-                user=user, system=system, time=t, activity_type=activity_type
+                user=user,
+                system=system,
+                time=t,
+                activity_type=activity_type,
+                **(
+                    {
+                        "foreground_deadline": self._macos_authored_foreground_deadline(
+                            user, system, t
+                        )
+                    }
+                    if _get_os_category(system.os) == "macos"
+                    and activity_type.startswith("process_")
+                    else {}
+                ),
             )
 
         # Persona-driven 4648: sysadmin RunAs and helpdesk remote sessions
@@ -8633,11 +8942,7 @@ class BaselineMixin:
         # omitted only on the terminal pass instead of risking a partial family.
         if os_cat == "windows" and persona_name and not terminal_pass:
             _pn = persona_name.lower()
-            servers = [
-                s
-                for s in self.scenario.environment.systems
-                if s.type in ("server", "domain_controller")
-            ]
+            servers = self.world_model.windows_management_targets(system, servers_only=True)
             if _pn in ("sysadmin", "security_analyst") and rng.random() < 0.15 and servers:
                 target_server = rng.choice(servers)
                 admin_alias = f"{user.username}-admin"
@@ -8688,6 +8993,10 @@ class BaselineMixin:
                     process_pid=session.explorer_pid if session else 0,
                 )
             elif _pn == "help_desk" and rng.random() < 0.08:
+                management_hosts = {
+                    target.hostname
+                    for target in self.world_model.windows_management_targets(system)
+                }
                 non_admins = [
                     u
                     for u in self.scenario.environment.users
@@ -8695,6 +9004,7 @@ class BaselineMixin:
                     and (u.persona or "").lower()
                     not in ("sysadmin", "security_analyst", "help_desk")
                     and u.username != user.username
+                    and u.primary_system in management_hosts
                 ]
                 if non_admins:
                     target_user = rng.choice(non_admins)
@@ -9331,6 +9641,39 @@ class BaselineMixin:
             targets.extend([fs.ip] * weight)
         return targets, fs_targets
 
+    def _eligible_baseline_smb_tasks(
+        self,
+        *,
+        shares: list[Any],
+        actor: User,
+        system: System,
+        time: datetime,
+        operation_profile: str,
+    ) -> list[tuple[Any, SmbActivityEventSpec]]:
+        """Filter task/share candidates before the producer chooses its target."""
+
+        eligible: list[tuple[Any, SmbActivityEventSpec]] = []
+        for share in shares:
+            profile = (
+                "read"
+                if share.preset == "dc_policy" and operation_profile == "write"
+                else operation_profile
+            )
+            operation = {"read": "read", "write": "update", "metadata": "browse"}[profile]
+            spec = SmbActivityEventSpec(
+                type="smb_activity",
+                operation=operation,
+                purpose="interactive",
+                target=SmbShareLocation(type="share", share=share.ref),
+            )
+            refined = self.activity_generator.automatic_smb_task_spec(
+                spec=spec, actor=actor, parent_system=system, time=time
+            )
+            if refined is not None:
+                eligible.append((share, refined))
+        dc_tasks = [item for item in eligible if item[0].preset == "dc_policy"]
+        return dc_tasks or eligible
+
     def _plan_baseline_smb_activity(
         self,
         current_hour: datetime,
@@ -9343,7 +9686,6 @@ class BaselineMixin:
         dc_ips = self._infra_ips.get("dc", [])
         if isinstance(dc_ips, str):
             dc_ips = [dc_ips]
-        hour_start_sec = (current_hour - self._generation_epoch).total_seconds()
         systems_by_ip = {system.ip: system for system in self.scenario.environment.systems}
         storage_world = getattr(self.activity_generator, "_storage_world", None)
         storage_shares = tuple(getattr(storage_world, "shares", ()))
@@ -9372,15 +9714,13 @@ class BaselineMixin:
                 interval_low,
                 interval_high,
             )
-            interval_range = max(1, interval_high - interval_low)
-            interval = interval_low + (_stable_seed(f"smb_iv_{system.hostname}") % interval_range)
-            scheduled_second = _stable_seed(f"smb_ph_{system.hostname}") % interval
-            while scheduled_second < hour_start_sec:
-                scheduled_second += interval
-
-            while scheduled_second < hour_start_sec + 3600:
-                offset = scheduled_second - hour_start_sec + rng.gauss(0, interval * 0.02)
-                offset = max(0.0, min(3599.0, offset))
+            for offset in _baseline_smb_arrival_offsets(
+                system.hostname,
+                current_hour,
+                interval_low,
+                interval_high,
+                getattr(self, "generation_seed", 0),
+            ):
                 timestamp = current_hour + timedelta(seconds=offset)
                 target_ip = rng.choice(smb_targets)
                 target_system = systems_by_ip.get(target_ip)
@@ -9440,17 +9780,37 @@ class BaselineMixin:
                 )
                 share_ref = ""
                 operation: Literal["browse", "read", "update"] = "browse"
+                if _get_os_category(system.os) == "macos":
+                    # This producer models interactive mounted file access, not
+                    # an implicit mount or domain-controller policy refresh.
+                    server_shares = [
+                        share
+                        for share in server_shares
+                        if actor is not None
+                        and any(
+                            mapping.mount
+                            for mapping in storage_world.applicable_mappings(
+                                share.ref, username=actor.username, hostname=system.hostname
+                            )
+                        )
+                    ]
+                    if not server_shares:
+                        continue
+                selector = None
                 if actor is not None and server_shares:
-                    dc_shares = [share for share in server_shares if share.preset == "dc_policy"]
-                    selected_share = rng.choice(dc_shares or server_shares)
-                    if dc_shares and operation_profile == "write":
-                        operation_profile = "read"
+                    tasks = self._eligible_baseline_smb_tasks(
+                        shares=server_shares,
+                        actor=actor,
+                        system=system,
+                        time=timestamp,
+                        operation_profile=operation_profile,
+                    )
+                    if not tasks:
+                        continue
+                    selected_share, spec = rng.choice(tasks)
                     share_ref = selected_share.ref
-                    operation = {
-                        "read": "read",
-                        "write": "update",
-                        "metadata": "browse",
-                    }[operation_profile]
+                    operation = spec.operation
+                    selector = spec.target.selector
 
                 intents.append(
                     _BaselineSmbIntent(
@@ -9467,10 +9827,10 @@ class BaselineMixin:
                         orig_bytes=orig_bytes,
                         resp_bytes=resp_bytes,
                         emit_dns=rng.random() > 0.02,
+                        selector=selector,
                     )
                 )
                 sequence += 1
-                scheduled_second += interval
 
         return tuple(
             sorted(
@@ -9493,6 +9853,43 @@ class BaselineMixin:
             and host.supports(HostCapability.SMB_SERVER)
             for system in self.scenario.environment.systems
         )
+
+    def _baseline_smb_closes_within_client_session(
+        self, *, hostname: str, username: str, started_at: datetime, closed_at: datetime
+    ) -> bool:
+        """Return whether an interactive SMB operation ends before its session's known end."""
+
+        from evidenceforge.generation.actions.process_support.policy import (
+            _LINUX_FOREGROUND_SHELL_RELEASE_MAX_MS,
+        )
+        from evidenceforge.generation.actions.smb_activity import (
+            _SMB_OPERATION_CLIENT_CLOSE_MAX_MS,
+        )
+
+        # The client helper exits after the operation, then the shell releases it.
+        margin = timedelta(
+            milliseconds=_SMB_OPERATION_CLIENT_CLOSE_MAX_MS
+            + _LINUX_FOREGROUND_SHELL_RELEASE_MAX_MS
+            + 25
+        )
+        for session in self.state_manager.get_active_sessions_on_system_at(hostname, started_at):
+            if session.username != username or session.logon_type not in (2, 10, 11):
+                continue
+            end_plan = self.state_manager.get_session_end_plan(session.logon_id)
+            deadlines = [
+                ensure_utc(deadline)
+                for deadline in (
+                    end_plan.canonical_end
+                    if end_plan is not None and end_plan.is_authoritative
+                    else None,
+                    self.state_manager.get_session_end_time(session.logon_id),
+                    session.network_close_time,
+                )
+                if deadline is not None
+            ]
+            if deadlines and ensure_utc(closed_at) + margin >= min(deadlines):
+                return False
+        return True
 
     def _generate_baseline_smb_activity(self, current_hour: datetime) -> None:
         """Execute the hour's planned SMB actions in canonical timestamp order."""
@@ -9528,7 +9925,9 @@ class BaselineMixin:
                     type="smb_activity",
                     operation=intent.operation,
                     purpose="interactive",
-                    target=SmbShareLocation(type="share", share=intent.share_ref),
+                    target=SmbShareLocation(
+                        type="share", share=intent.share_ref, selector=intent.selector
+                    ),
                 )
                 preparation = self.activity_generator.prepare_smb_activity(
                     spec=spec,
@@ -9545,6 +9944,15 @@ class BaselineMixin:
                     activity_source="baseline",
                 )
                 if preparation.closed_at > self.end_time:
+                    continue
+                if not self._baseline_smb_closes_within_client_session(
+                    hostname=intent.source_system.hostname,
+                    username=intent.actor.username,
+                    started_at=intent.time,
+                    closed_at=preparation.closed_at,
+                ):
+                    # The interactive owner logs off first; it cannot start an operation
+                    # whose client helper would outlive the session.
                     continue
                 canonical_duration = preparation.duration
             close_bound = self._baseline_network_close_bound_seconds(
@@ -9595,12 +10003,7 @@ class BaselineMixin:
         rng: random.Random,
         dc_ips: list[str],
     ) -> None:
-        """Preserve the established Windows-only baseline SMB RNG path."""
-
-        from evidenceforge.models.scenario import (
-            SmbActivityEventSpec,
-            SmbShareLocation,
-        )
+        """Execute Windows-only SMB through the shared occurrence arrival owner."""
 
         smb_targets, _file_servers = self._build_smb_targets(system, dc_ips)
         if not smb_targets:
@@ -9612,16 +10015,13 @@ class BaselineMixin:
             interval_low,
             interval_high,
         )
-        interval_range = max(1, interval_high - interval_low)
-        interval = interval_low + (_stable_seed(f"smb_iv_{system.hostname}") % interval_range)
-        scheduled_second = _stable_seed(f"smb_ph_{system.hostname}") % interval
-        hour_start_sec = (current_hour - self._generation_epoch).total_seconds()
-        while scheduled_second < hour_start_sec:
-            scheduled_second += interval
-
-        while scheduled_second < hour_start_sec + 3600:
-            offset = scheduled_second - hour_start_sec + rng.gauss(0, interval * 0.02)
-            offset = max(0.0, min(3599.0, offset))
+        for offset in _baseline_smb_arrival_offsets(
+            system.hostname,
+            current_hour,
+            interval_low,
+            interval_high,
+            getattr(self, "generation_seed", 0),
+        ):
             timestamp = current_hour + timedelta(seconds=offset)
             target_ip = rng.choice(smb_targets)
             target_system = next(
@@ -9660,7 +10060,6 @@ class BaselineMixin:
                 start=timestamp,
                 end=timestamp + timedelta(seconds=duration),
             ):
-                scheduled_second += interval
                 continue
 
             actor = None
@@ -9692,21 +10091,16 @@ class BaselineMixin:
             preparation = None
             canonical_duration = duration
             if actor is not None and server_shares:
-                dc_shares = [share for share in server_shares if share.preset == "dc_policy"]
-                share = rng.choice(dc_shares or server_shares)
-                if dc_shares and operation_profile == "write":
-                    operation_profile = "read"
-                operation = {
-                    "read": "read",
-                    "write": "update",
-                    "metadata": "browse",
-                }[operation_profile]
-                spec = SmbActivityEventSpec(
-                    type="smb_activity",
-                    operation=operation,
-                    purpose="interactive",
-                    target=SmbShareLocation(type="share", share=share.ref),
+                tasks = self._eligible_baseline_smb_tasks(
+                    shares=server_shares,
+                    actor=actor,
+                    system=system,
+                    time=timestamp,
+                    operation_profile=operation_profile,
                 )
+                if not tasks:
+                    continue
+                share, spec = rng.choice(tasks)
                 preparation = self.activity_generator.prepare_smb_activity(
                     spec=spec,
                     actor=actor,
@@ -9717,7 +10111,13 @@ class BaselineMixin:
                     activity_source="baseline",
                 )
                 if preparation.closed_at > self.end_time:
-                    scheduled_second += interval
+                    continue
+                if not self._baseline_smb_closes_within_client_session(
+                    hostname=system.hostname,
+                    username=actor.username,
+                    started_at=timestamp,
+                    closed_at=preparation.closed_at,
+                ):
                     continue
                 canonical_duration = preparation.duration
             close_bound = self._baseline_network_close_bound_seconds(
@@ -9737,7 +10137,6 @@ class BaselineMixin:
                 start=timestamp,
                 end=timestamp + timedelta(seconds=close_bound),
             ):
-                scheduled_second += interval
                 continue
             self.state_manager.set_current_time(timestamp)
             if preparation is not None:
@@ -9758,7 +10157,6 @@ class BaselineMixin:
                     source_system=system,
                     pid=4,
                 )
-            scheduled_second += interval
 
     def _emit_ecar_file_churn(
         self,
@@ -9769,8 +10167,28 @@ class BaselineMixin:
         sys_pids: dict[str, int],
     ) -> None:
         """Emit ordinary endpoint FILE telemetry from running baseline processes."""
+        provider = self.activity_generator.macos_execution_metadata
+        if (
+            os_cat == "macos"
+            and provider is not None
+            and provider.profile.filesystem_workload is not None
+        ):
+            from evidenceforge.generation.macos_filesystem_workload import (
+                emit_macos_document_workload,
+            )
+
+            # File activity owns its draw stream even when no eligible editor is live.
+            # Sampling it must not resample later network/application ownership.
+            file_rng = random.Random(
+                _stable_seed(
+                    f"macos-document-workload:{system.hostname}:{current_hour.isoformat()}"
+                )
+            )
+            emit_macos_document_workload(self, system, current_hour, file_rng)
+            return
         from evidenceforge.config.schemas import MAX_ECAR_FILE_CHURN_EVENTS_PER_HOST_HOUR
         from evidenceforge.events.base import OccurrenceBuilder
+        from evidenceforge.events.content_identity import FileAccessMode
         from evidenceforge.events.contexts import (
             AuthContext,
             FileContext,
@@ -9779,6 +10197,7 @@ class BaselineMixin:
         from evidenceforge.generation.activity.edr_pools import (
             get_file_paths,
             is_service_account,
+            materialize_edr_template,
             select_ambient_file_churn_effect,
         )
         from evidenceforge.generation.activity.endpoint_noise import ecar_file_churn_config
@@ -9803,7 +10222,10 @@ class BaselineMixin:
             return
 
         action_weights = os_cfg.get("action_weights", {"read": 60, "modify": 30, "create": 10})
-        actions = [str(action) for action, weight in action_weights.items() if int(weight) > 0]
+        # Published configuration can reorder mappings without changing their meaning.
+        actions = [
+            str(action) for action, weight in sorted(action_weights.items()) if int(weight) > 0
+        ]
         weights = [int(action_weights[action]) for action in actions]
         path_templates = get_file_paths(os_cat)
         if not actions or not path_templates:
@@ -9821,6 +10243,12 @@ class BaselineMixin:
         )
         host_ctx = self.activity_generator._build_host_context(system)
         assigned_user = getattr(system, "assigned_user", None) or ""
+        open_targets = os_cfg.get("open_targets", {})
+        open_probability = os_cfg.get("open_probability", 0)
+        open_rng = random.Random(
+            _stable_seed(f"file-open:{system.hostname}:{current_hour.isoformat()}")
+        )
+        machine_id = self._machine_ids.get(system.hostname, "")
         for _idx in range(count):
             ts = current_hour + timedelta(seconds=rng.uniform(0, 3599))
             eligible_processes = [
@@ -9841,7 +10269,9 @@ class BaselineMixin:
             if not eligible_processes:
                 continue
             process = rng.choice(eligible_processes)
-            process_username = process.username or ("root" if os_cat == "linux" else "SYSTEM")
+            process_username = process.username or (
+                "root" if os_cat in {"linux", "macos"} else "SYSTEM"
+            )
             if is_service_account(os_cat, process_username):
                 username = process_username
             else:
@@ -9865,7 +10295,27 @@ class BaselineMixin:
                 host_ip=system.ip,
                 host_key=system.hostname,
                 host_os=system.os,
+                machine_id=machine_id,
             )
+            access_mode: FileAccessMode | None = None
+            executable = process.image.replace("\\", "/").rsplit("/", 1)[-1].casefold()
+            targets = open_targets.get(executable)
+            # Windows mutations also project to Sysmon. Reserve those slots for the mutation.
+            windows_mutation = (
+                os_cat == "windows" and file_effect is not None and file_effect[0] != "read"
+            )
+            if targets and not windows_mutation and open_rng.random() < open_probability:
+                target = open_rng.choice(targets)
+                template = target["path"]
+                if "{machine_id}" not in template or machine_id:
+                    access_mode = target["access_mode"]
+                    username = process_username
+                    file_effect = (
+                        "open",
+                        materialize_edr_template(
+                            template, open_rng, user=username, machine_id=machine_id
+                        ),
+                    )
             if file_effect is None:
                 continue
             file_action, file_path = file_effect
@@ -9873,6 +10323,10 @@ class BaselineMixin:
             if process.start_time and ts <= process.start_time:
                 ts = process.start_time + timedelta(milliseconds=rng.randint(5, 750))
             if not self._baseline_pass_admits(current_hour, start=ts):
+                continue
+            if access_mode is not None and not self.state_manager.get_process_identity_at(
+                system.hostname, process.pid, ts
+            ):
                 continue
 
             event_type = f"file_{file_action}"
@@ -9896,9 +10350,55 @@ class BaselineMixin:
                         logon_id=process.logon_id,
                         start_time=process.start_time,
                     ),
-                    file=FileContext(path=file_path, action=file_action, pid=process.pid),
+                    file=FileContext(
+                        path=file_path, action=file_action, pid=process.pid, access_mode=access_mode
+                    ),
                 )
             )
+
+    def _baseline_browser_ready_time(
+        self,
+        *,
+        system: System,
+        user: User,
+        session: ActiveSession,
+        pid: int,
+        candidate_time: datetime,
+        current_hour: datetime,
+        planned_logoffs: dict[tuple[str, str], float] | None,
+    ) -> datetime | None:
+        """Schedule flexible browsing after its already planned canonical main exec."""
+        identity = self.state_manager.get_process_identity_at(system.hostname, pid, candidate_time)
+        if identity is not None:
+            return candidate_time
+        identity = self.state_manager.get_process_identity(system.hostname, pid)
+        if identity is None or identity.principal != user.username:
+            return None
+        ready = identity.execution_started_at
+        if ready <= candidate_time:
+            return None
+        gap = self.activity_generator._process_activity_timing().sample_profile_gap(
+            "baseline.browser_ready",
+            stable_id=f"browser-ready:{identity.object_id}:{candidate_time.isoformat()}",
+            host=system.hostname,
+            source="baseline",
+            lifecycle_id=session.logon_id,
+        )
+        at = ready + gap
+        at = self._pace_interactive_startup_activity(
+            session=session,
+            system=system,
+            user=user,
+            candidate_time=at,
+            activity_key=f"browser-ready:{identity.object_id}",
+            current_hour=current_hour,
+            planned_logoffs=planned_logoffs,
+        )
+        if at is None or not self._baseline_pass_admits(current_hour, start=at):
+            return None
+        if not _session_active_at(session, at, current_hour, planned_logoffs):
+            return None
+        return at
 
     def _generate_profile_traffic(
         self,
@@ -10217,11 +10717,12 @@ class BaselineMixin:
                     # Policy uses system.ip (real IP) — correct for modern ASA.
                     fw_denied = False
                     denying_sensor = None
+                    deny_rule = None
                     if _inbound_fw_sensors:
                         for fw_sensor in _inbound_fw_sensors:
                             if not _fw_is_on_path(fw_sensor, src_ip, system.ip):
                                 continue
-                            action = self._evaluate_firewall_policy(
+                            action, matched_rule = self._resolve_firewall_policy(
                                 src_ip,
                                 system.ip,
                                 conn["port"],
@@ -10231,6 +10732,7 @@ class BaselineMixin:
                             if action == "deny":
                                 fw_denied = True
                                 denying_sensor = fw_sensor
+                                deny_rule = matched_rule
                                 break
 
                     offset = _burst_offset()
@@ -10292,7 +10794,11 @@ class BaselineMixin:
                         dst_hostname = self.world_model.fqdn_for_system(system)
 
                     if fw_denied and denying_sensor:
-                        deny_hash_a, deny_hash_b = firewall_deny_hash_values(rng)
+                        source_interface = _fw_iface_for(src_ip, denying_sensor)
+                        access_group = f"{source_interface}_access_in"
+                        deny_hash_a, deny_hash_b = firewall_deny_hash_values(
+                            denying_sensor.hostname or denying_sensor.name, access_group, deny_rule
+                        )
                         # Emit as a deny record from the actual in-path firewall
                         deny_state = "REJ" if denying_sensor.drop_mode == "reject" else "S0"
                         self.activity_generator.generate_connection(
@@ -10307,9 +10813,9 @@ class BaselineMixin:
                                 action="deny",
                                 msg_id=106023,
                                 connection_id=0,
-                                src_interface=_fw_iface_for(src_ip, denying_sensor),
+                                src_interface=source_interface,
                                 dst_interface=_fw_iface_for(system.ip, denying_sensor),
-                                access_group=f"{_fw_iface_for(src_ip, denying_sensor)}_access_in",
+                                access_group=access_group,
                                 deny_hash_a=deny_hash_a,
                                 deny_hash_b=deny_hash_b,
                             ),
@@ -10359,8 +10865,7 @@ class BaselineMixin:
                             source_pid, source_process_image = self._syslog_forwarder_identity(
                                 syslog_route.sender
                             )
-                            if syslog_route.protocol == "udp":
-                                resp_bytes = 0
+                            resp_bytes = 0
                         self.activity_generator.generate_connection(
                             src_ip=src_ip,
                             dst_ip=effective_dst_ip,
@@ -10387,6 +10892,8 @@ class BaselineMixin:
         # Only real interactive user sessions get persona traffic — skip
         # SYSTEM, LOCAL SERVICE, NETWORK SERVICE, machine accounts, etc.
         host_sessions = self.state_manager.get_sessions_on_system(system.hostname)
+        scheduled_persona: list[_PersonaConnectionIntent] = []
+        scheduled_pack: list[tuple[User, list[dict[str, Any]], tuple[int, int], bool]] = []
         for session in host_sessions:
             persona = None
             user_obj = None
@@ -10492,143 +10999,210 @@ class BaselineMixin:
                     continue
                 offset = max(session_start_sec, raw_offset)
                 ts = current_hour + timedelta(seconds=offset)
-                svc = conn.get("service", "")
-                is_server_source = self._is_server_admin_persona_source(system)
-                conn_proto = conn.get("proto", "tcp")
-                conn_port = conn["port"]
-                is_browser_connection = svc in ("ssl", "http") and hostname and not is_server_source
-                maximum_duration, browser_request_close_headroom = (
-                    self._baseline_persona_connection_close_bounds_seconds(
-                        current_hour,
-                        start=ts,
-                        src_ip=system.ip,
-                        dst_ip=dst_ip,
-                        proto=conn_proto,
-                        dst_port=conn_port,
-                        service=svc,
-                        is_browser_connection=bool(is_browser_connection),
-                    )
+                seed = _stable_seed(
+                    f"persona-traffic:{system.hostname}:{session.logon_id}:{ts.isoformat()}:{len(scheduled_persona)}"
                 )
-                if not self._baseline_pass_admits(
-                    current_hour,
-                    start=ts,
-                    end=ts + timedelta(seconds=maximum_duration),
-                ):
-                    continue
-                if not _session_active_at(session, ts, current_hour, planned_logoffs):
-                    continue
-                paced_ts = self._pace_interactive_startup_activity(
-                    session=session,
-                    system=system,
-                    user=user_obj,
-                    candidate_time=ts,
-                    activity_key=f"profile:{conn.get('service', '')}:{hostname or conn['role']}",
-                    current_hour=current_hour,
-                    planned_logoffs=planned_logoffs,
-                )
-                if paced_ts is None:
-                    continue
-                ts = paced_ts
-                maximum_duration, browser_request_close_headroom = (
-                    self._baseline_persona_connection_close_bounds_seconds(
-                        current_hour,
-                        start=ts,
-                        src_ip=system.ip,
-                        dst_ip=dst_ip,
-                        proto=conn_proto,
-                        dst_port=conn_port,
-                        service=svc,
-                        is_browser_connection=bool(is_browser_connection),
-                    )
-                )
-                if not self._baseline_pass_admits(
-                    current_hour,
-                    start=ts,
-                    end=ts + timedelta(seconds=maximum_duration),
-                ):
-                    continue
-                if not _session_active_at(session, ts, current_hour, planned_logoffs):
-                    continue
-                if not self._package_maintenance_connection_allowed(system, hostname, ts):
-                    continue
-
-                persona_pid = -1
-                # Thread effective persona so _server_admin sessions don't
-                # get browser/SaaS processes attributed on servers.
-                eff_persona = "_server_admin" if use_server_admin_persona else None
-                if user_obj and conn.get("service"):
-                    persona_pid = self.world_planner.ensure_connection_process(
+                scheduled_persona.append(
+                    _PersonaConnectionIntent(
+                        time=ts,
+                        seed=seed,
+                        session=session,
                         user=user_obj,
-                        system=system,
-                        session=session,
-                        time=ts,
-                        service=conn["service"],
-                        rng=rng,
-                        effective_persona=eff_persona,
-                        destination_hostname=hostname,
-                    )
-
-                self.state_manager.set_current_time(ts)
-
-                # For HTTP/HTTPS: generate browsing session with subresources,
-                # referrer chains, and cross-domain CDN fan-out.
-                if svc == "smb" and any(
-                    share.system.casefold()
-                    == str(
-                        getattr(self.activity_generator._ip_to_system.get(dst_ip), "hostname", "")
-                    ).casefold()
-                    for share in self.activity_generator._storage_world.shares
-                ):
-                    continue
-                if svc in ("ssl", "http") and hostname and not is_server_source:
-                    self._emit_browsing_session(
-                        system=system,
-                        user_obj=user_obj,
-                        session=session,
+                        connection=dict(conn),
+                        destination_ip=dst_ip,
                         hostname=hostname,
-                        dst_ip=dst_ip,
-                        conn=conn,
-                        base_ts=ts,
-                        persona_pid=persona_pid,
-                        os_cat=os_cat,
-                        rng=rng,
-                        latest_request_time=(
-                            min(
-                                session_deadline,
-                                pass_end - timedelta(seconds=browser_request_close_headroom),
-                            )
-                            if self._baseline_pass_is_terminal(current_hour)
-                            else session_deadline
-                        ),
+                        session_deadline=session_deadline,
+                        server_admin=use_server_admin_persona,
                     )
-                else:
-                    self.activity_generator.generate_connection(
-                        src_ip=system.ip,
-                        dst_ip=dst_ip,
-                        time=ts,
-                        dst_port=conn["port"],
-                        proto=conn.get("proto", "tcp"),
-                        service=conn.get("service"),
-                        duration=rng.uniform(0.1, 10.0),
-                        orig_bytes=rng.randint(200, 8000),
-                        resp_bytes=rng.randint(500, 80000),
-                        emit_dns=conn.get("emit_dns", False),
-                        source_system=system,
-                        hostname=hostname,
-                        pid=persona_pid,
-                    )
+                )
 
             if pack_persona_groups and user_obj is not None:
-                self._generate_pack_persona_traffic(
+                scheduled_pack.append(
+                    (user_obj, pack_persona_groups, (_pc_lo, _pc_hi), use_server_admin_persona)
+                )
+
+        # Global order within this host/hour prevents a later sampled request from
+        # committing a browser root before another session's earlier request.
+        for intent in sorted(scheduled_persona, key=lambda item: (item.time, item.seed)):
+            ts = intent.time
+            rng = random.Random(intent.seed)
+            session = intent.session
+            user_obj = intent.user
+            conn = intent.connection
+            dst_ip = intent.destination_ip
+            hostname = intent.hostname
+            session_deadline = intent.session_deadline
+            use_server_admin_persona = intent.server_admin
+            svc = conn.get("service", "")
+            is_server_source = self._is_server_admin_persona_source(system)
+            conn_proto = conn.get("proto", "tcp")
+            conn_port = conn["port"]
+            is_browser_connection = svc in ("ssl", "http") and hostname and not is_server_source
+            maximum_duration, browser_request_close_headroom = (
+                self._baseline_persona_connection_close_bounds_seconds(
+                    current_hour,
+                    start=ts,
+                    src_ip=system.ip,
+                    dst_ip=dst_ip,
+                    proto=conn_proto,
+                    dst_port=conn_port,
+                    service=svc,
+                    is_browser_connection=bool(is_browser_connection),
+                )
+            )
+            if not self._baseline_pass_admits(
+                current_hour,
+                start=ts,
+                end=ts + timedelta(seconds=maximum_duration),
+            ):
+                continue
+            if not _session_active_at(session, ts, current_hour, planned_logoffs):
+                continue
+            paced_ts = self._pace_interactive_startup_activity(
+                session=session,
+                system=system,
+                user=user_obj,
+                candidate_time=ts,
+                activity_key=f"profile:{conn.get('service', '')}:{hostname or conn['role']}",
+                current_hour=current_hour,
+                planned_logoffs=planned_logoffs,
+            )
+            if paced_ts is None:
+                continue
+            ts = paced_ts
+            maximum_duration, browser_request_close_headroom = (
+                self._baseline_persona_connection_close_bounds_seconds(
+                    current_hour,
+                    start=ts,
+                    src_ip=system.ip,
+                    dst_ip=dst_ip,
+                    proto=conn_proto,
+                    dst_port=conn_port,
+                    service=svc,
+                    is_browser_connection=bool(is_browser_connection),
+                )
+            )
+            if not self._baseline_pass_admits(
+                current_hour,
+                start=ts,
+                end=ts + timedelta(seconds=maximum_duration),
+            ):
+                continue
+            if not _session_active_at(session, ts, current_hour, planned_logoffs):
+                continue
+            if not self._package_maintenance_connection_allowed(system, hostname, ts):
+                continue
+
+            persona_pid = -1
+            # Thread effective persona so _server_admin sessions don't
+            # get browser/SaaS processes attributed on servers.
+            eff_persona = "_server_admin" if use_server_admin_persona else None
+            if user_obj and conn.get("service"):
+                persona_pid = self.world_planner.ensure_connection_process(
+                    user=user_obj,
+                    system=system,
+                    session=session,
+                    time=ts,
+                    service=conn["service"],
+                    rng=rng,
+                    effective_persona=eff_persona,
+                    destination_hostname=hostname,
+                    browser_intent=bool(
+                        is_browser_connection and is_browser_like_proxy_domain(hostname)
+                    ),
+                )
+
+            if is_browser_connection and persona_pid > 0 and user_obj is not None:
+                ready_ts = self._baseline_browser_ready_time(
+                    system=system,
+                    user=user_obj,
+                    session=session,
+                    pid=persona_pid,
+                    candidate_time=ts,
                     current_hour=current_hour,
+                    planned_logoffs=planned_logoffs,
+                )
+                if ready_ts is None:
+                    continue
+                ts = ready_ts
+                maximum_duration, browser_request_close_headroom = (
+                    self._baseline_persona_connection_close_bounds_seconds(
+                        current_hour,
+                        start=ts,
+                        src_ip=system.ip,
+                        dst_ip=dst_ip,
+                        proto=conn_proto,
+                        dst_port=conn_port,
+                        service=svc,
+                        is_browser_connection=True,
+                    )
+                )
+                if not self._baseline_pass_admits(
+                    current_hour, start=ts, end=ts + timedelta(seconds=maximum_duration)
+                ):
+                    continue
+
+            self.state_manager.set_current_time(ts)
+
+            # For HTTP/HTTPS: generate browsing session with subresources,
+            # referrer chains, and cross-domain CDN fan-out.
+            if svc == "smb" and any(
+                share.system.casefold()
+                == str(
+                    getattr(self.activity_generator._ip_to_system.get(dst_ip), "hostname", "")
+                ).casefold()
+                for share in self.activity_generator._storage_world.shares
+            ):
+                continue
+            if svc in ("ssl", "http") and hostname and not is_server_source:
+                self._emit_browsing_session(
                     system=system,
                     user_obj=user_obj,
-                    groups=pack_persona_groups,
+                    session=session,
+                    hostname=hostname,
+                    dst_ip=dst_ip,
+                    conn=conn,
+                    base_ts=ts,
+                    persona_pid=persona_pid,
                     os_cat=os_cat,
-                    count_range=(_pc_lo, _pc_hi),
-                    planned_logoffs=planned_logoffs,
-                    use_server_admin_persona=use_server_admin_persona,
+                    rng=rng,
+                    latest_request_time=(
+                        min(
+                            session_deadline,
+                            pass_end - timedelta(seconds=browser_request_close_headroom),
+                        )
+                        if self._baseline_pass_is_terminal(current_hour)
+                        else session_deadline
+                    ),
                 )
+            else:
+                self.activity_generator.generate_connection(
+                    src_ip=system.ip,
+                    dst_ip=dst_ip,
+                    time=ts,
+                    dst_port=conn["port"],
+                    proto=conn.get("proto", "tcp"),
+                    service=conn.get("service"),
+                    duration=rng.uniform(0.1, 10.0),
+                    orig_bytes=rng.randint(200, 8000),
+                    resp_bytes=rng.randint(500, 80000),
+                    emit_dns=conn.get("emit_dns", False),
+                    source_system=system,
+                    hostname=hostname,
+                    pid=persona_pid,
+                )
+
+        for user_obj, groups, count_range, use_server_admin_persona in scheduled_pack:
+            self._generate_pack_persona_traffic(
+                current_hour=current_hour,
+                system=system,
+                user_obj=user_obj,
+                groups=groups,
+                os_cat=os_cat,
+                count_range=count_range,
+                planned_logoffs=planned_logoffs,
+                use_server_admin_persona=use_server_admin_persona,
+            )
 
     def _claim_hourly_pack_traffic_groups(
         self,
@@ -10914,18 +11488,10 @@ class BaselineMixin:
                 and exact_browser_process
             ):
                 user_agent_override: str | None = None
-                from evidenceforge.generation.activity.proxy_user_agents import (
-                    stable_browser_user_agent_for_process,
-                )
-
                 if selected_process is not None:
-                    process_identity = selected_process.ecar_object_id or (
-                        f"{selected_process.pid}:{selected_process.start_time.isoformat()}"
-                    )
-                    user_agent_override = stable_browser_user_agent_for_process(
+                    user_agent_override = self.activity_generator.browser_user_agent_for_process(
                         system,
-                        selected_process.image,
-                        process_identity,
+                        selected_process.pid,
                         hostname=hostname,
                         domain_tags=list(conn.get("dns_tags") or []),
                     )
@@ -11025,21 +11591,11 @@ class BaselineMixin:
                     break
 
         session_ua = ""
+        session_ua_is_generated_default = False
         selected_process = self.state_manager.get_process(system.hostname, persona_pid)
         if selected_process is not None:
-            from evidenceforge.generation.activity.proxy_user_agents import (
-                stable_browser_user_agent_for_process,
-            )
-
-            process_identity = selected_process.ecar_object_id or (
-                f"{selected_process.pid}:{selected_process.start_time.isoformat()}"
-            )
-            session_ua = stable_browser_user_agent_for_process(
-                system,
-                selected_process.image,
-                process_identity,
-                hostname=hostname,
-                domain_tags=list(domain_tags),
+            session_ua = self.activity_generator.browser_user_agent_for_process(
+                system, selected_process.pid, hostname=hostname, domain_tags=list(domain_tags)
             )
         if not session_ua and user_agent_override is not None:
             session_ua = user_agent_override
@@ -11052,6 +11608,7 @@ class BaselineMixin:
                 hostname=hostname,
                 domain_tags=tuple(domain_tags),
             )
+            session_ua_is_generated_default = bool(session_ua)
 
         BrowserSessionActionBundle(
             request=BrowserSessionRequest(
@@ -11071,6 +11628,7 @@ class BaselineMixin:
                 latest_request_time=latest_request_time,
                 transfer_variant_key=f"{system.ip}:{hostname}:{os_cat}:{base_ts.isoformat()}",
                 user_agent=session_ua,
+                user_agent_is_generated_default=session_ua_is_generated_default,
                 source="baseline_persona_browsing",
             ),
             executor=self.activity_generator,
@@ -11624,22 +12182,25 @@ class BaselineMixin:
                         self.state_manager.set_current_time(ts)
 
                         username = f"{client.hostname}$"
-                        self.activity_generator.generate_connection(
-                            src_ip=client.ip,
-                            dst_ip=dc_ips[_dc_idx],
-                            time=ts,
-                            dst_port=88,
-                            proto="tcp",
-                            service="kerberos",
-                            duration=rng.uniform(0.001, 0.04),
-                            orig_bytes=rng.randint(180, 900),
-                            resp_bytes=rng.randint(80, 1500),
-                            source_system=client,
-                            pid=krb_pid,
-                            emit_dns=False,
-                            kerberos_audit_mode="tgt",
-                            kerberos_audit_username=username,
-                        )
+                        if self.activity_generator._should_emit_visible_kerberos_tgt(
+                            username, client.ip, dc_hostname, ts, rng
+                        ):
+                            self.activity_generator.generate_connection(
+                                src_ip=client.ip,
+                                dst_ip=dc_ips[_dc_idx],
+                                time=ts,
+                                dst_port=88,
+                                proto="tcp",
+                                service="kerberos",
+                                duration=rng.uniform(0.001, 0.04),
+                                orig_bytes=rng.randint(180, 900),
+                                resp_bytes=rng.randint(80, 1500),
+                                source_system=client,
+                                pid=krb_pid,
+                                emit_dns=False,
+                                kerberos_audit_mode="tgt",
+                                kerberos_audit_username=username,
+                            )
                         if rng.random() < 0.22:
                             num_tgs = 0
                         else:
@@ -12022,6 +12583,7 @@ class BaselineMixin:
                         filter_syslog_message_entries,
                         get_positive_syslog_weight,
                         load_extra_syslog_messages,
+                        networkmanager_message_timestamp,
                         render_extra_syslog_message,
                     )
 
@@ -12055,6 +12617,22 @@ class BaselineMixin:
                             continue
                     elif entry.get("max_per_host_window"):
                         continue
+                    arrivals = (
+                        _extra_syslog_arrival_offsets(
+                            system,
+                            entry,
+                            self.start_time,
+                            self.end_time,
+                            self.activity_generator.timing_runtime.sampler,
+                        )
+                        if entry.get("window_occurrence_probability") is not None
+                        else None
+                    )
+                    if arrivals is not None:
+                        admitted = self._extra_syslog_entry_counts.get(limit_key, 0)
+                        offset = (ensure_utc(ts) - ensure_utc(self.start_time)).total_seconds()
+                        if admitted >= len(arrivals) or offset < arrivals[admitted]:
+                            continue
                     # Format placeholders vary by daemon
                     if app == "dhclient":
                         # DHCP syslog must be tied to the canonical lease
@@ -12065,7 +12643,7 @@ class BaselineMixin:
                         msg = render_extra_syslog_message(
                             entry,
                             rng,
-                            positional_value=_networkmanager_message_timestamp(ts),
+                            positional_value=networkmanager_message_timestamp(ts),
                             system_services=system.services,
                             values={"interface": primary_interface},
                         )
@@ -13684,6 +14262,8 @@ class BaselineMixin:
                         allow_existing=True,
                         required_until=current_hour + timedelta(hours=1),
                     )
+                    if bootstrap.session is None:
+                        continue
                     terminal_transport_close = (
                         getattr(bootstrap.session, "network_close_time", None)
                         if terminal_pass
@@ -14078,6 +14658,7 @@ class BaselineMixin:
                         require_browser_like_domain=False,
                         transfer_variant_key=f"{client_ip}:{chosen_ua}:{base_ts.isoformat()}",
                         user_agent=chosen_ua,
+                        user_agent_is_generated_default=True,
                         same_host_only=True,
                         page_load_budget=top_level_budget - top_level_emitted,
                         request_body_floor=200,

@@ -53,6 +53,14 @@ from pydantic import (
 from evidenceforge.config.compatibility import warn_legacy_config
 from evidenceforge.models.http import HttpMultipartEntitySpec
 from evidenceforge.models.ids import IdsAlertAttachmentSpec
+from evidenceforge.models.routing import LinkTap, RoutingTopology
+from evidenceforge.naming import SCENARIO_NAME_PATTERN
+from evidenceforge.source_families import (
+    FORMAT_FAMILIES,
+    HOST_SOURCE_FAMILIES,
+    SOURCE_FAMILY_NAMES,
+    SOURCE_FORMAT_NAMES,
+)
 
 MAX_HTTP_RESPONSE_BODY_LEN = 10_000_000_000
 
@@ -908,6 +916,41 @@ class ProcessEventSpec(_EventSpecBase):
     process_ref: str | None = None  # Optional durable ref for explicit parent/child lineage
     parent_ref: str | None = None  # Optional process_ref to use as this process parent
     supplementary: Literal["auto", "none"] = "auto"
+    launch_method: Literal["finder"] | None = Field(
+        default=None, description="Explicit fresh regular-app Finder launch on a supported Mac"
+    )
+
+    outcome: Literal["success", "denied", "exec_failed", "policy_refused"] = "success"
+
+    @model_validator(mode="after")
+    def bounded_unsuccessful_process(self) -> "ProcessEventSpec":
+        """A no-new-execution outcome requires its existing caller, never a new child."""
+        if self.launch_method is not None and (
+            self.outcome != "success"
+            or self.parent_ref is not None
+            or not self.process_name.startswith("/")
+            or ".app/Contents/MacOS/" not in self.process_name
+        ):
+            raise ValueError("Finder launch requires a successful fresh app and no parent_ref")
+        if self.outcome != "success":
+            label = {
+                "denied": "Denied process launch",
+                "exec_failed": "Returning exec failure",
+                "policy_refused": "App-policy refusal",
+            }[self.outcome]
+            if not self.parent_ref or self.process_ref is not None:
+                raise ValueError(f"{label} requires parent_ref and forbids process_ref")
+            if (
+                not self.process_name.startswith("/")
+                or self.process_name == "/"
+                or "\0" in self.process_name
+            ):
+                raise ValueError(f"{label} requires an absolute Mac executable path")
+            if self.outcome == "policy_refused":
+                from evidenceforge.events.macos_policy import validate_policy_refusal_image
+
+                validate_policy_refusal_image(self.process_name)
+        return self
 
 
 class LogonEventSpec(_EventSpecBase):
@@ -1272,6 +1315,9 @@ class SshSessionEventSpec(_IdsAttachableEventSpec):
 
     type: Literal["ssh_session"] = "ssh_session"
     source_ip: str | None = None
+    pty: bool = Field(
+        default=False, strict=True, description="Request the qualified Mac SSH login PTY"
+    )
 
 
 class RdpSessionEventSpec(_IdsAttachableEventSpec):
@@ -2144,6 +2190,74 @@ class EmailReadEventSpec(_EventSpecBase):
         return v.lower()
 
 
+class MacosLaunchItemEventSpec(_EventSpecBase):
+    """Experimental explicit system-domain job stages; no native plist is emitted."""
+
+    type: Literal["macos_launch_item"] = "macos_launch_item"
+    operation: Literal["write", "bootstrap", "activate", "exit", "unload", "remove"]
+    label: str = Field(min_length=1)
+    caller_ref: str = Field(min_length=1, description="Earlier exact root process reference")
+    path: str | None = None
+    program: str | None = None
+    arguments: list[str] | None = None
+    size_bytes: int | None = Field(default=None, gt=0)
+    version: int = Field(default=1, ge=1)
+    run_at_load: bool = False
+    launch_profile: Literal["root_xpcproxy_v11"] | None = Field(
+        default=None,
+        description="Explicit root/cwd/null-stdio/environment preset for native activation",
+    )
+    process_ref: str | None = Field(default=None, min_length=1)
+    exit_code: int | None = Field(default=None, ge=0, le=255)
+
+    @model_validator(mode="after")
+    def consistent_stage(self) -> "MacosLaunchItemEventSpec":
+        """Require only the facts owned by this explicit stage."""
+        from evidenceforge.events.macos_launchd_spec import (
+            LaunchdSystemJobSpec,
+            validate_launchd_label,
+        )
+
+        validate_launchd_label(self.label)
+        if self.operation in {"write", "bootstrap", "remove"}:
+            if self.path is None:
+                raise ValueError("Launch-item file stages require an explicit plist path")
+            _validate_posix_absolute_path(self.path, "path")
+            if not self.path.startswith("/Library/LaunchDaemons/") or not self.path.endswith(
+                ".plist"
+            ):
+                raise ValueError("This launch-item profile requires /Library/LaunchDaemons/*.plist")
+        elif self.path is not None:
+            raise ValueError("Loaded-job stages use their retained definition, not a new path")
+        if self.operation == "write":
+            if self.program is None or self.arguments is None or self.size_bytes is None:
+                raise ValueError(
+                    "Launch-item write requires program, exact arguments and size_bytes"
+                )
+            LaunchdSystemJobSpec(
+                label=self.label,
+                program=self.program,
+                arguments=tuple(self.arguments),
+                principal="root",
+                run_at_load=self.run_at_load,
+                launch_profile=self.launch_profile,
+            )
+        elif (
+            self.program is not None
+            or self.arguments is not None
+            or self.size_bytes is not None
+            or self.version != 1
+            or self.run_at_load
+            or self.launch_profile is not None
+        ):
+            raise ValueError("Only a write may supply new definition or file-version facts")
+        if self.process_ref is not None and self.operation != "activate":
+            raise ValueError("Only activation creates a process_ref")
+        if self.exit_code is not None and self.operation != "exit":
+            raise ValueError("Only completed leader exit may declare an exit code")
+        return self
+
+
 class RawEventSpec(_EventSpecBase):
     """Raw event targeting a specific emitter with arbitrary fields.
 
@@ -2190,6 +2304,7 @@ EventSpec = Annotated[
     | AdversarialPayloadEventSpec
     | EmailMessageEventSpec
     | EmailReadEventSpec
+    | MacosLaunchItemEventSpec
     | RawEventSpec,
     Discriminator("type"),
 ]
@@ -2465,7 +2580,8 @@ class NetworkSensor(BaseModel):
     type: str = Field(..., pattern="^(network|ids|firewall)$")
     name: str
     hostname: str = ""
-    monitoring_segments: list[str]
+    monitoring_segments: list[str] = Field(default_factory=list)
+    link_tap: LinkTap | None = Field(default=None, exclude_if=lambda value: value is None)
     direction: str = Field(default="bidirectional", pattern="^(inbound|outbound|bidirectional)$")
     placement: str = Field(default="span", pattern="^(span|tap)$")
     capture_profile: str = Field(
@@ -2499,6 +2615,13 @@ class NetworkSensor(BaseModel):
     )
     nat_rules: list[NatRule] = Field(default_factory=list)
     description: str = ""
+
+    @model_validator(mode="after")
+    def require_capture_location(self) -> "NetworkSensor":
+        """Require the existing segment declaration unless a physical TAP is selected."""
+        if self.link_tap is None and "monitoring_segments" not in self.model_fields_set:
+            raise ValueError("Sensor requires monitoring_segments or link_tap")
+        return self
 
     @field_validator("capture_profile")
     @classmethod
@@ -2544,6 +2667,7 @@ class NetworkConfig(BaseModel):
     """
 
     segments: list[NetworkSegment]
+    routing: RoutingTopology | None = Field(default=None, exclude_if=lambda value: value is None)
     sensors: list[NetworkSensor] = Field(default_factory=list)
     public_cidrs: list[str] = Field(
         default_factory=list,
@@ -2570,6 +2694,36 @@ class NetworkConfig(BaseModel):
         if not v:
             raise ValueError("Network config must have at least one segment")
         return v
+
+    @model_validator(mode="after")
+    def validate_link_sensor_placements(self) -> "NetworkConfig":
+        """Require direct WAN and VPN monitoring to use a termination-side network link."""
+        if self.routing is None:
+            return self
+        restricted = {
+            name: link for name, link in self.routing.links.items() if link.kind != "network"
+        }
+        segments = {
+            link.segment: name for name, link in restricted.items() if link.segment is not None
+        }
+        for sensor in self.sensors:
+            link_name = sensor.link_tap.link if sensor.link_tap is not None else None
+            if link_name not in restricted and sensor.type != "firewall":
+                link_name = next(
+                    (
+                        segments[segment]
+                        for segment in sensor.monitoring_segments
+                        if segment in segments
+                    ),
+                    None,
+                )
+            if link_name is not None and link_name in restricted:
+                kind = restricted[link_name].kind.upper()
+                raise ValueError(
+                    f"Sensor {sensor.name!r} cannot monitor {kind} link {link_name!r} directly. "
+                    "Place it on a network link or subnet at a termination instead."
+                )
+        return self
 
 
 class ProxyConfig(BaseModel):
@@ -3138,74 +3292,10 @@ CollectionCapabilityName = Literal[
     "batching",
 ]
 
-ObservationSourceFamily = Literal[
-    "windows_security",
-    "sysmon",
-    "ecar",
-    "syslog",
-    "bash_history",
-    "zeek",
-    "proxy",
-    "web",
-    "asa",
-    "ids",
-]
-
-ObservationFormatName = Literal[
-    "windows_event_security",
-    "windows_event_sysmon",
-    "ecar",
-    "syslog",
-    "bash_history",
-    "zeek_conn",
-    "zeek_dns",
-    "zeek_http",
-    "zeek_smtp",
-    "zeek_ssl",
-    "zeek_files",
-    "zeek_smb_files",
-    "zeek_smb_mapping",
-    "zeek_x509",
-    "zeek_dhcp",
-    "zeek_ntp",
-    "zeek_weird",
-    "zeek_ocsp",
-    "zeek_pe",
-    "zeek_packet_filter",
-    "zeek_reporter",
-    "proxy_access",
-    "web_access",
-    "cisco_asa",
-    "snort_alert",
-]
-
-_OBSERVATION_FORMAT_FAMILIES: dict[str, str] = {
-    "windows_event_security": "windows_security",
-    "windows_event_sysmon": "sysmon",
-    "ecar": "ecar",
-    "syslog": "syslog",
-    "bash_history": "bash_history",
-    "zeek_conn": "zeek",
-    "zeek_dns": "zeek",
-    "zeek_http": "zeek",
-    "zeek_smtp": "zeek",
-    "zeek_ssl": "zeek",
-    "zeek_files": "zeek",
-    "zeek_smb_files": "zeek",
-    "zeek_smb_mapping": "zeek",
-    "zeek_x509": "zeek",
-    "zeek_dhcp": "zeek",
-    "zeek_ntp": "zeek",
-    "zeek_weird": "zeek",
-    "zeek_ocsp": "zeek",
-    "zeek_pe": "zeek",
-    "zeek_packet_filter": "zeek",
-    "zeek_reporter": "zeek",
-    "proxy_access": "proxy",
-    "web_access": "web",
-    "cisco_asa": "asa",
-    "snort_alert": "ids",
-}
+# The authored observation vocabulary is derived from the one shared source table.
+ObservationSourceFamily = Literal[SOURCE_FAMILY_NAMES]
+ObservationFormatName = Literal[SOURCE_FORMAT_NAMES]
+_OBSERVATION_FORMAT_FAMILIES: Mapping[str, str] = FORMAT_FAMILIES
 
 _EXACT_DEPLOYMENT_ID_RE = re.compile(r"^[a-zA-Z0-9][a-zA-Z0-9._:-]*$")
 _EXACT_SOURCE_INSTANCE_RE = re.compile(
@@ -3700,15 +3790,7 @@ class Environment(BaseModel):
                 "environment.observation_overrides source_instance values must be unique"
             )
 
-        host_source_families = {
-            "windows_security",
-            "sysmon",
-            "ecar",
-            "syslog",
-            "bash_history",
-            "proxy",
-            "web",
-        }
+        host_source_families = HOST_SOURCE_FAMILIES
         sensor_source_families: dict[str, set[str]] = {}
         if self.network is not None:
             for sensor in self.network.sensors:
@@ -3883,7 +3965,7 @@ class Scenario(BaseModel):
         le=2**64 - 1,
         description="Public deterministic seed controlling every generation substream.",
     )
-    name: str = Field(..., pattern="^[a-zA-Z0-9_-]+$")
+    name: str = Field(..., pattern=SCENARIO_NAME_PATTERN)
     description: str
     environment: Environment
     personas: list[Persona] | None = Field(default_factory=list)
@@ -3894,6 +3976,14 @@ class Scenario(BaseModel):
         description=(
             "Named source-observation profile. Defaults to complete for "
             "training-friendly perfect source coverage."
+        ),
+    )
+    macos_process_coverage: Literal["complete", "partial"] | None = Field(
+        default=None,
+        description=(
+            "Native Mac process coverage policy. Omission requires completeness when native ES "
+            "output is selected. Partial explicitly permits unresolved launches and reports the "
+            "independent canonical process census without a completeness claim."
         ),
     )
     storyline: list[StorylineEvent] | None = Field(default_factory=list)
@@ -3919,6 +4009,15 @@ class Scenario(BaseModel):
         if not re.match(r"^(\d+(ms|[hdms]))+$", v):
             raise ValueError("logon_grace_period must be a duration like '30m', '1h', '2h30m'")
         return v
+
+    @model_validator(mode="after")
+    def resolve_native_macos_coverage_policy(self) -> "Scenario":
+        """Retain an implicit complete request when runtime format filters narrow output."""
+        if self.macos_process_coverage is None and any(
+            entry.get("format") == "macos_endpoint_security" for entry in self.output.logs
+        ):
+            self.macos_process_coverage = "complete"
+        return self
 
     @field_validator("observation_profile")
     @classmethod

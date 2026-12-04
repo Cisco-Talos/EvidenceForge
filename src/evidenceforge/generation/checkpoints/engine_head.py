@@ -170,7 +170,6 @@ def _restore_staged_archives(
 
     if type(rows) is not list:
         raise CheckpointCorruptionError("generation checkpoint staged archive table is invalid")
-    users = {user.username: user for user in engine.scenario.environment.users}
     restored: list[SimpleNamespace] = []
     for row in rows:
         if (
@@ -178,9 +177,11 @@ def _restore_staged_archives(
             or len(row) != 7
             or any(type(value) is not str for value in row)
             or not row[0]
-            or row[0] not in users
         ):
             raise CheckpointCorruptionError("generation checkpoint staged archive row is invalid")
+        actor = engine._find_actor(row[0])
+        if actor is None:
+            raise CheckpointCorruptionError("generation checkpoint staged archive actor is unknown")
         try:
             staged_at = datetime.fromisoformat(row[6])
         except ValueError as error:
@@ -193,7 +194,7 @@ def _restore_staged_archives(
             )
         restored.append(
             SimpleNamespace(
-                actor=users[row[0]],
+                actor=actor,
                 staging_host=row[1],
                 staging_ip=row[2],
                 source_ip=row[3],

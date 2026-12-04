@@ -29,6 +29,7 @@ from datetime import datetime, timedelta
 from typing import Literal
 
 from evidenceforge.events.identity import ProcessIdentity
+from evidenceforge.utils.rng import _stable_seed
 
 NetworkTransactionOutcome = Literal["success", "failure", "denied"]
 NetworkEndpointRole = Literal["initiator", "responder"]
@@ -81,6 +82,32 @@ def normalize_zeek_history(conn_state: str, history: str) -> str:
     if conn_state == "S1":
         return history.rstrip("RrFf")
     return history
+
+
+def tcp_history_packet_minima(history: str) -> tuple[int, int]:
+    """Return conservative directional packet bounds from observed TCP history.
+
+    Zeek's SYN/SYNACK, FIN, RST, multi-flag, data and empty-ACK branches
+    are exclusive. Ancillary checksum/retransmission/gap annotations can
+    describe the same packet, so they do not add to this lower bound.
+    """
+    observed = frozenset(history)
+    return len(observed & frozenset("SHADFRIQ")), len(observed & frozenset("shadfriq"))
+
+
+def validate_tcp_history_packets(history: str, orig_packets: int, resp_packets: int) -> None:
+    """Reject observed history categories that cannot fit their packet ledger."""
+    for direction, minimum, packets in zip(
+        ("originator", "responder"),
+        tcp_history_packet_minima(history),
+        (orig_packets, resp_packets),
+        strict=True,
+    ):
+        if packets < minimum:
+            raise ValueError(
+                f"TCP {direction} history requires at least {minimum} observed packets; "
+                f"ledger contains {packets}"
+            )
 
 
 @dataclass(frozen=True, slots=True)
@@ -254,6 +281,32 @@ class FileSensorObservation:
                 raise ValueError("File observations must account for the complete canonical file")
 
 
+def tcp_stream_boundaries(protocol: str, history: str) -> tuple[bool, bool]:
+    """Return whether each direction has source-visible TCP opening and ending flags."""
+    return (
+        protocol == "tcp" and ("S" in history or "H" in history) and "F" in history,
+        protocol == "tcp" and ("s" in history or "h" in history) and "f" in history,
+    )
+
+
+@dataclass(frozen=True, slots=True)
+class TcpStreamExtent:
+    """Sequence-derived payload extent, separate from captured packet volume.
+
+    A missing directional value means the source has no modeled complete boundary
+    proof. It does not mean that the direction transferred zero bytes.
+    """
+
+    orig_bytes: int | None = None
+    resp_bytes: int | None = None
+
+    def __post_init__(self) -> None:
+        """Reject negative or non-integral known sequence extents."""
+        for value in (self.orig_bytes, self.resp_bytes):
+            if value is not None and (type(value) is not int or value < 0):
+                raise ValueError("Known TCP stream extents require non-negative integers")
+
+
 @dataclass(frozen=True, slots=True)
 class NetworkSensorObservation:
     """Frozen view of one canonical transaction at one network sensor."""
@@ -281,6 +334,7 @@ class NetworkSensorObservation:
     nat: NatSensorObservation | None = None
     source_times: tuple[tuple[str, datetime], ...] = ()
     source_durations: tuple[tuple[str, float], ...] = ()
+    tcp_stream: TcpStreamExtent | None = None
 
     def __post_init__(self) -> None:
         """Validate source-local interval and identifier invariants."""
@@ -289,6 +343,20 @@ class NetworkSensorObservation:
             raise ValueError("Network sensor observations require a sensor identity")
         if not self.connection_uid:
             raise ValueError("Network sensor observations require a connection UID")
+        if self.tuple_view.protocol == "tcp":
+            validate_tcp_history_packets(
+                self.history, self.traffic.orig.packets, self.traffic.resp.packets
+            )
+        if self.tcp_stream is not None:
+            if type(self.tcp_stream) is not TcpStreamExtent or self.tuple_view.protocol != "tcp":
+                raise ValueError("TCP stream extent requires a typed TCP observation")
+            self.tcp_stream.__post_init__()
+            for extent, captured in (
+                (self.tcp_stream.orig_bytes, self.traffic.orig.payload_bytes),
+                (self.tcp_stream.resp_bytes, self.traffic.resp.payload_bytes),
+            ):
+                if extent is not None and extent < captured:
+                    raise ValueError("TCP stream extent cannot be smaller than captured payload")
         if (
             self.observed_close_time is not None
             and self.observed_close_time < self.observed_start_time
@@ -442,6 +510,17 @@ class NetworkTransactionPlan:
                     raise ValueError(
                         "Canonical IP-byte accounting exceeds the modeled 1500-byte MTU"
                     )
+        if self.protocol == "udp":
+            from ipaddress import ip_address
+
+            overhead = 48 if ip_address(self.src_ip).version == 6 else 28
+            if any(
+                direction.ip_bytes != direction.payload_bytes + overhead * direction.packets
+                for direction in (self.traffic.orig, self.traffic.resp)
+            ):
+                raise ValueError(
+                    "Canonical UDP accounting disagrees with packet and payload counts"
+                )
         if self.closed_at is not None:
             if self.closed_at < self.started_at:
                 raise ValueError("Network transaction close cannot precede its start")
@@ -452,6 +531,12 @@ class NetworkTransactionPlan:
                 raise ValueError("Network transaction duration does not match its interval")
         elif self.duration is not None:
             raise ValueError("Network transaction duration requires a close timestamp")
+
+    @property
+    def icmp_echo_reference(self) -> int:
+        """Return the 16-bit echo reference owned by this modeled transaction."""
+
+        return _stable_seed(f"icmp_echo_reference:{self.stable_id}") % 65535 + 1
 
     @property
     def orig_bytes(self) -> int:

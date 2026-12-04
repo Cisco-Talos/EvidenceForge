@@ -9,12 +9,15 @@ import copy
 import json
 from datetime import datetime, timedelta
 from pathlib import Path
+from uuid import UUID
 
 import pytest
 
 from evidenceforge.composition import compile_scenario
 from evidenceforge.composition.packs import PackRepository
 from evidenceforge.evaluation.parsers.syslog import SyslogParser
+from evidenceforge.events.evidence_source_rules import ecar_file_object_id
+from evidenceforge.events.identity import local_file_identity
 from evidenceforge.generation.engine import GenerationEngine
 from evidenceforge.generation.resource_forecast import (
     ForecastRange,
@@ -142,8 +145,11 @@ def test_cross_platform_smb_matrix_uses_source_native_server_evidence(
     ecar = _json_records(output, "ecar.json")
     syslog = _syslog_records(output)
 
-    samba_mapping = next(record for record in mappings if record.get("service") == "Finance")
-    assert samba_mapping["native_file_system"] == "NTFS"
+    samba_mapping = next(
+        record for record in mappings if str(record.get("path", "")).endswith(r"SAMBA-01\Finance")
+    )
+    assert samba_mapping["share_type"] == "DISK"
+    assert "service" not in samba_mapping and "native_file_system" not in samba_mapping
     assert str(samba_mapping["path"]).replace("/", "\\").endswith(r"SAMBA-01\Finance")
     assert any(str(record.get("name", "")).endswith("linux-plan.xlsx") for record in smb_files)
 
@@ -739,7 +745,8 @@ def test_external_client_to_samba_keeps_network_locality_and_server_only_endpoin
     ecar = _json_records(linux_matrix_output, "ecar.json")
 
     assert connection["local_orig"] is False
-    assert file_record["local_orig"] is False
+    # files.log locality names the sender: this read is sent by local Samba.
+    assert file_record["local_orig"] is True
     assert file_record["is_orig"] is False
     assert not any(
         record.get("hostname") in {"198.51.100.42", "external-client.example.test"}
@@ -886,7 +893,7 @@ def test_samba_to_windows_cross_server_copy_preserves_native_paths_and_direction
         if record.get("hostname") == "SAMBA-01"
         and record.get("object") == "FILE"
         and record.get("action") == "READ"
-        and record.get("objectID") == operations[0]["file_id"]
+        and record.get("objectID") == ecar_file_object_id(operations[0]["file_id"])
     )
     destination_write = next(
         record
@@ -894,7 +901,7 @@ def test_samba_to_windows_cross_server_copy_preserves_native_paths_and_direction
         if record.get("hostname") == "FS-WIN-01"
         and record.get("object") == "FILE"
         and record.get("action") == "WRITE"
-        and record.get("objectID") == operations[1]["file_id"]
+        and record.get("objectID") == ecar_file_object_id(operations[1]["file_id"])
     )
     assert source_read["properties"]["file_path"].startswith("/srv/samba/data/")
     assert destination_write["properties"]["file_path"].startswith("D:\\")
@@ -963,7 +970,7 @@ def test_successful_cross_server_move_writes_destination_before_source_delete(
         if record.get("hostname") == "SAMBA-01"
         and record.get("object") == "FILE"
         and record.get("action") == "READ"
-        and record.get("objectID") == operations[0]["file_id"]
+        and record.get("objectID") == ecar_file_object_id(operations[0]["file_id"])
         and str(record.get("properties", {}).get("file_path", "")).endswith(
             "/Reports/FY26/linux-plan.xlsx"
         )
@@ -974,7 +981,7 @@ def test_successful_cross_server_move_writes_destination_before_source_delete(
         if record.get("hostname") == "FS-WIN-01"
         and record.get("object") == "FILE"
         and record.get("action") == "WRITE"
-        and record.get("objectID") == operations[1]["file_id"]
+        and record.get("objectID") == ecar_file_object_id(operations[1]["file_id"])
         and str(record.get("properties", {}).get("file_path", "")).endswith(
             r"Archive\linux-plan-moved.xlsx"
         )
@@ -985,7 +992,7 @@ def test_successful_cross_server_move_writes_destination_before_source_delete(
         if record.get("hostname") == "SAMBA-01"
         and record.get("object") == "FILE"
         and record.get("action") == "DELETE"
-        and record.get("objectID") == operations[2]["file_id"]
+        and record.get("objectID") == ecar_file_object_id(operations[2]["file_id"])
         and str(record.get("properties", {}).get("file_path", "")).endswith(
             "/Reports/FY26/linux-plan.xlsx"
         )
@@ -1100,22 +1107,23 @@ def test_share_to_client_move_can_fail_only_on_server_delete(tmp_path: Path) -> 
 
 
 @pytest.mark.soak
-def test_client_to_samba_move_is_upload_then_local_delete_not_server_rename(
+@pytest.mark.parametrize("operation", ["copy", "move"])
+def test_client_to_samba_upload_preserves_distinct_source_and_destination_identity(
     tmp_path: Path,
+    operation: str,
 ) -> None:
-    """Moving a client file onto a share must not rename the new server object."""
-
     data = _scenario_data("linux-to-linux-read")
     storyline = data["storyline"][0]
-    storyline["id"] = "linux-client-to-samba-move"
+    storyline["id"] = "linux-client-to-samba-upload"
+    source_path = "/home/linux_user/Documents/upload-plan.xlsx"
     storyline["events"] = [
         {
             "type": "smb_activity",
-            "operation": "move",
+            "operation": operation,
             "purpose": "collection",
             "source": {
                 "type": "client",
-                "path": "/home/linux_user/Documents/upload-plan.xlsx",
+                "path": source_path,
             },
             "destination": {
                 "type": "share",
@@ -1130,9 +1138,10 @@ def test_client_to_samba_move_is_upload_then_local_delete_not_server_rename(
 
     _generate(data, tmp_path)
 
+    ecar = _json_records(tmp_path, "ecar.json")
     server_write = next(
         record
-        for record in _json_records(tmp_path, "ecar.json")
+        for record in ecar
         if record.get("hostname") == "SAMBA-01"
         and record.get("object") == "FILE"
         and record.get("action") == "WRITE"
@@ -1142,15 +1151,18 @@ def test_client_to_samba_move_is_upload_then_local_delete_not_server_rename(
     )
     assert "source_file_path" not in server_write["properties"]
 
-    client_actions = {
-        record.get("action")
-        for record in _json_records(tmp_path, "ecar.json")
+    client_events = [
+        record
+        for record in ecar
         if record.get("hostname") == "LNX-CLIENT-01"
         and record.get("object") == "FILE"
-        and record.get("properties", {}).get("file_path")
-        == "/home/linux_user/Documents/upload-plan.xlsx"
-    }
-    assert client_actions == {"READ", "DELETE"}
+        and record.get("properties", {}).get("file_path") == source_path
+    ]
+    expected_actions = {"READ", "DELETE"} if operation == "move" else {"READ"}
+    assert {record["action"] for record in client_events} == expected_actions
+    client_id = local_file_identity("LNX-CLIENT-01", "linux", source_path).object_id
+    assert {record["objectID"] for record in client_events} == {client_id}
+    assert server_write["objectID"] != client_id
 
     zeek_writes = [
         record
@@ -1288,6 +1300,10 @@ def test_linux_client_copy_uses_posix_local_path_and_distinct_process_identity(
     assert client_create.get("actorID")
     assert client_create.get("actorID") != server_read.get("actorID")
     assert client_create["objectID"] != server_read["objectID"]
+    assert all(
+        str(UUID(record["objectID"])) == record["objectID"]
+        for record in (client_create, server_read)
+    )
 
 
 @pytest.mark.soak
@@ -1619,7 +1635,8 @@ def test_encrypted_samba_share_hides_sensor_file_detail_but_keeps_endpoint_evide
 
     mappings = _json_records(tmp_path, "smb_mapping.json")
     assert any(
-        record.get("service") == "Finance" and record.get("native_file_system") == "NTFS"
+        str(record.get("path", "")).endswith(r"SAMBA-01\Finance")
+        and record.get("share_type") == "DISK"
         for record in mappings
     )
     assert not any(

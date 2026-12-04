@@ -10,7 +10,7 @@ import functools
 import importlib
 import sys
 import threading
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterable, Iterator
 from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass
@@ -134,8 +134,12 @@ _TRUSTED_DERIVED_CACHE_SLOTS: tuple[tuple[str, str], ...] = (
         "load_resource_forecast_calibration",
     ),
     ("evidenceforge.generation.storage_world", "_load_catalog_config"),
+    ("evidenceforge.generation.rsa_material", "_deterministic_rsa_modulus"),
     ("evidenceforge.evaluation.thresholds", "load_thresholds"),
+    ("evidenceforge.events.evidence_projection", "source_event_contracts"),
     ("evidenceforge.formats.snare", "load_snare_projections"),
+    ("evidenceforge.artifacts.run_source", "_read_source"),
+    ("evidenceforge.artifacts.run_source", "_read_manifest"),
 )
 _TIMING_PROFILE_MODULE_NAME = "evidenceforge.generation.activity.timing_profiles"
 _TIMING_PROFILE_CACHE_SLOT = "_CACHED_TIMING_PROFILES"
@@ -448,6 +452,26 @@ def project_overlay_document(relative_path: str) -> dict[str, Any] | None:
     return copy.deepcopy(value) if isinstance(value, dict) else None
 
 
+def project_overlay_documents(relative_path: str) -> list[dict[str, Any]]:
+    """Return ordered base/additional patches without flattening merge directives."""
+    effective = current_effective_config()
+    if effective is None:
+        return []
+    documents: list[dict[str, Any]] = []
+    for files in [
+        effective.project_overlays,
+        *(layer.files for layer in getattr(effective, "overlay_layers", ())),
+    ]:
+        value = files.get(relative_path)
+        if isinstance(value, dict):
+            documents.append(
+                _copy_timing_profile_document(value)
+                if relative_path == _TIMING_PROFILE_PATH
+                else copy.deepcopy(value)
+            )
+    return documents
+
+
 def packaged_default_document(path: Any) -> tuple[bool, Any]:
     """Return an inlined packaged YAML document for a compiled run when available."""
 
@@ -507,6 +531,8 @@ def _document_parameter_pools(terms: list[str], os_category: str) -> dict[str, l
     documents = (
         r"C:\Users\{username}\Documents"
         if os_category == "windows"
+        else "/Users/{username}/Documents"
+        if os_category == "macos"
         else "/home/{username}/Documents"
     )
     return {
@@ -573,6 +599,7 @@ def _application_graph(effective: Any) -> tuple[list[dict[str, Any]], dict[str, 
             for value in application_data.get("personas", [])
         ]
         runtime_ids: list[str] = []
+        builtin_origins: dict[str, str] = {}
         for raw_process_reference in application_data.get("processes", []):
             process_reference = _qualified_reference(application_name, raw_process_reference)
             process_entry = processes.get(process_reference)
@@ -588,6 +615,7 @@ def _application_graph(effective: Any) -> tuple[list[dict[str, Any]], dict[str, 
                 # Otherwise two profiles that reuse (for example) Chrome would
                 # union their document-term pools on one global built-in entry.
                 runtime_id = f"{process_reference}::{builtin_id}"
+                builtin_origins[runtime_id] = builtin_id
                 builtin_entry = copy.deepcopy(builtin)
                 builtin_entry["id"] = runtime_id
                 for platform in builtin_entry.get("platforms", {}).values():
@@ -634,9 +662,25 @@ def _application_graph(effective: Any) -> tuple[list[dict[str, Any]], dict[str, 
                 runtime_ids.append(runtime_id)
         application_runtime[application_name] = {
             "application_ids": _ordered_unique(runtime_ids),
+            "builtin_origins": builtin_origins,
             "connections": copy.deepcopy(application_data.get("connections", {})),
         }
     return list(overlays.values()), application_runtime
+
+
+def resolve_application_policy_ids(application_ids: Iterable[str]) -> frozenset[str]:
+    """Resolve policy IDs to exact runtime IDs, including known clones of built-ins."""
+    configured = frozenset(application_id.strip().casefold() for application_id in application_ids)
+    effective = current_effective_config()
+    if effective is None or not effective.catalogs.get("application_catalog"):
+        return configured
+    _, runtime = _application_graph(effective)
+    return configured.union(
+        runtime_id.casefold()
+        for application in runtime.values()
+        for runtime_id, builtin_id in application["builtin_origins"].items()
+        if builtin_id.casefold() in configured
+    )
 
 
 def _destination_overlay(effective: Any) -> dict[str, Any] | None:

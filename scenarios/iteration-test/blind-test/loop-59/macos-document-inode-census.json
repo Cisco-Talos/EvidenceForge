@@ -1,0 +1,61 @@
+{
+  "creates": [
+    {
+      "host": "MAC-MROSS-01.meridianhcs.local",
+      "at": "2026-11-02T14:39:29.808867699Z",
+      "path": "/Users/maya.ross/Documents/project-notes.md",
+      "device": 16777240,
+      "previous_inode": 4398046511104,
+      "inode": 4398046511244,
+      "line": 68
+    },
+    {
+      "host": "MAC-MROSS-01.meridianhcs.local",
+      "at": "2026-11-02T14:42:06.911806929Z",
+      "path": "/Users/maya.ross/Documents/review-notes.md",
+      "device": 16777240,
+      "previous_inode": 4398046511105,
+      "inode": 4398046511455,
+      "line": 70
+    },
+    {
+      "host": "MAC-MROSS-01.meridianhcs.local",
+      "at": "2026-11-02T15:40:43.810295383Z",
+      "path": "/Users/maya.ross/Documents/.review-notes.md.c54432f5.tmp",
+      "device": 16777240,
+      "previous_inode": 4398046511106,
+      "inode": 4398046511704,
+      "line": 96
+    },
+    {
+      "host": "MAC-MROSS-01.meridianhcs.local",
+      "at": "2026-11-02T17:53:15.631033261Z",
+      "path": "/Users/maya.ross/Documents/.review-notes.md.3f3fedfb.tmp",
+      "device": 16777240,
+      "previous_inode": 4398046511107,
+      "inode": 4398046511874,
+      "line": 147
+    },
+    {
+      "host": "MAC-MROSS-01.meridianhcs.local",
+      "at": "2026-11-02T18:32:10.350172502Z",
+      "path": "/Users/maya.ross/Documents/.work-notes.md.87de0735.tmp",
+      "device": 16777240,
+      "previous_inode": 4398046511108,
+      "inode": 4398046511961,
+      "line": 156
+    }
+  ],
+  "inode_steps": [
+    211,
+    249,
+    170,
+    87
+  ],
+  "changed_rows": {
+    "MAC-MROSS-01.meridianhcs.local/13": 5,
+    "MAC-MROSS-01.meridianhcs.local/12": 7,
+    "MAC-MROSS-01.meridianhcs.local/32": 1,
+    "MAC-MROSS-01.meridianhcs.local/25": 3
+  }
+}

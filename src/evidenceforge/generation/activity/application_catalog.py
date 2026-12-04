@@ -444,7 +444,13 @@ def has_catalog_entry(exe_basename: str, os_category: str) -> bool:
     return False
 
 
-def resolve_image_path(exe_basename: str, os_category: str = "windows", username: str = "") -> str:
+def resolve_image_path(
+    exe_basename: str,
+    os_category: str = "windows",
+    username: str = "",
+    *,
+    allow_fallback: bool = True,
+) -> str:
     """Resolve a bare executable name to its correct full filesystem path.
 
     Lookup order:
@@ -459,6 +465,8 @@ def resolve_image_path(exe_basename: str, os_category: str = "windows", username
         username: Optional username for profile-scoped apps (Teams, OneDrive).
             If empty and the path contains {username}, the bare basename is
             returned unchanged to avoid fabricating paths.
+        allow_fallback: Guess a conventional directory when no known mapping exists.
+            Disable for validation comparisons to leave unknown basenames unchanged.
     """
     global _CACHED_PATH_INDEX
     if _CACHED_PATH_INDEX is None:
@@ -482,6 +490,11 @@ def resolve_image_path(exe_basename: str, os_category: str = "windows", username
                 return exe_basename
         return path
 
+    if os_category == "macos":
+        raise ValueError(
+            f"Unknown macOS executable {exe_basename!r}; add a Mac catalog entry or provide a full path"
+        )
+
     # 2. Known system binaries with non-System32 paths
     _SPECIAL_PATHS = {
         "explorer.exe": r"C:\Windows\explorer.exe",
@@ -496,6 +509,8 @@ def resolve_image_path(exe_basename: str, os_category: str = "windows", username
         return sys_path
 
     # 4. Last resort — assume System32 (Windows) or /usr/bin (Linux)
+    if not allow_fallback:
+        return exe_basename
     if os_category == "linux":
         return f"/usr/bin/{exe_basename}"
     return rf"C:\Windows\System32\{exe_basename}"
@@ -508,9 +523,9 @@ def _build_path_index() -> dict[str, dict[str, str]]:
     like 'git' and 'git.exe' both resolve to the catalog path.
     """
     data = load_catalog()
-    index: dict[str, dict[str, str]] = {"windows": {}, "linux": {}}
+    index: dict[str, dict[str, str]] = {"windows": {}, "linux": {}, "macos": {}}
     for app in data["applications"]:
-        for os_cat in ("windows", "linux"):
+        for os_cat in ("windows", "linux", "macos"):
             platform = app.get("platforms", {}).get(os_cat)
             if not platform:
                 continue
@@ -781,7 +796,8 @@ def is_singleton_application_image(image_path: str, os_category: str) -> bool:
                 and len(normalized) > len(prefix) + len(suffix)
             )
         if matches:
-            return bool(app.get("singleton_per_session"))
+            override = platform.get("singleton_per_session")
+            return bool(app.get("singleton_per_session") if override is None else override)
     return False
 
 

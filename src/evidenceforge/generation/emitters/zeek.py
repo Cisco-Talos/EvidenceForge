@@ -25,11 +25,14 @@
 from typing import Any
 
 from evidenceforge.events.base import CanonicalOccurrence
+from evidenceforge.events.evidence_source_rules import native_zeek_connection_ports
 from evidenceforge.events.network import normalize_zeek_history
 from evidenceforge.generation.emitters.zeek_base import (
     SensorMultiplexEmitter,
     direct_zeek_source_duration,
     direct_zeek_source_time,
+    native_zeek_connection_history,
+    native_zeek_connection_state,
 )
 from evidenceforge.generation.network_observation import network_source_timing_key
 
@@ -99,17 +102,16 @@ class ZeekEmitter(SensorMultiplexEmitter):
         dst_ip = net.dst_ip
         src_port = net.src_port
         dst_port = net.dst_port
-        conn_state = net.conn_state
-        history = self._normalize_history_for_state(net.conn_state, net.history)
-        if net.protocol == "icmp":
-            src_port = net.src_port if net.src_port else 8
-            dst_port = net.dst_port if net.dst_port else 0
-            if (net.resp_bytes or 0) > 0:
-                conn_state = "SF"
-                history = "Dd"
-            else:
-                conn_state = "S0"
-                history = "D"
+        conn_state = native_zeek_connection_state(
+            net.protocol,
+            net.conn_state,
+            orig_packets=net.orig_pkts,
+            resp_packets=net.resp_pkts,
+        )
+        history = native_zeek_connection_history(
+            net.protocol, self._normalize_history_for_state(conn_state, net.history)
+        )
+        src_port, dst_port = native_zeek_connection_ports(net.protocol, src_port, dst_port)
         if event.event_type == "dhcp_lease" and event.dhcp is not None:
             msg_types = set(event.dhcp.msg_types)
             if "DISCOVER" in msg_types:
@@ -126,6 +128,7 @@ class ZeekEmitter(SensorMultiplexEmitter):
             duration = planned_duration
         if net.protocol == "icmp" and (net.orig_pkts or 0) + (net.resp_pkts or 0) <= 1:
             duration = None
+        ssl = event.protocol.ssl
         event_data = {
             "ts": event_ts,
             "uid": net.zeek_uid,
@@ -135,6 +138,9 @@ class ZeekEmitter(SensorMultiplexEmitter):
             "id.resp_p": dst_port,
             "proto": net.protocol,
             "service": (None if net.protocol == "icmp" else self._render_service_name(net.service)),
+            "_smtp_starttls_established": bool(
+                event.smtp and event.smtp.tls and ssl and ssl.established
+            ),
             "duration": duration,
             "_min_duration": event.dns.rtt if event.dns is not None else None,
             "_lock_duration": event.dns is not None
@@ -175,6 +181,16 @@ class ZeekEmitter(SensorMultiplexEmitter):
 
     def _render_event(self, event_data: dict[str, Any]) -> str:
         """Render Zeek connection to JSON format."""
+        # The default conn.log service lists confirmed analyzers. STARTTLS
+        # confirms both on one stream, independently of sibling log selection.
+        if (
+            event_data.pop("_smtp_starttls_established", False)
+            and event_data.get("service") == "smtp"
+            and (event_data.get("_captured_orig_bytes", event_data.get("orig_bytes")) or 0) > 0
+            and (event_data.get("_captured_resp_bytes", event_data.get("resp_bytes")) or 0) > 0
+        ):
+            event_data["service"] = "ssl,smtp"
+
         # Ensure all optional fields exist with None to prevent Jinja2 Undefined errors
         optional_fields = [
             "service",

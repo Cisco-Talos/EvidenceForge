@@ -1,0 +1,25 @@
+{
+  "loop": 35,
+  "epoch": "2026-11-20-realism",
+  "started_utc": "2026-12-02T21:37:20.347860+00:00",
+  "git_head": "25353f955f9742361c3088c59d23c2f1575710fd",
+  "source_worktree_changes": [
+    " M src/evidenceforge/config/generation_behavior.yaml",
+    " M src/evidenceforge/events/evidence_projection.py",
+    " M src/evidenceforge/events/evidence_source_rules.py",
+    " M src/evidenceforge/events/ground_truth_occurrence.py",
+    " M src/evidenceforge/generation/activity/generator.py",
+    " M src/evidenceforge/generation/emitters/windows.py",
+    " M src/evidenceforge/generation/emitters/zeek.py",
+    " M src/evidenceforge/generation/emitters/zeek_base.py",
+    " M src/evidenceforge/generation/ground_truth_expectations.py"
+  ],
+  "behavior_revision": 595,
+  "behavior_surface_sha256": "e6eb5f6216cc52a170f3a42dbed1cc37648f15eeea3ac4a971f90b22f87f5d41",
+  "authored_sha256": {
+    "scenario.yaml": "ccd1b117736c9a8e6a4c2a94bfd860113e115d5b414f710ee2f730ccccd5ea5b",
+    "environment.yaml": "05f421a6bca7557c4f86230dfdd40a71cdfda0afbc4d626209a42eed149e59f6",
+    "baseline_activity.yaml": "26349715dfc21e990af889c2af2eadc609b0b7619d356c75f575fe7aa4b60861",
+    "email_corpus.yaml": "0d7429209923c521556e93f84c6e028745e027849b54ac5c820837a562cf3002"
+  }
+}

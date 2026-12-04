@@ -13,8 +13,17 @@ from pydantic import ValidationError
 
 from evidenceforge.config import get_activity_directory
 from evidenceforge.config.overlay import extend_list, load_with_overlay, merge_keyed_list
-from evidenceforge.config.schemas import DnsTunnelRttConfig, NmapCommandProbeConfig
-from evidenceforge.utils.rng import _stable_seed
+from evidenceforge.config.schemas import (
+    DatabasePayloadProfile,
+    DnsTunnelRttConfig,
+    HttpRequestPhaseConfig,
+    HttpTransportFloorSlackConfig,
+    NmapCommandProbeConfig,
+    ProtocolConfirmationConfig,
+    RdpPayloadBounds,
+    TlsDetectionPhaseConfig,
+)
+from evidenceforge.utils.rng import _stable_seed, sample_lognormal_magnitude
 
 _CACHED_DATA: dict[str, Any] | None = None
 _DEFAULT_DNS_TUNNEL_TTL_CHOICES: list[tuple[int, float]] = [
@@ -85,6 +94,37 @@ _DEFAULT_EXTERNAL_SCANNER_PORT_PROFILES: list[dict[str, Any]] = [
 def merge_network_params(default: dict[str, Any], overlay: dict[str, Any]) -> dict[str, Any]:
     """Merge overlay network params into defaults."""
     result = dict(default)
+    if "database_payload" in overlay:
+        result["database_payload"] = overlay["database_payload"]
+    for family in ("transport_histories", "ssl_histories"):
+        if isinstance(overlay.get(family), dict):
+            result[family] = {**default.get(family, {}), **overlay[family]}
+    if "rdp_payload_bounds" in overlay:
+        incoming = overlay["rdp_payload_bounds"]
+        existing = default.get("rdp_payload_bounds", {})
+        result["rdp_payload_bounds"] = (
+            {**existing, **incoming}
+            if isinstance(existing, dict) and isinstance(incoming, dict)
+            else incoming
+        )
+    if "tls_detection_phase" in overlay:
+        incoming = overlay["tls_detection_phase"]
+        existing = default.get("tls_detection_phase", {})
+        result["tls_detection_phase"] = (
+            {**existing, **incoming}
+            if isinstance(existing, dict) and isinstance(incoming, dict)
+            else incoming
+        )
+    if isinstance(overlay.get("http_request_phase"), dict):
+        result["http_request_phase"] = {
+            **default.get("http_request_phase", {}),
+            **overlay["http_request_phase"],
+        }
+    if isinstance(overlay.get("http_transport_floor_slack"), dict):
+        result["http_transport_floor_slack"] = {
+            **default.get("http_transport_floor_slack", {}),
+            **overlay["http_transport_floor_slack"],
+        }
     if "oui_prefixes" in overlay:
         result["oui_prefixes"] = extend_list(
             default.get("oui_prefixes", []), overlay["oui_prefixes"]
@@ -133,6 +173,17 @@ def merge_network_params(default: dict[str, Any], overlay: dict[str, Any]) -> di
             **default.get("nmap_command_probe", {}),
             **overlay["nmap_command_probe"],
         }
+    if isinstance(overlay.get("protocol_confirmation"), dict):
+        result["protocol_confirmation"] = {
+            **default.get("protocol_confirmation", {}),
+            **overlay["protocol_confirmation"],
+        }
+        directions = overlay["protocol_confirmation"].get("payload_directions")
+        if isinstance(directions, dict):
+            result["protocol_confirmation"]["payload_directions"] = {
+                **default.get("protocol_confirmation", {}).get("payload_directions", {}),
+                **directions,
+            }
     if isinstance(overlay.get("dns_tunnel_rcode_weights"), dict):
         result["dns_tunnel_rcode_weights"] = dict(overlay["dns_tunnel_rcode_weights"])
     if isinstance(overlay.get("proxy_connect_status_messages"), dict):
@@ -185,6 +236,77 @@ def nmap_command_probe_config() -> NmapCommandProbeConfig:
     """Return validated bounded planning settings for nmap process effects."""
 
     return NmapCommandProbeConfig.model_validate(load_network_params().get("nmap_command_probe"))
+
+
+def protocol_confirmation_config() -> ProtocolConfirmationConfig:
+    """Return qualified source-native protocol prerequisites."""
+    return ProtocolConfirmationConfig.model_validate(
+        load_network_params().get("protocol_confirmation", {})
+    )
+
+
+def database_payload_bytes(request_draw: int, response_draw: int) -> tuple[int, int]:
+    """Shape the caller's existing entropy into one paired workload observation."""
+    config = load_network_params().get("database_payload")
+    if config is None:
+        return request_draw, response_draw
+    profile = DatabasePayloadProfile.model_validate(config)
+    rng = random.Random(_stable_seed(f"baseline_database_payload:{request_draw}:{response_draw}"))
+    workload = rng.choices(
+        profile.workloads, weights=[item.weight for item in profile.workloads], k=1
+    )[0]
+    request = round(sample_lognormal_magnitude(rng, workload.request_median_bytes, workload.sigma))
+    response = round(
+        sample_lognormal_magnitude(rng, workload.response_median_bytes, workload.sigma)
+    )
+    return min(profile.max_bytes, max(1, request)), min(profile.max_bytes, max(1, response))
+
+
+def rdp_payload_bounds() -> RdpPayloadBounds:
+    """Return shared traffic bounds, preserving the historical frozen support."""
+
+    config = load_network_params()
+    if "rdp_payload_bounds" not in config:
+        # Compatibility with snapshots predating the data-driven traffic support.
+        return RdpPayloadBounds(
+            initiator_minimum_bytes=50_000,
+            initiator_maximum_bytes=500_000,
+            responder_minimum_bytes=100_000,
+            responder_maximum_bytes=2_000_000,
+        )
+    return RdpPayloadBounds.model_validate(config["rdp_payload_bounds"])
+
+
+def sample_rdp_payload_bytes(rng: random.Random) -> tuple[int, int]:
+    """Sample the same two discrete draws used by every RDP transport entry."""
+
+    profile = rdp_payload_bounds()
+    return (
+        rng.randint(profile.initiator_minimum_bytes, profile.initiator_maximum_bytes),
+        rng.randint(profile.responder_minimum_bytes, profile.responder_maximum_bytes),
+    )
+
+
+def tls_detection_phase_config() -> TlsDetectionPhaseConfig | None:
+    """Read typed TLS policy, preserving legacy behavior when absent in frozen config."""
+    config = load_network_params()
+    if "tls_detection_phase" not in config:
+        return None
+    return TlsDetectionPhaseConfig.model_validate(config["tls_detection_phase"])
+
+
+def http_request_phase_config() -> HttpRequestPhaseConfig:
+    """Read validated continuous first-request phase policy."""
+    return HttpRequestPhaseConfig.model_validate(
+        load_network_params().get("http_request_phase", {})
+    )
+
+
+def http_transport_floor_slack_config() -> HttpTransportFloorSlackConfig:
+    """Read frozen HTTP timing policy, retaining exact legacy defaults when absent."""
+    return HttpTransportFloorSlackConfig.model_validate(
+        load_network_params().get("http_transport_floor_slack", {})
+    )
 
 
 def public_ntp_ips() -> list[str]:

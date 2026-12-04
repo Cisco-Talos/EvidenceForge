@@ -37,6 +37,8 @@ from evidenceforge.generation.emitters.base import (
 )
 from evidenceforge.models.exceptions import GenerationError
 
+SOURCE_FINALIZATION_CHUNK_BYTES = 16 * 1024 * 1024
+
 
 class SourceFinalizationError(GenerationError):
     """A terminal source cohort could not be sealed or published exactly."""
@@ -71,6 +73,9 @@ class ExactStringWriter(Protocol):
 
     def write(self, rendered: str) -> None:
         """Stage or write one already-final source-native string."""
+
+    def stage_finalization_block(self, rows: list[str]) -> None:
+        """Stage ordered strings as one exact append for this file."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -117,8 +122,8 @@ class ExactChunkPublisher:
         self,
         authority: ExactPublicationAuthority,
         *,
-        row_capacity: int = 512,
-        byte_capacity: int = 16 * 1024 * 1024,
+        row_capacity: int = 8_192,
+        byte_capacity: int = SOURCE_FINALIZATION_CHUNK_BYTES,
         route_capacity: int = 128,
     ) -> None:
         for value, label in (
@@ -141,6 +146,12 @@ class ExactChunkPublisher:
         self._high_water_bytes = 0
         self._high_water_routes = 0
 
+    @property
+    def chunk_limits(self) -> tuple[int, int, int]:
+        """Return the row, payload byte and route limits for the shared journal reader."""
+
+        return self._row_capacity, self._byte_capacity, self._route_capacity
+
     @staticmethod
     def _encoded_size(content: str) -> int:
         if type(content) is not str:
@@ -161,8 +172,7 @@ class ExactChunkPublisher:
             if type(row) is not ExactSourceRow:
                 raise SourceFinalizationError("Exact source chunks require exact row values")
             writer = row.writer
-            write = getattr(writer, "write", None)
-            if not callable(write):
+            if not callable(getattr(writer, "stage_finalization_block", None)):
                 raise SourceFinalizationError("Exact source row lost its final writer")
             retained_bytes += self._encoded_size(row.content)
             if retained_bytes > self._byte_capacity:
@@ -174,8 +184,11 @@ class ExactChunkPublisher:
 
     @staticmethod
     def _prepare_rows(rows: tuple[ExactSourceRow, ...], chunk_id: int) -> int:
+        by_writer: dict[ExactStringWriter, list[str]] = {}
         for row in rows:
-            row.writer.write(row.content)
+            by_writer.setdefault(row.writer, []).append(row.content)
+        for writer, contents in by_writer.items():
+            writer.stage_finalization_block(contents)
         return chunk_id
 
     def publish_chunk(

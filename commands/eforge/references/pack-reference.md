@@ -8,6 +8,19 @@ Packs are optional, deterministic, data-only inputs for Scenario 2.0. They contr
 generation data through a fixed public schema without exposing EvidenceForge's internal config
 filenames.
 
+## Naming metadata
+
+Schema 3 adds optional root `display_name`, a friendly single-line title that permits spaces,
+Unicode, punctuation and capitalization. If absent, use the unchanged `name` identifier.
+Scenario identifiers accept ASCII letters/digits/hyphens/underscores in any position; pack
+identifiers retain lowercase letters/digits/hyphens and begin with a letter or digit. Neither
+CLI nor Studio imposes an 80-character artifact-name cap. Equality and deduplication retain
+exact case-sensitive identifiers, never titles. A title edit does not rename files or references
+and does not affect deterministic generation; source integrity still seals it. Published titles
+require a new draft to edit. Legacy schemas remain unchanged; upgrade to a linked draft before
+adding this metadata. Authoring skills offer this optional field at creation and on edits when
+missing, respecting a user's refusal. See the artifact lifecycle reference for title CLI commands.
+
 ## Table of contents
 
 - [Core invariants](#core-invariants)
@@ -63,6 +76,20 @@ path     an explicit directory named by the scenario or CLI
 
 `package` is installed and read-only. `project` is the editable project repository. `path` is for
 an explicitly named external directory. There is no implicit user-global pack registry.
+
+Published Schema 3 packs also resolve through exact `project` references from
+`.eforge/artifacts/releases/<publisher>/<type>/<storage-name>/<version>/source/pack.yaml`.
+`pack list` includes these verified publications as `project-release` entries with
+`source: project`, `mutable: false`, `resolvable: true` and `hydration_state: native`.
+`--scope project` includes usable project references, including these publications;
+`--scope project-release` includes both managed publications and older imported release records.
+Imported Schema 2 records in `.eforge/releases` retain their dehydrated/hydrated reporting and
+require explicit hydration before their project reference becomes usable.
+
+An identical copy under `.eforge/packs` is deduplicated to the verified publication. Different
+contents claiming the same project publisher/type/name/version are reported as an issue and
+cannot resolve through that exact identity. Explicit paths remain available for inspection.
+Discovery does not create repositories, follow links, or search parent directories.
 
 Scenario compilation and pack-management commands use the current working directory as their
 implicit project root. `--project-root` overrides it only when explicitly supplied. EvidenceForge
@@ -389,7 +416,7 @@ when the stable ID is `chrome`.
 
 - `id`: stable custom process ID, unique across the owning pack.
 - `display_name`: human-readable application/process name.
-- `platforms`: one or both of `windows` and `linux`.
+- `platforms`: one or more of `windows`, `linux`, and `macos`.
 - `image_path`: fully qualified, OS-native executable path. Bare filenames are invalid.
 - `command_templates`: non-empty realistic commands for that platform.
 - `pe_metadata`: Windows PE identity containing `file_version`, `description`, `product`,
@@ -402,7 +429,7 @@ when the stable ID is `chrome`.
 - `singleton_per_session`: whether overlapping copies are suppressed in one user session; default
   is false.
 
-Linux platforms cannot contain Windows PE metadata or loaded modules. OS-specific values must not
+Linux and macOS platforms cannot contain Windows PE metadata or loaded modules. OS-specific values must not
 cross platform boundaries.
 
 Custom categories must include at least one schedulable category: `user_app`, `code`, `build`, or
@@ -674,7 +701,7 @@ Fields:
 - `proto`: `tcp` or `udp`; default `tcp`.
 - `service`: optional source-native service hint.
 - `weight`: positive selection weight; default 1.
-- `os`: optional `windows` or `linux` source restriction.
+- `os`: optional `windows`, `linux`, or `macos` source restriction.
 - `emit_dns`: whether to emit prerequisite DNS; default false.
 - `dns_tags`: DNS registry tags used only when DNS selection is requested.
 
@@ -723,6 +750,13 @@ Organization packs add two fixed roots:
 
 ```yaml
 # model/environment.yaml
+
+For Schema 3 draft/published workflows, first read `/eforge:references:artifact-lifecycle`.
+New packs have `pack_schema_version: "3.0"`, `status: draft` and `draft_id`; publisher and
+release version may be absent. Use `pack new-draft`, `draft`, `publish`, `export` and
+`import-release`. The schema 2 manifest and authoring examples below describe legacy
+workspace packs and their continued compatibility; they do not allocate Schema 3 draft versions.
+
 environment:
   description: "Fictional regional care provider."
   timezone:
@@ -873,19 +907,16 @@ project config, working directory, or ambient caches. Do not edit that generated
 
 ## Drafts and semantic versioning
 
-Use a draft-aware policy:
+Schema 3 drafts carry a unique `draft_id` and no allocated release label. Edit the same draft
+across sessions. Published releases are immutable; revising them creates a separate draft.
+Choose X.Y.Z only when publishing, with the first default suggestion `1.0.0`.
 
-- Default an explicitly identified new draft to `0.1.0`.
-- Default the first declared complete pack to `1.0.0`.
-- Permit in-place edits only when the user confirms the version is unshared, unreferenced, and
-  still a draft.
-- Once a version is shared, referenced, or complete, copy it to a new exact version before editing.
+For publication:
 - Use patch for compatible corrections, minor for compatible additions, and major for incompatible
   removals, renames, or behavior changes.
 
-A tailored copy with a different name starts a new identity (`0.1.0` while explicitly draft or
-`1.0.0` when complete). A new version of the same identity keeps `--name` unchanged and advances
-the version, such as `1.0.0` to `1.1.0` for compatible additions.
+A draft with a different name or publisher starts a new identity and retains exact ancestry.
+Release labels do not encode ancestry. Use exact parent identities and digests separately.
 
 Changing an export ID, removing an export, changing an application's connection identity, changing
 a destination service incompatibly, or materially changing expected cadence normally requires a
@@ -909,6 +940,13 @@ Success:
 ```json
 {"packs": [{"source": "package", "publisher": "evidenceforge", "type": "industry", "name": "healthcare", "version": "1.0.0", "digest": "...", "location": "...", "exports": {}, "model_contributions": {"environment_fields": [], "baseline_activity_fields": []}}], "issues": []}
 ```
+
+Resolvable entries additionally report `reference`, `pack_schema_version`, optional
+`display_name`, `scope`, `mutable`, `resolvable` and `hydration_state`. Use the identifier and
+exact reference for selection; friendly display names are presentation metadata. Managed
+publications report their captured dependencies and exports through the same payload as `show`.
+An invalid entry produces an isolated `issues` record with `scope`, `location` and `error`;
+other valid entries remain in `packs`, `valid` is false and the exit code is 2.
 
 Failure, exit 1:
 

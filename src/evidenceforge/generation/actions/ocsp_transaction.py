@@ -256,19 +256,28 @@ class OcspTransactionPlanner:
         )
         bucket_seconds = max(60, int(config.get("cache_bucket_seconds", 4 * 60 * 60)))
         event_epoch = int(request.tls_event.timestamp.timestamp())
-        bucket_start = event_epoch - (event_epoch % bucket_seconds)
+        issuer_key_identity = hashlib.sha256(request.issuer.public_key_bitstring).hexdigest()
+        refresh_phase = (
+            _stable_seed(
+                "ocsp_responder_publication_phase:"
+                f"{responder.rstrip('.').lower()}:{request.issuer.subject_name}:"
+                f"{issuer_key_identity}"
+            )
+            % bucket_seconds
+        )
+        cache_published_at = event_epoch - (event_epoch - refresh_phase) % bucket_seconds
         window_rng = random.Random(
             _stable_seed(
                 "ocsp_window:"
                 f"{request.certificate.fingerprint}:{request.certificate.serial_number}:"
-                f"{bucket_start}"
+                f"{cache_published_at}"
             )
         )
         max_skew = max(0, int(config.get("this_update_max_skew_seconds", 3600)))
         next_min = max(1, int(config.get("next_update_min_seconds", 8 * 3600)))
         next_max = max(next_min, int(config.get("next_update_max_seconds", 7 * 86400)))
-        this_update = bucket_start - window_rng.randint(0, max_skew)
-        next_update = bucket_start + bucket_seconds + window_rng.randint(next_min, next_max)
+        this_update = cache_published_at - window_rng.randint(0, max_skew)
+        next_update = cache_published_at + bucket_seconds + window_rng.randint(next_min, next_max)
         profiles = [
             profile
             for profile in config.get("certificate_status_profiles", [])
@@ -282,7 +291,12 @@ class OcspTransactionPlanner:
         if status == "revoked":
             revocation_time = this_update - window_rng.randint(86400, 90 * 86400)
 
-        phase_rng = random.Random(_stable_seed(f"ocsp_phase:{request.stable_id}:{bucket_start}"))
+        # Query transport phase and file observation identity are independent
+        # from publication of the cached certificate status object.
+        transport_bucket = event_epoch - event_epoch % bucket_seconds
+        phase_rng = random.Random(
+            _stable_seed(f"ocsp_phase:{request.stable_id}:{transport_bucket}")
+        )
         requested_at = request.tls_event.timestamp + timedelta(
             milliseconds=phase_rng.randint(
                 _OCSP_REQUEST_DELAY_MIN_MS,
@@ -321,7 +335,7 @@ class OcspTransactionPlanner:
             stable_id=request.stable_id,
             host=source_ip,
             source="ocsp",
-            lifecycle_id=f"{responder}|cache_bucket:{bucket_start}",
+            lifecycle_id=f"{responder}|cache_bucket:{transport_bucket}",
         )
         throughput_multiplier = timing_runtime.sampler.sample_value(
             _uniform_distribution(
@@ -364,7 +378,7 @@ class OcspTransactionPlanner:
         responded_at = requested_at + timedelta(seconds=response_latency + response_file_duration)
         file_id = generate_stable_zeek_uid(
             "F",
-            f"ocsp_response:{request.stable_id}:{bucket_start}:{request_der.hex()}",
+            f"ocsp_response:{request.stable_id}:{transport_bucket}:{request_der.hex()}",
         )
         return OcspTransactionPlan(
             stable_id=request.stable_id,

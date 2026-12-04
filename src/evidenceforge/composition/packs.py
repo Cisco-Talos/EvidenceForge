@@ -8,20 +8,21 @@ from __future__ import annotations
 import copy
 import hashlib
 import json
+import logging
 import os
 import re
-import shutil
 import stat
 import tempfile
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 import yaml
-from pydantic import BaseModel, ValidationError
+from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
+from evidenceforge._windows_cleanup import remove_owned_tree
 from evidenceforge.config import get_config_directory
-from evidenceforge.models.exceptions import ConfigurationError, PackError
+from evidenceforge.models.exceptions import ConfigurationError, EvidenceForgeError, PackError
 from evidenceforge.utils import (
     LoadedSourceGraph,
     ScenarioIncludeBudget,
@@ -36,6 +37,7 @@ from .models import (
     BaselineActivityFragment,
     DestinationCatalogDocument,
     EnvironmentFragment,
+    LockedDraftPack,
     LockedPack,
     PackLock,
     PackManifest,
@@ -59,6 +61,7 @@ from .semantic_validation import (
 )
 
 PACK_CAPABILITY_VERSION = "2.0.0"
+logger = logging.getLogger(__name__)
 PACK_MANIFEST_FILENAME = "pack.yaml"
 PACK_LOCK_FILENAME = "pack.lock.yaml"
 PACKAGED_INDEX_FILENAME = "index.json"
@@ -88,6 +91,17 @@ class PackTreeBudget:
 
 
 PACK_TREE_BUDGET = PackTreeBudget()
+
+
+class PackInventoryIssue(BaseModel):
+    """An isolated invalid repository entry in the stable inventory envelope."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+    scope: Literal["package", "project", "project-release"] = Field(
+        description="Affected repository scope"
+    )
+    location: Path = Field(description="Invalid or conflicting entry location")
+    error: str = Field(description="Actionable discovery or resolution failure")
 
 
 def pack_namespace(publisher: str, name: str) -> str:
@@ -158,12 +172,14 @@ class LoadedPack:
             f"{self.source}:{self.manifest.publisher}:{self.manifest.type}:"
             f"{self.manifest.name}@{self.manifest.version}"
         )
+        if self.source == "draft":
+            location = f"draft:{self.manifest.type}:{self.manifest.name}@{self.manifest.draft_id}"
         return SelectedPack(
             source=self.source,
-            publisher=self.manifest.publisher,
+            publisher="" if self.source == "draft" else self.manifest.publisher,
             type=self.manifest.type,
             name=self.manifest.name,
-            version=self.manifest.version,
+            version="" if self.source == "draft" else self.manifest.version,
             digest=self.digest,
             location=location,
         )
@@ -594,6 +610,17 @@ def _rewrite_pack_self_references(document: Any, *, old_name: str, new_name: str
                     if item_changed:
                         share["preset"] = replacement
                         changed = True
+        file_sets = storage.get("file_sets") if isinstance(storage, dict) else None
+        if isinstance(file_sets, list):
+            for file_set in file_sets:
+                if not isinstance(file_set, dict):
+                    continue
+                replacement, item_changed = _rewrite_self_reference(
+                    file_set.get("preset"), old_name, new_name
+                )
+                if item_changed:
+                    file_set["preset"] = replacement
+                    changed = True
 
     baseline_activity = document.get("baseline_activity")
     if isinstance(baseline_activity, dict):
@@ -668,6 +695,14 @@ def _qualify_organization_environment_references(
                 local_exports=local_storage_exports,
                 builtin_ids=builtin_storage_preset_ids,
             )
+    for file_set in storage.get("file_sets", []):
+        if isinstance(file_set, dict) and file_set.get("preset") is not None:
+            file_set["preset"] = _qualify_organization_reference(
+                file_set.get("preset"),
+                owner=owner,
+                local_exports=local_storage_exports,
+                builtin_ids=builtin_storage_preset_ids,
+            )
 
 
 def _qualify_organization_baseline_references(
@@ -718,7 +753,8 @@ def _load_pack_document(
     except (ConfigurationError, FileNotFoundError, OSError, yaml.YAMLError) as exc:
         raise PackError(f"invalid {relative_path}: {exc}") from exc
     if model is PackManifest and (
-        not isinstance(graph.data, dict) or graph.data.get("pack_schema_version") != "2.0"
+        not isinstance(graph.data, dict)
+        or graph.data.get("pack_schema_version") not in {"2.0", "3.0"}
     ):
         version = graph.data.get("pack_schema_version") if isinstance(graph.data, dict) else None
         raise PackError(
@@ -908,7 +944,7 @@ class PackRepository:
         if path.is_symlink():
             path.unlink(missing_ok=True)
         elif path.is_dir():
-            shutil.rmtree(path)
+            remove_owned_tree(path)
         elif _path_exists(path):
             path.unlink(missing_ok=True)
 
@@ -990,10 +1026,11 @@ class PackRepository:
             loaded = self.resolve(
                 PackReference(
                     source=dependency.source,
-                    publisher=dependency.publisher,
+                    publisher=None if dependency.source == "draft" else dependency.publisher,
                     name=dependency.name,
-                    version=selected.version,
+                    version=None if dependency.source == "draft" else selected.version,
                     path=dependency.path,
+                    draft_id=dependency.draft_id,
                 ),
                 expected_type="industry",
                 declaring_file=pack.industry_dependency_declaring_files[index],
@@ -1019,9 +1056,29 @@ class PackRepository:
     def proposed_lock(self, pack: LoadedPack) -> PackLock:
         """Select the highest exact stable release for every declared dependency."""
 
-        selected: list[LockedPack] = []
+        selected: list[LockedPack | LockedDraftPack] = []
         for index, dependency in enumerate(pack.manifest.industry_dependencies):
             declaring_file = pack.industry_dependency_declaring_files[index]
+            if dependency.source == "draft":
+                loaded = self.resolve(
+                    PackReference(
+                        source="draft",
+                        name=dependency.name,
+                        draft_id=dependency.draft_id,
+                        path=dependency.path,
+                    ),
+                    expected_type="industry",
+                    declaring_file=declaring_file,
+                )
+                selected.append(
+                    LockedDraftPack(
+                        draft_id=dependency.draft_id,
+                        type="industry",
+                        name=dependency.name,
+                        digest=loaded.digest,
+                    )
+                )
+                continue
             candidates: list[LoadedPack] = []
             if dependency.source == "path":
                 raw_path = Path(dependency.path or "")
@@ -1037,26 +1094,36 @@ class PackRepository:
                     )
                 ]
             else:
-                name_root = (
+                available, issues = self.inventory(sources=(dependency.source,))
+                from evidenceforge.artifacts.lifecycle import artifact_root, storage_name
+
+                expected_roots = [
                     self.root_for(dependency.source)
                     / dependency.publisher
                     / "industry"
                     / dependency.name
-                )
-                if name_root.is_dir() and not name_root.is_symlink():
-                    for version_root in name_root.iterdir():
-                        if not version_root.is_dir() or version_root.is_symlink():
-                            continue
-                        try:
-                            reference = PackReference(
-                                source=dependency.source,
-                                publisher=dependency.publisher,
-                                name=dependency.name,
-                                version=version_root.name,
-                            )
-                        except ValidationError:
-                            continue
-                        candidates.append(self.resolve(reference, expected_type="industry"))
+                ]
+                if dependency.source == "project":
+                    expected_roots.append(
+                        artifact_root(self.project_root)
+                        / "releases"
+                        / dependency.publisher
+                        / "industry"
+                        / storage_name(dependency.name)
+                    )
+                for issue in issues:
+                    if any(
+                        issue.location.is_relative_to(root) or root.is_relative_to(issue.location)
+                        for root in expected_roots
+                    ):
+                        raise PackError(issue.error)
+                candidates = [
+                    candidate
+                    for candidate in available
+                    if candidate.manifest.type == "industry"
+                    and candidate.manifest.publisher == dependency.publisher
+                    and candidate.manifest.name == dependency.name
+                ]
             compatible = [
                 candidate
                 for candidate in candidates
@@ -1082,14 +1149,23 @@ class PackRepository:
                     digest=winner.digest,
                 )
             )
-        return PackLock(dependencies=selected)
+        return PackLock(
+            lock_schema_version="2.0"
+            if any(isinstance(item, LockedDraftPack) for item in selected)
+            else "1.0",
+            dependencies=selected,
+        )
 
     def update_lock(self, pack: LoadedPack, proposed: PackLock) -> None:
         """Atomically replace only a mutable project pack's lock document."""
 
-        if pack.source != "project":
-            raise PackError("pack lock --apply requires an editable project pack")
-        self._assert_project_path_safe(pack.root)
+        from evidenceforge.artifacts.lifecycle import assert_mutable
+
+        assert_mutable(pack.root / "pack.yaml")
+        if pack.source not in {"project", "draft"}:
+            raise PackError("pack lock --apply requires an editable project pack or draft")
+        if pack.source == "project":
+            self._assert_project_path_safe(pack.root)
         path = pack.root / PACK_LOCK_FILENAME
         content = yaml.safe_dump(proposed.model_dump(mode="json"), sort_keys=False).encode("utf-8")
         descriptor, temporary = tempfile.mkstemp(prefix=".pack.lock.", dir=pack.root)
@@ -1114,11 +1190,15 @@ class PackRepository:
             return self.project_pack_root
         raise PackError("source: path does not have a repository root")
 
-    def list(self) -> list[LoadedPack]:
-        """List valid package and project packs without consulting a global registry."""
+    def inventory(
+        self, *, sources: tuple[Literal["package", "project"], ...] = ("package", "project")
+    ) -> tuple[list[LoadedPack], list[PackInventoryIssue]]:
+        """Discover usable exact identities while retaining isolated entry failures."""
+        from evidenceforge.artifacts.discovery import discover_publications
 
-        packs: list[LoadedPack] = []
-        for source in ("package", "project"):
+        issues: list[PackInventoryIssue] = []
+        candidates: dict[tuple[str, str, PackType, str, str], tuple[PackReference, Path]] = {}
+        for source in sources:
             root = self.root_for(source)
             if not root.is_dir():
                 continue
@@ -1127,7 +1207,7 @@ class PackRepository:
                     continue
                 for pack_type in ("industry", "organization"):
                     type_root = publisher_root / pack_type
-                    if not type_root.is_dir():
+                    if not type_root.is_dir() or type_root.is_symlink():
                         continue
                     for name_root in sorted(type_root.iterdir()):
                         if not name_root.is_dir() or name_root.is_symlink():
@@ -1142,11 +1222,69 @@ class PackRepository:
                                     name=name_root.name,
                                     version=version_root.name,
                                 )
-                            except ValidationError as exc:
-                                raise PackError(
-                                    f"invalid {source} pack directory identity: {version_root}"
-                                ) from exc
-                            packs.append(self.resolve(reference, expected_type=pack_type))
+                                candidates[
+                                    (
+                                        source,
+                                        publisher_root.name,
+                                        pack_type,
+                                        reference.name,
+                                        reference.version,
+                                    )
+                                ] = (reference, version_root)
+                            except ValidationError as error:
+                                issues.append(
+                                    PackInventoryIssue(
+                                        scope=source,
+                                        location=version_root,
+                                        error=f"invalid {source} pack directory identity: {error}",
+                                    )
+                                )
+        if "project" in sources:
+            published, damaged = discover_publications(
+                self.project_root, kinds=("industry", "organization")
+            )
+            issues.extend(
+                PackInventoryIssue(
+                    scope="project-release", location=issue.location, error=issue.error
+                )
+                for issue in damaged
+            )
+            for publication in published:
+                receipt = publication.receipt
+                reference = PackReference(
+                    source="project",
+                    publisher=receipt.lifecycle.publisher,
+                    name=receipt.name,
+                    version=receipt.lifecycle.version,
+                )
+                candidates[
+                    (
+                        "project",
+                        reference.publisher,
+                        receipt.kind,
+                        reference.name,
+                        reference.version,
+                    )
+                ] = (reference, publication.root)
+        packs: list[LoadedPack] = []
+        for key, (reference, location) in candidates.items():
+            source, _publisher, pack_type, _name, _version = key
+            scope = (
+                "project-release"
+                if location.is_relative_to(self.project_root / ".eforge/artifacts/releases")
+                else source
+            )
+            try:
+                packs.append(self.resolve(reference, expected_type=pack_type))
+            except (EvidenceForgeError, OSError, ValueError) as error:
+                issues.append(PackInventoryIssue(scope=scope, location=location, error=str(error)))
+        return packs, issues
+
+    def list(self) -> list[LoadedPack]:
+        """List package and project packs, including canonical Schema 3 publications."""
+        packs, issues = self.inventory()
+        if issues:
+            raise PackError(issues[0].error)
         return packs
 
     def resolve(
@@ -1158,7 +1296,7 @@ class PackRepository:
     ) -> LoadedPack:
         """Resolve and validate one exact reference."""
 
-        if reference.source == "path":
+        if reference.source in {"path", "draft"}:
             if declaring_file is None:
                 base = self.project_root
             else:
@@ -1186,6 +1324,47 @@ class PackRepository:
                 self.project_pack_root.resolve()
             ):
                 raise PackError(f"project pack path escapes repository root: {root}")
+        if reference.source == "project":
+            from evidenceforge.artifacts.lifecycle import (
+                ArtifactError,
+                artifact_root,
+                resolve_reference,
+                storage_name,
+            )
+
+            try:
+                canonical = (
+                    artifact_root(self.project_root)
+                    / "releases"
+                    / str(reference.publisher)
+                    / expected_type
+                    / storage_name(reference.name)
+                    / str(reference.version)
+                )
+                if canonical.exists() or canonical.is_symlink():
+                    published = resolve_reference(
+                        f"project:{reference.publisher}:{expected_type}:{reference.name}@{reference.version}",
+                        self.project_root,
+                    )
+                    release = self._load(
+                        published.parent,
+                        source="project",
+                        reference=reference,
+                        expected_type=expected_type,
+                    )
+                    if root.is_dir() and root != published.parent:
+                        legacy = self._load(
+                            root, source="project", reference=reference, expected_type=expected_type
+                        )
+                        if legacy.digest != release.digest:
+                            raise PackError(
+                                f"conflicting contents for project:{reference.publisher}:{expected_type}:{reference.name}@{reference.version}: {root} and {published.parent}"
+                            )
+                    return release
+            except ArtifactError as exc:
+                raise PackError(
+                    f"project {expected_type} pack {reference.name}@{reference.version} could not be resolved: {exc}"
+                ) from exc
         if root.is_symlink() or not root.is_dir():
             raise PackError(
                 f"{reference.source} {expected_type} pack "
@@ -1205,6 +1384,11 @@ class PackRepository:
     ) -> LoadedPack:
         """Load and validate a resolved pack directory."""
 
+        from evidenceforge.artifacts.lifecycle import _receipt_root, verify_release
+
+        receipt_root = _receipt_root(root)
+        if receipt_root is not None:
+            verify_release(receipt_root)
         tree_entries = _bounded_pack_tree(root)
         include_budget_state = ScenarioIncludeBudgetState(PACK_SEMANTIC_BUDGET)
         semantic_bytes_by_path: dict[Path, bytes] = {}
@@ -1231,7 +1415,16 @@ class PackRepository:
             raise PackError(
                 f"pack type mismatch: expected {expected_type}, manifest declares {manifest.type}"
             )
-        if (
+        if reference.source == "draft":
+            if (
+                manifest.status != "draft"
+                or manifest.draft_id != reference.draft_id
+                or manifest.name != reference.name
+            ):
+                raise PackError("draft pack reference does not match its isolated draft identity")
+        elif manifest.status == "draft":
+            raise PackError("draft packs require source: draft and their exact draft_id")
+        elif (
             manifest.publisher != reference.publisher
             or manifest.name != reference.name
             or manifest.version != reference.version
@@ -1241,7 +1434,7 @@ class PackRepository:
                 f"requested {reference.publisher}/{reference.name}@{reference.version}, found "
                 f"{manifest.publisher}/{manifest.name}@{manifest.version}"
             )
-        if source != "path":
+        if source not in {"path", "draft"} and receipt_root is None:
             expected_suffix = (
                 Path(manifest.publisher) / expected_type / manifest.name / manifest.version
             )
@@ -1642,6 +1835,7 @@ class PackRepository:
         version: str,
         publisher: str,
         publisher_display_name: str,
+        updates: dict[str, bytes] | None = None,
     ) -> Path:
         """Copy one validated pack into the project repository with a new identity."""
 
@@ -1672,6 +1866,24 @@ class PackRepository:
                 old_name=pack_namespace(source_pack.manifest.publisher, source_pack.manifest.name),
                 new_name=pack_namespace(manifest.publisher, manifest.name),
             )
+            for relative, content in (updates or {}).items():
+                if relative not in source_pack.payload_files:
+                    raise PackError(
+                        "Pack revisions may update only existing semantic payload files"
+                    )
+                target = staging / relative
+                if target.is_symlink() or not target.is_file():
+                    raise PackError("Pack revision target is not a regular semantic file")
+                target.write_bytes(
+                    self._copied_file_bytes(
+                        Path(relative),
+                        content,
+                        old_name=pack_namespace(
+                            source_pack.manifest.publisher, source_pack.manifest.name
+                        ),
+                        new_name=pack_namespace(manifest.publisher, manifest.name),
+                    )
+                )
             _write_new_file_no_follow(
                 staging / PACK_MANIFEST_FILENAME,
                 yaml.safe_dump(
@@ -1689,7 +1901,7 @@ class PackRepository:
                     "This file is non-semantic and is not included in the pack digest.\n"
                 ).encode(),
             )
-            self._load(
+            staged_pack = self._load(
                 staging,
                 source="path",
                 reference=PackReference(
@@ -1701,6 +1913,7 @@ class PackRepository:
                 ),
                 expected_type=manifest.type,
             )
+            self.validate_semantics(staged_pack)
             self._publish_staged_pack(staging, destination)
             published = True
             self._reload_authored_pack(destination, manifest)
@@ -1758,11 +1971,12 @@ def parse_pack_cli_reference(value: str) -> tuple[PackReference, PackType | None
         raise PackError(f"invalid pack manifest {manifest_path}: {exc}") from exc
     return (
         PackReference(
-            source="path",
+            source="draft" if manifest.status == "draft" else "path",
             path=str(root),
-            publisher=manifest.publisher,
+            publisher=None if manifest.status == "draft" else manifest.publisher,
             name=manifest.name,
-            version=manifest.version,
+            version=None if manifest.status == "draft" else manifest.version,
+            draft_id=manifest.draft_id,
         ),
         manifest.type,
     )

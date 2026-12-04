@@ -58,6 +58,30 @@ def _family(
 
 _FAMILIES = (
     _family(
+        "activity/macos_endpoint_security_profiles.yaml",
+        "deep-mapping",
+        "config-host-activity.md",
+        "Bounded modeled Mac ES fork admission and explicit collector subscription.",
+    ),
+    _family(
+        "activity/macos_execution_metadata.yaml",
+        "deep-mapping",
+        "config-host-activity.md",
+        "Synthetic Mac launch environment, working directories, image slices and terminal devices.",
+    ),
+    _family(
+        "activity/macos_installed_files.yaml",
+        "deep-mapping",
+        "config-host-activity.md",
+        "Synthetic installed Mac file sizes, allocation and pre-window provisioning policy.",
+    ),
+    _family(
+        "activity/macos_unified_log_profiles.yaml",
+        "deep-mapping",
+        "config-host-activity.md",
+        "Experimental native Mac log vocabulary, modeled callsites and explicit timebase.",
+    ),
+    _family(
         "personas/*.yaml",
         "persona-deep-merge",
         "config-personas.md",
@@ -208,6 +232,30 @@ _FAMILIES = (
         "Process-to-network correlation mappings.",
     ),
     _family(
+        "activity/executable_provenance.yaml",
+        "deep-mapping",
+        "config-apps-processes.md",
+        "Path prefixes whose executables exist before the simulated window.",
+    ),
+    _family(
+        "activity/process_lifetimes.yaml",
+        "mixed",
+        "config-apps-processes.md",
+        "Ordered foreground command lifetimes shared by Linux and macOS.",
+    ),
+    _family(
+        "activity/process_output_profiles.yaml",
+        "keyed-entry",
+        "config-apps-processes.md",
+        "Logical file-size distributions for command-owned archive outputs.",
+    ),
+    _family(
+        "activity/runtime_executable_profiles.yaml",
+        "keyed-entry",
+        "config-apps-processes.md",
+        "Fallback executable content-size distributions by platform.",
+    ),
+    _family(
         "activity/proxy_phase_profiles.yaml",
         "deep-mapping",
         "config-dns-network.md",
@@ -296,6 +344,12 @@ _FAMILIES = (
         "deep-mapping",
         "config-apps-processes.md",
         "System process, service, module, and scheduled-task pools.",
+    ),
+    _family(
+        "activity/shell_history_effects.yaml",
+        "append-list",
+        "config-host-activity.md",
+        "Shell commands whose execution destroys Bash history.",
     ),
     _family(
         "activity/systemd_schedules.yaml",

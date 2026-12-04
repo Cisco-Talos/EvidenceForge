@@ -1,0 +1,63 @@
+# Host/EDR Forensics Analyst — Authenticity Assessment
+
+## Verdict
+
+**Assessment:** Inconclusive  
+**Verdict Confidence:** 78  
+**Synthetic-Confidence Score:** 54
+
+## Executive Summary
+
+The endpoint data supports coherent process, session, and file lifecycles on all three platforms. Recurring subsecond timing patterns in authentication failures, a shared set of Linux package activity across distinct host roles, and a conspicuous macOS inode sequence raise suspicion. Each also has a plausible explanation in collection, sanitization, automation, or fleet management, so the supplied records do not establish the origin of the data.
+
+## Evidence For Synthetic
+
+- [distribution_texture] Three separate local password-failure bursts in Windows Security and Mac eCAR are tied closely to whole-second offsets from the first attempt. On `WS-SMARTINEZ-01`, Security 4625 records 488275, 488276, and 488281 appear at `14:04:51.6629186`, `14:04:53.6613948`, and `14:04:55.6615442` UTC. On `WS-PPATEL-01`, records 358878 and 358879 are 1.999834 seconds apart. Six failures in `MAC-MROSS-01/ecar.json` lines 261–266 have offsets of 0, 5.000, 7.000, 12.000, 15.000, and 21.001 seconds. This resembles scheduled offsets or timestamp construction. Automated retries and event timestamp handling remain possible explanations.
+- [environment_or_collection_plausibility] Every Linux host with `snapd` records (10 of 11 Linux syslog hosts) reports activity for all three of `microk8s`, `lxd`, and `snapd-desktop-integration`. This crosses the gateway, monitoring, Postfix, Apache, file server, and workstation populations. The package mix on the web and mail servers is particularly notable because the records show named hook or task activity. A broadly provisioned fleet image could account for it.
+- [distribution_texture] The five file creations in `MAC-MROSS-01/macos_endpoint_security.ndjson` use consecutively numbered inodes on device 2876, starting at exactly `4398046511104` (2^42) and ending at `4398046511108`. The creations span `14:39:29.808867` through `18:32:10.350172` UTC. The clean boundary and narrow allocation sequence resemble assigned identifiers. This is a small, single-application sample and could reflect the exporter or redaction.
+- [weak_signal] All 45 extended zsh history entries across both Macs have duration zero. This includes entries that match long-running foreground SSH processes by path and start time. Immediate history writing can record zero before a command finishes, so this has little independent weight.
+
+## Evidence For Real
+
+- Windows process records retain credible distinctions between system, local service, network service, and named desktop identities. Aisha Johnson's session uses a `smss.exe` → `winlogon.exe` → `userinit.exe` → `explorer.exe` chain, with Outlook launched by Explorer. Marcus Chen's workstation combines DBeaver and VS Code use with system-owned servicing and Defender activity.
+- The `DC-01` Security log records Event 1102 at `18:42:26.1488535` with record ID 1. The next Security record is ID 2, while the distinct Sysmon channel continues its own counter. The structure supports a Security channel clear with preservation of earlier records by collection.
+- A native Linux SSH session on `APP-INT-01` preserves the ordering and differences between wire transport, public-key authentication, PAM, systemd-logind, and eCAR observations. Other Linux evidence shows role-specific texture, including `multipathd` activity on `DB-PROD-01`, Samba audits on `FILE-LNX-01`, and a varied Postfix queue lifecycle on the mail servers.
+- The Mac endpoint records preserve a process lifetime through successive execs, carry separate user and audit-session identifiers, and distinguish responsible process from parent. The denied MeetingAssist launch in Unified Log is not followed by corroborating successful execution. The file events preserve identity through atomic editor saves and distinguish the new file from the overwritten destination.
+
+## Detailed Analysis
+
+**Scope and method.** I parsed 18,020 Security records and 11,805 Sysmon records across ten Windows hosts, and checked process identity lifecycles in eCAR across 23 hosts. I reviewed 11 Linux syslogs and accompanying shell histories, and 349 Endpoint Security notifications, five Unified Log records, and two zsh histories on two Macs. Times below are UTC on 2026-11-02. I matched process activity using instance identifiers where available. I used same-host PID and image plus a two-second timestamp tolerance for Windows process joins, and network tuples and initiation direction for transport joins.
+
+**Windows process identity and users.** All 1,048 Sysmon Event 1 rows had a matching Security 4688. For 1,030 that joined eCAR PROCESS/CREATE too, command line and parent PID agreed across all three, and Sysmon and eCAR also agreed on logon ID. Of 295 Sysmon parent GUIDs with a visible creation, I found no parent starting late or terminating before child creation beyond a 200 ms tolerance. Of 828 process GUIDs with both start and exit, none ran backward beyond that tolerance. On `WS-AJOHNSON-01`, Sysmon record 30296 creates `dllhost.exe` PID 5124 at `13:02:04.8527450`, with parent PID 4304 (`svchost.exe`). Security record 129948 records the new PID as `0x1404`, and Sysmon Event 5 record 30300 uses the same process GUID at `13:03:26.9502814`. The Sysmon hash values observed for `dllhost.exe` group with the different recorded base binary versions. On `WS-MCHEN-01`, system-owned `TiWorker.exe` (525337) and `MpCmdRun.exe` (525396) are distinguishable from Explorer-launched DBeaver (525426) and VS Code (525441) under Marcus Chen's credentials.
+
+**Windows sessions and network attribution.** The observed Security 4624 mix includes types 2, 3, 5, 7, 9, and 10. I paired 398 network logons and 15 remote-interactive logons to later 4634 events by host, logon ID, and type. Their median observed durations are 11.1 seconds and 51.2 minutes, respectively. Aisha Johnson's local type 2 logon `0x25d3b2c` at `13:33:01.4107507` precedes the userinit creation at `13:33:01.4474817`. The same ID appears in session 2 lock and unlock records and a type 7 unlock event at `14:22:05.7471231`. Reuse here reflects the existing interactive session. A separate type 10 session on the same host corroborates RDP from `10.10.1.99:47311`. eCAR line 620 shows its inbound flow at `16:01:17.028`, Security 4624 record 130580 logs the session at `16:01:25.0103383`, and Security 4779 at `16:53:19.3028983` is consistent with Zeek connection `CDziNrdp4jXyr6evtIU` ending near `16:53:20.124`. The later session logoff is compatible with a disconnected desktop session. Across 11,643 Security 5156 rows, 11,525 joined eCAR by tuple and time and 7,684 joined Sysmon Event 3. Direction and reported PID agreed wherever the joined sources carried those fields.
+
+**Linux session ordering and background services.** All 55 successful SSH tuples parsed from Linux syslog had an earlier inbound eCAR transport record. Forty-five also matched visible Zeek connections, all of which began before authentication and remained open through PAM session-open. For example, `APP-INT-01/syslog.log` lines 111–114 track PID 3409226 from TCP connection at `15:01:35.930123` to public-key acceptance at `15:01:40.910373`, PAM open at `15:01:41.026031`, and new logind session 187 at `15:01:41.666643`. eCAR lines 213 and 214 report the matching flow and login at `15:01:34.143` and `15:01:41.975`. PAM closes at `16:00:29.854865` and logind removes session 187 at `16:00:30.750282`. As a clock control, 688 kernel timestamps embedded in `WEB-EXT-01/syslog.log` increased monotonically, maintaining a wall-clock offset within a 0.24-second range. The 36 sysstat cron runs on each of ten hosts have ten-minute spacing with two minute offsets across the fleet. That is consistent with periodic configuration. The repeated Snap package footprint is more informative. `WEB-EXT-01/syslog.log` lines 5, 79, and 153 show desktop integration, MicroK8s, and LXD activity, and `MAIL-CLIN-01/syslog.log` lines 53, 143, and 159 show the same three packages amid its Postfix duties.
+
+**Mac process, policy, and file observations.** The Endpoint Security export declares schema version 1 and message version 11. Paths and executable metadata show Apple Silicon and macOS userland, with no independent OS release identification in the reviewed records. On `MAC-MROSS-01/macos_endpoint_security.ndjson` lines 2–8, PID 29954 progresses from a `launchd` child through `xpcproxy` to Terminal while its process start time remains constant. The login and zsh children carry audit session 100003, with POSIX session 29955. Zsh's parent is `login` PID 29955 and its responsible process is Terminal PID 29954. In the inbound SSH chain, the Unified Log accepts the public key from `10.10.1.42:64841` at `16:02:07.079572`, the shell appears in Endpoint Security at `16:02:07.266207` with audit session 100004, and eCAR reports the normalized SSH logon at `16:02:08.648`. Nearby native process and normalized eCAR observations show a positive reporting offset on this host. The `15:42:09.009673` Unified Log says AppleSystemPolicy would not allow MeetingAssist PID 47104. There is no successful exec or descendant attributable to that PID in the supplied endpoint records. For files, native lines 90–92 carry inode `4398046511106` from temporary creation to close and rename. Lines 120 and 138 keep that inode for the destination path. At line 145 a new temporary file with inode `4398046511107` replaces it, and eCAR lines 611–614 use a new file object for the replacement. That semantic continuity remains credible despite the sequential inode values.
+
+The duration field in the Mac histories has limited evidentiary value. For example, `MAC-MROSS-02` zsh history line 9 has zero duration at `15:01:22` for an SSH invocation whose visible exec-to-exit lifetime was approximately 3,560 seconds. That measurement concerns a process lifetime and the history field depends on when history was written. I treated the visible start and exit as stronger evidence of the lifetime.
+
+## Synthetic Indicator Summary
+
+| Category | Source family and scope | Effect on score |
+| --- | --- | --- |
+| Distribution texture | Windows Security and Mac eCAR, three local login-failure bursts | Small-to-moderate increase for repeated whole-second offsets with millisecond residuals across sources. Automation and timestamp handling could produce the pattern. |
+| Environment or collection plausibility | Linux syslog, all ten hosts with Snap activity | Moderate increase for a uniform set of desktop and container packages across visibly different roles. A common managed image is plausible. |
+| Distribution texture | macOS Endpoint Security, five file creations on one Mac | Small increase for the exact power-of-two start and consecutive file identities over several hours. Redaction or a narrow sample could explain the values. |
+| Weak signal | Extended zsh history, 45 entries on two Macs | Minimal increase because the recording mode can explain zero durations. |
+
+## Realism Score by Category
+
+- **Field format accuracy:** 9 — The reviewed Windows XML, Linux syslog and Mac records preserve meaningful source-specific fields and distinctions.
+- **Temporal patterns:** 7 — Session lengths and source timing vary, with conspicuous fraction-of-second alignment inside some failed-login bursts.
+- **Cross-source correlation:** 9 — Windows process and transport identities, Linux PAM sessions, and Mac exec and file lifecycles agree in the checked records.
+- **Behavioral realism:** 8 — Workstation applications and system processes reflect distinguishable users and roles, with some patterned login failures.
+- **Environmental consistency:** 7 — OS and role-specific evidence is strong, with the same Snap package set recurring across dissimilar Linux systems.
+
+## Recommendations
+
+- If this were synthetic, derive package activity from the installed set and service role of each Linux host. Keep desktop integration on server roles where a shared image or desktop workload explains its presence.
+- If this were synthetic, give human password retries realistic subsecond variation and preserve regular timing for workflows with an automated retry mechanism.
+- If this were synthetic, allocate file identities from realistic per-volume state, or make pseudonymization explicit, while preserving device and inode continuity across writes and renames.
+- If this were synthetic, make the zsh history writer's timing semantics consistent with the collection mode. Populate elapsed durations when that mode records them at completion.

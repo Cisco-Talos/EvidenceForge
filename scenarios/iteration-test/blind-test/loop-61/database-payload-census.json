@@ -1,0 +1,71 @@
+{
+  "before": {
+    "count": 213,
+    "request_span": [
+      205,
+      2485,
+      4998
+    ],
+    "response_span": [
+      673,
+      26263,
+      49305
+    ],
+    "response_under_5000": 18,
+    "response_over_50000": 0,
+    "response_bands": {
+      "0": 18,
+      "1": 15,
+      "2": 23,
+      "3": 21,
+      "4": 26,
+      "5": 19,
+      "6": 30,
+      "7": 16,
+      "8": 27,
+      "9": 18
+    },
+    "request_exceeds_response": 11
+  },
+  "after": {
+    "count": 233,
+    "request_span": [
+      91,
+      556,
+      20514
+    ],
+    "response_span": [
+      321,
+      2272,
+      229268
+    ],
+    "response_under_5000": 150,
+    "response_over_50000": 14,
+    "response_bands": {
+      "0": 150,
+      "1": 26,
+      "2": 11,
+      "3": 10,
+      "4": 6,
+      "5": 4,
+      "6": 6,
+      "8": 3,
+      "9": 3,
+      "10": 1,
+      "11": 2,
+      "12": 1,
+      "13": 1,
+      "14": 3,
+      "17": 1,
+      "18": 1,
+      "19": 1,
+      "21": 1,
+      "44": 1,
+      "45": 1
+    },
+    "request_exceeds_response": 22
+  },
+  "same_uids": 0,
+  "removed_uids": 213,
+  "added_uids": 233
+}

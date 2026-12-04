@@ -1,0 +1,25 @@
+{
+  "target_host": "WEB-EXT-01.meridianhcs.local",
+  "transport_close_canonical": "2026-11-02T14:40:14.662144+00:00",
+  "source_open_flow_count": 16,
+  "network_sensor_observations": {
+    "zeek-core": {
+      "matching_rows": 16,
+      "states": {
+        "S0": 16
+      }
+    },
+    "zeek-dmz": {
+      "matching_rows": 16,
+      "states": {
+        "S0": 16
+      }
+    }
+  },
+  "ecar_exit_timestamps_ms": {
+    "3061530": 1793630414540,
+    "3061771": 1793630414769
+  },
+  "ecar_child_minus_shell_ms": 229,
+  "note": "Sensor and endpoint timestamps are rendered source observations. The exact SSH regression separately verifies child-first canonical teardown."
+}

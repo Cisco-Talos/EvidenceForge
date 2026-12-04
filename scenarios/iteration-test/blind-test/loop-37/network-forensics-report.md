@@ -1,0 +1,79 @@
+# Network Forensics Analyst — Authenticity Assessment
+
+## Verdict
+
+**Assessment:** Synthetic  
+**Verdict Confidence:** 95  
+**Synthetic-Confidence Score:** 83
+
+## Executive Summary
+
+The network records support a coherent picture of separate workstation, server, DMZ, and database segments with an explicit web proxy. Three repeated patterns point to synthetic generation. Unrelated sites serve the same proxy-visible page and asset combinations, ASA DNS state ages vary widely on one recurring path, and Snort stamps the DNS query alerts consistently after the two-packet exchanges that triggered them.
+
+## Evidence For Synthetic
+
+- [distribution_texture] A single HTTPS asset template appears across unrelated destinations and client platforms. In `PROXY-01.meridianhcs.local/proxy_access.log`, all 32 inspected requests for `/assets/fonts/inter-var.woff2` across 23 destination names have the destination's own `/blog` as referrer. All 23 HTTP 200 responses report exactly 86,013 body bytes. Lines 297, 445, and 4467 show the same combination on a web site, a media subdomain, and a GitHub release-content name, respectively. Line 1143 shows the same path and referrer pattern with a cached 304 on an Outlook name. A shared font alone is common. The repeated same-origin referrer pattern across those different site roles is the stronger indicator.
+- [distribution_texture] The firewall shows a broad and almost continuous range of lifetimes for otherwise similar UDP DNS entries. I matched 1,028 ASA build and teardown pairs for `10.10.3.20 → 10.10.2.10:53` by untranslated tuple and start time to Zeek flows with one datagram in each direction. ASA reports 98 distinct whole-second durations from 2 to 119 seconds, with a median of 22 seconds. For example, ASA connection 1691028 lived 2 seconds for a 25.962 ms exchange and 1689443 lived 119 seconds for an 895.405 ms exchange. DNS response times cannot account for that range. A firewall may hold UDP state after the response. The variation on this one client-to-resolver path would require additional explanation about state aging, policy, or how the export was produced.
+- [contract_gap] Every matched Snort DNS query alert is stamped after the corresponding Zeek exchange has ended. The 57 core and 29 perimeter alerts matched by UDP tuple, with median delays of 234 and 237 ms after the last datagram, respectively. The clearest examples are `snort-core/snort_alert.log` line 64 versus `zeek-core/conn.json` line 12334, and `snort-perimeter/snort_alert.log` line 106 versus `zeek-dmz/conn.json` line 10813. Both Zeek records have exactly one datagram each way and zero missed bytes. Packet-time alerting would place these signatures on the request. A clock offset or a collector substituting ingestion time remains a viable explanation, so the score reflects the repeated timing profile rather than an assumed impossible packet order.
+- [contract_gap] `zeek-core/smb_mapping.json` line 125 records `\\FILE-SRV-01\ClinicalExports` at 17:35:24.870808 UTC with UID `CbzVU59iXyCLqX9sC1d`. The mapping identifies `10.10.1.22:59391 → 10.10.2.20:445`. The tuple and UID are absent from the supplied Zeek connection files. The client eCAR line 554 and file server eCAR line 1176 both record the exact tuple at 17:35:24.369 and 17:35:25.798. The isolated loss of a connection record is plausible. This contributes little weight on its own.
+
+## Evidence For Real
+
+- The 25,036 connection rows have different profiles by sensor. The core carries 2,019 responder-port 88 rows and 1,179 on port 389. The DB sensor sees 298 on port 3306. The DMZ shows 3,742 normally finished TCP/443 flows and 338 normally finished TCP/80 flows, alongside resets and concentrated no-reply traffic on low ports. The traffic mix fits the apparent network placement.
+- TCP close states, histories, retransmission indicators, and service durations have meaningful variation. Core normally closed SSH ranges from roughly 1.86 seconds to 3 hours and 42 minutes and the median is about 32 minutes. Across the Zeek sensors I matched 1,946 TCP no-reply observations to ASA SYN timeouts using the untranslated tuples, opening times, and firewall connection IDs. That is consistent with how a sensor and a stateful firewall describe the same attempts.
+- DNS includes positive and negative answers, suffix-search-looking names such as `wpad.meridianhcs.local`, authoritative TTLs that stay stable for each observed answer set on an individual resolver, and a mix of sub-millisecond replies with a longer tail. DHCP preserves address and MAC identity across renewals, with intervals broadly near half of the recorded lease duration.
+- The HTTP records distinguish a proxy CONNECT handshake, an upstream TLS session, and a plaintext origin request. The DMZ's HTTP `/login` record at 13:01:25.021363 UTC, UID `CTzXl1AbA0zkf1RQhx`, matches the web server's first access line on source address, second, method, route, status and 35,896 response body bytes. A proxy CONNECT can have zero HTTP entity bytes and still carry separately reported tunnel data.
+- The observed TLS version mix, certificate direction, SAN matching, full and resumed sessions, and visibility differences by version are plausible. For the 855 sessions that expose a server chain, the referenced certificates and corresponding file records are present. Certificate-file hashes agree and issuer and subject relationships line up for the visible chain links.
+- SSH shows plausible packet-to-authentication sequencing on an exact tuple. The sensors observe transport first, the app server records authentication seconds later, and the final session record falls within seconds of the connection close. The report below gives the observed order and times.
+
+## Detailed Analysis
+
+### Scope and joins
+
+I analyzed the supplied 2 November 2026 network records and used selected endpoint records to check network ownership and timing. The Zeek connection starts run from 13:00:02.485600 through 18:59:37.879787 UTC. The core, DMZ, and DB sensors contain 12,933, 11,628, and 475 connection rows, respectively. Counts include observations of the same traffic at different sensors. I joined each sensor's protocol records to its own `conn.json` by UID and compared endpoint and port fields and timestamps. For cross-sensor and appliance comparisons I used protocol, four endpoint fields, and nearby timestamps. I treated ASA and Snort times as UTC based on the matching transactions and retained the possibility of sensor-clock differences. ASA times have second precision.
+
+### Connection states, volume, and lateral traffic
+
+The core has 10,462 `SF`, 1,650 `S0`, 182 `RSTO`, 89 `RSTR`, and 28 `REJ` observations. The DMZ has 8,772 `SF`, 2,276 `S0`, 116 `RSTO`, 80 `RSTR`, and 31 `REJ` observations. Both also show partial closes and midstream records. Core hourly counts starting at 13:00 UTC are 1,919, 3,376, 1,643, 1,894, 2,112, and 1,989. DMZ counts are 1,738, 2,960, 1,429, 1,738, 1,784, and 1,979. The 14:00 rise and subsequent decline remain visible above ordinary traffic. This six-hour window cannot establish overnight coverage or a complete business-day shape.
+
+Port 445 observations fall mainly on the core sensor, which has 470 normally closed and 247 no-reply flows on that port. Share rows include ordinary domain and storage access such as SYSVOL, NETLOGON, and Users. The DMZ's 365 port 445 records include 357 with no reply, and all 78 of its port 3389 observations are `S0`. A short successful TCP session establishes transport only. For port 22 there is stronger application evidence on `10.10.3.10:55159 → 10.10.2.30:22`. `zeek-dmz/conn.json` line 5093 opens at 15:14:58.287146 and `zeek-core/conn.json` line 5659 at 15:14:58.399875. APP-INT-01's eCAR reports inbound FLOW at 15:14:59.710. Its syslog lines 122–123 record a connection at 15:15:02.078179 and accepted authentication at 15:15:07.786827. Its eCAR login follows at 15:15:08.722 and logout at 18:57:02.467. The DMZ Zeek connection ends at 18:56:58.968 and ASA connection 1686153 ends at 18:56:59 with `TCP FINs`. The DB segment separately shows repeated traffic on TCP/3306 from the web host, for example UID `CeNPZhpAagnojags6bp` at 13:00:12.186627, with a matching client process and destination FLOW.
+
+### DNS, DHCP, and firewall timing
+
+Of 4,582 DNS sensor records, 3,532 are A, 486 AAAA, 222 PTR, 202 TXT, and 121 SRV. The remainder are MX, NS, and SOA. Return codes include 347 NXDOMAIN, 19 SERVFAIL, and three REFUSED. Core DNS has 766 replies below 1 ms and 297 above 100 ms. The TXT population contributes 158 of those longer replies and should be kept separate when describing the RTT of routine address lookups. DNS type, answer format, and TTL-vector checks found no wrong-family numeric addresses in A or AAAA results and no differing answer and TTL-vector lengths. I saw no port 123 or UDP/443 records in the supplied Zeek connection files. The explicit proxy and limited capture paths provide no basis to infer environment-wide NTP or QUIC coverage.
+
+For a concrete DNS dependency, `zeek-core/dns.json` line 5 records `10.10.4.10` resolving `FILE-LNX-01.meridianhcs.local` to `10.10.2.21` at 13:00:23.803829 with a 6.255 ms RTT. The subsequent TLS row on the same client and server at 13:00:24.250768 uses the matching SNI and a TLS 1.2 RSA-authenticated GCM suite. On the DMZ proxy path I also found 11 TLS connection starts before the response to the latest visible same-name A query that returned their destination IP. Nine had a connection to that name and address in the preceding five minutes, so retained or stale address state is plausible. The first visible example for one name and address is `CGjGBh16qfnaBmp9PTQ` querying at 16:22:06.086085 with a 1.402960 s RTT, and `C6opzYagKw4AGTXWqe` opening at 16:22:06.637146. This pair leaves the address source unresolved given the available capture. It carries no independent verdict weight.
+
+The two ASA duration examples in the synthetic evidence have an additional accounting check. ASA reports 196 and 173 bytes, respectively, which exactly match the sums of the two Zeek IP-byte counters in each example. This supports the tuple join and attributes the duration difference to the reported firewall state lifetime. For the matched Snort example on the core, the Zeek request is at 18:38:45.636481, its reply at 18:38:45.637649, and the Snort query alert at 18:38:45.904498. The comparable DMZ times are 18:33:40.794254, 18:33:40.794694, and 18:33:41.055982. Query-to-alert lags span 222–306 ms in the core set and 217–279 ms in the perimeter set. The difference between firewall expiration and the last packet is valid as a source distinction. The unusually wide lifetime distribution and the similarly shifted alert capture times are the specific findings.
+
+### HTTP proxying and TLS
+
+All 4,582 DNS, 6,720 HTTP, and 4,300 TLS rows had a same-sensor connection UID and matching tuple. With a 1 ms tolerance, their timestamps were inside the connection intervals. No joined TCP application row was on an `S0` or `REJ` transport. I found no positive entity size on successful Zeek CONNECTs or on HTTP 304 rows. The proxy has 3,050 CONNECT rows. I matched 3,048 to port 8080 HTTP records using client IP, method, authority, status, client source port when provided, and a 1.5 second tolerance. The 2,769 inspected child requests also match client, user, and source port to their parent tunnel records. Checks on the matched tunnel counters found no control-plus-tunnel byte total exceeding the client-facing transport in its corresponding direction.
+
+For example, `zeek-core/http.json` line 1 logs the CONNECT from `10.10.1.36:62027` to the proxy at 13:00:12.107953. The DMZ's port 8080 observation and its separate proxy-to-upstream TLS record for the same authority are joined through the app-layer destination and nearby time. The latter uses UID `CjO7xMpA6ZTAXNyhXW9`, client port 57381, TLS 1.3, and `TLS_AES_128_GCM_SHA256`. ASA records the outbound NAT mapping and tears down both sides of the proxy path. This is realistic mediation across HTTP, TLS, and network address translation.
+
+TLS divides into 2,807 TLS 1.3, 1,489 TLS 1.2, and four rows without a negotiated version. Among the TLS 1.2 sessions that expose a certificate, the leaf key type agrees with the RSA or ECDSA authentication indicated in the cipher suite. TLS 1.3 exposes less certificate information in passive telemetry because its certificate messages are encrypted. The same domain can appear through cached DNS, the proxy, and distinct TLS legs. Those joins and the absence of visible TLS 1.3 certificate chains are consistent with capture scope. The repeated browser URL and referer patterns are the proxy defect. In addition to the Inter font example, 47 `/assets/img/logo.svg` requests span 28 destination names and 34 `/about` requests span 24 names. Those latter common paths carry little weight individually.
+
+## Synthetic Indicator Summary
+
+| Category | Affected source family | Scope | Effect on score |
+|---|---|---|---|
+| `distribution_texture` | HTTPS inspection | 32 font requests across 23 destination names, always with the same path and same-origin `/blog` referrer | High. The role-independent page and resource pairing suggests reusable content templates. |
+| `distribution_texture` | ASA UDP lifecycle and Zeek DNS | 1,028 single-request, single-response DNS flows on one proxy-to-resolver path, spanning 98 duration values | High. Packet times and endpoint identity account for very little of the displayed firewall lifetime variation. |
+| `contract_gap` | Snort and Zeek DNS | 86 query alerts stamped after the matched exchange on two sensor paths | Moderate. The repeatable shift is important unless capture clocks or timestamp provenance explain it. |
+| `contract_gap` | Zeek SMB and endpoint FLOW | One core SMB share mapping without its referenced TCP connection | Low. The server, client, and mapping establish an in-window flow. A single source-local drop is plausible. |
+
+## Realism Score by Category
+
+- **Field format accuracy:** 9 — Zeek application fields, TCP state and history, and the checked ASA and proxy byte scopes are largely internally valid.
+- **Temporal patterns:** 6 — Service durations and hourly volume vary plausibly, with strong repeated deviations in DNS state aging and IDS event timing.
+- **Cross-source correlation:** 8 — Protocol joins, proxy byte scopes, NAT mapping, and SSH lifecycle agree. The DNS timing findings and one SMB reference gap reduce the score.
+- **Behavioral realism:** 7 — Workstation and server network behavior differ in believable ways. Inspected sites reuse an implausibly specific page and resource combination.
+- **Environmental consistency:** 8 — Network observations are consistent with the apparent segmented layout, identifiable service roles, explicit proxy, and mixed workstation platforms.
+
+## Recommendations
+
+- If this were synthetic, use origin-specific page and asset relationships for inspected web traffic. Reuse an asset across domains when the modeled sites share it, and preserve the initiating page or asset host in the referrer.
+- If this were synthetic, derive ASA DNS entry expiration from a defined policy and the timestamp of the last packet. Validate duration distributions on a fixed client-to-resolver path separately from the Zeek exchange length.
+- If this were synthetic, timestamp DNS query alerts using the packet that matched the signature. Model and label sensor-clock or collection-time effects explicitly so query and response order remains interpretable across observing sources.
+- If this were synthetic, apply source-local observation choices coherently to SMB mappings and their owning connection records, or record enough export provenance to explain why a flow reference can be absent.

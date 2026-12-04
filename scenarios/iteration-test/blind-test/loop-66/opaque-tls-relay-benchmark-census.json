@@ -1,0 +1,97 @@
+{
+  "loop-65": {
+    "counts": {
+      "certificate_shortfalls": 8,
+      "no_gap_certificate_shortfalls": 7,
+      "opaque_ok": 967,
+      "unique_client": 738,
+      "client_payload_agrees": 738,
+      "unique_two_leg_joins": 718,
+      "no_gap_pairs": 564,
+      "payload_agreement": 616,
+      "no_gap_payload_agreement": 481,
+      "complete_full_tls12_chain": 194
+    },
+    "certificate_shortfalls": [
+      {
+        "proxy_line": 82,
+        "client_uid": "C5WGI46Y13BAxMRKXW",
+        "origin_uid": "CnN47pvEWUDBPN9eZ0",
+        "relay_bytes": 2302,
+        "chain_bytes": 2831,
+        "reported_capture_gaps": true
+      },
+      {
+        "proxy_line": 197,
+        "client_uid": "C68w4SMqhBX9UbBEO8",
+        "origin_uid": "CmMzzsU81nqFCSZRLE",
+        "relay_bytes": 1207,
+        "chain_bytes": 2698,
+        "reported_capture_gaps": false
+      },
+      {
+        "proxy_line": 494,
+        "client_uid": "CD3xz0NxDoRGDZTdzH",
+        "origin_uid": "CwCFFrkKMkvY8eulc4",
+        "relay_bytes": 1400,
+        "chain_bytes": 2937,
+        "reported_capture_gaps": false
+      },
+      {
+        "proxy_line": 1104,
+        "client_uid": "Cty68nWEUbpqkuHLSd",
+        "origin_uid": "CYDpcCH3R4rHJF3venN",
+        "relay_bytes": 1881,
+        "chain_bytes": 2937,
+        "reported_capture_gaps": false
+      },
+      {
+        "proxy_line": 2664,
+        "client_uid": "CEeLvdaVnqBBCYch8e",
+        "origin_uid": "Cj0DGZeORz6tC9Bifm2",
+        "relay_bytes": 2049,
+        "chain_bytes": 3084,
+        "reported_capture_gaps": false
+      },
+      {
+        "proxy_line": 3248,
+        "client_uid": "CMZD9XLx3h0u0AGgir",
+        "origin_uid": "CzWWLFWDVF7LxurHe4",
+        "relay_bytes": 2414,
+        "chain_bytes": 2777,
+        "reported_capture_gaps": false
+      },
+      {
+        "proxy_line": 3415,
+        "client_uid": "Ch40B0NHHE5wJPj8rKZ",
+        "origin_uid": "Ci7oLQo7DatZaLJapSJ",
+        "relay_bytes": 2372,
+        "chain_bytes": 2519,
+        "reported_capture_gaps": false
+      },
+      {
+        "proxy_line": 4029,
+        "client_uid": "CdlBvuX5mUWsMj0asQ7",
+        "origin_uid": "CefQByT7t50fZSGH5K1",
+        "relay_bytes": 2525,
+        "chain_bytes": 2979,
+        "reported_capture_gaps": false
+      }
+    ]
+  },
+  "loop-66": {
+    "counts": {
+      "certificate_shortfalls": 0,
+      "no_gap_certificate_shortfalls": 0,
+      "opaque_ok": 918,
+      "unique_client": 681,
+      "client_payload_agrees": 681,
+      "unique_two_leg_joins": 666,
+      "no_gap_pairs": 521,
+      "payload_agreement": 666,
+      "no_gap_payload_agreement": 521,
+      "complete_full_tls12_chain": 176
+    },
+    "certificate_shortfalls": []
+  }
+}

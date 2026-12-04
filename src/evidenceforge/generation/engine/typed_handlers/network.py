@@ -91,6 +91,7 @@ def handle_connection(
     if (
         spec.method
         or spec.uri
+        or spec.status_code is not None
         or authored_request_body_len is not None
         or authored_request_multipart is not None
         or authored_response_multipart is not None
@@ -176,6 +177,9 @@ def handle_connection(
                 response_spec=authored_response_multipart,
                 request_body_assertion=authored_request_body_len,
                 response_body_assertion=spec.response_body_len,
+                request_source_sizes=self._http_multipart_source_sizes(
+                    authored_request_multipart, source_ip=source_ip, principal=actor.username
+                ),
             )
 
     # Resolve source system from source_ip (not storyline system, which may be the target)
@@ -262,8 +266,16 @@ def handle_connection(
                 )
                 upload_read_emitted = True
     if story_pid > 0 and src_sys is not None and service in {"ssl", "https"}:
+        from .process_pipeline import linux_pipeline_submission_command
+
+        protocol_command = linux_pipeline_submission_command(
+            self,
+            system=src_sys,
+            pid=story_pid,
+            command_line=story_command,
+        )
         if self._command_contains_raw_tcp_endpoint(
-            story_command,
+            protocol_command,
             effective_dst_ip,
             dst_port,
         ):
@@ -449,6 +461,7 @@ def handle_connection(
         emit_dns=emit_dns,
         source_system=src_sys,
         http=http_ctx,
+        preserve_http_outcome=spec.status_code is not None,
         ids_alerts=ids_alerts,
         pid=story_pid,
         process_image=story_image,

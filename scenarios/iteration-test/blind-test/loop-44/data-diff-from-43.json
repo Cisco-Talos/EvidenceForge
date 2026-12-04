@@ -1,0 +1,27 @@
+{
+  "before": "loop-43",
+  "after": "loop-44",
+  "before_files": 117,
+  "after_files": 117,
+  "same": 113,
+  "changed": {
+    "MAC-MROSS-01.meridianhcs.local/ecar.json": {
+      "before": "cc940b59a31da7fd1cbcab2898b5eddfaaad5a570b19f1196bcdea69b0dd948b",
+      "after": "e5ee5203b253baea12dd6b9ec71d0af514ef24cd69e1b9e5756595cbcb850ef8"
+    },
+    "MAC-MROSS-01.meridianhcs.local/macos_endpoint_security.ndjson": {
+      "before": "b97fbf46d41687de76c48b50f47005ef08d8b34e6f5a3f172b09d878e1a5f0d4",
+      "after": "ac39d8a4a65997cc859e9d3bf2aaa0c4a56898e0e7468a0a8fdf870dcc4be27e"
+    },
+    "MAC-MROSS-02.meridianhcs.local/ecar.json": {
+      "before": "843fd533ddb55280633481eebfa9d199f09109e4971b59905f07d718a5952bdb",
+      "after": "8f40b01e496f88f03a6d39456825089cdb8a6c2e311f5ad0722a1f7c27205b4f"
+    },
+    "MAC-MROSS-02.meridianhcs.local/macos_endpoint_security.ndjson": {
+      "before": "35cbce74f0f2c41428152b4b2976fdf1ba477dd0d8c1fd66d75001c353edc74d",
+      "after": "f9699388870af3cfb44dc623472253a2f483f32a2e29543617dcf4f15cb32f2a"
+    }
+  },
+  "added": [],
+  "removed": []
+}

@@ -1,0 +1,19 @@
+{
+  "before": "loop-63",
+  "after": "loop-64",
+  "before_files": 117,
+  "after_files": 117,
+  "same": 115,
+  "changed": {
+    "MAC-MROSS-01.meridianhcs.local/ecar.json": {
+      "before": "787a5b4a0bcd43b3865cc7f62fbb328f4669430dffae78dc659d700e0e6ee6f4",
+      "after": "4c06cf330435b9303298f8fa787c88a1d3ed131e9fa63e22e464cce470a921ce"
+    },
+    "MAC-MROSS-02.meridianhcs.local/ecar.json": {
+      "before": "ff1e04e7368acf258963168490a2150fbfe0f782e87b1de797b2bec396a2c468",
+      "after": "a53d1b4a1fe8209ec7c9c0f8f5850aa71aaa5e005a9a467e3d068ff131da01c1"
+    }
+  },
+  "added": [],
+  "removed": []
+}

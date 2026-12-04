@@ -1,0 +1,15 @@
+{
+  "before": "loop-45",
+  "after": "loop-46",
+  "before_files": 117,
+  "after_files": 117,
+  "same": 116,
+  "changed": {
+    "FILE-LNX-01.meridianhcs.local/syslog.log": {
+      "before": "41fcd775628e82402c83ed9d1144a38de23451e2aeba18204555b2ec5b833858",
+      "after": "bc5fa4690711272076ff4d2e414e861bc525aa98d03d9e4e44c086912231e052"
+    }
+  },
+  "added": [],
+  "removed": []
+}

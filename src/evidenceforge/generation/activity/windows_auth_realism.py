@@ -13,7 +13,9 @@ from evidenceforge.config import get_activity_directory
 from evidenceforge.config.overlay import deep_merge_dict, load_with_overlay
 from evidenceforge.config.schemas import (
     WindowsAnonymousSmbBaselineConfig,
+    WindowsNtlmValidationTiming,
     WindowsRemoteAuthTransportConfig,
+    WindowsSpecialPrivilegesConfig,
 )
 from evidenceforge.generation.baseline_timing import BaselineTimingPlanner
 from evidenceforge.generation.source_timing import SourceTimingPlanner
@@ -29,6 +31,7 @@ _MIN_UNLOCK_GAP_SECONDS = 60
 _MAX_UNLOCK_GAP_SECONDS = 86_400
 _MACHINE_ACCOUNT_LOGOFF_DELAY_MAX_SECONDS = 30.0
 _MACHINE_ACCOUNT_ENDPOINT_FORMATS = ("ecar", "windows_event_security")
+REMOTE_AUTH_FAILURE_MINIMUM_TAIL_SECONDS = 0.012
 
 
 def load_windows_auth_realism() -> dict[str, Any]:
@@ -49,6 +52,14 @@ def reset_windows_auth_realism_cache() -> None:
     _CACHED_DATA = None
     _CACHED_REMOTE_AUTH_TRANSPORT = None
     _CACHED_ANONYMOUS_SMB_BASELINE = None
+
+
+def success_ntlm_validation_config() -> WindowsNtlmValidationTiming:
+    """Validate optional timing while preserving whole-subtree frozen absence."""
+    data = load_windows_auth_realism()
+    if "success_ntlm_validation" not in data:
+        return WindowsNtlmValidationTiming(minimum_ms=8.0, maximum_ms=120.0)
+    return WindowsNtlmValidationTiming.model_validate(data["success_ntlm_validation"])
 
 
 def workstation_lock_config() -> dict[str, Any]:
@@ -96,10 +107,10 @@ def remote_auth_transport_max_duration_seconds(
     source_profiles = config.sources.get(source, config.defaults)
     profile_name = source_profiles.success if outcome == "success" else source_profiles.failure
     maximum_seconds = config.profiles[profile_name].maximum_seconds
-    # Successful transports are planned around the authentication anchor. If
-    # an overlay's configured maximum is shorter than the sampled lead, the
-    # owner extends the transport to close at least 250 ms after authentication.
-    return max(maximum_seconds, 0.25) if outcome == "success" else maximum_seconds
+    # The transport starts before authentication. A short configured maximum
+    # still leaves the modeled completion tail after that anchor.
+    minimum_tail = 0.25 if outcome == "success" else REMOTE_AUTH_FAILURE_MINIMUM_TAIL_SECONDS
+    return max(maximum_seconds, minimum_tail)
 
 
 def machine_account_authentication_close_bound_seconds(
@@ -180,3 +191,11 @@ def special_privileges_config() -> dict[str, Any]:
     """Return Windows 4672 privilege profile config."""
     config = load_windows_auth_realism().get("special_privileges", {})
     return config if isinstance(config, dict) else {}
+
+
+def special_privilege_profile(profile_name: str) -> tuple[str, ...]:
+    """Return one validated event-native sensitive privilege profile."""
+    config = WindowsSpecialPrivilegesConfig.model_validate(special_privileges_config())
+    if profile_name not in config.profiles:
+        raise ValueError(f"Unknown Windows special privilege profile: {profile_name}")
+    return tuple(config.profiles[profile_name].privileges)

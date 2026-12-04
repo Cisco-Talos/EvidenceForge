@@ -31,6 +31,7 @@ import pytest
 from evidenceforge.generation.activity import ActivityGenerator
 from evidenceforge.generation.engine.storyline import StorylineMixin
 from evidenceforge.generation.state_manager import StateManager
+from evidenceforge.generation.timing import TimingRuntime
 from evidenceforge.models import System, User
 from evidenceforge.models.exceptions import StateError
 from evidenceforge.models.scenario import (
@@ -132,6 +133,7 @@ class TestLogonIdSystemScoping:
 
         spec = Mock()
         spec.type = "process"
+        spec.outcome = "success"
         spec.process_name = r"C:\Windows\System32\cmd.exe"
         spec.command_line = "cmd.exe /c whoami"
         spec.supplementary = None
@@ -174,6 +176,12 @@ class TestLogonIdSystemScoping:
         )
         engine.world_planner = Mock()
         engine.scenario.environment.service_accounts = []
+        engine.activity_generator.sid_registry.update(
+            {
+                local_user.username: "S-1-5-21-1-2-3-1001",
+                outbound_user.username: "S-1-5-21-1-2-3-1002",
+            }
+        )
         event_time = datetime(2024, 3, 15, 10, 30, 0, tzinfo=UTC)
         caller_logon_id = state_manager.create_session(
             username=local_user.username,
@@ -196,7 +204,8 @@ class TestLogonIdSystemScoping:
         assert type9 is not None
         assert type9.username == local_user.username
         assert type9.source_ip == "-"
-        assert type9.session_id == 0
+        caller = state_manager.get_session(caller_logon_id)
+        assert type9.session_id == caller.session_id > 0
         assert type9.logon_guid != "{00000000-0000-0000-0000-000000000000}"
         controller = state_manager.get_process(system.hostname, type9.process_tree_root or -1)
         assert controller is not None
@@ -242,6 +251,15 @@ class TestLogonIdSystemScoping:
             for event in emitted
             if event.event_type == "process_create" and event.process.pid == process_result["pid"]
         )
+        controller_create = next(
+            event
+            for event in emitted
+            if event.event_type == "process_create" and event.process.pid == controller.pid
+        )
+        assert controller_create.auth.username == local_user.username
+        assert controller_create.auth.subject_logon_id == caller_logon_id
+        assert controller_create.process.target_security_context is not None
+        assert controller_create.process.target_security_context.logon_id == type9_id
         assert type9_event.auth.cloned_from_logon_id == caller_logon_id
         assert type9_event.auth.username == local_user.username
         assert type9_event.auth.outbound_username == outbound_user.username
@@ -290,6 +308,7 @@ class TestLogonIdSystemScoping:
 
         spec = Mock()
         spec.type = "process"
+        spec.outcome = "success"
         spec.process_name = r"C:\Windows\System32\cmd.exe"
         spec.command_line = "cmd.exe"
         spec.supplementary = None
@@ -740,6 +759,7 @@ def test_execute_storyline_uses_last_intra_step_timestamp_for_monotonic_ordering
     engine._find_system = lambda hostname: system_a if hostname == system_a.hostname else None
 
     step_1 = Mock()
+    step_1.id = "step-one"
     step_1.time = "2024-03-15T10:00:00Z"
     step_1.actor = attacker.username
     step_1.system = system_a.hostname
@@ -747,6 +767,7 @@ def test_execute_storyline_uses_last_intra_step_timestamp_for_monotonic_ordering
     step_1.events = [Mock(type="process"), Mock(type="process")]
 
     step_2 = Mock()
+    step_2.id = "step-two"
     step_2.time = "2024-03-15T10:00:05Z"
     step_2.actor = attacker.username
     step_2.system = system_a.hostname
@@ -768,6 +789,12 @@ def test_execute_storyline_uses_last_intra_step_timestamp_for_monotonic_ordering
     }
     monkeypatch.setattr(engine, "_parse_storyline_time", lambda t: parsed_times[t])
     monkeypatch.setattr("evidenceforge.generation.engine.storyline._get_rng", lambda: _FixedRng())
+    # Hold placement at nominal time so this test exercises the cadence collision,
+    # independently of the shared planner's scoped jitter contract.
+    monkeypatch.setattr(
+        "evidenceforge.generation.engine.storyline.StorylineTimingPlanner.place_event",
+        lambda _planner, nominal_time, **_scope: nominal_time,
+    )
 
     def fake_typing_cadence(count: int, _rng: _FixedRng) -> list[float]:
         if count == 2:
@@ -789,8 +816,9 @@ def test_execute_storyline_uses_last_intra_step_timestamp_for_monotonic_ordering
         future_specs=(),
         authored_time_shift: timedelta = timedelta(0),
         session_required_until: datetime | None = None,
+        authored_nominal_time: datetime | None = None,
     ):
-        del authored_time_shift, session_required_until
+        del authored_time_shift, session_required_until, authored_nominal_time
         observed_times.append(time)
         return None
 
@@ -912,7 +940,9 @@ def test_log_cleared_storyline_event_rejects_different_actor_wevtutil_logon_id(
     assert captured["subject_logon_id"] is None
 
 
-def test_linux_daemon_storyline_process_does_not_create_service_logon(state_manager):
+def test_linux_daemon_storyline_process_does_not_create_service_logon(
+    state_manager: StateManager,
+) -> None:
     """Linux web-daemon storyline processes should not fabricate user-session logins."""
     engine = type("FakeEngine", (StorylineMixin,), {}).__new__(
         type("FakeEngine", (StorylineMixin,), {})
@@ -930,8 +960,15 @@ def test_linux_daemon_storyline_process_does_not_create_service_logon(state_mana
         email="apache@system.local",
         enabled=True,
     )
+    process_time = datetime(2024, 3, 18, 13, 19, 47, tzinfo=UTC)
     activity = Mock()
-    activity.generate_process.return_value = 24119
+    activity.timing_runtime = TimingRuntime(reference_time=process_time)
+    activity.state_manager = state_manager
+    activity.generate_process.side_effect = [24119, 24120, 24121]
+    activity.foreground_process_termination_time.return_value = None
+    activity._generate_bounded_foreground_process_termination.return_value = (
+        process_time + timedelta(seconds=1)
+    )
     activity._resolve_parent.return_value = 24118
     engine.activity_generator = activity
     engine.state_manager = state_manager
@@ -947,12 +984,19 @@ def test_linux_daemon_storyline_process_does_not_create_service_logon(state_mana
         ),
         apache,
         web_system,
-        datetime(2024, 3, 18, 13, 19, 47, tzinfo=UTC),
+        process_time,
         "Apache spawned shell",
         {"process"},
     )
 
     activity.generate_service_logon.assert_not_called()
-    activity.generate_process.assert_called_once()
-    assert activity.generate_process.call_args.kwargs["logon_id"] == ""
+    process_calls = activity.generate_process.call_args_list
+    assert [call.kwargs["process_name"] for call in process_calls] == [
+        "/bin/bash",
+        "/usr/bin/curl",
+        "/bin/bash",
+    ]
+    assert all(call.kwargs["logon_id"] == "" for call in process_calls)
+    assert all(call.kwargs["user"] == apache for call in process_calls)
+    assert all(call.kwargs["parent_pid"] == 24119 for call in process_calls[1:])
     assert event["pid"] == 24119

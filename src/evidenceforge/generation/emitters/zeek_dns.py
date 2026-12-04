@@ -26,6 +26,7 @@ from datetime import timedelta
 from typing import Any
 
 from evidenceforge.events.base import CanonicalOccurrence
+from evidenceforge.generation.dns_rdata import zeek_dns_answer
 from evidenceforge.generation.emitters.zeek_base import (
     SensorMultiplexEmitter,
     planned_zeek_connection_interval,
@@ -148,7 +149,7 @@ class ZeekDnsEmitter(SensorMultiplexEmitter):
         if dns.rtt is not None:
             event_data["rtt"] = conn_lifetime if single_exchange_udp else dns.rtt
         if dns.answers:
-            event_data["answers"] = dns.answers
+            event_data["answers"] = [zeek_dns_answer(dns.query_type, a) for a in dns.answers]
         if dns.TTLs:
             event_data["TTLs"] = dns.TTLs
         event_data.update(

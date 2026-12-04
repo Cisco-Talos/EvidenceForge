@@ -11,9 +11,18 @@ import random
 import re
 import shlex
 from datetime import datetime
-from decimal import Decimal, InvalidOperation
+from typing import Any
 
 from evidenceforge.generation.activity.edr_pools import normalize_defender_platform_path
+from evidenceforge.generation.activity.process_lifetimes import (
+    executable_basename,
+    load_process_lifetimes,
+    posix_command_lifetime,
+    unwrapped_command,
+)
+from evidenceforge.generation.activity.process_lifetimes import (
+    numeric_sleep_seconds as numeric_sleep_seconds,
+)
 from evidenceforge.utils.rng import _stable_seed
 
 logger = logging.getLogger(__name__)
@@ -88,101 +97,7 @@ def _windows_service_process_account(process_name: str, command_line: str) -> st
 
 def _linux_foreground_lifetime(process_name: str, command_line: str) -> tuple[float, float] | None:
     """Estimate foreground Linux command lifetime for shell-history ordering."""
-    exe_name = process_name.rsplit("/", 1)[-1].lower()
-    command = command_line.lower()
-    follows_output = (
-        any(pattern in command for pattern in ("tail -f", "watch ", "--follow"))
-        or (exe_name == "journalctl" and " -f " in f" {command} ")
-        or (
-            exe_name in {"docker", "kubectl"}
-            and " logs " in f" {command} "
-            and " -f " in f" {command} "
-        )
-    )
-    if follows_output:
-        return None
-    if "/usr/lib/apt/methods/" in process_name.lower() or command.startswith(
-        "/usr/lib/apt/methods/"
-    ):
-        return (5.0, 60.0)
-    if exe_name in {"python", "python3", "node", "npm", "git"} and any(
-        marker in f" {command} " for marker in (" --version ", " -v ", " version ")
-    ):
-        return (0.05, 2.0)
-    if exe_name in {"apt", "apt-get", "dnf", "yum"} and any(
-        token in command for token in ("update", "upgradable", "makecache", "check-update")
-    ):
-        return (20.0, 180.0)
-    if exe_name in {
-        "cat",
-        "date",
-        "ls",
-        "pwd",
-        "true",
-        "whoami",
-        "id",
-        "uname",
-        "hostname",
-        "df",
-        "free",
-    }:
-        return (0.05, 0.8)
-    if exe_name == "sleep":
-        try:
-            argv = shlex.split(command_line)
-        except ValueError:
-            argv = []
-        if (
-            len(argv) == 2
-            and argv[0].rsplit("/", 1)[-1].lower() == "sleep"
-            and re.fullmatch(r"(?:\d+(?:\.\d*)?|\.\d+)", argv[1]) is not None
-        ):
-            try:
-                requested = Decimal(argv[1])
-            except InvalidOperation:
-                requested = Decimal(-1)
-            if requested.is_finite() and requested >= 0:
-                bounded = min(requested, Decimal(86_400))
-                bounded_seconds = float(bounded)
-                lower = max(0.05, bounded_seconds)
-                completion_slack = min(2.0, max(0.05, bounded_seconds * 0.02))
-                return (lower, lower + completion_slack)
-        return (0.2, 2.0)
-    if exe_name == "test":
-        return (0.2, 2.0)
-    if exe_name in {"mysql", "psql"}:
-        if " -p " in f" {command} " or command.endswith(" -p"):
-            return (8.0, 45.0)
-        return (1.5, 12.0)
-    if exe_name in {"sqlite3", "redis-cli", "pg_isready"}:
-        return (0.8, 8.0)
-    if exe_name in {"systemctl", "journalctl"}:
-        return (0.8, 9.0)
-    if exe_name in {"du", "find"}:
-        return (0.8, 8.0)
-    if exe_name in {"grep", "head", "tail", "wc", "env", "printenv", "ss", "ip", "ps"}:
-        return (0.35, 5.0)
-    if exe_name in {"curl", "wget"}:
-        return (0.8, 12.0)
-    if exe_name == "smbclient":
-        return (1.0, 20.0) if " -c " in f" {command} " else None
-    if exe_name == "git":
-        if any(token in f" {command} " for token in (" pull ", " fetch ", " clone ")):
-            return (3.0, 90.0)
-        return (0.3, 12.0)
-    if exe_name == "npm" and " run build" in command:
-        return (8.0, 180.0)
-    if exe_name == "ssh":
-        return (30.0, 3600.0)
-    if exe_name in {"gzip", "tar", "zip", "scp", "kubectl", "docker"}:
-        return (3.0, 18.0)
-    if exe_name in {"make", "gcc", "cargo", "npm", "python", "python3", "mysqldump"}:
-        return (8.0, 45.0)
-    if exe_name in {"code", "codium"}:
-        return None
-    if exe_name in {"vim", "vi", "nano", "emacs"}:
-        return (20.0, 95.0)
-    return (1.0, 8.0)
+    return posix_command_lifetime(process_name, command_line, os_category="linux")
 
 
 def _linux_shell_process_reserves_foreground(process_name: str, command_line: str) -> bool:
@@ -206,6 +121,104 @@ def _linux_shell_process_reserves_foreground(process_name: str, command_line: st
         return False
     exe_name = process_name.rsplit("/", 1)[-1].lower()
     return exe_name not in {"code", "codium", "gnome-terminal", "konsole", "xterm"}
+
+
+def _macos_foreground_lifetime(process_name: str, command_line: str) -> tuple[float, float] | None:
+    """Classify a Mac foreground command's lifetime.
+
+    A command admitted by its spawn profile's short templates keeps that profile's
+    timing. Application bundles and their helpers, and catalogued long-lived Mac
+    applications, stay unbounded (session or operation owned). Every other command,
+    including a catalogued short command used in another form, uses the lifetime
+    table shared with Linux: it ends as it would there, and listeners, followed
+    output and interactive shells stay unbounded on both.
+    """
+    from evidenceforge.generation.activity.spawn_rules import get_parent_config
+
+    name = process_name.rsplit("/", 1)[-1]
+    profile = get_parent_config("macos", name)
+    profiled = _macos_profiled_short_lifetime(profile, command_line)
+    if profiled is not None:
+        return profiled
+    wrapped = unwrapped_command(process_name, command_line)
+    if wrapped is not None:
+        return _macos_foreground_lifetime(*wrapped)
+    # A shell's resident profile describes interactive use. Script and -c
+    # invocations follow command policy, including explicit keep-alive intent.
+    if executable_basename(process_name) in load_process_lifetimes().interactive_shells.executables:
+        return posix_command_lifetime(process_name, command_line, os_category="macos")
+    if ".app/Contents/" in process_name or profile.get("lifetime") == "long":
+        return None
+    return posix_command_lifetime(process_name, command_line, os_category="macos")
+
+
+def _macos_profiled_short_lifetime(
+    profile: dict[str, Any], command_line: str
+) -> tuple[float, float] | None:
+    """Bound a command only when it matches one of its profile's short templates.
+
+    These are modeled bounds, not calibrated workstation measurements. Existing
+    overlay templates control admission.
+    """
+    if profile.get("lifetime") != "short":
+        return None
+    try:
+        command = shlex.split(command_line)
+    except ValueError:
+        return None
+    for template in profile.get("command_templates", []):
+        try:
+            expected = shlex.split(template)
+        except ValueError:
+            continue
+        if len(command) != len(expected):
+            continue
+        # Placeholder values stay within their original argv element; a new
+        # option or shell operator cannot turn an admitted query into a daemon.
+        if all(
+            re.fullmatch(re.sub(r"\\\{[a-zA-Z_]+\\\}", ".+", re.escape(pattern)), value)
+            for pattern, value in zip(expected, command, strict=True)
+        ):
+            timing = profile.get("short_timing")
+            if timing is not None:
+                from evidenceforge.config.schemas import ShortCommandTiming
+
+                bounds = ShortCommandTiming.model_validate(timing)
+                return (bounds.minimum, bounds.maximum)
+            return (0.05, 45.0)
+    return None
+
+
+def _posix_foreground_lifetime(
+    os_category: str, process_name: str, command_line: str
+) -> tuple[float, float] | None:
+    """Select platform policy while preserving existing Linux timing exactly."""
+    if os_category == "macos":
+        return _macos_foreground_lifetime(process_name, command_line)
+    return _linux_foreground_lifetime(process_name, command_line)
+
+
+def _macos_process_uses_shell(process_name: str) -> bool:
+    """Read explicit launch ownership before the legacy application-path fallback."""
+    from evidenceforge.generation.activity.spawn_rules import get_parent_config
+
+    profile = get_parent_config("macos", process_name.rsplit("/", 1)[-1])
+    if profile.get("launch_kind") is not None:
+        return profile["launch_kind"] == "shell"
+    return ".app/Contents/MacOS/" not in process_name
+
+
+def _posix_shell_process_reserves_foreground(
+    os_category: str, process_name: str, command_line: str
+) -> bool:
+    """Recognize shell occupancy without importing Linux daemon policy into Mac."""
+    if os_category != "macos":
+        return _linux_shell_process_reserves_foreground(process_name, command_line)
+    if not _macos_process_uses_shell(process_name) or not command_line.strip():
+        return False
+    # Following output still occupies a Mac foreground shell. Only explicit
+    # background intent releases it; an unknown end is never a fabricated exit.
+    return not command_line.rstrip().endswith("&")
 
 
 def _is_bare_windows_explorer_launch(process_name: str, command_line: str) -> bool:

@@ -1,0 +1,23 @@
+{
+  "file_count_before": 117,
+  "file_count_after": 117,
+  "added_files": [],
+  "removed_files": [],
+  "changed_paths": [
+    "zeek-core/ssl.json",
+    "zeek-core/x509.json",
+    "zeek-db/ssl.json",
+    "zeek-db/x509.json",
+    "zeek-dmz/ssl.json",
+    "zeek-dmz/x509.json"
+  ],
+  "byte_identical_files": 111,
+  "native_row_deltas": {
+    "ssl.json_added": 0,
+    "ssl.json_removed": 0,
+    "ssl.json_changed": 51,
+    "ssl_reference_only_rows": 51,
+    "x509.json_added": 90,
+    "x509.json_removed": 0
+  }
+}

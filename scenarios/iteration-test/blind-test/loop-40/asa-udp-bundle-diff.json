@@ -1,0 +1,13 @@
+{
+  "file_count_before": 117,
+  "file_count_after": 117,
+  "added_files": [],
+  "removed_files": [],
+  "changed_paths": [
+    "fw-perimeter/cisco_asa.log"
+  ],
+  "changed_count_by_format_file": {
+    "cisco_asa.log": 1
+  },
+  "byte_identical_files": 116
+}

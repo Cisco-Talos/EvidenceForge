@@ -47,7 +47,11 @@ from evidenceforge.events.contracts import (
     EffectOccurrenceProvenance,
     OccurrenceRole,
 )
-from evidenceforge.events.identity import EntityIdentity, EventIdentityPlan, ProcessIdentity
+from evidenceforge.events.identity import (
+    EventIdentityPlan,
+    ProcessIdentity,
+    local_file_identity,
+)
 from evidenceforge.generation.actions.base import ActionAnchor
 from evidenceforge.generation.actions.command_effects import (
     ChildProcessEffectIntent,
@@ -83,6 +87,7 @@ from evidenceforge.generation.timing.distributions import (
 from evidenceforge.models.exceptions import StateError
 from evidenceforge.models.scenario import System, User
 from evidenceforge.utils.ids import generate_zeek_uid_from_rng
+from evidenceforge.utils.platforms import platform_for_os
 from evidenceforge.utils.rng import _stable_seed, stable_uuid
 from evidenceforge.utils.time import ensure_utc
 
@@ -346,7 +351,10 @@ def _http_content_seed_material(
     """Return the canonical HTTP response-content identity seed."""
 
     identity_uri = _http_content_identity_uri(host, uri)
-    return f"http:{host}:{identity_uri}:{response_body_len}:{mime_type}"
+    from evidenceforge.generation.activity.http_content import http_response_resource_identity
+
+    resource_identity = http_response_resource_identity(host, identity_uri)
+    return f"http:{resource_identity}:{response_body_len}:{mime_type}"
 
 
 def _http_content_identity_uri(host: str, uri: str) -> str:
@@ -774,14 +782,8 @@ def _file_identity_plan_for_process(
 ) -> EventIdentityPlan:
     """Freeze file subject and exact process actor identity during preflight."""
 
-    semantic_key = f"{system.hostname}:{path.casefold()}"
     return EventIdentityPlan(
-        subject=EntityIdentity(
-            object_id=stable_uuid("file-identity", semantic_key),
-            kind="file",
-            hostname=system.hostname,
-            semantic_key=semantic_key,
-        ),
+        subject=local_file_identity(system.hostname, platform_for_os(system.os), path),
         actor=process,
     )
 
@@ -904,11 +906,11 @@ def _build_file_occurrence(
     if record is not None:
         identity_plan = replace(
             identity_plan,
-            subject=EntityIdentity(
-                object_id=record.artifact.artifact_id,
-                kind="file",
-                hostname=plan.system.hostname,
-                semantic_key=f"{plan.system.hostname}:{plan.path.casefold()}",
+            subject=local_file_identity(
+                plan.system.hostname,
+                platform_for_os(plan.system.os),
+                plan.path,
+                canonical_id=record.artifact.artifact_id,
             ),
         )
     return OccurrenceBuilder(
@@ -1014,7 +1016,7 @@ def _publish_prepared_file_occurrences(
         ...,
     ],
 ) -> None:
-    """Publish prepared file projections, then commit every artifact token last."""
+    """Prepare every file projection, commit artifacts, then publish their evidence."""
 
     publication_list: list[LocalArtifactPublishToken] = []
     seen_reservations: set[int] = set()
@@ -1061,14 +1063,15 @@ def _publish_prepared_file_occurrences(
                     executor,
                     occurrence,
                     artifact_publication=publication,
-                )
+                ),
+                artifact_publications=(publication,) if publication is not None else (),
             )
             for occurrence, publication in planned
         )
-        for prepared in prepared_dispatches:
-            publish_prepared(prepared)
         for commit in commits:
             commit.commit()
+        for prepared in prepared_dispatches:
+            publish_prepared(prepared)
 
 
 def _reconcile_exact_effects(

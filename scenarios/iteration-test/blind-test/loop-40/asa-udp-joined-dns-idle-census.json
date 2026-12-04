@@ -1,0 +1,34 @@
+{
+  "fw-perimeter": {
+    "statistics": {
+      "built": 1028,
+      "teardown": 1026,
+      "native_pairs": 1026,
+      "zeek_udp_dns_joined": 1026
+    },
+    "collection_end": "2026-11-02T19:00:00+00:00",
+    "build_only_with_matched_zeek": [
+      {
+        "connection_id": "1692237",
+        "due_utc_from_matched_zeek": "2026-11-02T19:01:20.343087+00:00",
+        "beyond_collection": true
+      },
+      {
+        "connection_id": "1692238",
+        "due_utc_from_matched_zeek": "2026-11-02T19:01:20.203504+00:00",
+        "beyond_collection": true
+      }
+    ],
+    "native_duration_seconds_histogram": {
+      "120": 991,
+      "121": 33,
+      "122": 2
+    },
+    "asa_reported_minus_zeek_duration_seconds": {
+      "min": 119.034464,
+      "median": 119.966974,
+      "max": 119.999733,
+      "within_one_second_of_120": 1026
+    }
+  }
+}

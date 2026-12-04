@@ -10,10 +10,13 @@ import os
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from threading import Event, Thread
+from typing import IO, Any
 
 import pytest
 
+from evidenceforge.desktop.progress import GenerationProgress, ProgressEvent
 from evidenceforge.formats.loader import load_format
+from evidenceforge.generation.emitters import host_base
 from evidenceforge.generation.emitters.base import (
     ExactPublicationAuthority,
     ExactPublicationBatch,
@@ -1198,6 +1201,118 @@ def test_exact_chunk_retries_checkpoint_and_release_without_duplicate_rows(
     assert publisher.census().active_child == 0
 
 
+def test_terminal_chunk_appends_once_per_file_in_row_order(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    writers = [_SingleHostWriter(tmp_path / f"host-{index}.log") for index in range(2)]
+    for writer in writers:
+        writer.output_path.write_bytes(b"prefix\n")
+    publisher = ExactChunkPublisher(_authority())
+    rows = tuple(ExactSourceRow(writers[index % 2], f"row {index}") for index in range(8_192))
+    opened: list[Path] = []
+    syncs: list[int] = []
+    original_open = host_base.open_generated_file
+    original_fsync = os.fsync
+
+    def open_output(path: Path, mode: str) -> IO[Any]:
+        opened.append(path)
+        output = original_open(path, mode)
+
+        def unexpected_read(size: int) -> bytes:
+            pytest.fail("A successful block append reread existing bytes")
+
+        monkeypatch.setattr(output, "read", unexpected_read)
+        return output
+
+    def sync_file(descriptor: int) -> None:
+        syncs.append(descriptor)
+        original_fsync(descriptor)
+
+    monkeypatch.setattr(host_base, "open_generated_file", open_output)
+    monkeypatch.setattr(host_base.os, "fsync", sync_file)
+    committed = False
+
+    def checkpoint() -> None:
+        nonlocal committed
+        assert len(syncs) == len(writers)
+        committed = True
+
+    publisher.publish_chunk(
+        SourceFinalizationEpoch(),
+        0,
+        rows,
+        is_checkpointed=lambda: committed,
+        checkpoint=checkpoint,
+    )
+    assert opened == [writer.output_path for writer in writers]
+    assert publisher.census().high_water_rows == 8_192
+    for index, writer in enumerate(writers):
+        assert writer.event_count == 4_096
+        assert writer.output_path.read_text(encoding="utf-8").splitlines() == [
+            "prefix",
+            *(f"row {ordinal}" for ordinal in range(index, 8_192, 2)),
+        ]
+
+
+@pytest.mark.parametrize("lost_sync", [False, True])
+def test_terminal_chunk_retries_a_partial_append_or_lost_sync(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, lost_sync: bool
+) -> None:
+    writer = _SingleHostWriter(tmp_path / "existing.log")
+    writer.output_path.write_bytes(b"prefix\n")
+    publisher = ExactChunkPublisher(_authority())
+    epoch = SourceFinalizationEpoch()
+    original_open = host_base.open_generated_file
+    original_fsync = os.fsync
+    started = False
+    checkpointed = False
+
+    def open_output(path: Path, mode: str) -> IO[Any]:
+        nonlocal started
+        output = original_open(path, mode)
+        if not lost_sync and not started:
+            started = True
+            write = output.write
+
+            def write_prefix(content: bytes) -> int:
+                write(content[:6])
+                raise OSError("write interrupted")
+
+            monkeypatch.setattr(output, "write", write_prefix)
+        return output
+
+    def sync_file(descriptor: int) -> None:
+        nonlocal started
+        original_fsync(descriptor)
+        if lost_sync and not started:
+            started = True
+            raise OSError("sync return lost")
+
+    def checkpoint() -> None:
+        nonlocal checkpointed
+        checkpointed = True
+
+    monkeypatch.setattr(host_base, "open_generated_file", open_output)
+    monkeypatch.setattr(host_base.os, "fsync", sync_file)
+    with pytest.raises(OSError, match="write interrupted|sync return lost"):
+        publisher.publish_chunk(
+            epoch,
+            0,
+            (ExactSourceRow(writer, "first"), ExactSourceRow(writer, "second")),
+            is_checkpointed=lambda: checkpointed,
+            checkpoint=checkpoint,
+        )
+    assert not checkpointed and writer.event_count == 0
+    assert writer.output_path.read_bytes() == (
+        b"prefix\nfirst\nsecond\n" if lost_sync else b"prefix\nfirst\n"
+    )
+
+    publisher.resume(epoch)
+    assert checkpointed and writer.event_count == 2
+    assert writer.output_path.read_bytes() == b"prefix\nfirst\nsecond\n"
+    assert publisher.census().active_child == 0
+
+
 def test_windows_exact_commit_lost_return_reuses_retained_epoch_and_batch(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
@@ -1342,12 +1457,12 @@ def test_windows_terminal_seal_sorts_late_earlier_row_and_uses_exact_writer(
         (
             OutputTarget.DEFAULT,
             "windows_event_security.xml",
-            "9ec121916c848dda0fd0f166a73bae1af440e9dfd6b3012dbcbbbc39e97fdbba",
+            "b4a2b054f1debf9be34257135b2cfc95da37fe5f6bad0647a8523aa791615c06",
         ),
         (
             OutputTarget.SPLUNK,
             "windows_event_security.xml",
-            "9ccf838f378962e4d6de9522a8bd65e5036f3e6c9a5838453733d0b4ca64a06f",
+            "b449c5dd23e1a8cd897e5a8a6f0269722e24bfe19263faf31d29c7a48a119cbc",
         ),
         (
             OutputTarget.SOF_ELK,
@@ -1356,7 +1471,7 @@ def test_windows_terminal_seal_sorts_late_earlier_row_and_uses_exact_writer(
         ),
     ],
 )
-def test_windows_exact_abort_and_direct_legacy_bytes_match_immutable_parent_hashes(
+def test_windows_exact_abort_and_direct_bytes_match_current_source_golden(
     tmp_path: Path,
     target: OutputTarget,
     filename: str,
@@ -1463,7 +1578,7 @@ def test_windows_default_exact_bytes_are_thread_and_buffer_invariant(
     output = output_root / "WIN-TEST-01.corp.local" / "windows_event_security.xml"
     assert (
         hashlib.sha256(output.read_bytes()).hexdigest()
-        == "9ec121916c848dda0fd0f166a73bae1af440e9dfd6b3012dbcbbbc39e97fdbba"
+        == "b4a2b054f1debf9be34257135b2cfc95da37fe5f6bad0647a8523aa791615c06"
     )
 
 
@@ -1528,6 +1643,7 @@ def test_generation_engine_retries_footer_without_reinitializing_or_regenerating
     monkeypatch.setattr(_SingleHostWriter, "write_footer", footer_then_raise)
     with pytest.raises(RuntimeError, match="footer return lost"):
         engine.generate()
+    assert (engine.ground_truth_dir / "GROUND_TRUTH_DIAGNOSTICS.json").is_file()
     retained_coordinator = engine._source_finalization_coordinator
     assert retained_coordinator is not None
     assert retained_coordinator.publication_complete
@@ -1538,6 +1654,8 @@ def test_generation_engine_retries_footer_without_reinitializing_or_regenerating
     assert baseline_calls == 1
     assert engine._source_finalization_coordinator is retained_coordinator
     assert retained_coordinator.complete
+    assert (engine.ground_truth_dir / "GROUND_TRUTH.json").is_file()
+    assert not (engine.ground_truth_dir / "GROUND_TRUTH_DIAGNOSTICS.json").exists()
     path = tmp_path / "output" / "WIN-TEST-01.corp.local" / "windows_event_security.xml"
     assert path.read_text(encoding="utf-8").count("</Events>") == 1
 
@@ -1590,7 +1708,20 @@ def test_generation_failure_uses_terminal_aborted_legacy_close(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    engine = GenerationEngine(_scenario(), tmp_path / "output", scenario_root=tmp_path)
+    progress = GenerationProgress()
+
+    def report(event: str, data: dict[str, object]) -> None:
+        progress.apply(ProgressEvent(schema_version=1, event=event, data=data))
+
+    engine = GenerationEngine(
+        _scenario(), tmp_path / "output", scenario_root=tmp_path, progress_callback=report
+    )
+    finalize = engine._finalize
+
+    def verify_cleanup_report(*, generation_succeeded: bool) -> None:
+        assert progress.phase == "Failure Cleanup"
+        assert progress.detail == "Generation failed: body failed"
+        finalize(generation_succeeded=generation_succeeded)
 
     def failing_baseline(**_kwargs: object) -> None:
         engine.emitters["windows_event_security"].emit_event(
@@ -1599,8 +1730,10 @@ def test_generation_failure_uses_terminal_aborted_legacy_close(
         raise ValueError("body failed")
 
     monkeypatch.setattr(engine, "_generate_baseline", failing_baseline)
+    monkeypatch.setattr(engine, "_finalize", verify_cleanup_report)
     with pytest.raises(ValueError, match="body failed"):
         engine.generate()
+    assert progress.detail == "Generation failed: body failed"
 
     coordinator = engine._source_finalization_coordinator
     emitter = engine.emitters["windows_event_security"]
@@ -1660,7 +1793,7 @@ def test_generation_hostile_primary_and_progress_failure_cannot_skip_abort_clean
             raise AssertionError(f"hostile add_note: {note}")
 
     def progress(event_type: str, data: dict[str, object]) -> None:
-        if event_type == "phase_start" and data.get("phase") == "finalize":
+        if event_type == "phase_start" and data.get("phase") == "failure_cleanup":
             raise OSError("progress failed")
 
     engine = GenerationEngine(
@@ -2296,6 +2429,7 @@ def test_windows_multi_chunk_publication_has_bounded_and_zero_terminal_census(
         emitter.emit_event(_event(start + timedelta(seconds=index), f"user-{index}"))
     authority = _authority()
     coordinator = SourceFinalizationCoordinator((emitter,), authority)
+    coordinator._publisher = ExactChunkPublisher(authority, row_capacity=512)
     coordinator.finalize()
     publisher_census = coordinator.publisher.census()
     authority_census = authority.census()

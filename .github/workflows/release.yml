@@ -1,6 +1,21 @@
 name: Release
 
 on:
+  workflow_dispatch:
+    inputs:
+      source-sha:
+        description: Full commit SHA from dev to qualify without publishing
+        type: string
+      qualification-run:
+        description: Successful qualification run ID to publish explicitly
+        type: string
+      tag:
+        description: Existing annotated prerelease tag to recover (leave source-sha blank)
+        type: string
+      qualify-only:
+        description: Compatibility flag for source-sha dispatches, which always qualify only
+        type: boolean
+        default: false
   pull_request:
     branches: [main]
   push:
@@ -8,25 +23,58 @@ on:
 
 permissions:
   contents: read
+  actions: read
 
 concurrency:
-  group: release-${{ github.ref }}
+  group: release-${{ inputs.qualification-run || inputs.source-sha || inputs.tag || github.ref_name }}
   cancel-in-progress: false
+
+env:
+  RELEASE_EVENT: ${{ inputs.tag && 'push' || github.event_name }}
+  RELEASE_REF: ${{ inputs.tag && format('refs/tags/{0}', inputs.tag) || github.ref }}
+  RELEASE_SOURCE_SHA: ${{ inputs.source-sha }}
 
 jobs:
   release-scope:
     name: Release scope
+    if: inputs.qualification-run == ''
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
       contents: read
     outputs:
       cleanup: ${{ steps.scope.outputs.cleanup }}
+      qualify-prerelease: ${{ steps.manual.outputs.qualify-prerelease }}
     steps:
+      - name: Validate manual release input
+        id: manual
+        if: github.event_name == 'workflow_dispatch'
+        shell: bash
+        env:
+          RECOVERY_TAG: ${{ inputs.tag }}
+          QUALIFY_ONLY: ${{ inputs.qualify-only }}
+        run: |
+          if [ "$GITHUB_REF" != refs/heads/dev ]; then
+            echo 'Dispatch prereleases from dev.'
+            exit 1
+          fi
+          if [[ -n "$RELEASE_SOURCE_SHA" && -z "$RECOVERY_TAG" && "$RELEASE_SOURCE_SHA" =~ ^[0-9a-f]{40}$ ]]; then
+            echo 'qualify-prerelease=true' >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          if [ "$QUALIFY_ONLY" = true ]; then
+            echo 'Qualification requires a full source-sha for a new prerelease.'
+            exit 1
+          fi
+          if [[ -z "$RELEASE_SOURCE_SHA" && "$RECOVERY_TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(a|b|rc)[0-9]+$ ]]; then
+            exit 0
+          fi
+          echo 'Supply either a full lowercase source-sha from dev or an existing prerelease tag.'
+          exit 1
       - name: Checkout exact event snapshot
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
-          ref: ${{ github.sha }}
+          ref: ${{ inputs.source-sha || (inputs.tag && format('refs/tags/{0}', inputs.tag)) || github.sha }}
           fetch-depth: 0
       - name: Recognize bounded project-state cleanup
         id: scope
@@ -44,201 +92,303 @@ jobs:
   validate-release-version:
     name: Release version guard
     needs: [release-scope]
-    if: github.event_name == 'pull_request' && needs.release-scope.outputs.cleanup != 'true'
+    if: needs.release-scope.outputs.cleanup != 'true'
     runs-on: ubuntu-latest
-    timeout-minutes: 5
-
+    timeout-minutes: 10
+    outputs:
+      version: ${{ steps.plan.outputs.version }}
+      tag: ${{ steps.plan.outputs.tag }}
+      sha: ${{ steps.plan.outputs.sha }}
+      prerelease: ${{ steps.plan.outputs.prerelease }}
+      dmg_name: ${{ steps.plan.outputs.dmg_name }}
+      ci-modern: ${{ steps.ci-policy.outputs.modern }}
+      ci-memory: ${{ steps.ci-policy.outputs.memory }}
     steps:
-      - name: Checkout code
+      - name: Checkout release snapshot
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
+          ref: ${{ inputs.source-sha || (inputs.tag && format('refs/tags/{0}', inputs.tag)) || github.sha }}
           fetch-depth: 0
           fetch-tags: true
-
+      - name: Install uv
+        uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
       - name: Set up Python
-        uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
         with:
           python-version: "3.12"
-
-      - name: Read release version
-        id: version
-        run: |
-          python - <<'PY'
-          import ast
-          import os
-          import re
-          import tomllib
-          from pathlib import Path
-
-          def fail(message: str) -> None:
-              print(f"::error::{message}")
-              raise SystemExit(1)
-
-          pyproject = tomllib.loads(Path("pyproject.toml").read_text(encoding="utf-8"))
-          pyproject_version = pyproject["project"]["version"]
-
-          init_tree = ast.parse(Path("src/evidenceforge/__init__.py").read_text(encoding="utf-8"))
-          init_version = None
-          for node in init_tree.body:
-              if not isinstance(node, ast.Assign):
-                  continue
-              for target in node.targets:
-                  if isinstance(target, ast.Name) and target.id == "__version__":
-                      if isinstance(node.value, ast.Constant) and isinstance(node.value.value, str):
-                          init_version = node.value.value
-
-          lock = tomllib.loads(Path("uv.lock").read_text(encoding="utf-8"))
-          lock_version = None
-          for package in lock.get("package", []):
-              if package.get("name") == "evidence-forge":
-                  lock_version = package.get("version")
-                  break
-
-          if not re.fullmatch(r"\d+\.\d+\.\d+(?:rc\d+)?", pyproject_version):
-              fail(
-                  "pyproject.toml version must be X.Y.Z or X.Y.ZrcN, "
-                  f"got {pyproject_version!r}"
-              )
-          if init_version != pyproject_version:
-              fail(
-                  "src/evidenceforge/__init__.py __version__ "
-                  f"({init_version!r}) does not match pyproject.toml ({pyproject_version!r})"
-              )
-          if lock_version != pyproject_version:
-              fail(
-                  f"uv.lock evidence-forge version ({lock_version!r}) "
-                  f"does not match pyproject.toml ({pyproject_version!r})"
-              )
-
-          tag = f"v{pyproject_version}"
-          print(f"Release version: {pyproject_version}")
-          print(f"Release tag: {tag}")
-
-          with Path(os.environ["GITHUB_OUTPUT"]).open("a", encoding="utf-8") as output:
-              print(f"version={pyproject_version}", file=output)
-              print(f"tag={tag}", file=output)
-          PY
-
-      - name: Verify release tag is unused
+      - name: Install locked runtime dependencies
+        run: uv sync --frozen
+      - name: Validate release entry and version
+        id: plan
+        run: >-
+          env GITHUB_EVENT_NAME="$RELEASE_EVENT" GITHUB_REF="$RELEASE_REF"
+          uv run --no-sync python -m scripts.release_pipeline prepare
+      - name: Detect snapshot CI policy
+        id: ci-policy
         env:
-          TAG: ${{ steps.version.outputs.tag }}
+          QUALIFY_PRERELEASE: ${{ github.event_name == 'workflow_dispatch' && inputs.source-sha != '' }}
         run: |
-          set -euo pipefail
-          if git ls-remote --exit-code --tags origin "refs/tags/${TAG}" >/dev/null 2>&1; then
-            echo "::error::Release tag ${TAG} already exists. Bump the version before merging to main."
+          if [ "$QUALIFY_PRERELEASE" = true ] && [ ! -f scripts/release_qualification.py ]; then
+            echo 'Qualify a candidate that includes the current release verification policy.'
             exit 1
           fi
-          echo "Release tag ${TAG} is available."
+          if [ -f scripts/ci_evidence.py ]; then
+            echo "modern=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "modern=false" >> "$GITHUB_OUTPUT"
+          fi
+          if [ -f scripts/check_evaluation_memory.py ]; then
+            echo "memory=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "memory=false" >> "$GITHUB_OUTPUT"
+          fi
+
+  release-ci:
+    if: github.event_name != 'pull_request' && needs.release-scope.outputs.cleanup != 'true' && needs.validate-release-version.outputs.ci-modern == 'true'
+    needs: [release-scope, validate-release-version]
+    uses: ./.github/workflows/ci.yml
+    with:
+      release-coverage: true
+      source-ref: ${{ needs.validate-release-version.outputs.sha }}
+
+  release-slow:
+    if: github.event_name != 'pull_request' && needs.release-scope.outputs.cleanup != 'true' && needs.validate-release-version.outputs.ci-modern == 'true'
+    needs: [release-scope, validate-release-version]
+    uses: ./.github/workflows/release-slow.yml
+    with:
+      source-ref: ${{ needs.validate-release-version.outputs.sha }}
+      legacy-memory-policy: ${{ needs.validate-release-version.outputs.ci-memory != 'true' }}
+      # Recovery can use corrected workflow policy against an immutable snapshot.
+      force-tests: ${{ inputs.tag != '' }}
+
+  build-installers:
+    if: github.event_name != 'pull_request' && needs.release-scope.outputs.cleanup != 'true' && needs.validate-release-version.outputs.ci-modern == 'true'
+    needs: [release-scope, validate-release-version]
+    uses: ./.github/workflows/installers.yml
+    with:
+      source-ref: ${{ needs.validate-release-version.outputs.sha }}
+      release: true
+      # The release aggregate joins these installers with release-ci on the same SHA.
+      source-gates-in-release-ci: true
+
+  # Immutable snapshots such as a5 predate the shard/evidence helpers. Preserve
+  # manual recovery using their known CI policy, without overlaying source files.
+  release-ci-legacy:
+    if: github.event_name != 'pull_request' && needs.release-scope.outputs.cleanup != 'true' && needs.validate-release-version.outputs.ci-modern == 'false'
+    needs: [release-scope, validate-release-version]
+    uses: Cisco-Talos/EvidenceForge/.github/workflows/ci.yml@4302afd5f38126118ad4346efb7c76b3dac8d06d
+    with:
+      release-coverage: true
+      source-ref: ${{ needs.validate-release-version.outputs.sha }}
+
+  release-slow-legacy:
+    if: github.event_name != 'pull_request' && needs.release-scope.outputs.cleanup != 'true' && needs.validate-release-version.outputs.ci-modern == 'false'
+    needs: [release-scope, validate-release-version]
+    uses: Cisco-Talos/EvidenceForge/.github/workflows/release-slow.yml@4302afd5f38126118ad4346efb7c76b3dac8d06d
+    with:
+      source-ref: ${{ needs.validate-release-version.outputs.sha }}
+
+  build-installers-legacy:
+    if: github.event_name != 'pull_request' && !inputs.qualify-only && needs.release-scope.outputs.cleanup != 'true' && needs.validate-release-version.outputs.ci-modern == 'false'
+    needs: [release-scope, validate-release-version, release-ci-legacy, release-slow-legacy]
+    uses: Cisco-Talos/EvidenceForge/.github/workflows/installers.yml@4302afd5f38126118ad4346efb7c76b3dac8d06d
+    with:
+      source-ref: ${{ needs.validate-release-version.outputs.sha }}
+      release: true
+
+  release-gates:
+    name: Release gates
+    if: always() && !cancelled() && inputs.qualification-run == '' && github.event_name != 'pull_request' && needs.release-scope.outputs.cleanup != 'true'
+    needs: [release-scope, validate-release-version, release-ci, release-slow, build-installers, release-ci-legacy, release-slow-legacy, build-installers-legacy]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      QUALIFY_PRERELEASE: ${{ needs.release-scope.outputs.qualify-prerelease }}
+      VERSION_RESULT: ${{ needs.validate-release-version.result }}
+      MODERN: ${{ needs.validate-release-version.outputs.ci-modern }}
+      CI_RESULT: ${{ needs.release-ci.result }}
+      SLOW_RESULT: ${{ needs.release-slow.result }}
+      INSTALLER_RESULT: ${{ needs.build-installers.result }}
+      LEGACY_CI_RESULT: ${{ needs.release-ci-legacy.result }}
+      LEGACY_SLOW_RESULT: ${{ needs.release-slow-legacy.result }}
+      LEGACY_INSTALLER_RESULT: ${{ needs.build-installers-legacy.result }}
+    steps:
+      - name: Require every gate for the selected snapshot policy
+        run: |
+          test "$VERSION_RESULT" = success
+          if [ -n "$RELEASE_SOURCE_SHA" ] && [ "$QUALIFY_PRERELEASE" != true ]; then
+            echo 'Missing validated prerelease qualification scope.'
+            exit 1
+          fi
+          if [ "$MODERN" = true ]; then
+            results=("$CI_RESULT" "$SLOW_RESULT" "$INSTALLER_RESULT")
+          elif [ "$MODERN" = false ]; then
+            results=("$LEGACY_CI_RESULT" "$LEGACY_SLOW_RESULT" "$LEGACY_INSTALLER_RESULT")
+          else
+            echo "Missing snapshot CI policy"
+            exit 1
+          fi
+          for result in "${results[@]}"; do
+            if [ "$result" != success ]; then
+              echo "Required release gate finished with result: $result"
+              exit 1
+            fi
+          done
+      # Keep the receipt in this gate so a failed upload fails qualification and is retried.
+      - name: Checkout qualification policy
+        if: env.QUALIFY_PRERELEASE == 'true'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.workflow_sha }}
+      - name: Install uv
+        if: env.QUALIFY_PRERELEASE == 'true'
+        uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2
+      - name: Set up Python
+        if: env.QUALIFY_PRERELEASE == 'true'
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
+        with:
+          python-version: '3.12'
+      - name: Install locked runtime dependencies
+        if: env.QUALIFY_PRERELEASE == 'true'
+        run: uv sync --frozen
+      - name: Record qualification receipt
+        if: env.QUALIFY_PRERELEASE == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CI_JOB_ID: ${{ job.check_run_id }}
+          RELEASE_VERSION: ${{ needs.validate-release-version.outputs.version }}
+          RELEASE_SOURCE_SHA: ${{ needs.validate-release-version.outputs.sha }}
+        run: uv run --no-sync python -m scripts.release_qualification record
+      - name: Upload qualification receipt
+        if: env.QUALIFY_PRERELEASE == 'true'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: release-qualification-${{ github.run_attempt }}
+          path: qualification.json
+          if-no-files-found: error
+          retention-days: 14
+
+  verify-qualification:
+    name: Verify prerelease qualification
+    if: github.event_name == 'workflow_dispatch' && inputs.qualification-run != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    outputs:
+      sha: ${{ steps.qualification.outputs.source_sha }}
+      receipt: ${{ steps.qualification.outputs.receipt }}
+    env:
+      GH_TOKEN: ${{ github.token }}
+      QUALIFICATION_RUN: ${{ inputs.qualification-run }}
+      SOURCE_INPUT: ${{ inputs.source-sha }}
+      TAG_INPUT: ${{ inputs.tag }}
+      QUALIFY_ONLY: ${{ inputs.qualify-only }}
+    steps:
+      - name: Validate publish dispatch inputs
+        run: |
+          test "$GITHUB_REF" = refs/heads/dev
+          test -z "$SOURCE_INPUT" && test -z "$TAG_INPUT" && test "$QUALIFY_ONLY" != true
+      - name: Checkout publication policy
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.workflow_sha }}
+          fetch-depth: 0
+      - name: Install uv
+        uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2
+      - name: Set up Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
+        with:
+          python-version: '3.12'
+      - name: Install locked runtime dependencies
+        run: uv sync --frozen
+      - name: Verify qualified commit and installer identities
+        id: qualification
+        run: uv run --no-sync python -m scripts.release_qualification resolve
 
   publish-release:
     name: Publish GitHub Release
-    needs: [release-scope]
-    if: github.event_name == 'push' && needs.release-scope.outputs.cleanup != 'true'
+    # Ignore skipped ancestors in the unused modern/legacy branch, while still
+    # requiring the selected policy's complete validation and installer gates.
+    if: >-
+      always() && !cancelled() && inputs.qualification-run == '' &&
+      (github.event_name == 'push' || inputs.tag != '') &&
+      needs.release-scope.outputs.cleanup != 'true' &&
+      needs.validate-release-version.result == 'success' &&
+      needs.release-gates.result == 'success'
+    needs: [release-scope, validate-release-version, release-gates]
+    concurrency:
+      group: publish-release-${{ needs.validate-release-version.outputs.sha }}
+      cancel-in-progress: false
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 15
     permissions:
       contents: write
-
+      actions: read
+    env:
+      GH_TOKEN: ${{ github.token }}
     steps:
-      - name: Checkout code
+      - name: Checkout exact validated commit
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
+          ref: ${{ needs.validate-release-version.outputs.sha }}
           fetch-depth: 0
           fetch-tags: true
-
+      - name: Install uv
+        uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
       - name: Set up Python
-        uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
         with:
           python-version: "3.12"
+      - name: Install locked runtime dependencies
+        run: uv sync --frozen
+      - name: Download this run's verified installers
+        run: >-
+          gh run download "$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY"
+          --pattern 'release-installer-*' --dir dist/release
+      - name: Publish complete release or resume its draft
+        run: >-
+          env GITHUB_EVENT_NAME="$RELEASE_EVENT" GITHUB_REF="$RELEASE_REF"
+          uv run --no-sync python -m scripts.release_pipeline publish --directory dist/release
 
-      - name: Read release version
-        id: version
+  publish-qualified-prerelease:
+    name: Publish qualified prerelease
+    needs: [verify-qualification]
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    concurrency:
+      group: publish-release-${{ needs.verify-qualification.outputs.sha }}
+      cancel-in-progress: false
+    permissions:
+      contents: write
+      actions: read
+    env:
+      GH_TOKEN: ${{ github.token }}
+      RELEASE_SOURCE_SHA: ${{ needs.verify-qualification.outputs.sha }}
+      QUALIFICATION_RECEIPT: ${{ needs.verify-qualification.outputs.receipt }}
+    steps:
+      - name: Checkout publication policy
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.workflow_sha }}
+          persist-credentials: false
+      - name: Checkout exact qualified commit
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ needs.verify-qualification.outputs.sha }}
+          path: qualified-source
+          fetch-depth: 0
+          fetch-tags: true
+      - name: Install uv
+        uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2
+      - name: Set up Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
+        with:
+          python-version: '3.12'
+      - name: Install locked publication dependencies
+        run: uv sync --frozen
+      - name: Download and verify exact qualified installers
+        run: uv run --no-sync python -m scripts.release_qualification download
+      - name: Publish qualified installers or resume their draft
+        working-directory: qualified-source
         run: |
-          python - <<'PY'
-          import ast
-          import os
-          import re
-          import tomllib
-          from pathlib import Path
-
-          def fail(message: str) -> None:
-              print(f"::error::{message}")
-              raise SystemExit(1)
-
-          pyproject = tomllib.loads(Path("pyproject.toml").read_text(encoding="utf-8"))
-          pyproject_version = pyproject["project"]["version"]
-
-          init_tree = ast.parse(Path("src/evidenceforge/__init__.py").read_text(encoding="utf-8"))
-          init_version = None
-          for node in init_tree.body:
-              if not isinstance(node, ast.Assign):
-                  continue
-              for target in node.targets:
-                  if isinstance(target, ast.Name) and target.id == "__version__":
-                      if isinstance(node.value, ast.Constant) and isinstance(node.value.value, str):
-                          init_version = node.value.value
-
-          lock = tomllib.loads(Path("uv.lock").read_text(encoding="utf-8"))
-          lock_version = None
-          for package in lock.get("package", []):
-              if package.get("name") == "evidence-forge":
-                  lock_version = package.get("version")
-                  break
-
-          if not re.fullmatch(r"\d+\.\d+\.\d+(?:rc\d+)?", pyproject_version):
-              fail(
-                  "pyproject.toml version must be X.Y.Z or X.Y.ZrcN, "
-                  f"got {pyproject_version!r}"
-              )
-          if init_version != pyproject_version:
-              fail(
-                  "src/evidenceforge/__init__.py __version__ "
-                  f"({init_version!r}) does not match pyproject.toml ({pyproject_version!r})"
-              )
-          if lock_version != pyproject_version:
-              fail(
-                  f"uv.lock evidence-forge version ({lock_version!r}) "
-                  f"does not match pyproject.toml ({pyproject_version!r})"
-              )
-
-          tag = f"v{pyproject_version}"
-          print(f"Release version: {pyproject_version}")
-          print(f"Release tag: {tag}")
-
-          with Path(os.environ["GITHUB_OUTPUT"]).open("a", encoding="utf-8") as output:
-              print(f"version={pyproject_version}", file=output)
-              print(f"tag={tag}", file=output)
-          PY
-
-      - name: Verify release tag is unused
-        env:
-          TAG: ${{ steps.version.outputs.tag }}
-        run: |
-          set -euo pipefail
-          if git ls-remote --exit-code --tags origin "refs/tags/${TAG}" >/dev/null 2>&1; then
-            echo "::error::Release tag ${TAG} already exists. Refusing to overwrite release history."
-            exit 1
-          fi
-          echo "Release tag ${TAG} is available."
-
-      - name: Create annotated release tag
-        env:
-          TAG: ${{ steps.version.outputs.tag }}
-        run: |
-          set -euo pipefail
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git tag -a "${TAG}" "${GITHUB_SHA}" -m "EvidenceForge ${TAG}"
-          git push origin "refs/tags/${TAG}"
-
-      - name: Create GitHub Release
-        env:
-          GH_TOKEN: ${{ github.token }}
-          TAG: ${{ steps.version.outputs.tag }}
-        run: |
-          gh release create "${TAG}" \
-            --repo "${GITHUB_REPOSITORY}" \
-            --title "EvidenceForge ${TAG}" \
-            --verify-tag \
-            --fail-on-no-commits \
-            --generate-notes
+          uv sync --frozen
+          uv run --no-sync python -m scripts.release_pipeline publish --directory ../dist/qualified

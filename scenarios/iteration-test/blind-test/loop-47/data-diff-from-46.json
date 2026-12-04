@@ -1,0 +1,19 @@
+{
+  "before": "loop-46",
+  "after": "loop-47",
+  "before_files": 117,
+  "after_files": 117,
+  "same": 115,
+  "changed": {
+    "DC-01.meridianhcs.local/windows_event_security.xml": {
+      "before": "72a96ea2d6bbb39aaa74a2fd33148f88b8a394662eb1fe271b7d00acc2eeb581",
+      "after": "67e12434c2935c245c23b347aa499bf8de23f97ec1e8f3e4b77c883ceee60496"
+    },
+    "DC-02.meridianhcs.local/windows_event_security.xml": {
+      "before": "1314ae0ac62fcea551e9eff8ce509e132aed0122b1bd77eeeeb4f36a6623861c",
+      "after": "f6e49b9a54015c792f2f3e7a71316e76ad05416b431afbbe7a6db66e1ee7a80a"
+    }
+  },
+  "added": [],
+  "removed": []
+}

@@ -10,8 +10,22 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Annotated, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator, model_validator
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    JsonValue,
+    ValidationError,
+    field_validator,
+    model_validator,
+)
 
+from evidenceforge.events.ground_truth_occurrence import (
+    GroundTruthEventStream,
+    GroundTruthExpectationContract,
+    GroundTruthExpectationSummary,
+)
+from evidenceforge.events.macos_native_coverage import MacosNativeCoverage
 from evidenceforge.models.scenario import Scenario
 from evidenceforge.utils.paths import safe_write_text
 from evidenceforge.utils.time import resolve_time_window
@@ -19,7 +33,7 @@ from evidenceforge.utils.time import resolve_time_window
 logger = logging.getLogger(__name__)
 
 GROUND_TRUTH_JSON_FILENAME = "GROUND_TRUTH.json"
-GROUND_TRUTH_SCHEMA_VERSION = 3
+GROUND_TRUTH_SCHEMA_VERSION = 5
 MAX_GROUND_TRUTH_BYTES = 8_388_608
 
 GroundTruthSection = Literal["storyline", "red_herring"]
@@ -28,6 +42,11 @@ GroundTruthSection = Literal["storyline", "red_herring"]
 class GroundTruthAttributesBase(BaseModel):
     """Known ground-truth attribute fields across tracked event kinds."""
 
+    hostname: str | None = None
+    implied_image_create: str | None = None
+    canonical_occurrence_count: int | None = None
+    http_statuses: list[int] | None = None
+    network_destinations: list[str] | None = None
     action: str | None = None
     artifact_id: str | None = None
     artifact_path: str | None = None
@@ -109,6 +128,11 @@ class GroundTruthAttributesBase(BaseModel):
 
 class ProcessAttributes(GroundTruthAttributesBase):
     """Process event attributes."""
+
+    native_process_model: Literal["aggregate_birth", "fork_exec", "gui_exec"] | None = None
+    refused_target_pid: int | None = Field(default=None, gt=0, lt=100000)
+    refusal_cause: Literal["unclassified"] | None = None
+    execution_stage: Literal["unclassified"] | None = None
 
 
 class LogonAttributes(GroundTruthAttributesBase):
@@ -555,6 +579,22 @@ class AdversarialPayloadGroundTruthEvent(GroundTruthEventBase):
         return self
 
 
+class MacosLaunchItemAttributes(GroundTruthAttributesBase):
+    """Completed system-job stage; registration does not imply execution."""
+
+    native_process_model: Literal["launchd_exec"] | None = None
+    launchd_operation: Literal["write", "bootstrap", "activate", "exit", "unload", "remove"]
+    launchd_label: str
+    actor_object_id: str | None = None
+    process_object_ids: list[str] = Field(default_factory=list)
+    file_path: str | None = None
+
+
+class MacosLaunchItemGroundTruthEvent(GroundTruthEventBase):
+    kind: Literal["macos_launch_item"]
+    attributes: MacosLaunchItemAttributes
+
+
 class RawGroundTruthEvent(GroundTruthEventBase):
     kind: Literal["raw"]
     attributes: RawAttributes
@@ -592,6 +632,7 @@ GroundTruthEvent = Annotated[
     | WorkstationUnlockGroundTruthEvent
     | SpillageGroundTruthEvent
     | AdversarialPayloadGroundTruthEvent
+    | MacosLaunchItemGroundTruthEvent
     | RawGroundTruthEvent,
     Field(discriminator="kind"),
 ]
@@ -911,19 +952,25 @@ class IdsEvaluationSummary(BaseModel):
 class GroundTruthDocument(BaseModel):
     """Canonical machine-readable ground-truth document."""
 
-    schema_version: Literal[3] = GROUND_TRUTH_SCHEMA_VERSION
+    schema_version: Literal[3, 4, 5] = GROUND_TRUTH_SCHEMA_VERSION
     scenario_name: str
     scenario_description: str
     generated_at: datetime
     observation_profile: str
     collection_window: dict[str, str | None]
     source_evidence_status: dict[str, dict[str, dict[str, int]]] = Field(default_factory=dict)
+    macos_native_coverage: MacosNativeCoverage | None = None
     ids_evaluation: IdsEvaluationSummary | None = None
     storyline_steps: list[GroundTruthStep] = Field(default_factory=list)
     red_herring_steps: list[GroundTruthStep] = Field(default_factory=list)
     intent_reconciliation: GroundTruthIntentReconciliation | None = None
     effect_reconciliation: GroundTruthExecutionEffectReconciliation | None = None
     events: list[GroundTruthEvent] = Field(default_factory=list)
+    event_stream: GroundTruthEventStream | None = None
+    expectation_contract: GroundTruthExpectationContract | None = None
+    source_expectation_summary: GroundTruthExpectationSummary | None = None
+    intent_outcomes: dict[str, dict[str, JsonValue]] = Field(default_factory=dict)
+    background_counts: dict[str, int] = Field(default_factory=dict)
 
     model_config = ConfigDict(extra="forbid")
 
