@@ -1,15 +1,17 @@
 """Exact spill, ordering, identity and ownership contracts for evaluation."""
 
 import pickle
+from collections.abc import Callable, Iterable, Iterator, Sequence
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
 import pytest
 
+from evidenceforge.evaluation import engine as evaluation_engine
 from evidenceforge.evaluation.engine import EvaluationEngine
 from evidenceforge.evaluation.indexes import HostTimeIndex
-from evidenceforge.evaluation.parsers import ParsedRecord
+from evidenceforge.evaluation.parsers import LogParser, ParsedRecord, get_parser
 from evidenceforge.evaluation.storage import (
     EvaluationWorkspace,
     PayloadSearch,
@@ -166,6 +168,120 @@ def test_fixture_evaluation_equivalent_with_forced_spill(tmp_path: Path) -> None
         reports.append(content)
     assert reports[0] == reports[1]
     assert list(tmp_path.iterdir()) == []
+
+
+@pytest.mark.parametrize(
+    ("format_name", "fixture"),
+    [
+        ("ecar", "eval/good/ecar.json"),
+        ("zeek_conn", "eval/good/zeek_conn.json"),
+        ("windows_event_security", "eval/good/windows_event_security.xml"),
+        (
+            "windows_event_security",
+            "record_validation/targets/snare_v1/windows_event_security_snare.log",
+        ),
+    ],
+    ids=["ecar", "zeek", "windows-xml", "windows-snare"],
+)
+def test_ingestion_keeps_native_line_order_without_record_sorting(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, format_name: str, fixture: str
+) -> None:
+    root = Path(__file__).parents[1] / "fixtures"
+    scenario = Scenario(**load_yaml(root / "scenarios/retail-store-ftp-attack.yaml"))
+    source = root / fixture
+    first, *additional = get_parser(format_name).parse_file(source)
+    last = additional[0] if additional else first
+    output = tmp_path / "logs"
+    destination = output / first.source_host if first.source_host else output
+    destination.mkdir(parents=True)
+    malformed_raw = "not a native record"
+    raw_lines = (first.raw.rstrip("\n"), malformed_raw, last.raw.rstrip("\n"))
+    (destination / source.name).write_text("\n".join(raw_lines) + "\n", encoding="utf-8")
+
+    sorted_record_lines: list[int | None] = []
+
+    def track_sort[T](values: Iterable[T], *, key: Callable[[T], Any]) -> Sequence[T]:
+        def track_key(value: T) -> Any:
+            if isinstance(value, ParsedRecord):
+                sorted_record_lines.append(value.line_number)
+            return key(value)
+
+        return bounded_sorted(values, key=track_key)
+
+    monkeypatch.setattr(evaluation_engine, "bounded_sorted", track_sort)
+    workspace = EvaluationWorkspace(1, tmp_path)
+    try:
+        with evaluation_workspace(workspace):
+            records, counts = EvaluationEngine(output, scenario)._parse_all_logs()
+            all_records = list(records[format_name])
+            valid_records = workspace.shared["valid_records"][format_name]
+            schema, _ = workspace.shared["parseability_scores"]
+
+            assert workspace.spilled
+            assert counts == {format_name: 3}
+            assert [record.line_number for record in all_records] == [1, 2, 3]
+            assert [record.raw.rstrip("\n") for record in all_records] == list(raw_lines)
+            assert [record.line_number for record in valid_records] == [1, 3]
+            assert list(workspace.shared["malformed_record_ids"]) == [
+                record_identity(all_records[1])
+            ]
+            (message,) = all_records[1].parse_errors
+            assert schema.sample_failures == [f"[{format_name}] line 2: {message}"]
+            assert sorted_record_lines == []
+    finally:
+        workspace.close()
+
+
+@pytest.mark.parametrize(
+    ("rows", "order"),
+    [
+        ([(2, "z"), (None, "missing"), (2, "a"), (1, "first"), (2, "a")], [2, 4, 3, 5, 1]),
+        ([(1, "z"), (1, "a"), (2, "next")], [2, 1, 3]),
+    ],
+    ids=["out-of-order", "ties-only"],
+)
+def test_ingestion_sorts_out_of_order_rows_and_breaks_ties_by_raw_text(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    rows: list[tuple[int | None, str]],
+    order: list[int],
+) -> None:
+    class OutOfOrderParser(LogParser):
+        format_name = "ecar"
+
+        def can_parse(self, path: Path) -> bool:
+            return path.name == "ecar.json"
+
+        def parse_file(self, path: Path) -> Iterator[ParsedRecord]:
+            for number, (line, raw) in enumerate(rows, start=1):
+                yield ParsedRecord(
+                    source_format=self.format_name,
+                    raw=raw,
+                    line_number=line,
+                    parse_errors=[f"malformed row {number}"],
+                )
+
+    root = Path(__file__).parents[1] / "fixtures"
+    scenario = Scenario(**load_yaml(root / "scenarios/retail-store-ftp-attack.yaml"))
+    output = tmp_path / "logs"
+    output.mkdir()
+    (output / "ecar.json").touch()
+    monkeypatch.setattr(evaluation_engine, "get_parser", lambda _fmt: OutOfOrderParser())
+
+    workspace = EvaluationWorkspace(1, tmp_path)
+    try:
+        with evaluation_workspace(workspace):
+            records, counts = EvaluationEngine(output, scenario)._parse_all_logs()
+            schema, _ = workspace.shared["parseability_scores"]
+
+            assert workspace.spilled
+            assert counts == {"ecar": len(rows)}
+            assert [record_identity(record) for record in records["ecar"]] == order
+            assert schema.sample_failures == [
+                f"[ecar] line {rows[number - 1][0]}: malformed row {number}" for number in order
+            ]
+    finally:
+        workspace.close()
 
 
 @pytest.mark.parametrize("budget", [1, 256 * 1024 * 1024])

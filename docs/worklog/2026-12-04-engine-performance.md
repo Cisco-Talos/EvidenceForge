@@ -632,3 +632,62 @@ persona scheduling and Windows account domain changes own behavior
 revision 642. The behavior-exact lifecycle entry moves to revision 643
 with the combined generation surface digest. The earlier measurements
 describe the benchmarked patches on their original base.
+
+## December 7 evaluator ingestion
+
+Repeat the evaluation benchmarks on the pushed branch at `829f7f11` with
+the same frozen iteration-test and Talus bundles, Python 3.12.16, and
+256 MiB workspace budget. Each variant uses a fresh process and separate
+scratch. Compare the complete report except `evaluated_at` and workspace
+resource counters. The profile instruments only `_parse_all_logs`.
+
+| Profiled iteration-test operation | Calls | Inclusive time |
+| --- | ---: | ---: |
+| Ingestion as a whole | 1 | 77.321 s |
+| Workspace record registration | 140,460 | 24.045 s |
+| Validation accumulator | 140,418 | 21.898 s |
+| Ingestion statistics and index updates | 140,418 | 21.001 s |
+| Native format validation | 140,027 | 19.163 s |
+| Finding copies | 646,770 | 3.022 s |
+| Bounded sorting | 166 | 1.503 s |
+
+These spans overlap. The profile and its uninstrumented control produced
+the same report. The control took 80.416 s end to end, and cProfile raised
+that to 124.045 s. Use the separate unprofiled runs for the speedup.
+
+Ingestion now checks ordering while staging each file. Files with strictly
+increasing lines can iterate the result directly. Tied or decreasing lines
+still use the full `(line_number or 0, raw)` sort. Native-format validation
+reuses findings with the expected format and variant and skips historical
+field checks when the unavailable field set is empty. The validation change
+is behavior revision 644 because format validation is part of the generation
+surface. Missing or different finding metadata is still normalized.
+
+| Iteration-test at 256 MiB | Process wall | Ingestion | Peak sampled RSS | Peak allocated scratch |
+| --- | ---: | ---: | ---: | ---: |
+| Control | 80.416 s | 31.905 s | 477.7 MiB | 256.8 MiB |
+| Ingestion changes | 77.134 s | 29.345 s | 480.0 MiB | 256.8 MiB |
+
+The observed savings were 3.282 s (4.08%) end to end and 2.561 s (8.03%)
+during ingestion. The reports matched and passed at 98.2637/100. Both
+runs spilled and cleaned up scratch. The production patch SHA-256 is
+`6c026eab654916a1d38e652a98c8b88dc87e4ddc80ae8603c0325fab6fd9c259`.
+
+The native validation group passed 3,271 tests with one skipped. The
+evaluation and behavior group passed 207 tests, and the two evaluator
+memory integration checks passed. Regression tests cover eCAR, Zeek,
+Windows XML and Snare in input order, malformed records, and fallback
+sorting when lines are tied or arrive out of order.
+
+| Talus at 256 MiB | Process wall | Ingestion | Peak sampled RSS | Peak allocated scratch |
+| --- | ---: | ---: | ---: | ---: |
+| Control | 1053.200 s | 660.002 s | 711.9 MiB | 3.704 GiB |
+| Ingestion changes | 972.290 s | 582.015 s | 632.7 MiB | 3.719 GiB |
+
+Talus saved 80.910 s (7.68%) end to end and 77.987 s (11.82%) in
+ingestion. The two complete reports matched and passed at 96.9479/100
+on 2,221,107 records. Peak sampled RSS fell by 79.2 MiB and peak allocated
+scratch rose by about 16 MiB in this pair. Both runs spilled and cleaned
+up their scratch. Each bundle has one unprofiled before-and-after pair.
+Raw metrics, comparisons, and the ingestion profile are under
+`.artifacts/performance/ingestion-2026-12-07.664fz6/`.

@@ -508,10 +508,15 @@ def validate_event(
         result.merge(field_result)
 
     invalid_fields = {f.fields[0].split("[", 1)[0] for f in result.findings if f.fields}
+    format_name = format_def.name
     for rule in format_def.validators or []:
         if not include_diagnostics and rule.severity == "warning":
             continue
-        unavailable = set(rule_fields(rule)) & unavailable_fields - event_data.keys()
+        unavailable = (
+            set(rule_fields(rule)) & (unavailable_fields - event_data.keys())
+            if unavailable_fields
+            else None
+        )
         if unavailable:
             result.findings.append(
                 Finding(
@@ -523,7 +528,7 @@ def validate_event(
                 )
             )
             continue
-        finding = evaluate_rule(rule, event_data, format_def.name, variant_name, invalid_fields)
+        finding = evaluate_rule(rule, event_data, format_name, variant_name, invalid_fields)
         result.findings.append(finding)
         if finding.outcome == "evaluation_error" or (
             finding.outcome == "fail" and finding.severity == "error"
@@ -531,7 +536,9 @@ def validate_event(
             result.valid = False
             result.errors.append(f"_cross_field: {finding.rule_id}: {finding.message}")
     result.findings = [
-        finding.model_copy(update={"format": format_def.name, "variant": variant_name})
+        finding
+        if finding.format == format_name and finding.variant == variant_name
+        else finding.model_copy(update={"format": format_name, "variant": variant_name})
         for finding in result.findings
     ]
     return result

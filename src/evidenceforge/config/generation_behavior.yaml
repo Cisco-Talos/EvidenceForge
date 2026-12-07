@@ -1,7 +1,7 @@
 schema_version: '1.0'
-current_revision: 643
+current_revision: 644
 history_start_revision: 1
-behavior_surface_sha256: c56afe18c095412cf20dedb1d2632d3e862b98ca84817e039d8c46744f2eee92
+behavior_surface_sha256: 2e37a4a8d84d93e51f515b56ab64821fbf3cfecce5bed359f0eb292ce1463f65
 changes:
 - revision: 1
   id: initial-generation-behavior-contract
@@ -7386,3 +7386,11 @@ changes:
   formats: []
   summary: Reuse the locked entry through a fresh unbound transport's close request and terminal
     close. Apply the existing validation, route updates, and receipt construction.
+- revision: 644
+  id: reuse-native-validation-findings
+  impact: none
+  domains:
+  - format-validation
+  formats: []
+  summary: Reuse findings with the expected format and variant, and skip historical field lookups
+    when all declared fields are available. Preserve validation outcomes and diagnostics.

@@ -674,7 +674,13 @@ class EvaluationEngine:
                 }:
                     source_instance = path.parent.parent.name
                 parsed = bounded_list()
+                previous_line: int | None = None
+                needs_sort = False
                 for record in parser.parse_file(path):
+                    if not needs_sort:
+                        line = record.line_number or 0
+                        needs_sort = previous_line is not None and line <= previous_line
+                        previous_line = line
                     total_records += 1
                     if total_records % 10_000 == 0:
                         self._progress(
@@ -695,8 +701,12 @@ class EvaluationEngine:
                     if workspace is not None:
                         workspace.add_record(record)
                     parsed.append(record)
-                for record in bounded_sorted(
-                    parsed, key=lambda record: (record.line_number or 0, record.raw)
+                # Strictly increasing lines already have the required order and
+                # need no second spill sequence or raw record sort keys.
+                for record in (
+                    bounded_sorted(parsed, key=lambda record: (record.line_number or 0, record.raw))
+                    if needs_sort
+                    else parsed
                 ):
                     valid = validation.consume(format_name, record)
                     if valid:
