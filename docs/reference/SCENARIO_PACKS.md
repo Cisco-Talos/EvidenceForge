@@ -121,6 +121,10 @@ model/environment.yaml              # environment
 model/baseline_activity.yaml        # baseline_activity
 ```
 
+Set `environment.domain` in the organization's environment fragment for host FQDNs and the AD
+DNS domain. Set `environment.netbios_domain` alongside it when Windows account names need a
+different short prefix. Omitting it uses the uppercased first DNS label.
+
 Each unused catalog remains present with an empty predictable root, such as
 `application_catalog: {}`. This lets authors and tools predict every available filename and root
 key across all packs.

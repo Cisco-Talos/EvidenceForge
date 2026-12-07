@@ -325,6 +325,7 @@ Linux platform accounts. Existing scenarios do not need any identity block:
   domain. For example, `domain: ad.orchard.example` and `netbios_domain: ORCHARD` produce
   `ws01.ad.orchard.example`, `ORCHARD\lee` and realm `AD.ORCHARD.EXAMPLE`. Omitting
   the short name uses the first DNS label in uppercase.
+  [Microsoft's AD domain naming guidance](https://learn.microsoft.com/en-us/windows-server/identity/ad-ds/manage/dc-locator#discovery-process)
 - If the environment declares an AD DNS name, a short account domain, or a domain controller, scenario users get
   Windows domain accounts by default.
 - If no Windows domain exists, Windows accounts default to host-local accounts on
@@ -658,8 +659,9 @@ proxy:
 
 If `proxy_access` is requested and `environment.proxy` is omitted, validation warns and defaults to `transparent`. If `mode: explicit` is set without `listener_port`, validation warns and defaults to `8080`.
 
-`auth_policy.mode: realistic` renders ordinary browser/SaaS proxy rows with the
-assigned human user, while allowlisted infrastructure classes such as software
+`auth_policy.mode: realistic` attributes ordinary browser/SaaS proxy rows to the
+interactive user who owns the initiating process. Without a client PID, an active session
+for the workstation's assigned user can supply the identity. Allowlisted classes such as software
 updates, telemetry, CRL, and OCSP can render unauthenticated (`-`) proxy rows.
 Machine/service-account proxy usernames are not emitted routinely; set
 `non_human_principals: true` with low `machine_account_probability` or

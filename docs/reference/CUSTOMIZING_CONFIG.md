@@ -129,15 +129,20 @@ description: Clinical nurse using EHR and routine web applications
 typical_activities:
   - Review patient charts
   - Coordinate care
-work_hours: 7am-7pm
+work_hours: "19:00-07:00 (lunch 01:00-01:30)"
+work_days: [mon, tue, wed, thu, fri]
+work_timezone: Europe/Paris
 application_usage: [Chrome, EHR Client]
 risk_profile: medium
 browsing_intensity: light
 ```
 
-The filename must match `name`. Lunch notation such as `(lunch 12pm-1pm)` is optional. Risk affects
-event volume and burstiness; it does not grant application access. Add the persona to exact
-`application_catalog.yaml` entries when that access is intended.
+The filename must match `name`. This nurse's Friday shift runs from 19:00 Friday through
+07:00 Saturday in Paris, with a break at 01:00 Saturday. `work_days` selects shift start
+days. Omit `work_timezone` to use the scenario's default timezone. The optional lunch window
+affects hourly weighting, so this half-hour break reduces activity in the 01:00 hour.
+Risk affects event volume and burstiness. Grant application access through the matching
+`application_catalog.yaml` entries.
 
 ### Add a reusable domain
 

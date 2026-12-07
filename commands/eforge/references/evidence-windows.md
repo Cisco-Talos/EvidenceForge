@@ -43,6 +43,11 @@ EventRecordIDs are assigned chronologically per host/channel. Gaps represent omi
 records in this selected projection and are bounded by conservative background rates. Security log
 clear begins a new record epoch.
 
+For a domain account, check the 4624 `TargetDomainName` and Sysmon `User` prefix against
+`environment.netbios_domain` (default: uppercase first DNS label). Compare `Computer` and
+the Kerberos realm with `environment.domain`. For example, `ORCHARD\lee` on
+`WS01.ad.orchard.example` can obtain a ticket in `AD.ORCHARD.EXAMPLE`.
+
 Auth/session bundles coordinate logon, failure, logoff, lock/unlock, service, machine-account,
 anonymous, NTLM, Linux/eCAR, and companion network lifecycles. Kerberos/DC bundles coordinate
 ticket timing, source tuple, TGT cache, SPN identity, and KDC network evidence. Windows audit

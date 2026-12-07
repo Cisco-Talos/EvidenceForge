@@ -251,6 +251,11 @@ is a selected projection rather than a complete EVTX channel, gaps model omitted
 records. Hidden counts are derived from elapsed time and conservative host/channel background
 rates, with a peak-rate safety bound; Security Event 1102 starts a new channel epoch at record 1.
 
+For a domain user, Security 4624 can show `TargetDomainName=ORCHARD` and
+`Computer=WS01.ad.orchard.example`. A DC ticket for the same account can show the Kerberos
+realm `AD.ORCHARD.EXAMPLE`. Compare the account prefix with `environment.netbios_domain`
+and the FQDN suffix and realm with `environment.domain`.
+
 **Known Limitations:**
 - Execution ProcessID for auth events uses the lsass.exe PID; for process/WFP events uses the System process (PID 4, now properly registered)
 - Account management events (4720-4738) and group membership events (4728-4757) require storyline triggers; they are not generated in baseline activity
@@ -621,7 +626,9 @@ to the proxy, such as `https://host/path`. For CONNECT tunnel setup rows,
 `-`.
 
 **Username field:** Default proxy auth realism attributes ordinary
-browser/SaaS traffic to the assigned human user, while allowlisted
+browser/SaaS traffic to the interactive session that owns the initiating process. On a shared
+workstation this can identify different users at the same client IP. When no client PID is
+supplied, a matching active session for the assigned user can supply the identity. Allowlisted
 infrastructure classes such as software updates, telemetry, CRL, and OCSP can
 render unauthenticated (`-`) rows. Machine/service-account proxy usernames are
 opt-in through `environment.proxy.auth_policy`; `mode: legacy` preserves the

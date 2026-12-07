@@ -751,20 +751,20 @@ profiles.
 
 Organization packs add two fixed roots:
 
-```yaml
-# model/environment.yaml
-
 For Schema 3 draft/published workflows, first read `/eforge:references:artifact-lifecycle`.
 New packs have `pack_schema_version: "3.0"`, `status: draft` and `draft_id`; publisher and
 release version may be absent. Use `pack new-draft`, `draft`, `publish`, `export` and
 `import-release`. The schema 2 manifest and authoring examples below describe legacy
 workspace packs and their continued compatibility; they do not allocate Schema 3 draft versions.
 
+```yaml
+# model/environment.yaml
 environment:
   description: "Fictional regional care provider."
   timezone:
     default: America/Chicago
   domain: northstarhealth.example
+  netbios_domain: NORTHSTAR       # Optional short domain for Windows accounts
   users:
     - username: case.worker
       full_name: "Case Worker"

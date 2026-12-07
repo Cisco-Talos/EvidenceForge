@@ -116,6 +116,25 @@ def test_repeated_autumn_hour_belongs_to_saturday_shift(zone: str) -> None:
         assert shift_weekday(local.weekday(), local.hour, parsed) == 5
 
 
+def test_off_hours_evaluation_across_spring_clock_change() -> None:
+    persona = Persona(
+        name="night",
+        description="Saturday night shift",
+        work_hours="23:00-04:00",
+        work_days=["sat"],
+        work_timezone="America/New_York",
+    )
+    # On March 8 the next hour after 01:00 is 03:00. The shift ends at 08:00 UTC.
+    for utc_hour, off_hours in [(6, False), (7, False), (8, True)]:
+        record = ParsedRecord(
+            source_format="windows_event_sysmon",
+            raw="",
+            fields={"User": r"ORCHARD\lee"},
+            timestamp=datetime(2026, 3, 8, utc_hour, tzinfo=UTC),
+        )
+        assert _is_off_hours(record, {"lee": persona}, UTC) == off_hours
+
+
 @pytest.mark.parametrize("value", ["", "sixteencharacters", "a.b", "12345", "domain\\user"])
 def test_invalid_netbios_names(value: str) -> None:
     with pytest.raises(ValidationError, match="netbios_domain"):

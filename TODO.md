@@ -1199,6 +1199,13 @@ further per-loop or per-PR details in worklogs or PR descriptions.
   network evidence, and retain the AD DNS domain for directory discovery and Kerberos realms.
   Cover mixed suffixes, already-qualified hostnames and evaluator host aliases.
 
+- [ ] **P3 — Network printers:** Model printer hostnames, addresses and queue endpoints.
+  Correlate a client's print job with the print server (when present), IPP traffic and
+  device status using one job identity and the sensors available at each hop.
+- [ ] **P3 — NAS appliances:** Add an appliance profile backed by the existing SMB share,
+  storage and identity models. Expose share access through client, network and optional
+  appliance audit evidence. Scope NFS and vendor-specific audit formats separately.
+
 - [x] Implement and assess the bounded macOS 26 arm64 **modeled workstation** scope,
   including mixed-fleet benchmarks, reviewer updates, modeled SSH fork/v10, catalog and
   owner-level repairs, filtering and exact recovery. Experimental engineering acceptance

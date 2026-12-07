@@ -101,6 +101,10 @@ Combined proxy rows put an absolute URL or CONNECT authority in the request targ
 preserves full usernames. SOF-ELK strips a domain prefix and machine-account `$` for its parser;
 Splunk JSON preserves the full username.
 
+On a shared workstation, attribute ordinary browser traffic to the initiating process's
+interactive session. Requests without a client PID can use the assigned user's active session.
+Allowlisted update traffic may carry `-` even while a user is logged in.
+
 HTTPS creates one CONNECT row per client/host session and reuses a tunnel within the idle timeout.
 The current model assumes interception, so inspected HTTPS requests can also appear as application
 rows. CONNECT setup status is separate from the inspected request status. Non-intercepting,
