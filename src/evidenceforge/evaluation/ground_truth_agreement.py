@@ -71,6 +71,8 @@ from .storage import (
     record_identity,
 )
 
+_PORT_INDEX_FORMATS = frozenset({"cisco_asa", "ecar"})
+
 
 class ActionAgreement(BaseModel):
     """One equally weighted authored action, regardless of source fan-out."""
@@ -177,6 +179,7 @@ class _RecordIndex:
             or record.source_instance
             or str(record.fields.get("hostname") or record.fields.get("Computer") or "")
         )
+        sort_time = 0.0
         if record.timestamp is not None:
             timestamp = record.timestamp
             if timestamp.tzinfo is None:
@@ -189,21 +192,22 @@ class _RecordIndex:
                 )
                 timestamp = zone.localize(timestamp)
             timestamp = timestamp.astimezone(UTC)
+            sort_time = timestamp.timestamp()
             if current_workspace() is None:
                 self.timestamps[record_identity(record)] = timestamp
-        append_group(
-            self.buckets,
-            (fmt, host),
-            record,
-            sort=timestamp.timestamp() if record.timestamp is not None else 0.0,
-        )
+        append_group(self.buckets, (fmt, host), record, sort=sort_time)
+        if (
+            fmt in _PORT_INDEX_FORMATS
+            and (port := _integer_field(record.fields.get("src_port"))) is not None
+        ):
+            append_group(self.buckets, (fmt, host, port), record, sort=sort_time)
         for field in ("uid", "fuid", "objectID", "execution_id", "logon_id", "ppid", "pid"):
             if record.fields.get(field):
                 append_group(
                     self.ids,
                     (fmt, host, field, str(record.fields[field])),
                     record,
-                    sort=timestamp.timestamp() if record.timestamp is not None else 0.0,
+                    sort=sort_time,
                 )
 
     def host(self, value: str) -> str:
@@ -281,7 +285,10 @@ class _RecordIndex:
         expectation: GroundTruthSourceExpectation,
         selector: dict,
         timing: str,
-    ) -> list[ParsedRecord]:
+        *,
+        source_port: int | None = None,
+    ) -> Sequence[ParsedRecord]:
+        """Return the original time window or its exact source-port subset."""
         fmt, host = expectation.format, self.host(expectation.source_host)
         for context in (row.facts.get("src_host"), row.facts.get("dst_host")):
             if (
@@ -337,7 +344,7 @@ class _RecordIndex:
             network = row.facts.get("network") or {}
             if network.get("closed_at"):
                 end = max(end, datetime.fromisoformat(network["closed_at"]).timestamp() + 2)
-        key = (fmt, host)
+        key = (fmt, host) if source_port is None else (fmt, host, source_port)
         items = self.buckets.get(key, [])
         exclusive = ecar_client_file or bool(quantum and timing == "point")
         if isinstance(items, SpillSequence):
@@ -386,6 +393,23 @@ def _short_ip(value: str) -> ipaddress.IPv4Address | ipaddress.IPv6Address | Non
     return result
 
 
+def _integer_field(value: object) -> int | None:
+    if type(value) is int:
+        return value
+    if value is None:
+        return None
+    try:
+        text = str(value)
+        return int(text, 16 if text.lower().startswith("0x") else 10)
+    except (TypeError, ValueError):
+        return None
+
+
+def _selector_source_port(fmt: str, selector: dict) -> int | None:
+    port = selector.get("src_port")
+    return port if fmt in _PORT_INDEX_FORMATS and type(port) is int else None
+
+
 def _equal(actual: object, expected: object, key: str) -> bool:
     if isinstance(expected, bool):
         if isinstance(actual, bool):
@@ -418,10 +442,7 @@ def _equal(actual: object, expected: object, key: str) -> bool:
             else False
         )
     if isinstance(expected, int):
-        try:
-            return int(str(actual), 16 if str(actual).lower().startswith("0x") else 10) == expected
-        except (TypeError, ValueError):
-            return False
+        return _integer_field(actual) == expected
     if any(part in key.lower() for part in ("ip", "address", "orig_h", "resp_h")):
         a_text, b_text = str(actual), str(expected)
         a = _short_ip(a_text) if len(a_text) <= 128 else _normalize_ip(a_text)
@@ -1233,7 +1254,11 @@ def evaluate_ground_truth(
                     selected = bounded_list(
                         record
                         for record in index.candidates(
-                            point, source, requirement.selector, requirement.timing
+                            point,
+                            source,
+                            requirement.selector,
+                            requirement.timing,
+                            source_port=_selector_source_port(source.format, requirement.selector),
                         )
                         if _fields_match(
                             record,
@@ -1871,9 +1896,23 @@ def evaluate_ground_truth(
                 candidates = index.candidates(
                     row, expectation, requirement.selector, requirement.timing
                 )
+                source_port = _selector_source_port(expectation.format, requirement.selector)
+                # Count the original window for diagnostics. Load only records that
+                # can satisfy the exact native port in the mandatory selector.
+                scan = (
+                    candidates
+                    if source_port is None
+                    else index.candidates(
+                        row,
+                        expectation,
+                        requirement.selector,
+                        requirement.timing,
+                        source_port=source_port,
+                    )
+                )
                 selected = bounded_list(
                     record
-                    for record in candidates
+                    for record in scan
                     if _fields_match(
                         record,
                         _operation_selector(

@@ -91,6 +91,11 @@ class CausalityScorer(DimensionScorer):
     name = "Causality"
     weight = 0.20
 
+    _EMAIL_TRACE_FORMATS: ClassVar[Mapping[str, frozenset[str]]] = {
+        "email_message": frozenset({"email_artifacts", "zeek_smtp", "zeek_conn", "zeek_ssl"}),
+        "email_read": frozenset({"proxy_access", "zeek_conn", "zeek_ssl"}),
+    }
+
     _NETWORK_ONLY_PIVOT_TYPES: ClassVar[frozenset[str]] = frozenset(
         {
             "beacon",
@@ -656,7 +661,10 @@ class CausalityScorer(DimensionScorer):
         """
         found = bounded_list()
         seen = bounded_set()
+        eligible_formats = self._EMAIL_TRACE_FORMATS.get(event_type)
         for format_name, record_list in records.items():
+            if eligible_formats is not None and format_name not in eligible_formats:
+                continue
             for record in record_list:
                 if record_identity(record) in seen:
                     continue

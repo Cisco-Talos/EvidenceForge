@@ -721,6 +721,81 @@ def test_smb_client_file_identity_uses_render_clock_and_retains_duplicates(tmp_p
     assert index.candidates(occurrence, expected, fields, "point") == [records[0], records[2]]
 
 
+@pytest.mark.parametrize(
+    "fmt,timing", [("ecar", "point"), ("cisco_asa", "point"), ("cisco_asa", "interval")]
+)
+@pytest.mark.parametrize("memory_bytes", [1, 1024 * 1024])
+def test_source_port_candidate_pruning_preserves_native_matches_and_counts(
+    tmp_path: Path, fmt: str, timing: str, memory_bytes: int
+) -> None:
+    from evidenceforge.evaluation.storage import EvaluationWorkspace, evaluation_workspace
+    from evidenceforge.events.ground_truth_occurrence import (
+        GroundTruthOccurrence,
+        GroundTruthSourceExpectation,
+    )
+
+    scenario = _scenario(tmp_path, [])
+    at = scenario.time_window.start
+    occurrence = GroundTruthOccurrence(
+        occurrence_id="transport",
+        action_id="action",
+        intent_id="intent",
+        storyline_id="story",
+        section="storyline",
+        kind="connection",
+        time=at,
+        facts={"network": {"closed_at": (at + timedelta(seconds=10)).isoformat()}},
+    )
+    expectation = GroundTruthSourceExpectation(
+        expectation_id="transport",
+        source_instance=fmt + ":ws01",
+        source_host="WS01",
+        family=fmt,
+        format=fmt,
+        role="source_endpoint",
+        phase="connection",
+        expected="absent" if timing == "interval" else "present",
+        expected_time=at,
+        timing_tolerance_seconds=2,
+    )
+    selector = {"src_port": 443}
+    records = [
+        ParsedRecord(
+            source_format=fmt,
+            raw="",
+            source_host="WS01",
+            line_number=line,
+            timestamp=at + timedelta(seconds=seconds),
+            fields={"src_port": port, "uid": "exact-id" if line == 7 else None},
+        )
+        for line, (port, seconds) in enumerate(
+            [(8443, 0), (443, 0), ("0x1BB", 0), ("0443", 0), (None, 0), (443, 10), (443, 60)],
+            1,
+        )
+    ]
+    workspace = EvaluationWorkspace(memory_bytes, tmp_path)
+    try:
+        with evaluation_workspace(workspace):
+            index = _RecordIndex({fmt: records}, scenario)
+            all_candidates = index.candidates(occurrence, expectation, selector, timing)
+            port_candidates = index.candidates(
+                occurrence, expectation, selector, timing, source_port=443
+            )
+            matches = [record for record in all_candidates if _fields_match(record, selector)]
+            exact_identity_candidates = index.candidates(
+                occurrence, expectation, {**selector, "uid": "exact-id"}, timing, source_port=443
+            )
+
+            assert len(all_candidates) == (6 if timing == "interval" else 5)
+            expected_lines = [2, 3, 4, 6] if timing == "interval" else [2, 3, 4]
+            assert [record.line_number for record in port_candidates] == expected_lines
+            assert [record.line_number for record in matches] == expected_lines
+            assert [record.line_number for record in exact_identity_candidates] == [7]
+            assert workspace.spilled == (memory_bytes == 1)
+    finally:
+        workspace.close()
+
+
 def test_ecar_open_timing_witness_uses_the_opener(tmp_path: Path) -> None:
     from dataclasses import replace
 

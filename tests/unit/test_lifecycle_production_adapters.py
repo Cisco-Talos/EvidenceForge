@@ -6,6 +6,7 @@
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
+from unittest.mock import patch
 
 import pytest
 
@@ -130,6 +131,49 @@ def test_closed_transport_publication_is_exact_temporal_and_idempotent() -> None
     assert census.transport_entries == 1
     assert census.transport_session_bindings == 1
     assert census.active_transport_session_bindings == 0
+
+
+def test_fresh_unbound_transport_commit_reuses_the_locked_subject() -> None:
+    registry = LifecycleRegistry(shard_count=8)
+    ordinary = LifecycleRegistry(shard_count=8)
+    adapter = LifecycleProductionAdapter(registry)
+    plan = closed_transport_publication_plan(
+        transaction=_transaction(),
+        authority_hostname="CLIENT-01",
+        src_hostname="CLIENT-01",
+        dst_hostname="SERVER-01",
+    )
+    token = adapter.prepare_closed_transport_publication(plan)
+    request = token.request
+    ordinary.register_transport(
+        request.identity,
+        action_id=request.start_action_id,
+        transition_id=request.start_transition_id,
+        transition_ordinal=request.start_transition_ordinal,
+    )
+    ticket = ordinary.request_close(request.barrier, ticket_id=request.ticket_id)
+    expected = ordinary.close(ticket.ticket_id)
+
+    partition = lifecycle_registry_module._LifecyclePartition
+    with adapter.claimed_closed_transport_publication(token) as claimed:
+        with patch.object(
+            partition, "_locked_subject", autospec=True, side_effect=partition._locked_subject
+        ) as locked_subject:
+            receipt = claimed.commit_no_fail()
+
+    assert receipt.transport == expected
+    for transition in receipt.transport.transitions:
+        assert registry.transition(transition.transition_id) == transition
+        assert ordinary.transition(transition.transition_id) == transition
+    assert registry.close_barrier(request.barrier.barrier_id) == request.barrier
+    assert registry.closure_ticket(ticket.ticket_id) == ticket
+    assert adapter.authenticates_closed_transport_publication_receipt(receipt, plan=plan)
+
+    retry_token = adapter.prepare_closed_transport_publication(plan)
+    with adapter.claimed_closed_transport_publication(retry_token) as claimed:
+        assert claimed.commit_no_fail() == receipt
+
+    assert locked_subject.call_count == 1
 
 
 def test_transport_preflight_rejection_leaves_no_partial_registry_state() -> None:

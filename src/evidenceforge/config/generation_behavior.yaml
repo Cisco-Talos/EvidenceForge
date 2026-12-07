@@ -1,7 +1,7 @@
 schema_version: '1.0'
-current_revision: 642
+current_revision: 643
 history_start_revision: 1
-behavior_surface_sha256: f4622d4a5500b9010c621fab20341cc38c1ca9d04f16cd8828430e0c6c5c5921
+behavior_surface_sha256: c56afe18c095412cf20dedb1d2632d3e862b98ca84817e039d8c46744f2eee92
 changes:
 - revision: 1
   id: initial-generation-behavior-contract
@@ -7378,3 +7378,11 @@ changes:
   formats: []
   summary: Schedule overnight and site-local shifts by their start day, resolve explicit Windows
     short domain names, and attribute workstation proxy requests to their initiating session.
+- revision: 643
+  id: lifecycle-close-entry-reuse
+  impact: none
+  domains:
+  - connection-lifecycle
+  formats: []
+  summary: Reuse the locked entry through a fresh unbound transport's close request and terminal
+    close. Apply the existing validation, route updates, and receipt construction.

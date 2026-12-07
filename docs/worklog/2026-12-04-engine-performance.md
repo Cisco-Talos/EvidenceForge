@@ -475,3 +475,160 @@ commit's validation and lock acquisition, transport insertion and close,
 route updates, and receipt construction before selecting a change. Keep
 single-use admission, the canonical transition sequence, retry behavior,
 and exact checkpoint output.
+
+### Direct lifecycle commit measurements
+
+The detailed timing run on `943cfdce` took 223.136 s and matched all 169
+deterministic files from the verified projection run. The temporary probe
+and raw measurements are in
+`.artifacts/performance/lifecycle-diagnostic-2026-12-04.sboSBM/`.
+Nested spans overlap.
+
+| Operation | Calls | Elapsed |
+| --- | ---: | ---: |
+| Network lifecycle materialization | 27,080 | 33.218 s |
+| Connection composite materialization | 27,080 | 25.003 s |
+| Claimed registry commit | 26,037 | 11.577 s |
+| Registry preparation across prepare and claim | 52,074 | 4.413 s |
+| Partition close request | 26,037 | 4.376 s |
+| Partition terminal close | 26,037 | 2.621 s |
+| Subject lock acquisition and identity check | 64,969 | 2.437 s |
+| Packed transport decode inside primitive commit | 234,438 | 1.929 s |
+| Expected close controls | 78,111 | 0.486 s |
+
+Of 26,037 registry commits, 26,002 were fresh unbound transports and 35 were
+fresh transports with a session binding. The optimization shares one
+locked transport entry for close request and terminal close in the common
+fresh unbound case. It also passes that authenticated entry to the
+existing transition and descendant checks, avoiding repeated packed-row
+lookups. The public close path and the prepared path share those checks and
+writes. The regression passed snapshot, transition, route, receipt, and
+retry comparisons on the original implementation, then failed because the
+fresh path acquired the subject twice. It passes with one acquisition.
+
+### Lifecycle close benchmark
+
+The uninstrumented candidate used the same frozen `iteration-test` input,
+Python interpreter, and 24-hour checkpoint cadence as the projection run
+on the research Mac. The candidate production patch has SHA-256
+`68b23f08045bf218ace7f7f43b85b5eea72520357a9e1d366458a58c8abce08a`.
+
+| Iteration-test run | Wall time | Process CPU | Peak sampled RSS |
+| --- | ---: | ---: | ---: |
+| Baseline at `943cfdce` | 216.647 s | 216.196 s | 633.4 MiB |
+| Lifecycle close entry reuse | 214.988 s | 214.397 s | 633.5 MiB |
+
+The observed wall reduction was 1.659 s (0.77%). A single pair leaves the
+repeatable speedup uncertain at this magnitude. Both uninterrupted bundles
+passed authoritative verification, with equal SHA-256 digests for all 169
+deterministic files, including 119 data files.
+
+The adapter fixture published 2,000 unique fresh unbound transports in
+each of five alternating baseline and candidate trials on the primary
+Mac with Python 3.12.12. With plans built before timing, median process
+CPU time for publication fell from 0.520 s to 0.444 s (14.7%). Every
+pair used less process CPU with the change. This measures registry
+publication on the narrow fixture.
+
+A separate candidate run saved a checkpoint after four simulated hours
+and resumed from it in a fresh process. The completed manifest records
+the hour-four cursor, exact classification and policy, and identical
+before and after behavior fingerprints. The resumed bundle passed
+authoritative verification and matched all 169 deterministic files from
+both uninterrupted runs. All 182 focused lifecycle, recovery, and
+generation behavior tests passed. Local timing and verification metadata
+are in `.artifacts/performance/lifecycle-optimization-2026-12-04.QDMu7G/`.
+
+## Evaluation scan optimizations
+
+The iteration-test benchmark reuses the immutable 140,418-record bundle
+from the evaluator baseline. The benchmark Mac verified its original
+manifest SHA-256 before staging the experiments. The evaluator code at
+the `89b3157a` control matches the evaluator code at `943cfdce`. Each
+variant uses a fresh Python 3.12.16 process and private scratch storage.
+Report comparisons exclude `evaluated_at` and workspace resource diagnostics.
+
+The untimed candidate census reconstructed the native requirements and
+counted their original time-window rows. Source-port selectors in eCAR
+and Cisco ASA accounted for 2,246,467 of 2,435,484 candidate visits in one
+pass. Only about 10,400 of those candidates shared the expected port. The
+ordered secondary buckets store record references through the spill
+workspace. Ground-truth matching still tests every predicate and reports
+the original candidate counts. Numeric port encodings share the existing
+integer comparison semantics.
+
+The email trace change checks source eligibility before iterating a record
+sequence. Across eight iteration-test email-message lookups it removes
+915,544 of 1,123,344 record visits, while preserving source order and the
+exact-identity lookup outside the normal time window. The isolated run
+passed report comparison and saved 14.373 s (12.54%). The four new ground
+truth tests and two email tests failed before their fixes. The combined
+focused ground-truth, causality, and storage suite passed 142 tests. The
+expanded six-case port test also passed, covering interval absences and
+the exact UID lookup outside the normal window, with and without spill.
+
+| Iteration-test at 256 MiB | Process wall | Saved vs. control | Peak sampled RSS | Peak allocated scratch |
+| --- | ---: | ---: | ---: | ---: |
+| Control | 114.616 s | — | 403.0 MiB | 256.8 MiB |
+| Source-port candidate index | 96.873 s | 17.743 s (15.48%) | 480.4 MiB | 256.0 MiB |
+| Email format selection | 100.243 s | 14.373 s (12.54%) | 482.0 MiB | 256.8 MiB |
+| Both changes | 79.329 s | 35.287 s (30.79%) | 480.6 MiB | 256.9 MiB |
+
+The latest control matched the preceding three-run median of 114.799 s.
+Each changed configuration has one timed run. The independent changes
+reduced Plausibility from 42.692 s to 22.838 s and Causality from 34.522 s
+to 17.533 s, respectively. All four runs passed at 98.2637/100 with equal
+reports. Scratch was cleaned up after each run. One earlier control also
+peaked at 484.1 MiB RSS, so the sample peaks do not establish a memory
+regression or a memory saving at this budget.
+
+Both changes at the 512 MiB budget took 74.091 s, saving another 5.238 s
+(6.60% relative to the combined 256 MiB run). Peak sampled RSS rose from
+480.6 MiB to 643.0 MiB. Both budgets still spilled and used about 257 MiB
+of peak allocated scratch. The higher budget produced the same report.
+Keep 256 MiB as the default. After the scan reductions, ingestion is the
+largest remaining iteration-test phase at 31.726 s, about 40% of wall
+time. Profile parsing, native validation, and spill insertion separately,
+and measure decode misses again before proposing a cache change.
+
+A disposable iteration-test checkout also replaced recursive size
+accounting with an iterative walk. At the same 256 MiB budget, the report
+and workspace resource counters matched the combined control. Parsing
+and ingestion fell from 31.726 s to 30.925 s, but total process time was
+79.299 s versus 79.329 s, a 0.030 s reduction (0.04%). This pair provides
+no material end-to-end win. The prototype stays out of the working branch.
+
+The iteration-test timing, phase, and report files are under
+`.artifacts/performance/evaluation-optimization-2026-12-04.OaKzUz/results/`.
+
+### Talus qualification bundle
+
+The retained 3.0.0 qualification bundle had 2,221,107 records and 237
+manifest entries. Its manifest SHA-256 was
+`ac5f23c2e6425d5273a260ab80b521ff11cb533d112b6a2483439ab81a163cdb`.
+Both variants ran sequentially on the research Mac at 256 MiB. The
+control and candidate matched the saved qualification report and passed
+at 96.9479/100. Both spilled and cleaned up scratch.
+
+| Talus at 256 MiB | Process wall | Ingestion | Plausibility | Causality | Peak sampled RSS | Peak allocated scratch |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Control | 1054.342 s | 655.608 s | 145.270 s | 206.098 s | 707.7 MiB | 3.610 GiB |
+| Both scan changes | 1061.607 s | 663.222 s | 144.425 s | 206.380 s | 708.2 MiB | 3.704 GiB |
+
+The candidate was 7.264 s slower (0.69%) in this pair. Talus has no authored
+email events, so the email filter has no work there. The observed ingestion
+increase of 7.614 s exceeded the 0.845 s Plausibility saving. The extra
+scratch was about 96 MiB. At this scale, prefer a port index that is built
+only when the expected candidate scan work warrants it. Benchmark that
+admission rule against both bundles. Ingestion consumed 62% of the Talus
+control and remains the larger opportunity. Timing and report data are in
+`.artifacts/performance/evaluation-optimization-2026-12-04.OaKzUz/talus-results/`.
+
+## December 7 branch sync
+
+Fast-forwarded `dev` and the performance branch to `31f44c91` before
+committing the measured lifecycle and evaluator changes. The upstream
+persona scheduling and Windows account domain changes own behavior
+revision 642. The behavior-exact lifecycle entry moves to revision 643
+with the combined generation surface digest. The earlier measurements
+describe the benchmarked patches on their original base.
