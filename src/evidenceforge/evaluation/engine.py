@@ -720,6 +720,10 @@ class EvaluationEngine:
         if workspace is not None:
             workspace.shared["parseability_scores"] = validation.scores()
             workspace.shared["valid_records"] = valid_records
+            workspace.shared["host_log_profile_counts"] = (
+                valid_records if malformed else records,
+                statistics.host_log_profile_counts,
+            )
         self.capacity = self.capacity.model_copy(update={"parsed_records": total_records})
 
         return records, source_counts

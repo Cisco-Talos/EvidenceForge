@@ -57,6 +57,9 @@ _FAILED_SYSLOG_PATTERNS = [
     "unauthorized access",
     "login failed",
 ]
+_ANOMALY_FORMATS_WITHOUT_EVENT_FILTER = frozenset(
+    {"zeek_conn", "web_access", "proxy_access", "syslog", "bash_history", "zsh_history"}
+)
 
 # Common application ports that are expected even if not in scenario services
 _COMMON_APP_PORTS = {
@@ -150,6 +153,9 @@ def detect_anomalies(
     priorities = {"windows_event_sysmon": 3, "windows_event_security": 2, "ecar": 1}
     preferred: dict[str, int] = {}
     for fmt, rows in records.items():
+        priority = priorities.get(fmt)
+        if priority is None:
+            continue
         for record in rows:
             if record.parse_errors or record_identity(record) in excluded_record_ids:
                 continue
@@ -160,10 +166,12 @@ def detect_anomalies(
                     or record.fields.get("Computer")
                     or ""
                 ).casefold()
-                preferred[host] = max(preferred.get(host, 0), priorities.get(fmt, 0))
+                preferred[host] = max(preferred.get(host, 0), priority)
 
     def eligible_records() -> Iterator[tuple[str, ParsedRecord]]:
         for fmt, rows in records.items():
+            if fmt not in priorities and fmt not in _ANOMALY_FORMATS_WITHOUT_EVENT_FILTER:
+                continue
             for record in rows:
                 if record.parse_errors or record_identity(record) in excluded_record_ids:
                     continue
@@ -258,14 +266,7 @@ def _anomaly_eligible(record: ParsedRecord, fmt: str) -> bool:
         return (
             record.fields.get("object") == "USER_SESSION" and record.fields.get("action") == "LOGIN"
         )
-    return fmt in {
-        "zeek_conn",
-        "web_access",
-        "proxy_access",
-        "syslog",
-        "bash_history",
-        "zsh_history",
-    }
+    return fmt in _ANOMALY_FORMATS_WITHOUT_EVENT_FILTER
 
 
 def _stable_record_sample(

@@ -247,6 +247,9 @@ class TimingScorer(DimensionScorer):
             "syslog": 0,
         }
         for fmt, rows in records.items():
+            rank = priorities.get(fmt)
+            if rank is None:
+                continue
             for record in rows:
                 if record.timestamp is None or _extract_username(record) not in accounts:
                     continue
@@ -254,7 +257,6 @@ class TimingScorer(DimensionScorer):
                 host = _extract_hostname(record)
                 if key is None or not host:
                     continue
-                rank = priorities.get(fmt, -1)
                 preferred[host] = max(preferred.get(host, -1), rank)
                 timestamp = record.timestamp
                 timestamp = timestamp if timestamp.tzinfo else timestamp.replace(tzinfo=UTC)

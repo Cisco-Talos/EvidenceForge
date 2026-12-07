@@ -31,6 +31,7 @@ Sub-scores (weights sum to 1.0):
   storyline_trace_coverage (0.10): All expected format-groups have traces.
 """
 
+import dataclasses
 import ipaddress
 import itertools
 import logging
@@ -84,6 +85,26 @@ from evidenceforge.models.scenario import Scenario
 from evidenceforge.utils.time import parse_duration
 
 logger = logging.getLogger(__name__)
+
+
+@dataclasses.dataclass(slots=True)
+class _CausalPair:
+    name: str
+    before_condition: dict[str, Any]
+    after_condition: dict[str, Any]
+    before_field: str | None
+    after_field: str | None
+    extra_match: str | None
+    message_contains: str | None
+    match_list: bool
+    exclude_ports: list[int]
+    exclude_accounts: list[str]
+    allow_missing_prior: bool
+    tolerance: float
+    earliest: MutableMapping[str, datetime] = dataclasses.field(default_factory=bounded_map)
+    total: int = 0
+    correct: int = 0
+    failures: list[str] = dataclasses.field(default_factory=list)
 
 
 class CausalityScorer(DimensionScorer):
@@ -319,7 +340,10 @@ class CausalityScorer(DimensionScorer):
         sub_scores = [s1, s2, s3, s4, s5, s6, s7, s8]
         dim_score = aggregate_sub_scores(sub_scores)
 
-        host_log_profile = _build_host_log_profile(records, vis, scenario)
+        workspace = current_workspace()
+        ingested = workspace.shared.get("host_log_profile_counts") if workspace else None
+        counts = ingested[1] if ingested is not None and records is ingested[0] else None
+        host_log_profile = _build_host_log_profile(records, vis, scenario, counts=counts)
 
         supplementary = {"host_log_profile": host_log_profile}
         return PillarScore(
@@ -2432,128 +2456,127 @@ class CausalityScorer(DimensionScorer):
         correct_pairs = 0
         failures: list[str] = []
 
+        pairs: list[_CausalPair] = []
+        before_by_format: dict[str, list[_CausalPair]] = defaultdict(list)
+        after_by_format: dict[str, list[_CausalPair]] = defaultdict(list)
         for rule in pairs_list:
-            before_fmt = rule["before"]["format"]
-            after_fmt = rule["after"]["format"]
-            before_cond = rule["before"].get("condition", {})
-            after_cond = rule["after"].get("condition", {})
-            match_fields = rule.get("match_fields", {})
-            before_field = match_fields.get("before")
-            after_field = match_fields.get("after")
-            extra_match = rule.get("extra_match")
-            msg_contains = rule.get("before", {}).get("message_contains")
-
-            before_records = records.get(before_fmt, [])
-            after_records = records.get(after_fmt, [])
-            if not before_records or not after_records:
+            before_source = rule["before"]
+            after_source = rule["after"]
+            before_fmt = before_source["format"]
+            after_fmt = after_source["format"]
+            if not records.get(before_fmt) or not records.get(after_fmt):
                 continue
+            match_fields = rule.get("match_fields", {})
+            pair = _CausalPair(
+                name=rule["name"],
+                before_condition=before_source.get("condition", {}),
+                after_condition=after_source.get("condition", {}),
+                before_field=match_fields.get("before"),
+                after_field=match_fields.get("after"),
+                extra_match=rule.get("extra_match"),
+                message_contains=before_source.get("message_contains"),
+                match_list=rule.get("match_mode") == "list_contains",
+                exclude_ports=rule.get("exclude_ports", []),
+                exclude_accounts=rule.get("exclude_accounts", []),
+                allow_missing_prior=bool(rule.get("allow_missing_prior", False)),
+                tolerance=rule.get("tolerance", 0.0),
+            )
+            pairs.append(pair)
+            before_by_format[before_fmt].append(pair)
+            after_by_format[after_fmt].append(pair)
 
-            match_mode = rule.get("match_mode", "exact")
-            exclude_ports = rule.get("exclude_ports", [])
-
-            before_index = bounded_map()
-
-            def retain_earliest(
-                key: str, record: ParsedRecord, index: MutableMapping[str, datetime] = before_index
-            ) -> None:
-                time = _normalize_ts(record.timestamp)
-                previous = index.get(key)
-                if previous is None or time < previous:
-                    index[key] = time
-
-            for rec in before_records:
+        # Read each source once per role. A complete prerequisite index is needed
+        # before scoring because input order does not guarantee timestamp order.
+        for fmt, source_pairs in before_by_format.items():
+            for rec in records[fmt]:
                 if rec.timestamp is None:
                     continue
-                if msg_contains:
-                    if msg_contains not in rec.fields.get("message", ""):
+                fields = rec.fields
+                time = _normalize_ts(rec.timestamp)
+                for pair in source_pairs:
+                    if pair.message_contains:
+                        if pair.message_contains not in fields.get("message", ""):
+                            continue
+                    elif not _condition_matches(pair.before_condition, fields):
                         continue
-                elif not _condition_matches(before_cond, rec.fields):
-                    continue
-                if before_field:
-                    key_val = rec.fields.get(before_field)
-                    if key_val:
-                        if match_mode == "list_contains" and isinstance(key_val, list):
-                            for item in key_val:
-                                idx_key = str(item)
-                                if extra_match:
-                                    idx_key = f"{idx_key}|{rec.fields.get(extra_match, '')}"
-                                retain_earliest(idx_key, rec)
-                        else:
-                            idx_key = str(key_val)
-                            if extra_match:
-                                idx_key = f"{idx_key}|{rec.fields.get(extra_match, '')}"
-                            retain_earliest(idx_key, rec)
+                    if not pair.before_field or not (key_value := fields.get(pair.before_field)):
+                        continue
+                    keys = (
+                        key_value
+                        if pair.match_list and isinstance(key_value, list)
+                        else (key_value,)
+                    )
+                    for key in keys:
+                        index_key = str(key)
+                        if pair.extra_match:
+                            index_key = f"{index_key}|{fields.get(pair.extra_match, '')}"
+                        previous = pair.earliest.get(index_key)
+                        if previous is None or time < previous:
+                            pair.earliest[index_key] = time
 
-            exclude_accounts = rule.get("exclude_accounts", [])
-            tolerance = rule.get("tolerance", 0.0)
-            allow_missing_prior = bool(rule.get("allow_missing_prior", False))
-            rule_total = 0
-            rule_correct = 0
-
-            for rec in after_records:
+        for fmt, source_pairs in after_by_format.items():
+            for rec in records[fmt]:
                 if rec.timestamp is None:
                     continue
-                if not _condition_matches(after_cond, rec.fields):
+                time = _normalize_ts(rec.timestamp)
+                if time <= grace_end:
                     continue
-                rec_ts = rec.timestamp
-                if rec_ts.tzinfo is None:
-                    rec_ts = rec_ts.replace(tzinfo=UTC)
-                if rec_ts <= grace_end:
-                    continue
-                if exclude_ports:
-                    resp_p = rec.fields.get("id.resp_p")
-                    if resp_p is not None:
+                fields = rec.fields
+                for pair in source_pairs:
+                    if not _condition_matches(pair.after_condition, fields):
+                        continue
+                    if pair.exclude_ports and (port := fields.get("id.resp_p")) is not None:
                         try:
-                            resp_p_int = int(resp_p)
+                            port_number = int(port)
                         except (TypeError, ValueError):
-                            resp_p_int = None
-                        if resp_p_int in exclude_ports:
+                            port_number = None
+                        if port_number in pair.exclude_ports:
                             continue
-                if exclude_accounts:
-                    subject = rec.fields.get("SubjectUserName") or rec.fields.get("principal")
-                    if isinstance(subject, str):
-                        normalized_subject = subject.upper()
-                        if any(
-                            isinstance(ea, str) and normalized_subject == ea.upper()
-                            for ea in exclude_accounts
-                        ) or subject.endswith("$"):
-                            continue
-                if after_field:
-                    key_val = rec.fields.get(after_field)
-                    if not key_val:
+                    if pair.exclude_accounts:
+                        subject = fields.get("SubjectUserName") or fields.get("principal")
+                        if isinstance(subject, str):
+                            normalized = subject.upper()
+                            if any(
+                                isinstance(account, str) and normalized == account.upper()
+                                for account in pair.exclude_accounts
+                            ) or subject.endswith("$"):
+                                continue
+                    if not pair.after_field or not (key_value := fields.get(pair.after_field)):
                         continue
-                    idx_key = str(key_val)
-                    if extra_match:
-                        idx_key = f"{idx_key}|{rec.fields.get(extra_match, '')}"
-                    earliest = before_index.get(idx_key)
+                    index_key = str(key_value)
+                    if pair.extra_match:
+                        index_key = f"{index_key}|{fields.get(pair.extra_match, '')}"
+                    earliest = pair.earliest.get(index_key)
                     if earliest is None:
                         continue
-                    rec_ts_norm = _normalize_ts(rec.timestamp)
-                    any_before_earlier = earliest <= rec_ts_norm
-                    if any_before_earlier:
-                        rule_total += 1
-                        rule_correct += 1
-                    elif allow_missing_prior:
+                    if earliest <= time:
+                        pair.total += 1
+                        pair.correct += 1
+                    elif pair.allow_missing_prior:
                         # Some rules use weak keys such as principal+host or destination IP.
                         # A later matching "before" record is not enough to prove the current
                         # after-record is inverted; it can be a continuing pre-window session,
                         # DNS cache hit, hosts-file lookup, or static infrastructure flow.
                         continue
                     else:
-                        rule_total += 1
-                        if len(failures) < 10:
-                            failures.append(
-                                f"Rule '{rule['name']}': after event at line "
+                        pair.total += 1
+                        if len(pair.failures) < 10:
+                            pair.failures.append(
+                                f"Rule '{pair.name}': after event at line "
                                 f"{rec.line_number} precedes all matching before events"
                             )
+            for pair in source_pairs:
+                pair.earliest = {}
 
-            if rule_total > 0 and tolerance > 0:
-                failure_rate = 1.0 - (rule_correct / rule_total)
-                if failure_rate <= tolerance:
-                    rule_correct = rule_total
-
-            total_pairs += rule_total
-            correct_pairs += rule_correct
+        # Preserve the rule order in the report even when rules share a scan.
+        for pair in pairs:
+            if pair.total > 0 and pair.tolerance > 0:
+                failure_rate = 1.0 - (pair.correct / pair.total)
+                if failure_rate <= pair.tolerance:
+                    pair.correct = pair.total
+            total_pairs += pair.total
+            correct_pairs += pair.correct
+            failures.extend(pair.failures[: 10 - len(failures)])
 
         remote_total, remote_correct, remote_failures = self._score_ecar_remote_auth_ordering(
             records.get("ecar", [])
@@ -3700,32 +3723,41 @@ class CausalityScorer(DimensionScorer):
 # --- Module-level helpers ---
 
 
+def _host_log_profile_hostname(
+    format_name: str, hostname: str | None, source_instance: str | None, vis: VisibilityModel
+) -> str | None:
+    if (
+        hostname is None
+        and format_name in {"macos_endpoint_security", "macos_unified_log"}
+        and source_instance is not None
+    ):
+        # Native rows carry no hostname. Attribute this informational
+        # inventory only through the known host directory provenance.
+        hostname = vis.resolve_hostname(source_instance)
+    return (vis.resolve_hostname(hostname) or hostname).lower() if hostname else None
+
+
 def _build_host_log_profile(
     records: RecordCorpus,
     vis: VisibilityModel,
     scenario: Scenario | None = None,
+    *,
+    counts: Mapping[str, Mapping[str, int]] | None = None,
 ) -> dict[str, dict]:
-    present: dict[str, set[str]] = defaultdict(set)
-    counts: dict[str, dict[str, int]] = defaultdict(lambda: defaultdict(int))
-
-    for format_name, record_list in records.items():
-        for rec in record_list:
-            hostname = _extract_hostname(rec)
-            if (
-                hostname is None
-                and format_name in {"macos_endpoint_security", "macos_unified_log"}
-                and rec.source_instance is not None
-            ):
-                # Native rows carry no hostname. Attribute this informational
-                # inventory only through the known host directory provenance.
-                hostname = vis.resolve_hostname(rec.source_instance)
-            if hostname:
-                h = (vis.resolve_hostname(hostname) or hostname).lower()
-                present[h].add(format_name)
-                counts[h][format_name] += 1
+    if counts is None:
+        observed: dict[str, dict[str, int]] = defaultdict(dict)
+        for format_name, record_list in records.items():
+            for record in record_list:
+                hostname = _host_log_profile_hostname(
+                    format_name, _extract_hostname(record), record.source_instance, vis
+                )
+                if hostname is not None:
+                    volumes = observed[hostname]
+                    volumes[format_name] = volumes.get(format_name, 0) + 1
+        counts = observed
 
     profile: dict[str, dict] = {}
-    all_hosts = set(present.keys())
+    all_hosts = set(counts)
     # vis._os_map contains both bare and FQDN keys for lookup flexibility;
     # resolve each to the canonical bare hostname before deduplicating.
     if hasattr(vis, "_os_map"):
@@ -3738,7 +3770,8 @@ def _build_host_log_profile(
         expected = set(vis.get_expected_formats(hostname))
         if not expected:
             continue
-        present_fmts = present.get(hostname, set())
+        volumes = counts.get(hostname, {})
+        present_fmts = volumes.keys()
         conditional = expected & {
             "bash_history",
             "zsh_history",
@@ -3753,7 +3786,7 @@ def _build_host_log_profile(
             "conditional_formats": sorted(conditional),
             "inactive_conditional_formats": sorted(conditional - present_fmts),
             "deployment_verified": vis.deployment_verified,
-            "volume_by_format": dict(counts.get(hostname, {})),
+            "volume_by_format": dict(volumes),
         }
 
     return profile

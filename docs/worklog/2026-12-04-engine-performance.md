@@ -691,3 +691,63 @@ scratch rose by about 16 MiB in this pair. Both runs spilled and cleaned
 up their scratch. Each bundle has one unprofiled before-and-after pair.
 Raw metrics, comparisons, and the ingestion profile are under
 `.artifacts/performance/ingestion-2026-12-07.664fz6/`.
+
+## December 7 evaluation scoring scans
+
+The scoring experiments start at `d36760b2`. The frozen iteration-test and
+Talus bundles retain their previous manifests, and the research Mac runs
+each variant in a fresh Python 3.12.16 process at 256 MiB. Lightweight
+entry-point timers on both Talus processes measure Causal Ordering,
+remote authentication, process-parent integrity, host log inventory, ground
+truth, anomaly detection, and System Process Regularity. No timer is
+installed in a record loop. Reports are compared after removing only
+the evaluation timestamp and workspace resource diagnostics.
+
+- Generic causal rules share one prerequisite pass and one dependent pass
+  per source format. They retain bounded earliest-time indexes, release the
+  indexes after each dependent source, and merge counts and bounded failure
+  samples in configured rule order. The Talus source counts and rule list
+  imply 8,390,079 original visits and 3,350,979 grouped visits.
+- The engine collects host log volumes during schema-valid ingestion.
+  Causality reuses those counts for the exact engine-owned corpus and
+  retains the full-scan path for direct calls. Known host aliases and the
+  macOS directory fallback use the same attribution as the full scan.
+- Anomaly detection and System Process Regularity reject unrelated formats
+  before iterating their records. Their two anomaly passes and one timing
+  pass avoid 2,000,892 Talus visits and 185,328 iteration-test visits,
+  based on source counts. These counts represent visits rather than
+  distinct records or measured cache misses.
+
+The 529-test evaluation suite passed, including in-memory and forced-spill
+causal-pair parity, preserved failure order and caps, host profile parity,
+source filtering, native validation, and scratch cleanup.
+
+On iteration-test, the preceding uninstrumented `d36760b2` result took
+77.134 s. The uninstrumented candidate took 69.492 s, a 7.643 s (9.91%)
+reduction, with an identical report and a passing score of 98.2637/100.
+Causality fell from 17.354 to 12.199 s, Plausibility from 22.768 to
+20.924 s, and Timing from 2.409 to 1.539 s. Ingestion went from 29.345
+to 29.577 s. Peak RSS and allocated scratch were close in this pair.
+The benchmarked production patch SHA-256 is
+`cdc8539d8b349191f25e9299e2b47e35e66a58149c506c56b15fcb94038dc768`.
+
+| Talus at 256 MiB | Control | Candidate |
+| --- | ---: | ---: |
+| Process wall | 994.124 s | 839.054 s |
+| Ingestion | 596.081 s | 587.324 s |
+| Causal Ordering | 173.320 s | 96.068 s |
+| Generic causal pairs and aggregation | 135.630 s | 58.771 s |
+| Host log inventory at scoring | 32.206 s | <0.001 s |
+| Anomaly detection | 88.335 s | 66.812 s |
+| System Process Regularity | 33.314 s | 21.441 s |
+| Peak sampled RSS | 703.8 MiB | 632.8 MiB |
+| Peak allocated scratch | 3.719 GiB | 3.719 GiB |
+
+The generic-pair span subtracts the unchanged remote-auth and
+process-parent checks from Causal Ordering. The full Talus wall saving
+was 155.071 s (15.60%) in this pair. Compared with the preceding
+uninstrumented 972.290 s run on the same control commit, the difference
+was 133.236 s (13.70%). The Talus reports matched and passed at
+96.9479/100 on 2,221,107 records. Both runs spilled and cleaned up
+scratch. Raw timings and reports are under
+`.artifacts/performance/scoring-scans-2026-12-07.tRBZHu/`.
