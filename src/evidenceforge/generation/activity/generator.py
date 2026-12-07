@@ -6413,6 +6413,10 @@ class ActivityGenerator:
             )
         return profile
 
+    def _host_netbios_domain(self, ad_domain: str) -> str:
+        """Use the resolved short name, with the legacy default for standalone generators."""
+        return getattr(self, "_netbios_domain", None) or (ad_domain or "CORP").split(".")[0].upper()
+
     def _build_host_context(self, system: System) -> HostContext:
         """Build a HostContext from a System model object.
 
@@ -6433,7 +6437,7 @@ class ActivityGenerator:
             fqdn=(hostname if "." in hostname else f"{hostname}.{ad_domain}")
             if ad_domain
             else hostname,
-            netbios_domain=ad_domain.split(".")[0].upper() if ad_domain else "CORP",
+            netbios_domain=self._host_netbios_domain(ad_domain),
             roles=list(system.roles),
         )
 
@@ -9434,7 +9438,7 @@ class ActivityGenerator:
             system_type="domain_controller",
             domain=ad_domain,
             fqdn=f"{dc_hostname}.{ad_domain}" if ad_domain else dc_hostname,
-            netbios_domain=ad_domain.split(".")[0].upper() if ad_domain else "CORP",
+            netbios_domain=self._host_netbios_domain(ad_domain),
         )
 
     def _proxy_fqdn(self, proxy_sys: "System") -> str:
@@ -9463,6 +9467,7 @@ class ActivityGenerator:
         cache_result: str,
         hostname: str | None = None,
         time: datetime | None = None,
+        client_pid: int = -1,
     ) -> str:
         """Return the source-native authenticated proxy username for a client request."""
         if source_system is None or cache_result.upper() == "AUTH_REQUIRED":
@@ -9508,6 +9513,19 @@ class ActivityGenerator:
             return ""
 
         assigned_user = getattr(source_system, "assigned_user", None)
+        owner_logon_id = None
+        if (
+            client_pid > 0
+            and time is not None
+            and not _is_machine_context_proxy_user_agent(user_agent)
+        ):
+            owner = self.state_manager.get_process_identity_at(
+                source_system.hostname, client_pid, time
+            )
+            if owner is None or not owner.logon_id:
+                return ""
+            assigned_user = owner.principal
+            owner_logon_id = owner.logon_id
         if not assigned_user or assigned_user in _SYSTEM_ACCOUNTS or assigned_user.endswith("$"):
             return ""
 
@@ -9524,6 +9542,7 @@ class ActivityGenerator:
             )
             has_active_user_session = any(
                 session.system == source_hostname
+                and (owner_logon_id is None or session.logon_id == owner_logon_id)
                 and session.logon_type in {2, 7, 10, 11}
                 and ensure_utc(session.start_time) <= current_time
                 for session in sessions_at_time
@@ -9532,7 +9551,7 @@ class ActivityGenerator:
                 return ""
 
             deadline = self._proxy_auth_session_deadlines.get((source_hostname, assigned_user))
-            if deadline is not None and ensure_utc(time) >= deadline:
+            if owner_logon_id is None and deadline is not None and current_time >= deadline:
                 newer_session_started = any(
                     session.system == source_hostname
                     and ensure_utc(session.start_time) > deadline
@@ -9729,6 +9748,7 @@ class ActivityGenerator:
         explicit_mode: bool = False,
         time: datetime | None = None,
         client_user_agent: str | None = None,
+        client_pid: int = -1,
     ) -> ProxyContext:
         """Build a proxy access context from the logical origin request."""
         rng = _get_rng()
@@ -9972,6 +9992,7 @@ class ActivityGenerator:
                 cache_result=cache_result,
                 hostname=proxy_hostname,
                 time=time,
+                client_pid=client_pid,
             ),
             method=proxy_method,
             url=url,

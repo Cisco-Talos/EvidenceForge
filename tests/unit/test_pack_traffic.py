@@ -34,6 +34,7 @@ def _pack_runtime_harness(current_hour: datetime) -> tuple[BaselineMixin, Simple
     )
     harness.scenario = SimpleNamespace(
         name="pack-process-ownership",
+        personas=[],
         environment=SimpleNamespace(systems=[]),
     )
     harness.start_time = current_hour
@@ -322,3 +323,63 @@ def test_no_pack_groups_do_not_enter_pack_process_resolution() -> None:
 
     harness.world_planner.ensure_connection_process.assert_not_called()
     harness.activity_generator.generate_connection.assert_not_called()
+
+
+def test_overnight_persona_supplies_missing_pack_cadence_in_local_timezone() -> None:
+    from evidenceforge.models.scenario import Persona
+
+    # Saturday 02:00 in Tokyo still belongs to the Friday shift.
+    at = datetime(2026, 8, 7, 17, tzinfo=UTC)
+    harness, session = _pack_runtime_harness(at)
+    persona = Persona(
+        name="custom:night",
+        description="Night shift",
+        work_hours="22:00-06:00",
+        work_timezone="Asia/Tokyo",
+        work_days=["fri"],
+    )
+    harness.scenario.personas = [persona]
+    user = SimpleNamespace(username=session.username, persona=persona.name)
+    system = SimpleNamespace(hostname=session.system, ip="10.77.30.21", type="workstation")
+    connection = {
+        "role": "_external",
+        "port": 8443,
+        "proto": "tcp",
+        "service": "ssl",
+        "weight": 1,
+        "dns_tags": ["custom:updates"],
+    }
+    # Test each group independently so weighted allocation cannot hide a bad gate.
+    for group_id, cadence, expected in [
+        ("inherit", None, 1),
+        (
+            "saturday",
+            {
+                "pattern": "weighted",
+                "days": ["sat"],
+                "windows": [{"start": "02:00", "end": "03:00"}],
+            },
+            1,
+        ),
+        (
+            "friday",
+            {
+                "pattern": "weighted",
+                "days": ["fri"],
+                "windows": [{"start": "02:00", "end": "03:00"}],
+            },
+            0,
+        ),
+    ]:
+        harness.activity_generator.generate_connection.reset_mock()
+        harness._generate_pack_persona_traffic(
+            current_hour=at,
+            system=system,
+            user_obj=user,
+            groups=[{"id": group_id, "cadence": cadence, "outbound": [connection]}],
+            os_cat="windows",
+            count_range=(1, 1),
+            planned_logoffs=None,
+            use_server_admin_persona=False,
+        )
+        assert harness.activity_generator.generate_connection.call_count == expected

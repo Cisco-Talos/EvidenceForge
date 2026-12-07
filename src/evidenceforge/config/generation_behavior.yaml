@@ -1,7 +1,7 @@
 schema_version: '1.0'
-current_revision: 641
+current_revision: 642
 history_start_revision: 1
-behavior_surface_sha256: 3a9c22717b7daef2e289474e468c64f537a75da86031de0873cfd265ad78b614
+behavior_surface_sha256: f4622d4a5500b9010c621fab20341cc38c1ca9d04f16cd8828430e0c6c5c5921
 changes:
 - revision: 1
   id: initial-generation-behavior-contract
@@ -7368,3 +7368,13 @@ changes:
   formats: []
   summary: Reuse clock inputs within endpoint intervals and sensor observations, and finalize each
     target during the source planning pass. Preserve logical clock operations and source timestamps.
+- revision: 642
+  id: persona-shift-calendars-and-account-domains
+  impact: material
+  domains:
+  - baseline-scheduling
+  - windows-account-naming
+  - proxy-attribution
+  formats: []
+  summary: Schedule overnight and site-local shifts by their start day, resolve explicit Windows
+    short domain names, and attribute workstation proxy requests to their initiating session.

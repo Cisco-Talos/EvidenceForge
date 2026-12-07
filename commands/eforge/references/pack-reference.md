@@ -338,7 +338,9 @@ Fields:
 - `name`: local persona ID.
 - `description`: concise role description.
 - `typical_activities`: behavioral documentation used by authoring and ground truth.
-- `work_hours`: accepted EvidenceForge work-hours description.
+- `work_hours` accepts daytime and overnight ranges such as `"22:00-06:00"` and optional lunch.
+- `work_timezone` optionally selects the IANA timezone for the shift and persona traffic cadence.
+- `work_days` optionally selects shift start days, for example `[fri, sat]`.
 - `application_usage`: human-facing description; application-catalog `personas` is authoritative
   for process eligibility.
 - `risk_profile`: `low`, `medium`, or `high`.
@@ -608,8 +610,9 @@ persona session produces no activity; do not broaden eligibility merely to silen
 
 ## Structured cadence
 
-Omitting `cadence` preserves the existing default: weighted stochastic persona traffic on weekdays
-from 07:00 through 20:00 in scenario-local time.
+Omitting `cadence` uses weighted traffic. The traditional window is weekdays 07:00–20:00.
+An overnight persona or one with explicit `work_days` or `work_timezone` supplies its own
+shift window and start days instead.
 
 All explicit cadence variants accept:
 
@@ -617,7 +620,7 @@ All explicit cadence variants accept:
 - `days`: optional list from `mon`, `tue`, `wed`, `thu`, `fri`, `sat`, `sun`; default weekdays.
 - `windows`: optional list of `{start: "HH:MM", end: "HH:MM"}`; default 07:00–20:00.
 
-Windows use the scenario's local timezone. A cross-midnight window is supported and belongs to its
+Windows use the persona's `work_timezone` when set, otherwise the scenario default. A cross-midnight window is supported and belongs to its
 starting day. Window start and end must differ.
 
 ### Weighted cadence

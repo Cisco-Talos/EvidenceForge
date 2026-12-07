@@ -45,9 +45,11 @@ from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from time import perf_counter_ns
 from typing import TYPE_CHECKING, Any, Literal
+from zoneinfo import ZoneInfo
 
 from evidenceforge.config import get_activity_directory
 from evidenceforge.config.overlay import load_with_overlay, merge_keyed_list
+from evidenceforge.config.work_schedule import WEEKDAYS
 from evidenceforge.events.lifecycle import SessionEndPlan
 from evidenceforge.generation.actions import (
     BrowserSessionActionBundle,
@@ -173,7 +175,7 @@ from evidenceforge.models.scenario import (
 )
 from evidenceforge.models.state import ActiveSession
 from evidenceforge.utils.rng import _get_rng, _stable_seed
-from evidenceforge.utils.time import ensure_utc
+from evidenceforge.utils.time import ensure_utc, shift_weekday
 from evidenceforge.utils.timing import hawkes_timestamps
 
 if TYPE_CHECKING:
@@ -1400,9 +1402,6 @@ _DAY_OF_WEEK_MULTIPLIERS = {
     5: 0.08,  # Saturday: near-zero
     6: 0.05,  # Sunday: near-zero
 }
-
-# Personas that are active on weekends (IT operations, oncall)
-_WEEKEND_ACTIVE_PERSONAS = {"sysadmin", "security_analyst", "help_desk"}
 
 # Per-persona cluster configuration (legacy — used as fallback only)
 PERSONA_CLUSTER_CONFIG = {
@@ -4426,8 +4425,6 @@ class BaselineMixin:
             local_dt = current_hour.replace(tzinfo=UTC).astimezone(self._scenario_tz)
         else:
             local_dt = current_hour
-        local_weekday = local_dt.weekday()  # 0=Monday..6=Sunday
-        is_weekend = local_weekday >= 5
 
         # Pre-decide logoffs before scheduling this hour's user/system activity
         # so no dependent activity is timestamped after a visible 4634 for the
@@ -4448,8 +4445,6 @@ class BaselineMixin:
                 current_hour=current_hour,
                 enabled_users=enabled_users,
                 local_dt=local_dt,
-                local_weekday=local_weekday,
-                is_weekend=is_weekend,
                 planned_logoffs=planned_logoffs,
                 interleave_authored=emit_storylines
                 and any(
@@ -4494,8 +4489,6 @@ class BaselineMixin:
         current_hour: datetime,
         enabled_users: list,
         local_dt: datetime,
-        local_weekday: int,
-        is_weekend: bool,
         planned_logoffs: dict[tuple[str, str], float],
         interleave_authored: bool = False,
     ) -> None:
@@ -4511,19 +4504,21 @@ class BaselineMixin:
                 planned_logoffs,
             )
 
-            # Weekend filtering: skip non-IT personas on weekends
-            if is_weekend and persona:
-                persona_key = (persona.name or "").lower()
-                if persona_key not in _WEEKEND_ACTIVE_PERSONAS:
+            local = local_dt
+            if persona and persona.work_timezone:
+                local = ensure_utc(current_hour).astimezone(ZoneInfo(persona.work_timezone))
+            local_hour = local.hour
+            weekday = local.weekday()
+            if persona:
+                weekday = shift_weekday(weekday, local_hour, persona.effective_work_hours or {})
+                if not persona.allows_shift_day(weekday):
                     continue
-
-            local_hour = local_dt.hour
             num_events = self._calculate_events_for_hour(
                 user,
                 current_hour=local_hour,
                 persona=persona,
                 user_offsets=user_offsets,
-                weekday=local_weekday,
+                weekday=weekday,
             )
 
             if num_events > 0:
@@ -5287,8 +5282,6 @@ class BaselineMixin:
     ) -> None:
         """Generate outbound/internal affinity traffic from eligible interactive users."""
 
-        if not self._affinity_cadence_allows_hour(affinity, local_dt):
-            return
         endpoint = affinity.destination
         if endpoint is None:
             return
@@ -5297,6 +5290,19 @@ class BaselineMixin:
         )
         for user in self.scenario.environment.users:
             if not user.enabled or not self._affinity_audience_matches_user(affinity, user):
+                continue
+            persona = self._get_user_persona(user)
+            user_local = local_dt
+            if persona and persona.work_timezone:
+                user_local = ensure_utc(current_hour).astimezone(ZoneInfo(persona.work_timezone))
+            if (
+                persona
+                and persona.uses_shift_traffic_window
+                and affinity.cadence in (None, "business_hours")
+            ):
+                if not persona.shift_active_at(user_local):
+                    continue
+            elif not self._affinity_cadence_allows_hour(affinity, user_local):
                 continue
             system = self._affinity_user_system(user)
             if system is None:
@@ -8061,19 +8067,14 @@ class BaselineMixin:
 
             persona = self._get_user_persona(user)
             is_outside_work_hours = False
-            if persona and persona.work_hours_parsed:
-                # Use scenario-local time for work-hour checks, not UTC.
-                # Guard against naive datetimes (treat as UTC).
-                _local_hour = current_hour
-                if (
-                    hasattr(self, "_scenario_tz")
-                    and self._scenario_tz
-                    and current_hour.tzinfo is not None
-                ):
-                    _local_hour = current_hour.astimezone(self._scenario_tz)
-                is_outside_work_hours = _local_hour.hour not in persona.work_hours_parsed.get(
-                    "hours", range(24)
+            if persona and persona.effective_work_hours:
+                zone = (
+                    ZoneInfo(persona.work_timezone)
+                    if persona.work_timezone
+                    else getattr(self, "_scenario_tz", None)
                 )
+                local = ensure_utc(current_hour).astimezone(zone or UTC)
+                is_outside_work_hours = not persona.shift_active_at(local)
 
             for session in list(sessions):
                 # Never baseline-close a storyline-created session — the
@@ -8309,6 +8310,16 @@ class BaselineMixin:
         lunch = whp.get("lunch")
         peak_hours = whp.get("peak_hours") or []
 
+        h = float(hour) + 0.5
+        if end < start:
+            end += 24
+            # Use the copy of this clock hour nearest the middle of the shift.
+            if h < (start + end) / 2 - 12:
+                h += 24
+            if lunch:
+                lunch_start = lunch[0] + (24 if lunch[0] < start else 0)
+                lunch = (lunch_start, lunch_start + (lunch[1] - lunch[0]) % 24)
+
         if user_offsets:
             start += user_offsets.get("start_offset", 0)
             end += user_offsets.get("end_offset", 0)
@@ -8317,8 +8328,6 @@ class BaselineMixin:
                 lunch_dur_offset = user_offsets.get("lunch_duration_offset", 0)
                 lunch_end = lunch[1] + user_offsets.get("lunch_start_offset", 0) + lunch_dur_offset
                 lunch = (lunch_start, lunch_end)
-
-        h = float(hour) + 0.5
 
         # Compute intra-day multiplier from work-hour sigmoid model
         if h < start - 1.5:
@@ -8380,9 +8389,12 @@ class BaselineMixin:
             risk_mult = {"low": 0.7, "medium": 1.0, "high": 1.3}
             base_events = int(base_events * risk_mult.get(persona.risk_profile, 1.0))
 
-        if persona and persona.work_hours_parsed and current_hour is not None:
+        if persona and (parsed := persona.effective_work_hours) and current_hour is not None:
             multiplier = self._work_hour_multiplier(
-                current_hour, persona.work_hours_parsed, user_offsets, weekday=weekday
+                current_hour,
+                parsed,
+                user_offsets,
+                weekday=None if persona.work_days and weekday in (5, 6) else weekday,
             )
             base_events = int(base_events * multiplier)
 
@@ -9187,11 +9199,21 @@ class BaselineMixin:
         else:
             lock_prob = 0.20
 
-        if not (7 <= local_hour <= 19):
+        persona = self._get_user_persona(user)
+        lunch_hour = 12
+        if (
+            persona
+            and persona.uses_shift_traffic_window
+            and (parsed := persona.effective_work_hours)
+        ):
+            lunch = parsed.get("lunch")
+            lunch_hour = int(lunch[0]) if lunch else -1
+            if local_hour != lunch_hour and local_hour not in parsed["hours"]:
+                return
+        elif not 7 <= local_hour <= 19:
             return
 
-        # Lunch lock at hour 12
-        if local_hour == 12 and rng.random() < 0.85:
+        if local_hour == lunch_hour and rng.random() < 0.85:
             lock_t = current_hour + timedelta(
                 minutes=rng.randint(0, 15),
                 seconds=rng.randint(0, 59),
@@ -10939,7 +10961,16 @@ class BaselineMixin:
                 _pc_hi,
                 persona=persona,
             )
-            num_persona = rng.randint(_pc_lo, _pc_hi) if is_business and persona_conns else 0
+            persona_business = is_business
+            schedule = self._get_user_persona(user_obj)
+            if schedule and schedule.uses_shift_traffic_window and schedule.effective_work_hours:
+                local = (
+                    _local
+                    if not schedule.work_timezone
+                    else ensure_utc(current_hour).astimezone(ZoneInfo(schedule.work_timezone))
+                )
+                persona_business = schedule.shift_active_at(local)
+            num_persona = rng.randint(_pc_lo, _pc_hi) if persona_business and persona_conns else 0
             # Clamp timestamps to session lifetime within this hour
             session_start_sec = max(0.0, (session.start_time - current_hour).total_seconds())
             session_deadline = _session_activity_deadline(session, current_hour, planned_logoffs)
@@ -11258,6 +11289,31 @@ class BaselineMixin:
         )
         if not groups:
             return
+        persona = self._get_user_persona(user_obj)
+        zone = (
+            ZoneInfo(persona.work_timezone)
+            if persona and persona.work_timezone
+            else getattr(self, "_scenario_tz", None) or UTC
+        )
+        default_cadence = None
+        if (
+            persona
+            and persona.uses_shift_traffic_window
+            and (parsed := persona.effective_work_hours)
+        ):
+
+            def clock_text(hour: float) -> str:
+                minutes = round(hour * 60)
+                return f"{minutes // 60 % 24:02}:{minutes % 60:02}"
+
+            default_cadence = {
+                "days": [
+                    day for index, day in enumerate(WEEKDAYS) if persona.allows_shift_day(index)
+                ],
+                "windows": [
+                    {"start": clock_text(parsed["start"]), "end": clock_text(parsed["end"])}
+                ],
+            }
         schedule_seed = (
             f"pack_traffic:{self.scenario.name}:{system.hostname}:"
             f"{user_obj.username}:{current_hour.isoformat()}"
@@ -11287,13 +11343,13 @@ class BaselineMixin:
         for group in groups:
             group_id = str(group["id"])
             group_rng = random.Random(_stable_seed(f"{schedule_seed}:{group_id}"))
-            cadence = group.get("cadence")
+            cadence = group.get("cadence") or default_cadence
             pattern = str((cadence or {}).get("pattern", "weighted"))
             event_times = scheduled_pack_event_times(
                 cadence=cadence,
                 scenario_start=self.start_time or current_hour,
                 current_hour=current_hour,
-                zone=getattr(self, "_scenario_tz", UTC),
+                zone=zone,
                 schedule_key=(
                     f"{self.scenario.name}:{system.hostname}:{user_obj.username}:{group_id}"
                 ),
@@ -11434,12 +11490,18 @@ class BaselineMixin:
             ):
                 continue
             if not cadence_allows_event_time(
-                group.get("cadence"),
+                group.get("cadence") or default_cadence,
                 event_time,
-                getattr(self, "_scenario_tz", UTC),
+                zone,
             ):
                 # Startup pacing may move an otherwise valid scheduled event.
                 # Never emit it after the authored local cadence window closes.
+                continue
+            if (
+                default_cadence
+                and not group.get("cadence")
+                and not persona.shift_active_at(ensure_utc(event_time).astimezone(zone))
+            ):
                 continue
             if not self._package_maintenance_connection_allowed(system, hostname, event_time):
                 continue

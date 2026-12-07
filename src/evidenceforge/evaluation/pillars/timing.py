@@ -63,7 +63,7 @@ from evidenceforge.evaluation.storage import (
 )
 from evidenceforge.evaluation.storyline import resolve_storyline
 from evidenceforge.models.scenario import Scenario
-from evidenceforge.utils.time import resolve_time_window
+from evidenceforge.utils.time import resolve_time_window, shift_weekday
 from evidenceforge.validation.schema import BUILTIN_ACCOUNTS
 
 logger = logging.getLogger(__name__)
@@ -326,38 +326,50 @@ class TimingScorer(DimensionScorer):
             scenario_tz = UTC
 
         start, end = resolve_time_window(scenario.time_window)
-        exposure: dict[tuple[int, int], float] = defaultdict(float)
-        cursor = start
-        while cursor < end:
-            local = cursor.astimezone(scenario_tz)
-            boundary = min(end, cursor.replace(second=0, microsecond=0) + timedelta(minutes=1))
-            exposure[local.weekday(), local.hour] += (boundary - cursor).total_seconds()
-            cursor = boundary
-        weekdays = {day for day, _hour in exposure}
         span_hours = (end - start).total_seconds() / 3600
-        if span_hours < 24 or len(weekdays) < 2:
+        if span_hours < 24:
             return SubScore(
                 name="Diurnal Pattern",
                 key="diurnal_pattern",
                 weight=0.20,
                 score=None,
                 skipped=True,
-                details=f"Collection spans {span_hours:.1f}h across {len(weekdays)} weekday(s)",
+                details=f"Collection spans {span_hours:.1f}h",
             )
 
+        exposures = {}
         user_scores = bounded_list()
         for username, persona in user_to_persona.items():
+            zone = ZoneInfo(persona.work_timezone) if persona.work_timezone else scenario_tz
+            if zone not in exposures:
+                exposure: dict[tuple[int, int], float] = defaultdict(float)
+                cursor = start
+                while cursor < end:
+                    local = cursor.astimezone(zone)
+                    boundary = min(
+                        end, cursor.replace(second=0, microsecond=0) + timedelta(minutes=1)
+                    )
+                    exposure[local.weekday(), local.hour] += (boundary - cursor).total_seconds()
+                    cursor = boundary
+                exposures[zone] = exposure
+            exposure = exposures[zone]
             observed: dict[tuple[int, int], int] = defaultdict(int)
             for ts in user_events.get(username, ()):
                 if start <= ts < end:
-                    local_ts = ts.astimezone(scenario_tz)
+                    local_ts = ts.astimezone(zone)
                     observed[local_ts.weekday(), local_ts.hour] += 1
             total = sum(observed.values())
             if total < 30:
                 continue
 
-            hours = (persona.work_hours_parsed or {}).get("hours") or range(8, 18)
-            work = {(day, hour) for day in range(5) for hour in hours}
+            parsed = persona.effective_work_hours or {}
+            hours = parsed.get("hours") or range(8, 18)
+            work = {
+                (day, hour)
+                for day in range(7)
+                for hour in hours
+                if persona.allows_shift_day(shift_weekday(day, hour, parsed))
+            }
             if not (work & exposure.keys()) or not (exposure.keys() - work):
                 continue
             work_rate = 0.85 / len(work)

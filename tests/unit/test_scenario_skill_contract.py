@@ -113,6 +113,7 @@ ENVIRONMENT_REFERENCE_BY_FIELD = {
             "description",
             "timezone",
             "domain",
+            "netbios_domain",
             "users",
             "systems",
             "network_identities",

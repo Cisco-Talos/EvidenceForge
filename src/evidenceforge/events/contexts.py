@@ -65,7 +65,7 @@ class HostContext:
     system_type: str  # "workstation" | "server" | "domain_controller"
     domain: str = ""
     fqdn: str = ""  # Precomputed: hostname.domain (Windows Computer field)
-    netbios_domain: str = ""  # Precomputed: domain.split('.')[0].upper()
+    netbios_domain: str = ""  # Resolved Windows short account domain
     roles: list[str] = field(default_factory=list)  # Scenario roles: web_server, dns_server, etc.
 
 

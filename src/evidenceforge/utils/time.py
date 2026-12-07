@@ -26,6 +26,7 @@ import fnmatch
 import math
 import re
 from datetime import UTC, datetime, timedelta
+from typing import Any
 
 import pytz
 
@@ -244,38 +245,30 @@ def parse_work_hours(work_hours_str: str) -> dict:
     start = _parse_time_to_hour(start_time_str)
     end = _parse_time_to_hour(end_time_str)
 
-    # Generate list of active hours (integer hours only, excluding lunch)
-    # If end time has fractional part (e.g., 5:30pm = 17.5), include that hour
-    hours = []
-    current_hour = int(start)
-    end_hour_inclusive = int(end) if end == int(end) else int(end) + 1
+    return work_hour_distribution(start, end, lunch_start, lunch_end)
 
-    while current_hour < end_hour_inclusive:
-        # Exclude lunch hours (use ceiling for lunch_end to exclude partial overlaps)
-        if lunch_start is not None and lunch_end is not None:
-            lunch_end_ceil = int(lunch_end) if lunch_end == int(lunch_end) else int(lunch_end) + 1
-            if not (int(lunch_start) <= current_hour < lunch_end_ceil):
-                hours.append(current_hour)
-        else:
-            hours.append(current_hour)
-        current_hour += 1
 
-    # Calculate peak hours (2-3 hours after start, 2-3 hours before end, exclude lunch)
+def work_hour_distribution(
+    start: float, end: float, lunch_start: float | None, lunch_end: float | None
+) -> dict[str, Any]:
+    """Build local clock-hour buckets from shift endpoints."""
+    linear_end = end + 24 if end < start else end
+
+    def clock_hours(first: float, last: float) -> list[int]:
+        # A nearly 24-hour fractional shift may touch the same hour on both days.
+        first_hour = int(first)
+        return [hour % 24 for hour in range(first_hour, min(math.ceil(last), first_hour + 24))]
+
+    lunch_hours = []
+    if lunch_start is not None and lunch_end is not None:
+        linear_lunch_end = lunch_end + 24 if lunch_end < lunch_start else lunch_end
+        lunch_hours = clock_hours(lunch_start, linear_lunch_end)
+    hours = [hour for hour in clock_hours(start, linear_end) if hour not in lunch_hours]
     peak_hours = []
-
-    # Morning peak: 2-3 hours after start
-    morning_peak_start = int(start) + 1
-    morning_peak_end = int(start) + 3
-    for hour in range(morning_peak_start, morning_peak_end):
-        if hour in hours:
-            peak_hours.append(hour)
-
-    # Afternoon peak: 2-3 hours before end
-    afternoon_peak_start = int(end) - 3
-    afternoon_peak_end = int(end) - 1
-    for hour in range(afternoon_peak_start, afternoon_peak_end):
-        if hour in hours and hour not in peak_hours:
-            peak_hours.append(hour)
+    for hour in (int(start) + 1, int(start) + 2, int(linear_end) - 3, int(linear_end) - 2):
+        clock_hour = hour % 24
+        if clock_hour in hours and clock_hour not in peak_hours:
+            peak_hours.append(clock_hour)
 
     return {
         "start": start,
@@ -284,6 +277,13 @@ def parse_work_hours(work_hours_str: str) -> dict:
         "hours": hours,
         "peak_hours": peak_hours,
     }
+
+
+def shift_weekday(weekday: int, hour: int, parsed: dict[str, Any]) -> int:
+    """Return the start weekday for an hourly shift bucket, including the portion after midnight."""
+    if parsed.get("end", 24) < parsed.get("start", 0) and hour < math.ceil(parsed["end"]):
+        return (weekday - 1) % 7
+    return weekday
 
 
 def _parse_time_to_hour(time_str: str) -> float:
@@ -324,8 +324,10 @@ def _parse_time_to_hour(time_str: str) -> float:
         raise ValueError(f"Invalid time format: {time_str}") from e
 
     # Validate ranges
-    if hour < 1 or hour > 12:
+    if (is_am or is_pm) and not 1 <= hour <= 12:
         raise ValueError(f"Hour must be 1-12, got {hour}")
+    if not 0 <= hour <= 23:
+        raise ValueError(f"Hour must be 0-23, got {hour}")
     if minutes < 0 or minutes > 59:
         raise ValueError(f"Minutes must be 0-59, got {minutes}")
 

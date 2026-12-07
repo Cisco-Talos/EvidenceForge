@@ -394,6 +394,7 @@ class ProxyTransactionExecutor(Protocol):
         explicit_mode: bool = False,
         time: datetime | None = None,
         client_user_agent: str | None = None,
+        client_pid: int = -1,
     ) -> ProxyContext:
         """Build proxy context for a logical origin request."""
         ...
@@ -637,6 +638,7 @@ class ProxyTransactionActionBundle:
             explicit_mode=True,
             time=request.time,
             client_user_agent=client_user_agent,
+            client_pid=request.pid,
         )
         if proxy_context.method == "CONNECT" and proxy_context.status_code >= 400:
             proxy_context = self._shape_failed_connect(proxy_context)

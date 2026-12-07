@@ -33,6 +33,7 @@ from pydantic import (
 
 from evidenceforge.config.compatibility import stable_config_id, warn_legacy_config
 from evidenceforge.config.public_dns_templates import validate_public_dns_answer_template
+from evidenceforge.config.work_schedule import PersonaScheduleFields
 from evidenceforge.events.content_identity import FileAccessMode, is_local_file_open_path
 from evidenceforge.events.macos_entitlements import NativeEntitlementValue
 from evidenceforge.events.process_outcome import PosixProcessExit
@@ -1157,7 +1158,7 @@ class ApplicationCatalogConfig(BaseModel, extra="forbid"):
 # --- Persona ---
 
 
-class PersonaEntry(BaseModel, extra="forbid"):
+class PersonaEntry(PersonaScheduleFields, extra="forbid"):
     """A single persona definition."""
 
     name: str

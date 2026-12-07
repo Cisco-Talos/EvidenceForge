@@ -178,7 +178,8 @@ does not guess a process from a port or select a destination through a broad tag
 Every named application connection must have a traffic consumer; otherwise validation rejects it
 as inert.
 
-Traffic supports `weighted`, `periodic`, and `burst` cadence in the scenario's local timezone.
+Traffic supports `weighted`, `periodic`, and `burst` cadence in the persona's `work_timezone`
+or the scenario default timezone.
 Cadence changes deterministic generation timing; it is not documentation-only. Low-level
 `outbound` entries are reserved for legitimate processless/system traffic. Discover the stable,
 packaged-only inventories allowed by the public schema with:
@@ -368,3 +369,11 @@ still require `--scenario`.
 
 Literal OOB hosts always require a fresh matching `--oob-host` on validate, resolve, or generate.
 Neither a pack nor a previously resolved document grants that authorization.
+
+
+### Persona shift schedules
+
+A `persona_catalog` entry uses the scenario persona fields. For example, set
+`work_hours: "22:00-06:00"`, `work_days: [fri, sat]` and `work_timezone: Europe/Paris`
+for two overnight shifts beginning on Friday and Saturday local time. Traffic cadence
+windows for that persona use the same clock. See [work hours](scenario-reference.md#work-hours-format).

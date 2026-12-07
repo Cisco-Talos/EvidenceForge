@@ -24,9 +24,9 @@
 
 from evidenceforge.generation.engine.baseline import (
     _DAY_OF_WEEK_MULTIPLIERS,
-    _WEEKEND_ACTIVE_PERSONAS,
     BaselineMixin,
 )
+from evidenceforge.models.scenario import Persona
 
 
 class TestDayOfWeekMultipliers:
@@ -87,14 +87,9 @@ class TestWorkHourMultiplierWithWeekday:
 
 
 class TestWeekendActivePersonas:
-    def test_sysadmin_active_on_weekends(self):
-        assert "sysadmin" in _WEEKEND_ACTIVE_PERSONAS
-
-    def test_security_analyst_active_on_weekends(self):
-        assert "security_analyst" in _WEEKEND_ACTIVE_PERSONAS
-
-    def test_developer_not_active_on_weekends(self):
-        assert "developer" not in _WEEKEND_ACTIVE_PERSONAS
-
-    def test_executive_not_active_on_weekends(self):
-        assert "executive" not in _WEEKEND_ACTIVE_PERSONAS
+    def test_default_weekend_eligibility(self):
+        for name in ("sysadmin", "security_analyst", "help_desk", "developer", "executive"):
+            persona = Persona(name=name, description=name)
+            expected = name in ("sysadmin", "security_analyst", "help_desk")
+            assert persona.allows_shift_day(5) == expected
+            assert persona.allows_shift_day(6) == expected

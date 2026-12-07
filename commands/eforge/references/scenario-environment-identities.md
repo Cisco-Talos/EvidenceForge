@@ -50,7 +50,9 @@ environment:
 ```
 
 The optional `domain` field under `environment` is an Active Directory FQDN. When absent, domain behavior may be
-inferred from the modeled topology and user email domains.
+inferred from the modeled topology and user email domains. Set `environment.netbios_domain`
+when Windows accounts use a different short prefix. It accepts up to 15 characters and is
+normalized to uppercase. The AD DNS domain supplies the host suffix and Kerberos realm.
 
 The required environment `description` is human context for the modeled organization and belongs
 in the attack-free briefing; it does not generate activity.
@@ -62,7 +64,11 @@ Top-level inline `personas` entries require `name` and `description`. Optional f
 (default `[]`), `risk_profile: low|medium|high` (default medium),
 `browsing_intensity: light|normal|heavy` (default normal), plus advanced `expanded_activities`,
 `work_hours_parsed`, and `activity_intensity`. Prefer a configured persona name unless the exercise
-needs scenario-local behavior.
+needs scenario-local behavior. A shift can cross midnight, including its lunch break.
+For example, use `work_hours: "22:00-06:00 (lunch 01:00-01:30)"`, optional
+`work_timezone: Europe/Paris`, and optional `work_days: [mon, tue, wed, thu, fri]`.
+A weekday selects the local **start** of the shift. Omit `work_timezone` when the hours
+are already expressed in the scenario default clock.
 
 The `timezone` object under `environment` supports `default` (default `UTC`) and optional
 `systems`, a mapping of

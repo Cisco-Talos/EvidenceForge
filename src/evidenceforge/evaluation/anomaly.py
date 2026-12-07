@@ -40,7 +40,7 @@ from evidenceforge.evaluation.storage import (
     current_workspace,
     record_identity,
 )
-from evidenceforge.models.scenario import Scenario
+from evidenceforge.models.scenario import Persona, Scenario
 from evidenceforge.utils.rng import _stable_seed
 
 # Failed operation indicators
@@ -289,20 +289,14 @@ def _stable_record_sample(
     return bounded_nsmallest(max_sample, records, key=_sample_key)
 
 
-def _build_persona_hours(scenario: Scenario) -> dict[str, list[int]]:
-    """Map username → list of work hours from persona."""
-    result: dict[str, list[int]] = {}
-    persona_map = {}
-    if scenario.personas:
-        persona_map = {p.name: p for p in scenario.personas}
-
-    for user in scenario.environment.users:
-        if user.persona and user.persona in persona_map:
-            persona = persona_map[user.persona]
-            if persona.work_hours_parsed:
-                result[user.username.lower()] = persona.work_hours_parsed.get("hours", [])
-
-    return result
+def _build_persona_hours(scenario: Scenario) -> dict[str, Persona]:
+    """Index each user's effective schedule for off-hours scoring."""
+    personas = {persona.name: persona for persona in scenario.personas or []}
+    return {
+        user.username.lower(): personas[user.persona]
+        for user in scenario.environment.users
+        if user.persona in personas
+    }
 
 
 def _build_service_ports(scenario: Scenario) -> set[int]:
@@ -366,7 +360,7 @@ def _extract_process_key(record: ParsedRecord, fmt: str) -> str | None:
 
 
 def _is_off_hours(
-    record: ParsedRecord, persona_hours: dict[str, list[int]], scenario_tz=None
+    record: ParsedRecord, persona_hours: dict[str, Persona], scenario_tz=None
 ) -> bool:
     """Check if event is in deep off-hours for the user.
 
@@ -381,16 +375,19 @@ def _is_off_hours(
     user = _extract_username(record)
     if not user or user not in persona_hours:
         return False
-    hours = persona_hours[user]
-    if not hours:
+    persona = persona_hours[user]
+    parsed = persona.effective_work_hours or {}
+    if not parsed.get("hours"):
         return False
     ts = record.timestamp
     if scenario_tz is not None:
         ts = ts.replace(tzinfo=scenario_tz) if ts.tzinfo is None else ts.astimezone(scenario_tz)
+    if persona.work_timezone:
+        ts = ts.astimezone(ZoneInfo(persona.work_timezone))
     local_hour = ts.hour
     # Only flag deep off-hours (midnight-5am) not covered by work hours
     deep_off_hours = {0, 1, 2, 3, 4, 5}
-    return local_hour in deep_off_hours and local_hour not in hours
+    return local_hour in deep_off_hours and not persona.shift_active_at(ts)
 
 
 def _is_failed_operation(

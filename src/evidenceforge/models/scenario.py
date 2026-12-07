@@ -51,6 +51,7 @@ from pydantic import (
 )
 
 from evidenceforge.config.compatibility import warn_legacy_config
+from evidenceforge.config.work_schedule import WEEKDAYS, PersonaScheduleFields
 from evidenceforge.models.http import HttpMultipartEntitySpec
 from evidenceforge.models.ids import IdsAlertAttachmentSpec
 from evidenceforge.models.routing import LinkTap, RoutingTopology
@@ -417,7 +418,7 @@ class IdentityConfig(BaseModel):
         return v
 
 
-class Persona(BaseModel):
+class Persona(PersonaScheduleFields):
     """Persona definition with optional LLM expansion fields.
 
     Phase 1: Basic string descriptions (typical_activities, work_hours)
@@ -463,6 +464,40 @@ class Persona(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
 
+    @property
+    def effective_work_hours(self) -> dict[str, Any] | None:
+        """Recover old empty overnight caches without rewriting a frozen scenario document."""
+        parsed = self.work_hours_parsed
+        if parsed and not parsed.get("hours") and parsed.get("start", 0) > parsed.get("end", 24):
+            from evidenceforge.utils.time import work_hour_distribution
+
+            lunch_start, lunch_end = parsed.get("lunch") or (None, None)
+            return work_hour_distribution(parsed["start"], parsed["end"], lunch_start, lunch_end)
+        return parsed
+
+    def allows_shift_day(self, weekday: int) -> bool:
+        """Return whether a shift may start on this local weekday."""
+        if self.work_days:
+            return WEEKDAYS[weekday] in self.work_days
+        return weekday < 5 or self.name.lower() in {"sysadmin", "security_analyst", "help_desk"}
+
+    def shift_active_at(self, local: datetime) -> bool:
+        """Test an already localized hour using the shift's start day and lunch buckets."""
+        from evidenceforge.utils.time import shift_weekday
+
+        parsed = self.effective_work_hours or {}
+        return local.hour in parsed.get("hours", ()) and self.allows_shift_day(
+            shift_weekday(local.weekday(), local.hour, parsed)
+        )
+
+    @property
+    def uses_shift_traffic_window(self) -> bool:
+        """Apply the persona window in place of the legacy daytime traffic default."""
+        hours = self.effective_work_hours or {}
+        return bool(
+            self.work_timezone or self.work_days or hours.get("start", 0) > hours.get("end", 24)
+        )
+
     @model_validator(mode="after")
     def parse_work_hours_on_load(self) -> "Persona":
         """Auto-populate work_hours_parsed if not provided.
@@ -475,7 +510,7 @@ class Persona(BaseModel):
                 from evidenceforge.utils.time import parse_work_hours
 
                 self.work_hours_parsed = parse_work_hours(self.work_hours)
-            except Exception:
+            except ValueError:
                 # If parsing fails, leave work_hours_parsed as None
                 # This maintains backward compatibility with invalid work_hours strings
                 pass
@@ -3671,6 +3706,23 @@ class Environment(BaseModel):
         "Used for Computer FQDNs in Windows events and domain name fields. "
         "Auto-inferred from user emails if not specified.",
     )
+    netbios_domain: str | None = Field(
+        default=None,
+        min_length=1,
+        max_length=15,
+        pattern=r"^[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?$",
+        exclude_if=lambda value: value is None,
+        description="Short Windows account domain. Defaults to the first AD DNS label.",
+    )
+
+    @field_validator("netbios_domain")
+    @classmethod
+    def normalize_netbios_domain(cls, value: str | None) -> str | None:
+        """Normalize an authored short domain and reject all-numeric labels."""
+        if value is not None and value.isdecimal():
+            raise ValueError("netbios_domain must not consist entirely of digits")
+        return value.upper() if value else None
+
     users: list[User]
     systems: list[System]
     network_identities: list[NetworkIdentity] = Field(

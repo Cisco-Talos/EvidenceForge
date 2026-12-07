@@ -50,9 +50,9 @@ output preserves severity, field paths, messages, and suggestions. Preserve the 
 
 Those meanings apply after CLI parsing. Usage help or an unknown-option error with exit `2` means
 the invocation or CLI version is incompatible; it does not prove the scenario is invalid.
+A shift can continue past midnight on its start day's schedule. Windows account prefixes use the configured short domain independently of the AD DNS prefix.
 
-When storage is authored or implied, add `--show-storage` and read `/eforge:references:validation-storage`.
-That reference owns platform/path, filesystem, service, client-mapping and audit rules.
+For modeled storage, add `--show-storage` and read `/eforge:references:validation-storage` for platform/path, filesystem, service, client-mapping and audit rules.
 Keep local actor, SMB principal, and effective UID/GID distinct.
 
 Do not run `resolve` merely to validate. When composition or provenance diagnosis is needed, use

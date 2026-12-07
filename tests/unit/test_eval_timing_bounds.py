@@ -230,3 +230,25 @@ def test_process_reference_timing_is_scoped_to_actor_and_system() -> None:
     unrelated["events"][0]["process_ref"] = "worker"
     scenario = _make_scenario(storyline=[first, child, unrelated])
     assert TemporalRealismScorer()._score_attack_chain_timing(scenario).score == 100
+
+
+def test_diurnal_reference_uses_local_shift_start_day(monkeypatch: pytest.MonkeyPatch) -> None:
+    scenario = _make_scenario(work_hours="22:00-06:00")
+    scenario.personas[0].work_timezone = "Asia/Tokyo"
+    scenario.personas[0].work_days = ["fri"]
+    start = datetime(2026, 8, 7, 12, tzinfo=UTC)
+    scenario.time_window.start = start
+    scenario.time_window.duration = "48h"
+    probabilities = {}
+
+    def capture(observed: dict, reference: dict) -> float:
+        probabilities.update(reference)
+        assert (5, 2) in observed
+        return 0.0
+
+    monkeypatch.setattr("evidenceforge.evaluation.pillars.timing._jensen_shannon_2d", capture)
+    events = [start + timedelta(hours=5, seconds=index) for index in range(40)]
+    score = TemporalRealismScorer()._score_diurnal_pattern({"jsmith": events}, scenario)
+    assert score.score == 100
+    assert probabilities[5, 2] == probabilities[4, 23]
+    assert probabilities[5, 2] > probabilities[6, 2]

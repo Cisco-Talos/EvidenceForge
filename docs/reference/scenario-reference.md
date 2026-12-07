@@ -320,7 +320,12 @@ Scenario `users` are logical people. During generation, EvidenceForge builds an
 internal identity directory that maps each logical user to optional Windows and
 Linux platform accounts. Existing scenarios do not need any identity block:
 
-- If `environment.domain` or a domain controller exists, scenario users get
+- `environment.domain` sets the Active Directory DNS domain used for host FQDNs and the
+  Kerberos realm. Set the optional `environment.netbios_domain` to choose the short account
+  domain. For example, `domain: ad.orchard.example` and `netbios_domain: ORCHARD` produce
+  `ws01.ad.orchard.example`, `ORCHARD\lee` and realm `AD.ORCHARD.EXAMPLE`. Omitting
+  the short name uses the first DNS label in uppercase.
+- If the environment declares an AD DNS name, a short account domain, or a domain controller, scenario users get
   Windows domain accounts by default.
 - If no Windows domain exists, Windows accounts default to host-local accounts on
   the user's assigned or primary Windows workstation.
@@ -1080,6 +1085,20 @@ The `work_hours` field supports these formats:
 - `"8:30am-5:30pm"` - Half-hour precision
 - `"9am-5pm (lunch 12pm-1pm)"` - With lunch break
 - `"8:30am-5:30pm (lunch 12:30pm-1:30pm)"` - Both combined
+
+- `"22:30-06:30 (lunch 01:00-01:30)"` - Overnight shift on a 24-hour clock
+
+Optional persona fields `work_timezone` (an IANA name such as `Europe/Paris`) and
+`work_days` (for example `[mon, tue, wed, thu, fri]`) apply in scenarios, pack persona
+catalogs and configuration personas. Each day names the day the shift **starts**. Friday
+night's shift continues into Saturday morning. The default clock is
+`environment.timezone.default`. An explicit workday enables a full shift on that day,
+including weekends. Hourly activity ramps and individual arrival/departure variation still apply.
+
+For overnight or explicitly localized/day-selected shifts, ordinary persona web traffic
+uses the shift window. Pack traffic with its own cadence uses its authored windows and days
+in the persona's clock. A valid interactive session is required. Host and service traffic
+can run throughout the day.
 
 Work hours are automatically parsed into a `work_hours_parsed` dict containing:
 - `start`: Start hour as float (e.g., 9.0, 8.5)
