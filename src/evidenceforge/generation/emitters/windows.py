@@ -177,6 +177,20 @@ _EXACT_FORMAT_MODEL_TAGS: tuple[tuple[type[object], str], ...] = (
 )
 _EXACT_FORMAT_SNAPSHOT_MAX_DEPTH = 64
 _EXACT_FORMAT_SNAPSHOT_MAX_NODES = 100_000
+_CURRENT_EXACT_RENDERER = "windows-security-current-v1"
+_LEGACY_EXACT_RENDERER = "windows-security-legacy-4624-v1"
+_RC1_EXACT_RENDERER = "windows-security-legacy-5140-v0"
+# Audited Windows Security format from the Talus acceptance release 1.0.0.
+_LEGACY_EXACT_FORMAT_SNAPSHOT_SHA256 = (
+    "9105da9f0bac0972d9bf29c11e121097f935cfeb5149e6c962497483aba7a87d"
+)
+_LEGACY_EXACT_TEMPLATE_SHA256 = "17c6923e90ed7e5c73633b06d88c476f7b2c4dc20a2bbf1b5d3c33b76cee35bb"
+# The earlier published examples used the v3.0.0rc1 format, with Event 5140 Version 0.
+_RC1_EXACT_FORMAT_SNAPSHOT_SHA256 = (
+    "935590ab7d51c4c652b916556a1dddec2ccc2f20555cc4c908d576fd8ac3b728"
+)
+_RC1_EXACT_TEMPLATE_SHA256 = "e4bdde4ad3444da9088dda410507f7fc3da290c15521f08dd1e82ba0ea1c1f8c"
+_LEGACY_EXACT_FRAMING = ('<?xml version="1.0" encoding="utf-8"?>\n<Events>\n', "</Events>")
 
 
 def _exact_format_snapshot_value(value: object) -> object:
@@ -269,14 +283,34 @@ def _exact_windows_format_snapshot(format_definition: object) -> tuple[object, .
     return cast(tuple[object, ...], snapshot)
 
 
+def _exact_windows_format_snapshot_digest(snapshot: tuple[object, ...]) -> str:
+    """Hash an inert format snapshot without calling model serialization hooks."""
+    encoded = json.dumps(snapshot, separators=(",", ":")).encode("ascii")
+    return hashlib.sha256(encoded).hexdigest()
+
+
 @dataclass(frozen=True, slots=True)
 class _WindowsExactProjectionBinding:
     """Closure-retained constructor truth for deferred exact publication."""
 
     source_finalization: bool
-    builtin_format: bool
+    renderer_identity: str | None
     format_definition_id: int
     format_snapshot: tuple[object, ...] | None
+
+
+def _compile_windows_exact_renderer(source: str) -> Callable[[dict[str, Any]], str]:
+    """Compile package-owned code and render each row in an isolated sandbox."""
+    template_code = cast(CodeType, SandboxedEnvironment(autoescape=False).compile(source))
+
+    def render(event_data: dict[str, Any]) -> str:
+        environment = SandboxedEnvironment(autoescape=False)
+        template = environment.template_class.from_code(
+            environment, template_code, environment.make_globals(None), None
+        )
+        return template.render(**event_data)
+
+    return render
 
 
 def _new_windows_exact_projection_binding_registry() -> tuple[
@@ -284,29 +318,72 @@ def _new_windows_exact_projection_binding_registry() -> tuple[
     Callable[[object, FormatDefinition], bool],
     Callable[[object], bool | None],
     Callable[[object], tuple[str, str] | None],
-    Callable[[object], bool],
+    Callable[[object], str | None],
     Callable[[dict[str, Any]], str],
+    Callable[[str | None, dict[str, Any]], str],
+    Callable[[FormatDefinition], str],
 ]:
     """Create a non-instance registry for exact constructor bindings."""
 
-    from evidenceforge.config import get_formats_directory
+    from evidenceforge.config import get_config_directory, get_formats_directory
     from evidenceforge.formats.loader import load_format
-    from evidenceforge.utils.files import load_yaml
+    from evidenceforge.utils.yaml_loader import load_yaml_text
 
     canonical_path = get_formats_directory() / "windows_event_security.yaml"
-    canonical_data = load_yaml(canonical_path)
+    canonical_data = load_yaml_text(
+        canonical_path.read_text(encoding="utf-8"), source=str(canonical_path)
+    )
     if type(canonical_data) is not dict:
         raise ExactPublicationError(
             "Built-in Windows Security format must decode to one exact mapping"
         )
     canonical_definition = FormatDefinition(**canonical_data)
     canonical_snapshot = _exact_windows_format_snapshot(canonical_definition)
-    canonical_header = canonical_definition.output.header_template or ""
-    canonical_footer = canonical_definition.output.footer_template or ""
-    canonical_template_code = cast(
-        CodeType,
-        SandboxedEnvironment(autoescape=False).compile(canonical_definition.output.template),
+    canonical_snapshot_digest = _exact_windows_format_snapshot_digest(canonical_snapshot)
+    canonical_framing = (
+        canonical_definition.output.header_template or "",
+        canonical_definition.output.footer_template or "",
     )
+    render_current = _compile_windows_exact_renderer(canonical_definition.output.template)
+    legacy_path = get_config_directory() / "renderer_compat" / "windows_security_legacy_4624.j2"
+    legacy_template = legacy_path.read_text(encoding="utf-8")
+    if hashlib.sha256(legacy_template.encode("utf-8")).hexdigest() != _LEGACY_EXACT_TEMPLATE_SHA256:
+        raise ExactPublicationError("Packaged historical Windows Security template digest mismatch")
+    rc1_template = legacy_template.replace("4663, 5140, 5156] else 0", "4663, 5156] else 0", 1)
+    if hashlib.sha256(rc1_template.encode("utf-8")).hexdigest() != _RC1_EXACT_TEMPLATE_SHA256:
+        raise ExactPublicationError("Reconstructed Windows Security rc1 template digest mismatch")
+    legacy_renderers = {
+        _LEGACY_EXACT_RENDERER: _compile_windows_exact_renderer(legacy_template),
+        _RC1_EXACT_RENDERER: _compile_windows_exact_renderer(rc1_template),
+    }
+    snapshot_digests = {
+        _CURRENT_EXACT_RENDERER: canonical_snapshot_digest,
+        _LEGACY_EXACT_RENDERER: _LEGACY_EXACT_FORMAT_SNAPSHOT_SHA256,
+        _RC1_EXACT_RENDERER: _RC1_EXACT_FORMAT_SNAPSHOT_SHA256,
+    }
+    legacy_identities = {snapshot_digests[identity]: identity for identity in legacy_renderers}
+
+    def identify(snapshot: tuple[object, ...]) -> str | None:
+        if snapshot == canonical_snapshot:
+            return _CURRENT_EXACT_RENDERER
+        return legacy_identities.get(_exact_windows_format_snapshot_digest(snapshot))
+
+    def renderer_identity(format_definition: FormatDefinition) -> str:
+        """Return the approved exact renderer identity or reject an unsupported definition."""
+        identity = identify(_exact_windows_format_snapshot(format_definition))
+        if identity is None:
+            raise ExactPublicationError(
+                "Windows Security format has no package-owned exact renderer"
+            )
+        return f"{identity}:{snapshot_digests[identity]}"
+
+    def render_legacy(identity: str | None, event_data: dict[str, Any]) -> str:
+        render = legacy_renderers.get(identity) if identity is not None else None
+        if render is None:
+            raise ExactPublicationError(
+                "Windows exact candidate lost its canonical renderer binding"
+            )
+        return render(event_data)
 
     bindings: dict[
         int,
@@ -342,9 +419,11 @@ def _new_windows_exact_projection_binding_registry() -> tuple[
         )
         binding = _WindowsExactProjectionBinding(
             source_finalization=source_finalization,
-            builtin_format=(
-                format_definition is load_format("windows_event_security")
-                and current_snapshot == canonical_snapshot
+            renderer_identity=(
+                identify(current_snapshot)
+                if current_snapshot is not None
+                and format_definition is load_format("windows_event_security")
+                else None
             ),
             format_definition_id=id(format_definition),
             format_snapshot=current_snapshot,
@@ -366,10 +445,9 @@ def _new_windows_exact_projection_binding_registry() -> tuple[
                 retained is not None
                 and retained[0]() is owner
                 and retained[1].source_finalization
-                and retained[1].builtin_format
+                and retained[1].renderer_identity is not None
                 and retained[1].format_definition_id == id(format_definition)
                 and retained[1].format_snapshot == current_snapshot
-                and current_snapshot == canonical_snapshot
             )
 
     def source_finalization(owner: object) -> bool | None:
@@ -379,43 +457,34 @@ def _new_windows_exact_projection_binding_registry() -> tuple[
                 return None
             return retained[1].source_finalization
 
-    def output_contract(owner: object) -> tuple[str, str] | None:
+    def bound_renderer_identity(owner: object) -> str | None:
         with registry_lock:
             retained = bindings.get(id(owner))
             if (
                 retained is None
                 or retained[0]() is not owner
                 or not retained[1].source_finalization
-                or not retained[1].builtin_format
             ):
                 return None
-        return canonical_header, canonical_footer
+            return retained[1].renderer_identity
 
-    def uses_canonical_renderer(owner: object) -> bool:
-        with registry_lock:
-            retained = bindings.get(id(owner))
-            return bool(
-                retained is not None
-                and retained[0]() is owner
-                and retained[1].source_finalization
-                and retained[1].builtin_format
-            )
-
-    def render(event_data: dict[str, Any]) -> str:
-        # Share immutable compiled code and construct an isolated renderer for each row.
-        environment = SandboxedEnvironment(autoescape=False)
-        template = environment.template_class.from_code(
-            environment, canonical_template_code, environment.make_globals(None), None
-        )
-        return template.render(**event_data)
+    def output_contract(owner: object) -> tuple[str, str] | None:
+        identity = bound_renderer_identity(owner)
+        if identity == _CURRENT_EXACT_RENDERER:
+            return canonical_framing
+        if identity is not None and identity in legacy_renderers:
+            return _LEGACY_EXACT_FRAMING
+        return None
 
     return (
         bind,
         authenticates,
         source_finalization,
         output_contract,
-        uses_canonical_renderer,
-        render,
+        bound_renderer_identity,
+        render_current,
+        render_legacy,
+        renderer_identity,
     )
 
 
@@ -424,8 +493,10 @@ def _new_windows_exact_projection_binding_registry() -> tuple[
     _authenticates_windows_exact_projection_publication,
     _windows_constructor_source_finalization,
     _windows_exact_projection_output_contract,
-    _uses_windows_exact_projection_renderer,
+    _windows_bound_exact_renderer_identity,
     _render_windows_exact_projection,
+    _render_windows_legacy_exact_projection,
+    windows_exact_renderer_identity,
 ) = _new_windows_exact_projection_binding_registry()
 
 
@@ -3494,11 +3565,10 @@ class WindowsEventEmitter(LogEmitter):
             if isinstance(val, str) and key != "TimeCreated":
                 event_data[key] = xml_escape(val)
         if exact_candidate:
-            if not _uses_windows_exact_projection_renderer(self):
-                raise ExactPublicationError(
-                    "Windows exact candidate lost its canonical renderer binding"
-                )
-            return _render_windows_exact_projection(event_data)
+            identity = _windows_bound_exact_renderer_identity(self)
+            if identity == _CURRENT_EXACT_RENDERER:
+                return _render_windows_exact_projection(event_data)
+            return _render_windows_legacy_exact_projection(identity, event_data)
         return self._template.render(**event_data)
 
     def _run(self) -> None:
@@ -4643,7 +4713,7 @@ class WindowsEventEmitter(LogEmitter):
                 "Windows candidate retained an invalid terminal route marker"
             )
         exact_candidate = candidate_route_kind == _EXACT_CANDIDATE_MARKER
-        if exact_candidate and not _uses_windows_exact_projection_renderer(self):
+        if exact_candidate and _windows_bound_exact_renderer_identity(self) is None:
             raise ExactPublicationError(
                 "Windows exact candidate lost its canonical renderer binding"
             )

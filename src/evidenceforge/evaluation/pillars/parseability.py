@@ -56,17 +56,13 @@ from evidenceforge.models.scenario import Scenario
 logger = logging.getLogger(__name__)
 
 
-def _variant_map(format_name: str) -> dict[int, str]:
-    """Derive source event selectors from the packaged schema."""
-    return {
-        event_id: variant.name
-        for variant in load_format(format_name).variants or []
-        for event_id in variant.event_ids or ([int(variant.event_id)] if variant.event_id else [])
-    }
-
-
-WINDOWS_VARIANT_MAP = _variant_map("windows_event_security")
-SYSMON_VARIANT_MAP = _variant_map("windows_event_sysmon")
+def __getattr__(name: str) -> dict[int, str]:
+    """Resolve legacy variant-map reads without loading formats during import."""
+    if name == "WINDOWS_VARIANT_MAP":
+        return load_format("windows_event_security").event_variants()
+    if name == "SYSMON_VARIANT_MAP":
+        return load_format("windows_event_sysmon").event_variants()
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
 
 
 class ParseabilityScorer(DimensionScorer):
@@ -161,7 +157,7 @@ class RecordValidationAccumulator:
             selected["schema"] = ARTIFACT_VALIDATORS[route.validator](record)
         else:
             assert definition is not None
-            variant = _get_variant(name, record)
+            variant = _get_variant(name, record, definition)
             normalized = _normalize_for_validation(name, record.fields, record.timestamp)
             unavailable = frozenset()
             if record.representation == "windows_snare":
@@ -259,13 +255,15 @@ def _load_format_def(format_name: str) -> FormatDefinition:
     return load_format(format_name)
 
 
-def _get_variant(format_name: str, record: ParsedRecord) -> str | None:
+def _get_variant(
+    format_name: str, record: ParsedRecord, definition: FormatDefinition | None = None
+) -> str | None:
     if format_name in ("windows_event_security", "windows_event_sysmon"):
         event_id = record.fields.get("EventID")
         if isinstance(event_id, int):
-            if format_name == "windows_event_security":
-                return WINDOWS_VARIANT_MAP.get(event_id)
-            return SYSMON_VARIANT_MAP.get(event_id)
+            if definition is None:
+                definition = load_format(format_name)
+            return definition.event_variant(event_id)
     return None
 
 

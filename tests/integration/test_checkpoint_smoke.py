@@ -8,6 +8,7 @@ import shlex
 import subprocess
 import sys
 import time
+import xml.etree.ElementTree as ET
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -20,17 +21,21 @@ from tests.support.macos_ssh import macos_ssh_scenario
 from tests.support.output_equivalence import deterministic_bundle_files
 
 
+def _cli_command(*arguments: str) -> list[str]:
+    return [
+        os.environ.get("EFORGE_CHECKPOINT_TEST_PYTHON", sys.executable),
+        "-I",
+        "-B",
+        *(["-X", "utf8"] if os.name == "nt" else []),
+        "-m",
+        "evidenceforge",
+        *arguments,
+    ]
+
+
 def _run_cli(*arguments: str, environment: dict[str, str]) -> str:
     result = subprocess.run(
-        [
-            os.environ.get("EFORGE_CHECKPOINT_TEST_PYTHON", sys.executable),
-            "-I",
-            "-B",
-            *(["-X", "utf8"] if os.name == "nt" else []),
-            "-m",
-            "evidenceforge",
-            *arguments,
-        ],
+        _cli_command(*arguments),
         env=environment,
         capture_output=True,
         text=True,
@@ -41,6 +46,200 @@ def _run_cli(*arguments: str, environment: dict[str, str]) -> str:
     )
     assert result.returncode == 0, result.stdout + result.stderr
     return result.stdout
+
+
+def _cli_environment() -> dict[str, str]:
+    return {
+        name: value
+        for name, value in os.environ.items()
+        if not name.startswith("EFORGE_TEST_CHECKPOINT_SYNC_")
+    } | {"PYTHONUTF8": "1"}
+
+
+def _suspend_at_checkpoint(
+    scenario: Path,
+    output: Path,
+    *arguments: str,
+    after_hour: int,
+    environment: dict[str, str],
+) -> dict[str, object]:
+    sync = output.parent / "sync"
+    sync.mkdir()
+    marker = sync / f"{after_hour:020d}.ready"
+    suspended_environment = environment | {
+        "EFORGE_TEST_CHECKPOINT_SYNC_DIR": str(sync),
+        "EFORGE_TEST_CHECKPOINT_SYNC_HOUR": str(after_hour),
+        "EFORGE_TEST_CHECKPOINT_SYNC_TIMEOUT": "120",
+    }
+    # A file avoids pipe-buffer deadlock while the parent waits for the ready marker.
+    with (
+        (output.parent / "generation-output.txt").open("w+b") as log,
+        subprocess.Popen(
+            _cli_command(
+                "generate",
+                str(scenario),
+                "--output",
+                str(output),
+                "--checkpoint-hours",
+                "1",
+                *arguments,
+            ),
+            env=suspended_environment,
+            stdout=log,
+            stderr=subprocess.STDOUT,
+        ) as process,
+    ):
+        try:
+            deadline = time.monotonic() + 120
+            while not marker.exists() and process.poll() is None and time.monotonic() < deadline:
+                time.sleep(0.02)
+            log.seek(0)
+            assert marker.exists(), log.read().decode("utf-8", errors="replace")
+            cursor = json.loads(marker.read_bytes())
+            assert cursor["completed_simulated_hours"] == after_hour
+            assert cursor["phase"] == "collection"
+            _run_cli("checkpoint", "suspend", str(output), environment=environment)
+            marker.with_suffix(".continue").touch()
+            process.wait(timeout=120)
+            log.seek(0)
+            assert process.returncode == 0, log.read().decode("utf-8", errors="replace")
+        finally:
+            if process.poll() is None:
+                process.kill()
+            process.wait(timeout=30)
+    return cursor
+
+
+def test_historical_windows_format_survives_exact_cli_resume(
+    tmp_path: Path, scenarios_dir: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from evidenceforge.composition import compiler
+    from evidenceforge.composition.artifacts import (
+        build_resolved_document,
+        serialize_resolved_document,
+        verify_generation_bundle,
+    )
+    from evidenceforge.config import get_config_directory
+
+    data = yaml.safe_load((scenarios_dir / "minimal.yaml").read_text(encoding="utf-8"))
+    data["time_window"].update(warmup="1h", duration="3h")
+    data["baseline_activity"]["intensity"] = "low"
+    data["environment"]["systems"].append(
+        {
+            "hostname": "JUMP-01",
+            "ip": "10.0.0.20",
+            "os": "Windows Server 2022",
+            "type": "server",
+            "services": ["rdp"],
+        }
+    )
+    data["environment"]["network"]["segments"][0]["systems"].append("JUMP-01")
+    data["output"]["logs"] = [{"format": name} for name in ("windows", "zeek", "ecar")]
+    data["storyline"] = [
+        {
+            "id": f"jump-{index}",
+            "time": when,
+            "actor": "test_user",
+            "system": "JUMP-01",
+            "activity": "Connect to the jump host over RDP",
+            "events": [{"type": "rdp_session", "source_ip": "10.0.0.1"}],
+        }
+        for index, when in enumerate(("+10m", "+2h10m"), start=1)
+    ]
+    authored = tmp_path / "scenario.yaml"
+    authored.write_text(yaml.safe_dump(data), encoding="utf-8")
+
+    # Freeze this release template through the real compiler so all resolved hashes agree.
+    format_path = "formats/windows_event_security.yaml"
+    defaults = compiler._load_packaged_defaults()
+    format_data = defaults[format_path]
+    legacy_template = (
+        get_config_directory() / "renderer_compat" / "windows_security_legacy_4624.j2"
+    ).read_text(encoding="utf-8")
+    legacy_format = {
+        **format_data,
+        "output": {**format_data["output"], "template": legacy_template},
+    }
+    with monkeypatch.context() as patch:
+        patch.setattr(
+            compiler, "_load_packaged_defaults", lambda: defaults | {format_path: legacy_format}
+        )
+        frozen = build_resolved_document(
+            compiler.compile_scenario(authored, project_root=tmp_path, generation_seed=42)
+        )
+    scenario = tmp_path / "RESOLVED_SCENARIO.yaml"
+    scenario.write_bytes(serialize_resolved_document(frozen))
+
+    output = tmp_path / "suspended"
+    control = tmp_path / "control"
+    environment = _cli_environment()
+    _suspend_at_checkpoint(scenario, output, after_hour=2, environment=environment)
+    status = json.loads(
+        _run_cli("checkpoint", "status", str(output), "--json", environment=environment)
+    )
+    verified = json.loads(
+        _run_cli("checkpoint", "verify", str(output), "--json", environment=environment)
+    )
+    assert verified["compatibility_level"] == verified["output_equivalence"] == "exact", verified
+    assert 2 <= verified["simulated_hour"] <= 3
+    _run_cli(
+        "generate",
+        "--output",
+        str(output),
+        "--resume",
+        "--resume-policy",
+        "exact",
+        environment=environment,
+    )
+    _run_cli(
+        "generate",
+        str(scenario),
+        "--output",
+        str(control),
+        "--checkpoint-hours",
+        "1",
+        environment=environment,
+    )
+
+    security = next(output.joinpath("data").glob("JUMP-01*/windows_event_security.xml"))
+    logon_times: list[datetime] = []
+    for event in ET.parse(security).getroot().findall(".//{*}Event"):
+        if event.findtext("./{*}System/{*}EventID") != "4624":
+            continue
+        fields = {
+            field.attrib["Name"]: field.text for field in event.findall("./{*}EventData/{*}Data")
+        }
+        if fields.get("LogonType") != "10" or fields.get("TargetUserName") != "test_user":
+            continue
+        names = list(fields)
+        assert names.index("LogonGuid") == names.index("LogonType") + 1
+        assert names.index("LogonGuid") < names.index("WorkstationName")
+        timestamp = event.find("./{*}System/{*}TimeCreated")
+        assert timestamp is not None
+        logon_times.append(datetime.fromisoformat(timestamp.attrib["SystemTime"]))
+    renderer = (
+        "windows-security-legacy-4624-v1:"
+        "9105da9f0bac0972d9bf29c11e121097f935cfeb5149e6c962497483aba7a87d"
+    )
+    assert status["diagnostics"]["stored_components"]["windows_security_renderer"] == renderer
+    assert status["diagnostics"]["current_components"]["windows_security_renderer"] == renderer
+
+    # Compare the full artifact inventory and bytes apart from the runtime log and manifest.
+    # Compare verified manifests separately, allowing their timestamps and tested resume history.
+    assert deterministic_bundle_files(output) == deterministic_bundle_files(control)
+    resumed_manifest = verify_generation_bundle(output)
+    uninterrupted_manifest = verify_generation_bundle(control)
+    provenance = resumed_manifest.pop("resume_provenance")
+    assert uninterrupted_manifest.pop("resume_provenance") is None
+    assert provenance["origin_fingerprint"] == provenance["current_fingerprint"]
+    assert provenance["migration_count"] == 0
+    (transition,) = provenance["transitions"]
+    assert transition["classification"] == transition["accepted_policy"] == "exact"
+    assert transition["cursor"]["completed_simulated_hours"] == verified["simulated_hour"]
+    (before_resume, after_resume) = logon_times
+    assert before_resume < datetime.fromisoformat(transition["cursor"]["next_hour"]) < after_resume
+    del resumed_manifest["created_at"], uninterrupted_manifest["created_at"]
+    assert resumed_manifest == uninterrupted_manifest
 
 
 @pytest.mark.parametrize(
@@ -535,65 +734,10 @@ def test_short_generation_checkpoint_suspension_and_resume(
     seed = "123" if macos else "42"
     output = tmp_path / "suspended"
     control = tmp_path / "control"
-    sync = tmp_path / "sync"
-    sync.mkdir()
-    environment = os.environ.copy()
-    for name in (
-        "EFORGE_TEST_CHECKPOINT_SYNC_DIR",
-        "EFORGE_TEST_CHECKPOINT_SYNC_HOUR",
-        "EFORGE_TEST_CHECKPOINT_SYNC_TIMEOUT",
-    ):
-        environment.pop(name, None)
-    environment["PYTHONUTF8"] = "1"
-    suspended_environment = environment | {
-        "EFORGE_TEST_CHECKPOINT_SYNC_DIR": str(sync),
-        "EFORGE_TEST_CHECKPOINT_SYNC_HOUR": "2",
-        "EFORGE_TEST_CHECKPOINT_SYNC_TIMEOUT": "120",
-    }
-    # A file avoids pipe-buffer deadlock while the parent waits for the ready marker.
-    with (tmp_path / "generation-output.txt").open("w+b") as log:
-        process = subprocess.Popen(
-            [
-                os.environ.get("EFORGE_CHECKPOINT_TEST_PYTHON", sys.executable),
-                "-I",
-                "-B",
-                *(["-X", "utf8"] if os.name == "nt" else []),
-                "-m",
-                "evidenceforge",
-                "generate",
-                str(scenario),
-                "--output",
-                str(output),
-                "--seed",
-                seed,
-                "--target",
-                target,
-                "--checkpoint-hours",
-                "1",
-            ],
-            env=suspended_environment,
-            stdout=log,
-            stderr=subprocess.STDOUT,
-        )
-        try:
-            marker = sync / "00000000000000000002.ready"
-            deadline = time.monotonic() + 120
-            while not marker.exists() and process.poll() is None and time.monotonic() < deadline:
-                time.sleep(0.02)
-            log.seek(0)
-            assert marker.exists(), log.read().decode("utf-8", errors="replace")
-            cursor = json.loads(marker.read_bytes())
-            assert cursor["completed_simulated_hours"] == 2
-            assert cursor["phase"] == "collection"
-            _run_cli("checkpoint", "suspend", str(output), environment=environment)
-            (sync / "00000000000000000002.continue").touch()
-            process.wait(timeout=120)
-            log.seek(0)
-            assert process.returncode == 0, log.read().decode("utf-8", errors="replace")
-        finally:
-            if process.poll() is None:
-                process.kill()
-            process.wait(timeout=30)
+    environment = _cli_environment()
+    cursor = _suspend_at_checkpoint(
+        scenario, output, "--seed", seed, "--target", target, after_hour=2, environment=environment
+    )
 
     status = json.loads(
         _run_cli("checkpoint", "status", str(output), "--json", environment=environment)

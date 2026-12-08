@@ -27,10 +27,12 @@ in the config/formats/ directory.
 """
 
 import logging
+from pathlib import Path
 
 from pydantic import ValidationError
 
 from evidenceforge.config import get_formats_directory
+from evidenceforge.config.provider import runtime_format_cache
 from evidenceforge.models.exceptions import ConfigurationError
 from evidenceforge.utils.files import load_yaml
 
@@ -38,11 +40,11 @@ from .format_def import FormatDefinition
 
 logger = logging.getLogger(__name__)
 
-# Global format cache (in-memory, no TTL)
+# Unscoped callers share the packaged definitions. Effective scopes own separate caches.
 _format_cache: dict[str, FormatDefinition] = {}
 
 
-def get_definitions_directory():
+def get_definitions_directory() -> Path:
     """Get the path to the format definitions directory.
 
     Returns:
@@ -57,12 +59,12 @@ def get_definitions_directory():
 def load_format(name: str, force_reload: bool = False) -> FormatDefinition:
     """Load a format definition by name.
 
-    Loads from formats/definitions/{name}.yaml and validates against
-    FormatDefinition Pydantic model. Results are cached in memory.
+    Loads and validates the format YAML under the active configuration. Loaded
+    definitions are reused within that scope.
 
     Args:
         name: Format name (e.g., "windows_event", "zeek")
-        force_reload: If True, bypass cache and reload from disk
+        force_reload: If True, read and validate the active document again
 
     Returns:
         Validated FormatDefinition instance
@@ -86,10 +88,10 @@ def load_format(name: str, force_reload: bool = False) -> FormatDefinition:
             f"Invalid format definition name (contains unsafe characters): {name!r}"
         )
 
-    # Check cache first
-    if not force_reload and safe_name in _format_cache:
-        logger.debug(f"Loaded format '{safe_name}' from cache")
-        return _format_cache[safe_name]
+    cache = runtime_format_cache(_format_cache)
+    if not force_reload and cache is not None and (cached := cache.get(safe_name)) is not None:
+        logger.debug("Loaded format '%s' from cache", safe_name)
+        return cached
 
     # Load from disk
     definitions_dir = get_definitions_directory()
@@ -108,10 +110,13 @@ def load_format(name: str, force_reload: bool = False) -> FormatDefinition:
         # Validate against Pydantic model
         format_def = FormatDefinition(**data)
 
-        # Cache it
-        _format_cache[safe_name] = format_def
+        if cache is not None:
+            if force_reload:
+                cache[safe_name] = format_def
+            else:
+                format_def = cache.setdefault(safe_name, format_def)
 
-        logger.info(f"Loaded format definition: {name} (version {format_def.version})")
+        logger.info("Loaded format definition: %s (version %s)", name, format_def.version)
         return format_def
 
     except ValidationError as e:
@@ -150,7 +155,7 @@ def load_all_formats() -> dict[str, FormatDefinition]:
 
 
 def get_format(name: str) -> FormatDefinition | None:
-    """Get a cached format definition without loading.
+    """Get a cached format definition from the active scope without loading.
 
     Args:
         name: Format name
@@ -158,16 +163,18 @@ def get_format(name: str) -> FormatDefinition | None:
     Returns:
         FormatDefinition if cached, None otherwise
     """
-    return _format_cache.get(name)
+    cache = runtime_format_cache(_format_cache)
+    return cache.get(name) if cache is not None else None
 
 
 def clear_cache() -> None:
-    """Clear the format definition cache.
+    """Clear the active format definition cache.
 
     Useful for testing or when format definitions are updated at runtime.
     """
-    global _format_cache
-    _format_cache.clear()
+    cache = runtime_format_cache(_format_cache)
+    if cache is not None:
+        cache.clear()
     logger.debug("Cleared format definition cache")
 
 

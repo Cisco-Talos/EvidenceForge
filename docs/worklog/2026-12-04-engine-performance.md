@@ -1328,3 +1328,82 @@ all payload hashes and normalized manifest fields in the retained optimized
 references. The Talus optimized reference's resume provenance is compared
 separately in the earlier checkpoint work. The cross-build comparison keeps
 every added, removed and changed artifact in `comparison.json`.
+
+## December 8 frozen Windows Security renderer fix
+
+The format loader now caches definitions within the effective configuration.
+Evaluator imports do not preload the package's Windows definitions, and
+evaluation resolves record variants against the definition used for validation.
+Ordinary generation honors the frozen format. Deferred exact publication
+authenticates the complete definition and selects a package-owned compiled
+renderer with the same XML template and framing. Generation preflight rejects
+unknown Windows Security definitions before simulation.
+
+The supported definitions include the packaged current renderer and two
+published historical renderers. The Talus template retains the historical
+position of Event 4624 `LogonGuid`. The earlier renderer also preserves Event
+5140 Version 0. All 11 shipped frozen example releases passed integrity and
+renderer preflight. For the seven selecting Windows Security, the approved
+renderers matched the frozen templates byte-for-byte for Events 4624 and 5140.
+
+Generation behavior revision 647 records the format resolution change.
+Checkpoints record the exact renderer identity and a different stored renderer
+blocks resume. Older checkpoints lack that identity. Recovery onto a historical
+renderer requires explicit compatibility acceptance because the old process
+could have selected the packaged renderer for part of the run.
+
+The permanent regression uses two Windows hosts and two RDP logons, with a
+scheduled checkpoint between them. It freezes the historical definition using
+the normal compiler, then verifies and resumes from fresh CLI processes.
+The resumed and uninterrupted controls compare the complete artifact inventory,
+bytes and manifest content hashes. The comparison excludes `generation.log`,
+the manifest creation time and separately checked resume provenance. A small
+unit test checks the approved Event 5140 versions and rejects a definition
+whose metadata was modified. The full Talus scenario is only used for the
+one-off research Mac qualification.
+
+A separate fresh-process comparison used the same small frozen Windows and
+Zeek input with the current packaged renderer, seed 42, default target and a
+24-hour checkpoint cadence. The fix and `8159bec0` matched all 17 manifest
+content hashes and every retained file after excluding `generation.log` and
+normalizing the manifest creation time. Each evaluator scored the same bundle
+with a 1 MiB memory budget and forced spill through normal budget admission.
+Both reports matched after excluding `evaluated_at` and the
+`supplementary.evaluation_resources` counters. Both runs cleaned their scratch
+files. The local comparison and launcher are under
+`/private/tmp/eforge-current-format-equivalence.PJc51E/`.
+
+The research Mac run uses the same frozen Talus input, seed, default target,
+24-hour checkpoint cadence and unprofiled sampling harness as the preceding
+comparison. The timing uses source tree `d6b367995feb201be11d219294bff5e2bf2a310b`,
+which contains the Talus fix. The final code adds the earlier Event 5140
+renderer and checkpoint verify error translation. Its registry selects the
+same audited Talus template and framing. The final code passed 352 focused
+tests across format and evaluator compatibility, Windows publication and
+finalization, and checkpoint compatibility and fresh-process resume.
+
+Talus cleared the previous hour-34 failure and finished in 3,045.737 s with
+exit 0. The authoritative generation verifier matched all 238 registered
+artifacts. The comparison to `e6ceb080` found the same inventory and manifest
+fields apart from content hashes and the creation timestamp. Only the 41
+Windows Security XML files changed. Moving the `LogonGuid` line to its frozen
+position in the earlier output's 15,903 Event 4624 rows accounted for every
+byte difference. The evaluation bundle verifier stream-validates registered
+hashes and discards that inventory from its returned summary. Use
+`qualification.verified.json` for the independently checked inventory and
+`qualification.windows-order.json` for the byte comparison.
+
+| Talus measurement | Pre-branch `89b3157a` | Frozen renderer fix | Relative change |
+| --- | ---: | ---: | ---: |
+| Elapsed generation | 7,354.043 s | 3,045.737 s | −58.58% |
+| Peak process RSS | 5.544 GiB | 5.455 GiB | −1.61% |
+| Peak allocated scratch | 5.011 GiB | 5.014 GiB | +0.05% |
+| Peak allocated working disk | 6.031 GiB | 6.023 GiB | −0.13% |
+| Final bundle, logical | 1.607 GiB | 1.602 GiB | −0.32% |
+
+The fix's run saved 4,308.306 s compared with the pre-branch engine. Peak
+RSS fell by 91.328 MiB and scratch rose by 2.418 MiB. It was also 18.410 s
+faster than the single `e6ceb080` run (0.60%). That difference is too small
+to attribute to the fix from these runs alone. Raw inputs, timing and
+verification records are retained on the research Mac under
+`.artifacts/performance/frozen-windows-renderer-2026-12-08.FPkGRn/`.

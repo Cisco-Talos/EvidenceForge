@@ -1,7 +1,7 @@
 schema_version: '1.0'
-current_revision: 646
+current_revision: 647
 history_start_revision: 1
-behavior_surface_sha256: 9e2b87f9dc606286ebd978f86553ad886e34a0c3a9b27931daa7ff01142ae2f5
+behavior_surface_sha256: 10af8b923aa8924dd93a2a580628821a8b66a063a1567e374b90dd53ca23c4f8
 changes:
 - revision: 1
   id: initial-generation-behavior-contract
@@ -7411,3 +7411,13 @@ changes:
   formats: []
   summary: Reuse native validation results and omit successful findings when evaluation needs
     only diagnostics. Preserve errors, warnings, and generation's default finding behavior.
+- revision: 647
+  id: honor-frozen-windows-security-renderer
+  impact: localized
+  domains:
+  - format-resolution
+  - windows-source-finalization
+  formats:
+  - windows_event_security
+  summary: Scope format caches to the effective configuration and honor the approved historical
+    Windows Security renderers from frozen inputs. Preserve renderer identity through exact resume.

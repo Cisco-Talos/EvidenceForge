@@ -16,9 +16,20 @@ from contextvars import ContextVar
 from dataclasses import dataclass
 from importlib.machinery import ModuleSpec
 from types import FunctionType, ModuleType
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from evidenceforge.utils.host_paths import logical_path
+
+if TYPE_CHECKING:
+    from evidenceforge.formats.format_def import FormatDefinition
+
+
+@dataclass(frozen=True, slots=True)
+class _FormatCacheScope:
+    effective_config: Any
+    definitions: dict[str, FormatDefinition]
+    parent: _FormatCacheScope | None
+
 
 _CURRENT_EFFECTIVE_CONFIG: ContextVar[Any | None] = ContextVar(
     "evidenceforge_effective_config",
@@ -27,6 +38,9 @@ _CURRENT_EFFECTIVE_CONFIG: ContextVar[Any | None] = ContextVar(
 _CURRENT_PREPARED_TIMING_PROFILES: ContextVar[Any | None] = ContextVar(
     "evidenceforge_prepared_timing_profiles",
     default=None,
+)
+_CURRENT_FORMAT_CACHE_SCOPE: ContextVar[_FormatCacheScope | None] = ContextVar(
+    "evidenceforge_format_cache_scope", default=None
 )
 _CONFIG_EXECUTION_LOCK = threading.RLock()
 _BASE_EXCEPTION_DICT_DESCRIPTOR = BaseException.__dict__["__dict__"]
@@ -417,6 +431,30 @@ def current_prepared_timing_profiles() -> Any | None:
     """Return the scope-entry timing snapshot prepared outside provider locks."""
 
     return _CURRENT_PREPARED_TIMING_PROFILES.get()
+
+
+def runtime_format_cache(
+    ambient: dict[str, FormatDefinition],
+) -> dict[str, FormatDefinition] | None:
+    """Select the active definition cache without sharing it across providers."""
+    effective = _CURRENT_EFFECTIVE_CONFIG.get()
+    if effective is None:
+        return ambient
+    scope = _CURRENT_FORMAT_CACHE_SCOPE.get()
+    if scope is not None and scope.effective_config is effective:
+        return scope.definitions
+    # Scope preparation can temporarily resolve packaged data before activation.
+    return None
+
+
+def _format_cache_scope(effective_config: Any) -> _FormatCacheScope:
+    parent = _CURRENT_FORMAT_CACHE_SCOPE.get()
+    matching = parent
+    while matching is not None:
+        if matching.effective_config is effective_config:
+            return _FormatCacheScope(effective_config, matching.definitions, parent)
+        matching = matching.parent
+    return _FormatCacheScope(effective_config, {}, parent)
 
 
 def uses_ambient_overlay_compat() -> bool:
@@ -1831,12 +1869,16 @@ def effective_config_scope(
 
         token: Any | None = None
         timing_token: Any | None = None
+        format_cache_token: Any | None = None
         try:
             with _CONFIG_EXECUTION_LOCK:
+                format_scope = _format_cache_scope(effective_config)
+                legacy_registry_cleanup_pins.append(format_scope)
                 token = _CURRENT_EFFECTIVE_CONFIG.set(effective_config)
                 timing_token = _CURRENT_PREPARED_TIMING_PROFILES.set(
                     None if prepared_timing_profiles is None else prepared_timing_profiles.value
                 )
+                format_cache_token = _CURRENT_FORMAT_CACHE_SCOPE.set(format_scope)
                 if refresh_legacy_globals:
                     if (
                         prepared_network is None or prepared_legacy_registry is None
@@ -1851,6 +1893,12 @@ def effective_config_scope(
             body_exception = sys.exception()
             cleanup_exception = body_exception
             with _CONFIG_EXECUTION_LOCK:
+                if format_cache_token is not None:
+                    cleanup_exception = _run_provider_cleanup_action(
+                        lambda: _CURRENT_FORMAT_CACHE_SCOPE.reset(format_cache_token),
+                        cleanup_exception,
+                        description="format cache context reset",
+                    )
                 if timing_token is not None:
                     cleanup_exception = _run_provider_cleanup_action(
                         lambda: _CURRENT_PREPARED_TIMING_PROFILES.reset(timing_token),

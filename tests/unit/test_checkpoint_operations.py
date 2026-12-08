@@ -35,6 +35,7 @@ from evidenceforge.generation.checkpoints.store import (
     SegmentDraft,
 )
 from evidenceforge.generation.checkpoints.verify import CheckpointVerifyReport
+from evidenceforge.generation.emitters.base import ExactPublicationError
 
 runner = CliRunner()
 
@@ -273,6 +274,27 @@ def test_checkpoint_verify_cli_reports_full_hydration(
     assert payload["loadability"] == "verified"
     assert payload["selected_sequence"] == 23
     assert payload["dangling_process_parent_count"] == 47
+
+
+def test_checkpoint_verify_reports_an_unsupported_windows_renderer_as_json(tmp_path: Path) -> None:
+    output = tmp_path / "bundle"
+    store, controller, participant = _controller(
+        output, Path("tests/fixtures/scenarios/minimal.yaml")
+    )
+    controller.commit(cursor=_cursor(6), participants=(participant,))
+    message = "Windows Security format has no package-owned exact renderer"
+    with patch(
+        "evidenceforge.generation.emitters.windows.windows_exact_renderer_identity",
+        side_effect=ExactPublicationError(message),
+    ):
+        result = runner.invoke(app, ["checkpoint", "verify", str(output), "--json"])
+
+    assert result.exit_code == 1, result.stdout
+    payload = json.loads(result.stdout)
+    assert payload["error"] == message
+    assert payload["loadability"] == "failed"
+    assert payload["restore_verified"] is False
+    assert len(store.recovery_index_entries()) == 1
 
 
 def test_checkpoint_verify_reports_ordered_progress_and_verbose_examples(

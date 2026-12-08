@@ -1574,7 +1574,7 @@ class PlausibilityAccumulator:
             return
         definition, rules, diagnostic_fields = diagnostic
         normalized = _normalize_for_validation(format_name, record.fields, record.timestamp)
-        variant = _get_variant(format_name, record)
+        variant = _get_variant(format_name, record, definition)
         fields = definition.validation_fields(variant) or {}
         invalid_fields = {
             name
