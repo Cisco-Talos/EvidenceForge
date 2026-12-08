@@ -161,7 +161,12 @@ from evidenceforge.generation.checkpoints.owner_inventory import (
     assert_complete_owner_inventory,
     assert_transient_owner_state_empty,
 )
-from evidenceforge.generation.checkpoints.packed import dumps, loads
+from evidenceforge.generation.checkpoints.packed import (
+    PACKED_DOCUMENT_MAGIC,
+    dumps,
+    dumps_with_streamed_list,
+    loads,
+)
 from evidenceforge.generation.checkpoints.participant_set import (
     _email_artifact_files_participant,
 )
@@ -454,6 +459,36 @@ def test_packed_primitive_codec_is_deterministic_and_inert() -> None:
         loads(encoded + b"x")
     with pytest.raises(TypeError, match="unsupported"):
         dumps(Path("unsafe"))
+
+
+@pytest.mark.parametrize("count", [0, 2])
+def test_packed_streamed_list_preserves_wire_bytes(count: int) -> None:
+    fields = {"kind": "delta", "schema_sha256": "digest", "schema": []}
+    changes = [{"values": [None, True, 2, 3.5, "text", b"bytes"]}, {}][:count]
+    encoded, actual_count = dumps_with_streamed_list(
+        fields, list_key="changes", items=iter(changes)
+    )
+    assert actual_count == count
+    assert encoded == dumps({**fields, "changes": changes})
+
+
+@pytest.mark.parametrize(
+    ("body", "diagnostic"),
+    [
+        (b"", "packed checkpoint document is truncated"),
+        (b"\x04" + b"\x00" * 7, "packed checkpoint document is truncated"),
+        (b"\x05\x00", "packed checkpoint document is truncated"),
+        (b"\x05" + (2).to_bytes(8, "big") + b"a", "packed checkpoint document is truncated"),
+        (b"\x06" + b"\xff" * 8, "packed checkpoint document length is unreasonable"),
+        (b"\x03" + (1).to_bytes(8, "big") + b"x", "packed checkpoint integer is invalid"),
+        (b"\x05" + (1).to_bytes(8, "big") + b"\xff", "packed checkpoint string is invalid"),
+        (b"\xff", "packed checkpoint document tag is unsupported: 255"),
+    ],
+)
+def test_packed_primitive_codec_rejects_malformed_primitives(body: bytes, diagnostic: str) -> None:
+    with pytest.raises(CheckpointCorruptionError) as error:
+        loads(PACKED_DOCUMENT_MAGIC + body)
+    assert str(error.value) == diagnostic
 
 
 def test_rng_numeric_schema_restores_exact_stream() -> None:
@@ -3218,6 +3253,53 @@ def test_email_manifest_spool_restores_row_deltas_and_append_cursor(tmp_path: Pa
     ]
 
 
+def test_sqlite_restore_delta_only_contains_new_mutations() -> None:
+    with sqlite3.connect(":memory:") as source, sqlite3.connect(":memory:") as target:
+        for connection in (source, target):
+            connection.execute("CREATE TABLE rows (id INTEGER PRIMARY KEY, value TEXT)")
+        writer = SQLiteSpoolParticipant(owner="test", tables=("rows",), connection=lambda: source)
+        reader = SQLiteSpoolParticipant(owner="test", tables=("rows",), connection=lambda: target)
+        source.execute("INSERT INTO rows VALUES (1, 'one'), (2, 'two'), (3, 'three')")
+        source.commit()
+        base = writer.prepare_checkpoint(0)
+        writer.checkpoint_committed(0)
+        source.execute("UPDATE rows SET value = 'changed' WHERE id = 2")
+        source.commit()
+        history = writer.prepare_checkpoint(1)
+        writer.checkpoint_committed(1)
+        segments = (base.segments[0].payload, history.segments[0].payload)
+
+        target.execute("INSERT INTO rows VALUES (4, 'keep')")
+        target.commit()
+        original_dirty_rows = target.execute("SELECT * FROM _eforge_checkpoint_changes").fetchall()
+        corrupt = loads(segments[0])
+        assert isinstance(corrupt, dict)
+        corrupt["changes"][1]["values"] = []
+        with pytest.raises(CheckpointCorruptionError, match="SQLite spool row width changed"):
+            reader.restore_checkpoint(history.head.payload, (dumps(corrupt), segments[1]))
+        assert target.execute("SELECT * FROM rows").fetchall() == [(4, "keep")]
+        assert target.execute("SELECT * FROM _eforge_checkpoint_changes").fetchall() == (
+            original_dirty_rows
+        )
+
+        reader.restore_checkpoint(history.head.payload, segments)
+        assert target.execute("SELECT * FROM rows ORDER BY id").fetchall() == [
+            (1, "one"),
+            (2, "changed"),
+            (3, "three"),
+        ]
+
+        for connection in (source, target):
+            connection.execute("UPDATE rows SET value = 'new' WHERE id = 3")
+            connection.commit()
+
+        uninterrupted = writer.prepare_checkpoint(2)
+        resumed = reader.prepare_checkpoint(2)
+        assert uninterrupted.segments == resumed.segments
+        reader.checkpoint_aborted(2)
+        assert reader.prepare_checkpoint(2) == resumed
+
+
 def _fake_deferred_source_emitter() -> SimpleNamespace:
     emitter = SimpleNamespace(
         _source_finalization_bound=True,
@@ -3980,8 +4062,49 @@ def test_sqlite_spool_seals_only_dirty_rows_and_rebuilds_fresh_database(
     source.execute("INSERT INTO events VALUES (3, 'three', 'candidate')")
     source.execute("UPDATE state SET value = 3 WHERE name = 'count'")
     source.commit()
+    statements: list[str] = []
+    source.set_trace_callback(statements.append)
     second = participant.prepare_checkpoint(1)
+    source.set_trace_callback(None)
     assert participant.last_rows_read == 4
+    assert [sql for sql in statements if sql.startswith("PRAGMA table_info")] == [
+        'PRAGMA table_info("events")',
+        'PRAGMA table_info("state")',
+    ]
+    event_columns = ["sequence", "payload", "phase"]
+    assert second.segments[0].payload == dumps(
+        {
+            "changes": [
+                dict(
+                    table="events",
+                    rowid=1,
+                    columns=event_columns,
+                    deleted=False,
+                    values=[1, "one", "final"],
+                ),
+                dict(table="events", rowid=2, columns=event_columns, deleted=True, values=[]),
+                dict(
+                    table="events",
+                    rowid=3,
+                    columns=event_columns,
+                    deleted=False,
+                    values=[3, "three", "candidate"],
+                ),
+                dict(
+                    table="state",
+                    rowid=1,
+                    columns=["name", "value"],
+                    deleted=False,
+                    values=["count", 3],
+                ),
+            ],
+            "kind": "delta",
+            "schema": [],
+            "schema_sha256": loads(first.head.payload)["schema_sha256"],
+        }
+    )
+    participant.checkpoint_aborted(1)
+    assert participant.prepare_checkpoint(1) == second
     participant.checkpoint_committed(1)
     unchanged = participant.prepare_checkpoint(2)
     assert participant.last_rows_read == 0

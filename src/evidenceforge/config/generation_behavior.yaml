@@ -1,7 +1,7 @@
 schema_version: '1.0'
-current_revision: 644
+current_revision: 645
 history_start_revision: 1
-behavior_surface_sha256: 2e37a4a8d84d93e51f515b56ab64821fbf3cfecce5bed359f0eb292ce1463f65
+behavior_surface_sha256: 792820179f04e897e1aa0b5c3979a80446893e53dc99b21cca9290bde34e9fdd
 changes:
 - revision: 1
   id: initial-generation-behavior-contract
@@ -7394,3 +7394,12 @@ changes:
   formats: []
   summary: Reuse findings with the expected format and variant, and skip historical field lookups
     when all declared fields are available. Preserve validation outcomes and diagnostics.
+- revision: 645
+  id: ground-truth-dns-transport-lookup-index
+  impact: none
+  domains:
+  - ground-truth-dns-relationships
+  formats: []
+  summary: Index DNS bindings by transport and destination address and retain first-inserted
+    reuse across uninterrupted and resumed generation. Rebuild the index from the existing
+    checkpoint rows.

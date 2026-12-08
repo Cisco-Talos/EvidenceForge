@@ -587,6 +587,8 @@ class GroundTruthLedger:
                 PRIMARY KEY(client,domain,ip,time));
             CREATE TABLE resolution_uses (connection TEXT PRIMARY KEY, resolution TEXT NOT NULL, ip TEXT NOT NULL, mode TEXT NOT NULL, transport TEXT NOT NULL);
             CREATE INDEX resolution_used ON resolution_uses(resolution);
+            -- Rebuilt with the ledger, including on restore. The checkpoint schema omits it.
+            CREATE INDEX _eforge_checkpoint_resolution_transport ON resolution_uses(transport,ip);
             CREATE TABLE ownership (entity TEXT PRIMARY KEY, intent TEXT NOT NULL);
             CREATE TABLE resolutions (id TEXT PRIMARY KEY, client TEXT NOT NULL,
                 domain TEXT NOT NULL, time REAL NOT NULL, expires REAL NOT NULL, payload TEXT NOT NULL);
@@ -927,7 +929,8 @@ class GroundTruthLedger:
         if request is None:
             if network.application_layer_only:
                 previous = self._db.execute(
-                    "SELECT resolution FROM resolution_uses WHERE transport=? AND ip=? LIMIT 1",
+                    "SELECT resolution FROM resolution_uses WHERE transport=? AND ip=? "
+                    "ORDER BY rowid LIMIT 1",
                     (network.stable_id, network.dst_ip),
                 ).fetchone()
                 if previous is not None:

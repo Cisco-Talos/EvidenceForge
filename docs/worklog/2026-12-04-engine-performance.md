@@ -772,8 +772,8 @@ Generation uses the captured seed and formats, the default output target,
 and a 24-hour checkpoint cadence. Timing trials run sequentially in fresh
 processes. Profiled timings are reported separately from unprofiled
 comparisons. External sampling measures process RSS every 50 ms and
-allocated output and temporary storage every 500 ms, with an additional
-counter for the checkpoint workspace and temporary directories.
+allocated output and temporary storage every 500 ms. The monitor also
+tracks checkpoint workspace and temporary-directory usage.
 
 For generation comparison, verify both bundles and compare deterministic
 file inventory and SHA-256 hashes plus the rest of the manifest. Exclude the
@@ -865,8 +865,8 @@ samples. Prior iteration diagnostics found low direct elapsed cost for
 the existing-binding probe, so use direct measurement to distinguish
 SQLite work from sampling attribution. The dispatcher projected source
 timing in 9.97% and delivered planned sources in 9.00% of inclusive
-samples. Those counts overlap broader generation work and do not
-represent exclusive elapsed times.
+samples. Emitter workers recorded 168.0 aggregate CPU seconds for
+2,219,253 rendered rows alongside generation.
 
 ### First unprofiled iteration-test comparison
 
@@ -880,8 +880,8 @@ bundles agreed on all 169 deterministic registered files and on the normalized
 manifest. The independent candidate process suspended at hour four in 84.970 s,
 passed full read-only hydration in 12.387 s, and finished an exact fresh-process
 resume in 148.632 s. Its completed bundle matched all deterministic artifacts
-from the uninterrupted candidate. The verification and resume timings are
-different invocations and should not be added into the uninterrupted time.
+from the uninterrupted candidate. The 223.342 s figure measures the
+uninterrupted invocation.
 
 The large comparison deliberately suspends both variants at their scheduled
 hour-24 checkpoint, measures read-only hydration in a separate fresh process,
@@ -891,3 +891,107 @@ timers, and no statistical sampler. Compare the sum of the two generation
 processes for wall time. Keep the independent verification time separate and
 compare both completed bundles to the uninterrupted Talus profile. Preserve
 the stopped checkpoints for subsequent read-only comparisons.
+
+### Focused checkpoint and DNS measurements
+
+Each probe ran sequentially in a fresh research Mac process. The SQLite
+capture fixture seals an initial prefix followed by a 204,167-change
+delta containing background IDs, DNS requests, and DNS uses. The restore
+fixture hydrates those same two segments into a fresh tracked database.
+These timings isolate owner work and exclude CLI startup and checkpoint
+store publication.
+
+| Capture variant | Delta wall | Peak process RSS |
+| --- | ---: | ---: |
+| Control | 4.322 s | 463.7 MiB |
+| Reused metadata and streamed SQL cursor | 1.556 s | 394.2 MiB |
+| Also stream the packed list | 1.399 s | 296.4 MiB |
+
+All three variants produced the same delta SHA-256. The combined change
+saved 2.923 s (67.63%) and 167.3 MiB (36.08%) in this probe. Streaming
+keeps one Python row in the encoder at a time. The final encoded segment
+still resides in memory.
+
+| Restore variant | Hydration wall | Replayed rows marked dirty afterward |
+| --- | ---: | ---: |
+| Control | 10.330 s | 408,334 |
+| Cache insert and delete statements | 9.790 s | 408,334 |
+| Packed decode with direct byte indexing | 9.524 s | 408,334 |
+| Suspend tracking within the replay transaction | 6.232 s | 0 |
+| Replay tracking and packed decode changes | 5.564 s | 0 |
+
+The replay and decoder combination saved 4.765 s (46.13%). Peak RSS
+through hydration was about 649 MiB in both. SQLite allocated 63.1 MiB
+after control hydration and 53.1 MiB after replay suppression. Through
+the follow-up seal, peak RSS fell from 786.2 to roughly 649 MiB. A
+fault during replay rolls back both the data and change tracking. The
+focused slow recovery suite passed cooperative suspension, SIGINT, and
+interrupted publication cases.
+
+The DNS transport query probe used 150,000 retained rows and 5,000
+lookups, 90% misses. The full scan took 42.762 s. The indexed lookup
+took 0.025 s and returned the same result hash with the first binding
+preserved. This is a query-level result. The Talus comparison measures
+what the index saves after accounting for its write cost and the actual
+depth of the binding history.
+
+The duplicate admission alternative moved the existing-binding check
+to the insert. It preserved request consumption and returned the same
+result digest. The direct probe measured 1.001 s versus 0.783 s across
+300,000 binds, with negligible memory change. The 0.219 s saving is
+too small to warrant another production change in this path. The sampled
+existing-binding line overstates its direct execution cost.
+The focused evidence is in `sqlite-probes/`.
+
+The combined generation candidate passed 205 focused ledger, checkpoint,
+and behavior tests and 10 selected slow CLI recovery tests, including
+exact output for all supported targets. An earlier full routine run of the
+transport-index and SQLite capture worktree passed 21,529 tests, skipped 156,
+and reported seven failures and two setup errors. All nine reproduced on
+pristine `6738af06` in the same local environment. They cover Studio helper
+and cleanup operations, a parser-script diagnostic assertion, and a macOS
+reference setup check. The combined candidate's benchmark patch SHA-256 is
+`21e8b79cfcd03e7d59a82ae3a1bb0be21b3fa66e934ff5cc4aba97647383b105`.
+
+### Matched Talus generation and recovery
+
+Both trials used frozen Talus, checkpoint cadence 24, exact resume from the
+scheduled hour-24 checkpoint, and low-frequency stage timers. The independent
+read-only verifier ran between generation processes. The total generation
+timing sums the initial process and the resumed process. The control and
+candidate ran sequentially on the research Mac.
+
+| Talus measurement | Control | Candidate |
+| --- | ---: | ---: |
+| Generation through hour 24 | 1,395.202 s | 1,378.822 s |
+| Resume through final delivery | 1,786.489 s | 1,700.025 s |
+| Total generation wall | 3,181.691 s | 3,078.847 s |
+| Total generation CPU | 3,215.243 s | 3,111.315 s |
+| Peak generation RSS | 6.361 GiB | 5.868 GiB |
+| Peak allocated generation scratch | 6.278 GiB | 6.254 GiB |
+| Peak allocated working disk | 7.293 GiB | 7.256 GiB |
+| Standalone fresh-process verification | 81.670 s | 73.261 s |
+| Peak verifier RSS | 3.428 GiB | 3.429 GiB |
+| Peak verifier temporary scratch | 1.695 GiB | 1.674 GiB |
+| Hour-24 SQLite ledger capture | 5.710 s | 2.876 s |
+| Hour-24 SQLite ledger hydration in verify | 15.572 s | 10.126 s |
+| Hour-48 SQLite ledger capture | 31.319 s | 4.497 s |
+| Hour-48 checkpoint controller, including store | 78.682 s | 53.271 s |
+| Source and engine finalization | 134.189 s | 134.102 s |
+
+The candidate saved 102.844 s of elapsed generation time (3.23%) and
+103.928 s of CPU time (3.23%). Peak RSS fell by 504.6 MiB (7.75%),
+scratch fell by 24.5 MiB, and total working disk fell by 38.5 MiB.
+The generation peaks exclude the independent verifier. Fresh-process
+verification saved 8.409 s (10.30%). At hour 48 the SQLite ledger
+sealed 581,457 dirty rows, compared with 1,176,520 in the control.
+That saves 26.821 s (85.64%) in the owner capture. The hour-24
+checkpoint store publication remained about 5.8 s across both runs.
+
+Both final bundles independently passed authoritative verification
+and matched the uninterrupted profile on all 238 deterministic files
+and the normalized manifest. Each completed manifest reported its
+expected hour-24 cursor, exact resume policy, and matching originating
+and resuming fingerprints. The retained checkpoint snapshots, stage
+timers, resources and equality documents are in `talus-control/`,
+`talus-candidate/`, and `talus-generation-comparison.json`.
