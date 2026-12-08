@@ -32,7 +32,7 @@ from evidenceforge.schema import (
     upgrade_sources,
 )
 from evidenceforge.schema.contracts import VERSION_PATTERN
-from evidenceforge.utils import load_scenario_source_graph
+from evidenceforge.utils import LoadedSourceGraph, load_scenario_source_graph
 
 logger = logging.getLogger(__name__)
 RECEIPT = "release.json"
@@ -527,7 +527,7 @@ def inspect_artifact(path: Path) -> dict[str, Any]:
     graph = load_scenario_source_graph(path)
     contract = identify_document(graph.data)
     kind = graph.data.get("type", "scenario") if contract.family == "pack" else contract.family
-    source_files, _entry, _base = _capture_sources(path, contract.family)
+    source_files, _entry, _base = _capture_sources(path, contract.family, graph=graph)
     identity_files = {f"source/{name}": sha256(content) for name, content in source_files.items()}
     container = next((parent for parent in path.parents if (parent / "draft.json").is_file()), None)
     if container:
@@ -553,10 +553,13 @@ def inspect_artifact(path: Path) -> dict[str, Any]:
     }
 
 
-def _capture_sources(path: Path, family: str) -> tuple[dict[str, bytes], str, Path]:
+def _capture_sources(
+    path: Path, family: str, *, graph: LoadedSourceGraph | None = None
+) -> tuple[dict[str, bytes], str, Path]:
     if family == "pack":
         return snapshot_tree(path.parent), path.name, path.parent
-    graph = load_scenario_source_graph(path)
+    if graph is None:
+        graph = load_scenario_source_graph(path)
     captured = {source.path: source.content for source in graph.sources}
     environment = graph.data.get("environment", {})
     if not isinstance(environment, dict):

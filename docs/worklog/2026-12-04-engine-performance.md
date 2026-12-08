@@ -1138,3 +1138,44 @@ produced identical full reports. The control took 8.090 s and the candidate
 7.523 s, both with about 177.4 MiB peak RSS and no leftover scratch files.
 This covers late prefix replay under spill. An isolated prefix edge can
 still require one additional read of that format's preceding rows.
+
+### Scenario validation and receipt timings
+
+The validator trials used fresh CLI processes on the research Mac, alternating
+control and candidate order. Both variants see the same input path, project
+root, flags and source bytes. Each comparison checks the exit code, full
+output and diagnostics, and any receipt created by the process. Only live
+resource counters and receipt completion timestamps are normalized. Peak
+RSS uses 50 ms samples. Scratch sampling found zero allocated bytes in
+every case. Receipts are durable outputs measured separately from scratch.
+
+The three minimal authored runs had a median of 2.568 s. A separate
+profile of frozen Talus recorded 4.588 s inclusive in scenario graph
+loading and 2.413 s inclusive in imports. On the authored iteration-test
+receipt path, three calls to artifact inspection took 1.941 s in a
+separate profile, and two scenario compilations took 6.540 s inclusive.
+These profile spans can overlap and include instrumentation cost.
+
+| Unprofiled validator case, five pairs | Control median | Candidate median | Peak RSS, control → candidate |
+| --- | ---: | ---: | ---: |
+| Talus resolved, skip copying the file-owned graph | 3.455 s | 3.441 s | 228.6 → 228.5 MiB |
+| Talus resolved, reuse source deployment compilation | 3.459 s | 3.466 s | 228.6 → 232.8 MiB |
+| Mixed fleet, reuse source deployment compilation | 2.572 s | 2.583 s | 166.1 → 165.5 MiB |
+| Iteration-test, capture an artifact's source graph once per receipt inspection | 5.083 s | 4.695 s | 176.3 → 176.3 MiB |
+
+The receipt change saved 0.388 s (7.64%). Control trials ranged from 5.046
+to 5.100 s and candidate trials from 4.686 to 4.835 s. The path uses one
+coherent source graph within an inspection and retains independent reads
+before and after validation. Companion files are still captured from disk.
+An unmanaged edit between the two former reads can now leave that one
+inspection on the earlier coherent graph. The tests verify a changed root,
+included file, or companion blocks a receipt and a clean retry records the
+new digest and exact signature.
+
+The resolved-copy saving of 0.014 s falls within the observed spread. The
+deployment cache slightly regressed both fixtures. Neither ships. The
+diagnostics matched for the numeric resolved envelope with and without an
+explicit context, its text diagnostic, malformed YAML, and a missing path.
+Malformed YAML kept its existing fatal text and exit 21 even with the JSON
+flag. The harness records that output verbatim. Raw trials and profiles are
+in `validation-results/`.
