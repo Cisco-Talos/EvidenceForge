@@ -1179,3 +1179,50 @@ explicit context, its text diagnostic, malformed YAML, and a missing path.
 Malformed YAML kept its existing fatal text and exit 21 even with the JSON
 flag. The harness records that output verbatim. Raw trials and profiles are
 in `validation-results/`.
+
+### Validator startup and stopping point
+
+The frozen Talus profile recorded 1.896 s inclusive in the generation
+package initializer. The ActivityGenerator path accounted for 1.569 s
+inclusive, with action modules inside that path. Deferring those imports
+would reach the package re-exports, checkpoint participants and verifier,
+workload estimation, and validator executable diagnostics. The CLI-level
+evaluator import is a narrower boundary. The first prototype moves the
+bundle verifier into the authoritative `eval` route. Validation still
+checks the packaged evaluation thresholds and would import the engine
+through the package's public export. The final candidate defers that
+export until a caller requests it. It preserves the real engine class,
+`dir()` visibility and star imports. A fresh-process test verifies valid
+scenario checking completes without importing the evaluator engine.
+
+| Startup comparison against `e6ceb080` | Pairs | Control median | Final candidate median | Peak RSS, control → candidate |
+| --- | ---: | ---: | ---: | ---: |
+| Minimal authored, no receipt | 7 | 2.578 s | 2.492 s | 167.0 → 163.0 MiB |
+| Talus resolved, show storage | 5 | 3.456 s | 3.346 s | 228.6 → 223.6 MiB |
+| Iteration-test with receipt | 3 | 4.691 s | 4.626 s | 174.4 → 175.1 MiB |
+
+The final deferral saved 0.086 s (3.34%) on minimal, 0.111 s (3.20%) on
+Talus and 0.066 s (1.40%) on the receipt path after the receipt optimization
+was installed. All diagnostics, forecasts, receipts and exit statuses
+match. The startup-only prototype's median times were 2.536 s on minimal,
+3.355 s on Talus and 4.626 s with a receipt. Its first cold minimal pair
+took about 4.4 s on both variants. The second comparison repeats the case
+in both orders with seven fresh pairs. Both prototypes match diagnostics
+on missing files and malformed YAML, and allocate zero scratch across all
+validator comparisons.
+
+With the final startup candidate installed, 216 integrated CLI, evaluator
+bundle, validation-route and checkpoint tests passed. The checkpoint smoke
+tests compare uninterrupted and fresh-process resumed bundles for the
+default and SOF-ELK targets. The final artifact and scenario validation
+suite passed 270 tests and skipped one platform case.
+
+Further generation delivery changes require preserving threaded error and
+retry behavior, and checkpoint publication has an 11.559 s theoretical
+overlap ceiling on Talus. Evaluator source-port admission saved about a
+second on iteration-test, and faster uncompressed spill materially raises
+scratch usage. The remaining validator prototypes had negligible or
+negative wall changes, while changing the YAML parser changed acceptance
+semantics. The next startup steps would refactor imports shared with
+generation and checkpoints. These results put that work below the changes
+qualified here.
