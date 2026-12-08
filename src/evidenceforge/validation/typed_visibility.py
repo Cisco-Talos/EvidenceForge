@@ -155,18 +155,11 @@ def analyze_typed_fact_visibility(
                                     if fmt in {"proxy_access", "web_access"}:
                                         # Server-side coverage is conditional until routing selects the leg.
                                         if fmt == "web_access" and destination:
-                                            target = next(
-                                                (
-                                                    host
-                                                    for host in hosts.values()
-                                                    if host.ip == destination
-                                                ),
-                                                None,
-                                            )
+                                            target = hosts.get(candidate.identity.hostname)
                                             if (
                                                 target is None
-                                                or candidate.identity.hostname
-                                                != target.hostname.casefold()
+                                                or target.ip
+                                                != visibility.resolve_endpoint_ip(destination)
                                             ):
                                                 continue
                                         conditional = True
