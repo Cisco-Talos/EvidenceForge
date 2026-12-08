@@ -472,6 +472,12 @@ are `zeek`, `ids` and `asa`. For example, `macos_endpoint_security:mac-01` with 
 removes that Mac's native ES source; because complete macOS process coverage is then impossible,
 validation requires `macos_process_coverage: partial`.
 
+An `enabled: false` override for an eligible host source also works when a scenario or
+`--formats` omits its output format. For example, an organization pack can disable
+`syslog:nas01` on a Linux NAS and a web-only scenario can reuse that pack. Validation checks
+the exact host, platform, required roles, and policy fields. The filtered source contributes
+no output or expected evidence. Enabling a host source requires selecting its format.
+
 When exact source overrides are active, `OBSERVATION_MANIFEST.json` may include a
 `source_deployment_digest` that binds collection diagnostics to the immutable compiled source
 deployment. The bundle retains aggregate outcomes rather than every ephemeral projection envelope.
@@ -1327,7 +1333,7 @@ minutes or hours. `explicit_offsets` accepts one offset per child event, such as
 | `failed_logon` | 4625, eCAR LOGIN failure | | `source_ip`, `logon_type` (default 3), `target_username` |
 | `logoff` | 4634, eCAR LOGOUT; closes only a session opened by an earlier storyline action for the same actor/system, never a baseline or warm-up session (author a warm-up `logon` to close a pre-window session) | | |
 | `connection` | Zeek conn, eCAR FLOW, + web_access/zeek_http/files when `service: http` | `dst_ip` | `dst_port` (default 443), `hostname`, `service`, `source_ip`, `method`, `uri`, `status_code`, `user_agent`, `referrer`, `request_body_len`, `request_multipart`, `response_body_len`, `response_multipart`, `orig_bytes`, `resp_bytes`, `conn_state`, `ids_alerts` |
-| `smb_activity` | SMB transport/auth/session/tree/file lifecycle; Zeek SMB/files, platform-eligible Windows or Samba audit, eCAR | `operation` plus its share/client location shape | `purpose`, `batch`, `outcome`, `path_style`, `mapping`, `client_access`, `auth_protocol`, `smb_principal`, external `client`, `ids_alerts` |
+| `smb_activity` | SMB transport/auth/session/tree/file lifecycle; Zeek SMB/files, platform-eligible Windows or Samba audit, eCAR | `operation` plus its share/client location shape | `purpose`, `batch`, `outcome`, `path_style`, `mapping`, `client_access`, `auth_protocol`, `smb_principal`, external `client`, `require_evidence`, `ids_alerts` |
 | `ssh_session` | canonical SSH connection (Zeek conn) + platform receiver evidence + EDR/eCAR | | `source_ip`, `ids_alerts`, `pty` (qualified Mac receiver) |
 | `rdp_session` | Zeek conn + 4624 type 10 + eCAR | | `source_ip`, `ids_alerts` |
 | `account_created` | 4720 (on DC) | `target_username` | `target_sid` |
@@ -1368,6 +1374,15 @@ For Linux process command lines, an exact two-token `sleep <duration>` after she
 
 Use `smb_activity` for file/share semantics. A generic `connection` on TCP/445 is
 transport-only and never infers authentication or file activity from byte counts.
+
+The engine simulates planned SMB activity even when the selected sources collect no SMB
+records. File state, session state, and timing can still affect later observable actions.
+Set `require_evidence: true` on an SMB event when the exercise requires a trace of that
+action. Validation checks for an eligible Windows Security, Samba syslog, eCAR, or
+Zeek source on its endpoints or network path.
+Evaluation requires a matching session, SMB transport, or share/file record from the
+run. A transport record can establish contact without identifying the file. When the
+field is omitted, evaluation still checks authored outcomes and any expected source records.
 
 ```yaml
 - type: smb_activity

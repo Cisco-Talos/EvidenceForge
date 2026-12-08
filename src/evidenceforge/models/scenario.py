@@ -1251,6 +1251,11 @@ class SmbActivityEventSpec(_IdsAttachableEventSpec):
     """Canonical SMB disk-share activity."""
 
     type: Literal["smb_activity"] = "smb_activity"
+    require_evidence: bool = Field(
+        default=False,
+        exclude_if=lambda value: not value,
+        description="Require at least one observable SMB session, transport, or file record.",
+    )
     operation: Literal["browse", "read", "create", "update", "copy", "move", "delete"]
     purpose: Literal[
         "auto",

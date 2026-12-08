@@ -39,3 +39,11 @@ is reported as a warning. The analyzer uses the compiled source deployment, incl
 applicability, collection capabilities, source enablement, deterministic missingness, and collection
 windows. Runtime format narrowing invokes the same analyzer, while the existing exact-publication
 guard remains as defense in depth.
+
+## December 8 update for Lab 1.1
+
+Planned SMB activity now executes with zero selected SMB sources. Validation checks SMB
+reachability when an authored action sets `require_evidence: true`. Evaluation still checks
+the canonical storage outcome and each expected observation. The same-seed regression compares
+the storage manifest and portal upload across web-only and web-plus-eCAR collection, then
+removes the canonical read, portal record, or required endpoint evidence to exercise each failure.

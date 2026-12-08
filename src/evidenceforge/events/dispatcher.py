@@ -2122,8 +2122,8 @@ class EventDispatcher:
         )
         if type(target_formats) is not tuple:
             raise EventContractError("Persistent SMB target formats require an exact tuple")
-        if not target_formats or len(target_formats) > len(_PERSISTENT_SMB_PROJECTION_TARGET_ORDER):
-            raise EventContractError("Persistent SMB target formats exceed their non-empty bound")
+        if len(target_formats) > len(_PERSISTENT_SMB_PROJECTION_TARGET_ORDER):
+            raise EventContractError("Persistent SMB target formats exceed their bound")
         selected: set[str] = set()
         for target_format in target_formats:
             if type(target_format) is not str:
@@ -2148,6 +2148,13 @@ class EventDispatcher:
             if topology is None or topology.generation_id != group_generation:
                 raise EventContractError("Persistent SMB topology generation is foreign or stale")
             retained_targets = {target.format_name: target for target in topology.targets}
+            if not canonical_targets and (
+                retained_targets
+                or any(name in emitter_map for name in _PERSISTENT_SMB_PROJECTION_TARGET_ORDER)
+            ):
+                raise EventContractError(
+                    "Empty SMB targets cannot omit configured projection targets"
+                )
             emitter_count = dict.__len__(emitter_map)
             target_generations: list[str] = []
             for target_format in canonical_targets:
@@ -2210,10 +2217,6 @@ class EventDispatcher:
                     f"Persistent SMB projection target {format_name!r} requires its exact type"
                 )
             configured.append(format_name)
-        if not configured:
-            raise EventContractError(
-                "Persistent SMB production requires at least one configured supported source target"
-            )
         return tuple(configured)
 
     def reserve_persistent_smb_projection_group(

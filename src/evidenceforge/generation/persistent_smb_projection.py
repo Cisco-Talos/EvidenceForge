@@ -107,8 +107,8 @@ def _target_formats(value: object) -> tuple[str, ...]:
 
     if type(value) is not tuple:
         raise EventContractError("Persistent SMB target formats require an exact tuple")
-    if not value or len(value) > _MAX_TARGET_FORMATS:
-        raise EventContractError("Persistent SMB target formats must fit their non-empty bound")
+    if len(value) > _MAX_TARGET_FORMATS:
+        raise EventContractError("Persistent SMB target formats must fit their bound")
     checked: list[str] = []
     seen: set[str] = set()
     for item in value:

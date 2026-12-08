@@ -440,7 +440,7 @@ class TestValidateCommand:
         scenarios_dir: Path,
         tmp_path: Path,
     ) -> None:
-        """Validation should reject guaranteed generation-time projection failures."""
+        """Validation should reject an unreachable authored evidence requirement."""
 
         scenario_data = yaml.safe_load(
             (scenarios_dir / "windows-smb-evidence-reachability.yaml").read_text(encoding="utf-8")
@@ -454,12 +454,10 @@ class TestValidateCommand:
         assert result.exit_code == EXIT_SCHEMA_VALIDATION
         payload = json.loads(result.stdout)
         issue = next(
-            issue
-            for issue in payload["issues"]
-            if "persistent Windows SMB activity" in issue["message"]
+            issue for issue in payload["issues"] if "required SMB evidence" in issue["message"]
         )
         assert issue["severity"] == "error"
-        assert issue["field_path"] == "output.logs"
+        assert issue["field_path"] == "storyline.0.events.0.require_evidence"
         assert "no possible evidence projection" in issue["message"]
 
     def test_validate_accepts_included_environment(self, tmp_path):
@@ -2889,7 +2887,7 @@ output:
 
         assert result.exit_code == EXIT_SCHEMA_VALIDATION
         assert "Format filter changed evidence reachability" in result.stdout
-        assert "persistent Windows SMB activity" in result.stdout
+        assert "required SMB evidence" in result.stdout
         assert "Cannot proceed with generation" in " ".join(result.stdout.split())
         mock_engine_class.assert_not_called()
 

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import json
 from copy import deepcopy
 from pathlib import Path
 
@@ -13,8 +14,9 @@ from evidenceforge.evaluation.ground_truth_agreement import evaluate_ground_trut
 from evidenceforge.events.ground_truth import GroundTruthDocument
 from evidenceforge.events.ground_truth_occurrence import GroundTruthEventStream
 from evidenceforge.generation.engine import GenerationEngine
-from evidenceforge.models.scenario import NetworkSensor
+from evidenceforge.models.scenario import NetworkSensor, Scenario, SourceObservationOverride, System
 from tests.integration.test_ground_truth_reconciliation import _download, _scenario, _truth
+from tests.integration.test_smb_generation import _base_scenario
 
 
 @pytest.fixture(scope="module")
@@ -88,6 +90,46 @@ def test_all_sources_and_instances_agree(source_bundle: tuple, tmp_path: Path) -
     report = EvaluationEngine(root, scenario).run()
     assert len(report.pillars) == 5
     assert [pillar.weight for pillar in report.pillars] == [0.2] * 5
+    assert report.supplementary["ground_truth_agreement"]["score"] == 100
+
+
+def test_web_only_bundle_with_filtered_host_disables(tmp_path: Path) -> None:
+    scenario = _scenario(
+        tmp_path,
+        [
+            {
+                "type": "connection",
+                "dst_ip": "10.0.10.20",
+                "dst_port": 80,
+                "service": "http",
+                "method": "GET",
+                "uri": "/status",
+                "status_code": 200,
+            }
+        ],
+        formats=["web_access"],
+    )
+    scenario.environment.systems.append(
+        System(
+            hostname="portal",
+            ip="10.0.10.20",
+            os="Linux",
+            type="server",
+            services=["nginx"],
+            roles=["web_server"],
+        )
+    )
+    scenario.environment.observation_overrides = [
+        SourceObservationOverride(source_instance=f"{family}:portal", enabled=False)
+        for family in ("ecar", "syslog")
+    ]
+    GenerationEngine(scenario, tmp_path).generate()
+    report = EvaluationEngine(tmp_path, scenario).run()
+    profile = report.supplementary["host_log_profile"]["portal"]
+    assert profile["deployment_verified"] is True
+    assert profile["expected_formats"] == ["web_access"]
+    assert profile["present_formats"] == ["web_access"]
+    assert profile["missing_formats"] == []
     assert report.supplementary["ground_truth_agreement"]["score"] == 100
 
 
@@ -871,3 +913,121 @@ def test_process_access_ground_truth_uses_opener_lifecycle(tmp_path: Path) -> No
     records, _ = EvaluationEngine(tmp_path, scenario)._parse_all_logs()
     result, _ = evaluate_ground_truth(tmp_path, document, scenario, records)
     assert result.score == 100, result.findings
+
+
+@pytest.mark.slow
+def test_smb_read_and_portal_upload_under_two_collection_policies(
+    scenarios_dir: Path, tmp_path: Path
+) -> None:
+    data = _base_scenario(scenarios_dir)
+    data.update(name="portal-read", generation_seed=72)
+    data["time_window"]["duration"] = "4m"
+    data["environment"]["systems"].append(
+        {
+            "hostname": "portal",
+            "ip": "10.0.0.21",
+            "os": "Ubuntu 24.04",
+            "type": "server",
+            "roles": ["web_server"],
+            "services": ["nginx"],
+        }
+    )
+    data["environment"]["network"]["segments"][0]["systems"].append("portal")
+    data["output"]["compression"] = False
+    data["storyline"] = [
+        {
+            "id": "read",
+            "time": "+20s",
+            "actor": "test_user",
+            "system": "TEST-01",
+            "activity": "Read forecast",
+            "events": [
+                {
+                    "type": "smb_activity",
+                    "operation": "read",
+                    "outcome": "success",
+                    "target": {"type": "share", "share": "FS-01.finance", "file_ref": "forecast"},
+                }
+            ],
+        },
+        {
+            "id": "upload",
+            "time": "+90s",
+            "actor": "test_user",
+            "system": "TEST-01",
+            "activity": "Submit forecast",
+            "events": [
+                {
+                    "type": "connection",
+                    "dst_ip": "10.0.0.21",
+                    "dst_port": 80,
+                    "service": "http",
+                    "method": "POST",
+                    "uri": "/reports/forecast.xlsx",
+                    "request_body_len": 1843200,
+                    "status_code": 201,
+                }
+            ],
+        },
+    ]
+    snapshots = []
+    for name, formats in (
+        ("web", ["web_access"]),
+        ("both", ["web_access", "ecar"]),
+        ("required", ["web_access", "ecar"]),
+    ):
+        root = tmp_path / name
+        data["output"]["logs"] = [{"format": fmt} for fmt in formats]
+        data["storyline"][0]["events"][0]["require_evidence"] = name == "required"
+        scenario = Scenario.model_validate(data)
+        GenerationEngine(scenario, root).generate()
+        document, rows = _truth(root)
+        evaluator = EvaluationEngine(root, scenario)
+        report = evaluator.run().supplementary["ground_truth_agreement"]
+        assert report["score"] == 100, report
+        read, upload = report["actions"]
+        if name == "web":
+            assert read["found"] == read["fact_checks"] == read["incorrect"] == 0
+        else:
+            assert read["found"] > 0
+        assert upload["found"] > 0
+
+        records, _ = EvaluationEngine(root, scenario)._parse_all_logs()
+        posts = [r.raw for r in records["web_access"] if "POST /reports/forecast.xlsx " in r.raw]
+        assert len(posts) == 1
+        (smb_read,) = [row for row in rows if row.kind == "smb_file_read"]
+        file = smb_read.facts["smb"]
+        assert file["result"] == "success" and file["size_bytes"] == 1843200
+        storage = json.loads((root / "STORAGE_MANIFEST.json").read_text())
+        snapshots.append((smb_read.time, file, storage, posts))
+
+        bundle = (root, scenario, document, rows, records)
+        if name == "both":
+            continue
+        if name == "required":
+            missing_endpoint = _audit(
+                bundle, tmp_path / "missing-ecar", records={**records, "ecar": []}
+            )
+            assert "missing_required_smb_evidence" in {
+                item["rule"] for item in missing_endpoint.findings
+            }
+            continue
+        missing_post = _audit(
+            bundle,
+            tmp_path / "missing-post",
+            records={
+                **records,
+                "web_access": [r for r in records["web_access"] if r.raw not in posts],
+            },
+        )
+        assert missing_post.actions[1].incorrect > 0
+        assert "missing_evidence" in {item["rule"] for item in missing_post.findings}
+
+        missing_read = _audit(
+            bundle, tmp_path / "missing-read", rows=[row for row in rows if row != smb_read]
+        )
+        assert "missing_required_storage_consequence" in {
+            item["rule"] for item in missing_read.findings
+        }
+
+    assert snapshots[0] == snapshots[1] == snapshots[2]

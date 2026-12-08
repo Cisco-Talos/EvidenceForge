@@ -1,7 +1,7 @@
 schema_version: '1.0'
-current_revision: 644
+current_revision: 646
 history_start_revision: 1
-behavior_surface_sha256: 2e37a4a8d84d93e51f515b56ab64821fbf3cfecce5bed359f0eb292ce1463f65
+behavior_surface_sha256: 75e4dccd4c40e8de6a8d8050a832f8214436db5bce3aba1b15d3ee119868b6ff
 changes:
 - revision: 1
   id: initial-generation-behavior-contract
@@ -7394,3 +7394,21 @@ changes:
   formats: []
   summary: Reuse findings with the expected format and variant, and skip historical field lookups
     when all declared fields are available. Preserve validation outcomes and diagnostics.
+- revision: 645
+  id: validate-filtered-host-source-disables
+  impact: none
+  domains:
+  - generation-admission
+  - source-deployment-validation
+  formats: []
+  summary: Accept disabled eligible host sources omitted from the selected output formats and
+    report invalid observation overrides during validation.
+- revision: 646
+  id: simulate-smb-without-direct-collection
+  impact: none
+  domains:
+  - generation-admission
+  - smb-projection
+  formats: []
+  summary: Allow planned SMB activity to complete with no configured projection target.
+    Existing executable plans retain their state transitions and published records.

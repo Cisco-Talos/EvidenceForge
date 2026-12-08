@@ -40,7 +40,7 @@ from evidenceforge.generation.collection_deployment import (
     SourceInstanceDeployment,
 )
 from evidenceforge.models.exceptions import GenerationError
-from evidenceforge.models.scenario import Scenario
+from evidenceforge.models.scenario import Scenario, System
 
 _SOURCE_ID_RE = re.compile(r"^[a-z0-9][a-z0-9._-]*:[a-z0-9][a-z0-9._-]*(?::[a-z0-9][a-z0-9._-]*)*$")
 _STRUCTURAL_CAPABILITIES = (
@@ -52,6 +52,10 @@ _STRUCTURAL_CAPABILITIES = (
 
 class SourceDeploymentCompilationError(GenerationError):
     """A resolved scenario cannot produce an unambiguous source deployment."""
+
+
+class SourceObservationOverrideError(SourceDeploymentCompilationError):
+    """An exact observation override is invalid for the requested source."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -118,7 +122,7 @@ def exact_source_instance_id(family: str, owner_id: str, local_name: str = "") -
 def _normalize_source_id(value: str, field_name: str) -> str:
     normalized = value.strip().casefold()
     if _SOURCE_ID_RE.fullmatch(normalized) is None:
-        raise SourceDeploymentCompilationError(
+        raise SourceObservationOverrideError(
             f"{field_name} {value!r} must be an exact family:owner[:local] source ID"
         )
     return normalized
@@ -129,7 +133,7 @@ def _roles(system: object) -> tuple[str, ...]:
 
 
 def _drafts_for_hosts(
-    scenario: Scenario,
+    systems: Iterable[System],
     enabled_formats: frozenset[str],
     catalog: SourceCatalog,
 ) -> list[_SourceDraft]:
@@ -139,11 +143,7 @@ def _drafts_for_hosts(
         if descriptor.owner is SourceOwnerKind.HOST:
             host_descriptors.append(descriptor)
     drafts: list[_SourceDraft] = []
-    systems = sorted(
-        scenario.environment.systems,
-        key=lambda system: system.hostname.strip().casefold(),
-    )
-    for system in systems:
+    for system in sorted(systems, key=lambda system: system.hostname.strip().casefold()):
         platform = source_platform_for_os(system.os)
         by_family: dict[str, list[SourceFormatDescriptor]] = {}
         for descriptor in host_descriptors:
@@ -463,7 +463,7 @@ def _scenario_override(value: object) -> SourceCollectionOverride:
             try:
                 capabilities |= CollectionCapability[str(capability_name).upper()]
             except KeyError as error:
-                raise SourceDeploymentCompilationError(
+                raise SourceObservationOverrideError(
                     f"unknown collection capability {capability_name!r}"
                 ) from error
 
@@ -502,7 +502,7 @@ def _exact_override_map(
     for raw_source_id, override in values.items():
         source_id = _normalize_source_id(str(raw_source_id), field_name)
         if source_id in result:
-            raise SourceDeploymentCompilationError(
+            raise SourceObservationOverrideError(
                 f"{field_name} contains duplicate exact source {source_id!r}"
             )
         result[source_id] = override
@@ -517,7 +517,7 @@ def _scenario_override_map(
     for value in getattr(scenario.environment, "observation_overrides", ()):
         source_id = _normalize_source_id(value.source_instance, "scenario observation override")
         if source_id in result:
-            raise SourceDeploymentCompilationError(
+            raise SourceObservationOverrideError(
                 f"scenario contains duplicate exact source override {source_id!r}"
             )
         result[source_id] = _scenario_override(value)
@@ -538,14 +538,14 @@ def _validate_override(
             draft.supported_capabilities | _STRUCTURAL_CAPABILITIES
         )
         if unsupported:
-            raise SourceDeploymentCompilationError(
+            raise SourceObservationOverrideError(
                 f"{layer_name} for {source_id!r} requests unsupported capability bits "
                 f"{int(unsupported)}"
             )
     if override.format_missingness is not None:
         undeployed = sorted(set(override.format_missingness) - set(draft.formats))
         if undeployed:
-            raise SourceDeploymentCompilationError(
+            raise SourceObservationOverrideError(
                 f"{layer_name} for {source_id!r} names formats not deployed by that source: "
                 + ", ".join(undeployed)
             )
@@ -554,12 +554,12 @@ def _validate_override(
 def _validate_scenario_guards(source_id: str, value: object, draft: _SourceDraft) -> None:
     family = getattr(value, "family", None)
     if family is not None and str(family).casefold() != draft.identity.family:
-        raise SourceDeploymentCompilationError(
+        raise SourceObservationOverrideError(
             f"scenario guard for {source_id!r} does not match family {draft.identity.family!r}"
         )
     system = getattr(value, "system", None)
     if system is not None and str(system).casefold() != draft.identity.hostname:
-        raise SourceDeploymentCompilationError(
+        raise SourceObservationOverrideError(
             f"scenario system guard for {source_id!r} does not match {draft.identity.hostname!r}"
         )
 
@@ -679,7 +679,7 @@ def compile_scenario_source_deployment(
     _validate_profile_catalog(profile_data, catalog)
 
     drafts = [
-        *_drafts_for_hosts(scenario, enabled_formats, catalog),
+        *_drafts_for_hosts(scenario.environment.systems, enabled_formats, catalog),
         *_drafts_for_sensors(scenario, enabled_formats, catalog),
     ]
     drafts.sort(key=lambda draft: draft.identity.source_instance)
@@ -719,19 +719,44 @@ def compile_scenario_source_deployment(
     )
     scenario_overrides, raw_scenario_overrides = _scenario_override_map(scenario)
     known_ids = set(source_ids)
-    # An explicitly configured sensor remains known when its export is filtered.
-    # Validate its policy without adding it to the live deployment/ordinal set.
-    configured_sensors = _drafts_for_sensors(
-        scenario, frozenset(descriptor.name for descriptor in catalog.descriptors), catalog
-    )
-    for draft in configured_sensors:
+    # Check filtered sources against their full policies without assigning live ordinals.
+    configured_sources = _drafts_for_sensors(scenario, frozenset(catalog.format_names), catalog)
+    filtered_ids = (project_overrides.keys() | scenario_overrides.keys()) - known_ids
+    filtered_ids.difference_update(draft.identity.source_instance for draft in configured_sources)
+    filtered_host_checks = 0
+    if filtered_ids:
+        systems = {system.hostname.casefold(): system for system in scenario.environment.systems}
+        for source_id in sorted(filtered_ids):
+            family, _, owner = source_id.partition(":")
+            system = systems.get(owner)
+            if system is None:
+                continue
+            formats = frozenset(
+                fmt
+                for fmt in catalog.formats_for_family(family)
+                if catalog.descriptor(fmt).owner is SourceOwnerKind.HOST
+            )
+            if not formats:
+                continue
+            filtered_host_checks += len(formats)
+            candidates = _drafts_for_hosts((system,), formats, catalog)
+            if not candidates:
+                roles = ", ".join(_roles(system)) or "none"
+                raise SourceObservationOverrideError(
+                    f"Observation override {source_id!r} targets an ineligible host: "
+                    f"{system.hostname} (OS: {system.os}, roles: {roles}) "
+                    f"cannot deploy {', '.join(sorted(formats))}"
+                )
+            configured_sources.extend(candidates)
+
+    for draft in configured_sources:
         identity = draft.identity.source_instance
         if identity in known_ids:
             continue
         raw = raw_scenario_overrides.get(identity)
         if raw is not None:
             _validate_scenario_guards(identity, raw, draft)
-        _effective_deployment(
+        source = _effective_deployment(
             draft,
             profile_name=profile_name,
             profile=profile_data,
@@ -739,16 +764,21 @@ def compile_scenario_source_deployment(
             scenario_override=scenario_overrides.get(identity),
             catalog=catalog,
         )
+        if draft.descriptors[0].owner is SourceOwnerKind.HOST and source.policy.enabled:
+            raise SourceObservationOverrideError(
+                f"Observation override for {identity!r} requires a selected host format "
+                f"({', '.join(draft.formats)}) or an explicit disable"
+            )
         known_ids.add(identity)
     unused_project = sorted(set(project_overrides) - known_ids)
     unused_scenario = sorted(set(scenario_overrides) - known_ids)
     if unused_project:
-        raise SourceDeploymentCompilationError(
+        raise SourceObservationOverrideError(
             "project/pack observation overrides name undeployed sources: "
             + ", ".join(unused_project)
         )
     if unused_scenario:
-        raise SourceDeploymentCompilationError(
+        raise SourceObservationOverrideError(
             "scenario observation overrides name undeployed sources: " + ", ".join(unused_scenario)
         )
 
@@ -789,7 +819,9 @@ def compile_scenario_source_deployment(
         sensor_sources=len(drafts) - host_sources,
         selected_formats=len(enabled_formats),
         max_formats_per_source=max((len(draft.formats) for draft in drafts), default=0),
-        host_applicability_checks=len(scenario.environment.systems) * host_formats,
+        host_applicability_checks=(
+            len(scenario.environment.systems) * host_formats + filtered_host_checks
+        ),
         sensor_applicability_checks=sensor_applicability_checks,
         exact_lookup_candidate_bound=1 if drafts else 0,
     )
@@ -806,6 +838,7 @@ __all__ = [
     "SourceDeploymentCompilation",
     "SourceDeploymentCompilerCensus",
     "SourceDeploymentCompilationError",
+    "SourceObservationOverrideError",
     "compile_scenario_source_deployment",
     "exact_source_instance_id",
 ]

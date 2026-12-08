@@ -29,6 +29,7 @@ from evidenceforge.events.evidence_projection import (
     required_capabilities,
     source_event_contracts,
 )
+from evidenceforge.events.evidence_requirements import AUTHORED_SMB_EVIDENCE
 from evidenceforge.events.evidence_source_rules import (
     ecar_file_object_id,
     endpoint_local_destination_ip,
@@ -1205,6 +1206,8 @@ def evaluate_ground_truth(
         else _RecordIndex(records, scenario)
     )
     inventory = _source_inventory(scenario)
+    observed_smb_intents: set[str] = set()
+    smb_formats = AUTHORED_SMB_EVIDENCE.format_names
     smb_results: dict[str, set[str]] = defaultdict(set)
     seen_by_intent: dict[str, set[str]] = defaultdict(set)
     specs = {}
@@ -2061,6 +2064,21 @@ def evaluate_ground_truth(
                     errors.append("missing_or_duplicate_evidence")
                 if not found and not policy_only:
                     errors.append("missing_evidence")
+            if (
+                spec.type == "smb_activity"
+                and spec.require_evidence
+                and expectation.expected == "present"
+                and expectation.format in smb_formats
+                and found
+                and not errors
+                and not policy_only
+                and (
+                    row.facts.get("smb")
+                    or (row.facts.get("auth") or {}).get("session_kind") == "smb"
+                    or (row.facts.get("network") or {}).get("dst_port") == 445
+                )
+            ):
+                observed_smb_intents.add(row.intent_id)
             if errors:
                 action.incorrect += 1
                 for code in sorted(set(errors)):
@@ -2237,6 +2255,12 @@ def evaluate_ground_truth(
             and "proxy" not in seen_facts[identity]
         ):
             semantic_errors[identity].add("missing_authored_http_consequence")
+        if (
+            spec.type == "smb_activity"
+            and spec.require_evidence
+            and identity not in observed_smb_intents
+        ):
+            semantic_errors[identity].add("missing_required_smb_evidence")
         if spec.type == "smb_activity" and not allowed_noop:
             results = smb_results[identity]
             if spec.outcome != "auto" and (

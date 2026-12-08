@@ -2045,5 +2045,6 @@ def _semantic_spec_fingerprint(spec: BaseModel) -> str:
     payload = spec.model_dump(mode="json", exclude_none=False)
     payload.pop("description", None)
     payload.pop("technique", None)
+    payload.pop("require_evidence", None)
     encoded = json.dumps(payload, sort_keys=True, separators=(",", ":"))
     return hashlib.sha256(encoded.encode("utf-8")).hexdigest()[:24]
