@@ -4,6 +4,9 @@ from pathlib import Path
 
 import pytest
 
+from evidenceforge.evaluation.engine import EvaluationEngine
+from evidenceforge.evaluation.ground_truth_agreement import evaluate_ground_truth
+from evidenceforge.events.ground_truth import GroundTruthDocument
 from evidenceforge.generation.engine import GenerationEngine
 from evidenceforge.models import Scenario
 from evidenceforge.utils import load_yaml
@@ -17,7 +20,7 @@ def test_public_http_result_reaches_the_mapped_server(scenarios_dir: Path, tmp_p
     assert not any(
         issue.severity == "error" or "'http result'" in issue.message for issue in issues
     )
-    assert any("'transport'" in issue.message for issue in issues)
+    assert not any("'transport'" in issue.message for issue in issues)
 
     GenerationEngine(scenario, tmp_path).generate()
     (access_log,) = tmp_path.rglob("web_access.log")
@@ -28,6 +31,17 @@ def test_public_http_result_reaches_the_mapped_server(scenarios_dir: Path, tmp_p
         if line.startswith("192.0.2.50 ") and '"GET /service-status HTTP/1.1" 200 ' in line
     ]
     assert len(matches) == 1
+
+    document = GroundTruthDocument.model_validate_json(
+        (tmp_path / "GROUND_TRUTH.json").read_bytes()
+    )
+    records, _ = EvaluationEngine(tmp_path, scenario)._parse_all_logs()
+    agreement, _ = evaluate_ground_truth(tmp_path, document, scenario, records)
+    assert agreement.score == 100, agreement.findings
+
+    damaged = {**records, "web_access": [r for r in records["web_access"] if r.raw != matches[0]]}
+    agreement, _ = evaluate_ground_truth(tmp_path, document, scenario, damaged)
+    assert "missing_evidence" in {finding["rule"] for finding in agreement.findings}
 
 
 @pytest.mark.parametrize(
@@ -58,4 +72,4 @@ def test_web_visibility_requires_the_destination_source(
     findings = analyze_evidence_reachability(Scenario.model_validate(data))
     missing = {finding.behavior_id for finding in findings if finding.severity == "warning"}
     assert ("typed_fact_http_result" not in missing) == http_visible
-    assert "typed_fact_transport" in missing
+    assert "typed_fact_transport" not in missing

@@ -10,16 +10,12 @@ from evidenceforge.validation.evidence_reachability import analyze_evidence_reac
 from tests.integration.test_ground_truth_reconciliation import _download, _scenario
 
 
-def test_flow_evidence_cannot_prove_authored_http_status(tmp_path: Path) -> None:
+def test_flow_only_export_does_not_request_authored_http_status(tmp_path: Path) -> None:
     scenario = _scenario(
         tmp_path, [{**_download(), "status_code": 403}], formats=["ecar", "zeek_conn"]
     )
     findings = analyze_evidence_reachability(scenario)
-    missing = next(item for item in findings if item.behavior_id == "typed_fact_http_result")
-    assert missing.severity == "warning"
-    assert "action" in missing.message
-    assert "http result" in missing.message
-    assert "export" in missing.suggestion
+    assert not any(item.behavior_id == "typed_fact_http_result" for item in findings)
 
 
 @pytest.mark.parametrize(
@@ -78,6 +74,25 @@ def test_probabilistic_loss_is_informational(tmp_path: Path) -> None:
     assert len(findings) == 1
     assert findings[0].severity == "info"
     assert "probabilistic" in findings[0].message
+
+
+def test_one_observable_source_suffices_for_the_same_fact(tmp_path: Path) -> None:
+    scenario = _scenario(tmp_path, [_download()], formats=["zeek_conn", "ecar"])
+    scenario.environment.observation_overrides = [
+        SourceObservationOverride(source_instance="zeek:client-tap", enabled=False)
+    ]
+    assert not any(
+        finding.behavior_id == "typed_fact_transport"
+        for finding in analyze_evidence_reachability(scenario)
+    )
+
+
+def test_format_filter_controls_advice_even_if_selected_source_is_absent(tmp_path: Path) -> None:
+    scenario = _scenario(tmp_path, [{**_download(), "status_code": 403}], formats=["zeek"])
+    findings = analyze_evidence_reachability(scenario, emitter_formats=iter(["web_access"]))
+    assert [(item.behavior_id, item.severity) for item in findings] == [
+        ("typed_fact_http_result", "warning")
+    ]
 
 
 def test_unrequested_firewall_does_not_produce_a_finding(tmp_path: Path) -> None:

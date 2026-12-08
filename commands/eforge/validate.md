@@ -74,18 +74,15 @@ Inspect only the implicated authored fragment rather than loading every include 
 - Repair and revalidate errors before warnings. Warnings do not block generation; after errors
   reach zero, group warnings by cause and identify intentional exceptions.
 - Info notes are observations, not warnings. Mention them only when useful (an implied-creation note just means no earlier step delivers that image).
-- Coverage checks use the selected formats and host platforms; unrequested alternatives need no
-  extra sensors, but explicit loss or unobservable important facts still produce findings.
-  `ssl`/`https` are opaque to Zeek HTTP, so keep an intentional visibility warning when an
-  authored HTTP result has no application-side observer. Executable-location warnings compare
+- Coverage advice follows the selected output formats. When a relevant format is selected,
+  check whether its sources can observe the authored fact on the correct host or network path.
+  For example, an authored HTTPS status can trigger a warning when Zeek HTTP is selected and
+  encryption prevents every selected source from recording the result. Executable-location warnings compare
   real catalog/system-binary mappings, never a guessed fallback; keep intentional staged paths.
-- Endpoint coverage is evaluated per host from effective source deployment, capabilities,
-  enablement, missingness, and collection windows. No OS requires every native format or a
-  particular endpoint format: eCAR applies across Windows, Linux, and macOS. Missing endpoint
-  collection is informational; network/application-only exercises are valid. Specific authored
-  behavior with no supported evidence projection remains a warning (or an error when a runtime
-  prerequisite requires it). A limited native or history source does not imply complete process,
-  session, or file coverage, and format selection does not guarantee rows.
+- Network-only and application-only exercises can validate cleanly without endpoint collection.
+  For a selected source, account for placement, capabilities, enablement, missingness, and
+  collection windows. Explicit evidence requirements and runtime prerequisites apply to every
+  output selection.
 - Generation targets must be allowlisted (the macOS reference names the only Mac target); other
   Mac releases fail regardless of output selection. Report it without changing the declared OS.
 - On a clean pass, state that the scenario is valid; add counts or topology only if useful or requested.

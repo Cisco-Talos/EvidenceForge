@@ -168,9 +168,9 @@ def test_persistent_windows_smb_accepts_each_supported_projection_family(
     assert not any(finding.behavior_id == "authored_smb_evidence" for finding in findings)
 
 
-def test_authored_unobservable_process_is_a_nonblocking_warning(scenarios_dir: Path) -> None:
-    """Valid but wholly invisible authored behavior remains an intentional author choice."""
-
+def test_network_only_export_does_not_request_authored_process_evidence(
+    scenarios_dir: Path,
+) -> None:
     data = load_yaml(scenarios_dir / "minimal.yaml")
     data["output"]["logs"] = [{"format": "zeek_conn"}]
     data["storyline"] = [
@@ -191,15 +191,10 @@ def test_authored_unobservable_process_is_a_nonblocking_warning(scenarios_dir: P
     ]
     scenario = Scenario.model_validate(data)
 
-    finding = next(
-        finding
+    assert not any(
+        finding.behavior_id == "authored_process"
         for finding in analyze_evidence_reachability(scenario)
-        if finding.behavior_id == "authored_process"
     )
-
-    assert finding.severity == "warning"
-    assert finding.field_path == "storyline.0.events.0"
-    assert "no possible evidence projection" in finding.message
 
 
 @pytest.mark.parametrize("missingness, expected_warning", [(0.5, False), (1.0, True)])

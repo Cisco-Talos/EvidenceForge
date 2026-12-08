@@ -384,7 +384,7 @@ class TestValidateCommand:
     """Tests for 'eforge validate' command."""
 
     @pytest.mark.parametrize("os_name", ["Windows 11", "Ubuntu Linux 24.04", "macOS 27"])
-    def test_validate_network_only_output_reports_endpoint_info_without_warnings(
+    def test_validate_network_only_output_omits_endpoint_inventory_notes(
         self, scenarios_dir: Path, tmp_path: Path, os_name: str
     ) -> None:
         scenario_data = yaml.safe_load((scenarios_dir / "minimal.yaml").read_text())
@@ -411,8 +411,7 @@ class TestValidateCommand:
             for issue in payload["issues"]
             if "no observable host endpoint source" in issue["message"]
         ]
-        assert len(notes) == 1
-        assert notes[0]["severity"] == "info"
+        assert not notes
 
     @pytest.mark.parametrize(
         "format_name", ["ecar", "zsh_history", "macos_unified_log", "macos_endpoint_security"]

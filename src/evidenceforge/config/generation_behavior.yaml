@@ -1,7 +1,7 @@
 schema_version: '1.0'
-current_revision: 646
+current_revision: 647
 history_start_revision: 1
-behavior_surface_sha256: 75e4dccd4c40e8de6a8d8050a832f8214436db5bce3aba1b15d3ee119868b6ff
+behavior_surface_sha256: d7d2431d9b82326cd32d6bcaccca065b65977be7466664d80d6cd1d57d9af701
 changes:
 - revision: 1
   id: initial-generation-behavior-contract
@@ -7412,3 +7412,11 @@ changes:
   formats: []
   summary: Allow planned SMB activity to complete with no configured projection target.
     Existing executable plans retain their state transitions and published records.
+- revision: 647
+  id: scope-visibility-advice-to-selected-formats
+  impact: none
+  domains:
+  - source-deployment-validation
+  formats: []
+  summary: Expose the selected concrete formats to preflight checks. Report advisory visibility
+    gaps for selected evidence and preserve explicit evidence requirements and generated output.

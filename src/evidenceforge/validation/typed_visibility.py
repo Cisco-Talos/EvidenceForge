@@ -16,13 +16,13 @@ from evidenceforge.events.evidence_requirements import (
     EvidenceSourceScope,
 )
 from evidenceforge.events.source_catalog import DEFAULT_SOURCE_CATALOG, SourceOwnerKind
-from evidenceforge.generation.collection_deployment import CompiledCollectionDeployment
 from evidenceforge.generation.network_visibility import NetworkVisibilityEngine
 from evidenceforge.models import Scenario
 from evidenceforge.utils.platforms import platform_for_os
 from evidenceforge.utils.time import parse_duration, resolve_time_window
 
 if TYPE_CHECKING:
+    from evidenceforge.generation.source_deployment_compiler import SourceDeploymentCompilation
     from evidenceforge.validation.evidence_reachability import EvidenceReachabilityFinding
 
 
@@ -44,7 +44,7 @@ def _fact_contract(name: str) -> BehaviorEvidenceContract:
 
 
 def analyze_typed_fact_visibility(
-    scenario: Scenario, deployment: CompiledCollectionDeployment
+    scenario: Scenario, compilation: SourceDeploymentCompilation
 ) -> list[EvidenceReachabilityFinding]:
     """Check important authored facts and report conditional or optional source risks."""
     from evidenceforge.validation.evidence_reachability import EvidenceReachabilityFinding
@@ -52,9 +52,6 @@ def analyze_typed_fact_visibility(
     findings: list[EvidenceReachabilityFinding] = []
     start, end = resolve_time_window(scenario.time_window)
     hosts = {system.hostname.casefold(): system for system in scenario.environment.systems}
-    selected_formats = set(
-        DEFAULT_SOURCE_CATALOG.expand(item["format"] for item in scenario.output.logs)
-    )
     visibility = NetworkVisibilityEngine(scenario.environment.network, scenario.environment.systems)
     for section, steps in (
         ("storyline", scenario.storyline),
@@ -130,13 +127,14 @@ def analyze_typed_fact_visibility(
                 path = f"{section}.{step_index}.events.{spec_index}"
                 for fact in facts:
                     contract = _fact_contract(fact)
+                    if compilation.selected_formats.isdisjoint(contract.format_names):
+                        continue
                     exclusions: list[str] = []
                     reachable = False
+                    reachable_without_loss = False
                     for alternative in contract.alternatives:
-                        for fmt in sorted(alternative.formats):
+                        for fmt in sorted(alternative.formats & compilation.selected_formats):
                             descriptor = DEFAULT_SOURCE_CATALOG.descriptor(fmt)
-                            if fmt not in selected_formats:
-                                continue
                             if (
                                 descriptor.owner is SourceOwnerKind.HOST
                                 and fmt not in {"proxy_access", "web_access"}
@@ -145,7 +143,7 @@ def analyze_typed_fact_visibility(
                                 )
                             ):
                                 continue
-                            candidates = list(deployment.iter_format(fmt))
+                            candidates = list(compilation.deployment.iter_format(fmt))
                             if not candidates:
                                 exclusions.append(f"{fmt}: source not deployed or not exported")
                             for candidate in candidates:
@@ -231,6 +229,8 @@ def analyze_typed_fact_visibility(
                                         exclusions.append(
                                             f"{candidate.identity.source_instance}/{fmt}: probabilistic collection loss {missingness:.0%}"
                                         )
+                                    else:
+                                        reachable_without_loss = True
                     if not reachable:
                         findings.append(
                             EvidenceReachabilityFinding(
@@ -250,13 +250,13 @@ def analyze_typed_fact_visibility(
                                 ),
                             )
                         )
-                    elif exclusions:
+                    elif not reachable_without_loss:
                         findings.append(
                             EvidenceReachabilityFinding(
                                 behavior_id=contract.behavior_id,
                                 severity="info",
                                 field_path=path,
-                                message=f"Action {step.id!r}, {contract.label}: alternative evidence is available; configured source gaps/risks: "
+                                message=f"Action {step.id!r}, {contract.label}: all reachable sources have modeled collection loss. "
                                 + "; ".join(exclusions),
                                 suggestion="Review conditional coverage after generation; modeled loss remains an expected absence.",
                             )

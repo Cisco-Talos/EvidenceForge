@@ -18,6 +18,7 @@ from evidenceforge.events.evidence_requirements import (
     MACOS_POLICY_REFUSAL_EVIDENCE,
     BehaviorEvidenceContract,
     EvidenceProjectionAlternative,
+    EvidenceReachabilitySeverity,
     EvidenceSourceScope,
 )
 from evidenceforge.events.source_catalog import DEFAULT_SOURCE_CATALOG, SourceOwnerKind
@@ -25,7 +26,6 @@ from evidenceforge.generation.collection_deployment import (
     CompiledCollectionDeployment,
     SourceInstanceDeployment,
 )
-from evidenceforge.generation.macos_logging import workspace_request_profile_available
 from evidenceforge.generation.network_visibility import NetworkVisibilityEngine
 from evidenceforge.generation.source_deployment_compiler import (
     SourceDeploymentCompilationError,
@@ -47,7 +47,7 @@ from evidenceforge.utils.time import resolve_time_window
 
 @dataclass(frozen=True, slots=True)
 class EvidenceReachabilityFinding:
-    """One behavior visibility finding or informational host coverage note."""
+    """One finding about the visibility of an authored behavior."""
 
     behavior_id: str
     severity: str
@@ -329,74 +329,6 @@ def _observable_source_formats(
     )
 
 
-def analyze_host_endpoint_coverage(scenario: Scenario) -> tuple[EvidenceReachabilityFinding, ...]:
-    """Describe hosts without any potentially observable endpoint collection.
-
-    A limited source counts as endpoint collection, without implying it can
-    express every behavior. Action-specific reachability checks own that decision.
-    Application access logs and network sensors do not stand in for an endpoint
-    source, even when they observe traffic involving the same host.
-    """
-    try:
-        deployment = compile_scenario_source_deployment(scenario).deployment
-    except SourceDeploymentCompilationError:
-        # Malformed selections/policies have their own validation findings.
-        return ()
-
-    endpoint_markers = (
-        CollectionCapability.PROCESS
-        | CollectionCapability.SESSION
-        | CollectionCapability.SOURCE_ENDPOINT
-        | CollectionCapability.DESTINATION_ENDPOINT
-    )
-    identity_capabilities = (
-        CollectionCapability.COHERENT_ACTOR
-        | CollectionCapability.SOURCE_ENDPOINT
-        | CollectionCapability.DESTINATION_ENDPOINT
-    )
-    covered_hosts: set[str] = set()
-    systems = {system.hostname.casefold(): system for system in scenario.environment.systems}
-    for source in deployment:
-        for source_format in source.formats:
-            descriptor = DEFAULT_SOURCE_CATALOG.descriptor(source_format)
-            if source_format == "macos_unified_log":
-                system = systems[source.identity.hostname.casefold()]
-                if system.type != "workstation" or not workspace_request_profile_available(
-                    system.os
-                ):
-                    continue
-            activity_capabilities = (
-                source.policy.capabilities & descriptor.capabilities & ~identity_capabilities
-            )
-            if (
-                descriptor.owner is SourceOwnerKind.HOST
-                and descriptor.capabilities & endpoint_markers
-                and activity_capabilities
-                and _source_can_observe(source, source_format, scenario)
-            ):
-                covered_hosts.add(source.identity.hostname.casefold())
-
-    return tuple(
-        EvidenceReachabilityFinding(
-            behavior_id="host_endpoint_coverage",
-            severity="info",
-            field_path=f"environment.systems.{index}",
-            message=(
-                f"System '{system.hostname}' ({platform_for_os(system.os)}) has no observable "
-                "host endpoint source in the effective collection deployment. "
-                "Network or application sources may still provide evidence."
-            ),
-            suggestion=(
-                "Keep this selection for a network/application-only exercise, or enable an "
-                "applicable endpoint source on this host if endpoint visibility is intended."
-            ),
-        )
-        for index, system in enumerate(scenario.environment.systems)
-        if platform_for_os(system.os) != "unknown"
-        and system.hostname.casefold() not in covered_hosts
-    )
-
-
 def analyze_evidence_reachability(
     scenario: Scenario,
     *,
@@ -435,15 +367,20 @@ def analyze_evidence_reachability(
     findings: list[EvidenceReachabilityFinding] = []
     from evidenceforge.validation.typed_visibility import analyze_typed_fact_visibility
 
-    findings.extend(analyze_typed_fact_visibility(scenario, compilation.deployment))
+    findings.extend(analyze_typed_fact_visibility(scenario, compilation))
     for activation in activations:
+        contract = activation.contract
+        if (
+            contract.unreachable_severity is EvidenceReachabilitySeverity.WARNING
+            and compilation.selected_formats.isdisjoint(contract.format_names)
+        ):
+            continue
         if _activation_is_reachable(
             activation,
             deployment=compilation.deployment,
             scenario=scenario,
         ):
             continue
-        contract = activation.contract
         findings.append(
             EvidenceReachabilityFinding(
                 behavior_id=contract.behavior_id,
@@ -472,5 +409,4 @@ def analyze_evidence_reachability(
 __all__ = [
     "EvidenceReachabilityFinding",
     "analyze_evidence_reachability",
-    "analyze_host_endpoint_coverage",
 ]

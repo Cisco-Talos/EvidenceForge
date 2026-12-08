@@ -63,6 +63,7 @@ class SourceDeploymentCompilation:
     """Deterministic compilation result and its canonical digest."""
 
     deployment: CompiledCollectionDeployment
+    selected_formats: frozenset[str]
     digest: str
     catalog_digest: str
     source_instances: tuple[str, ...]
@@ -827,6 +828,7 @@ def compile_scenario_source_deployment(
     )
     return SourceDeploymentCompilation(
         deployment=CompiledCollectionDeployment(frozen_sources),
+        selected_formats=enabled_formats,
         digest=_compilation_digest(frozen_sources, catalog.digest),
         catalog_digest=catalog.digest,
         source_instances=source_ids,

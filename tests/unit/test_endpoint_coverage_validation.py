@@ -29,7 +29,7 @@ def _coverage_notes(issues: list[ValidationIssue]) -> list[ValidationIssue]:
 
 
 @pytest.mark.parametrize("os_name", ["Windows 11", "Ubuntu Linux 24.04", "macOS 27"])
-def test_network_only_storyline_has_endpoint_note_without_format_warnings(
+def test_network_only_storyline_needs_no_endpoint_collection(
     scenarios_dir: Path, os_name: str
 ) -> None:
     data = _scenario(scenarios_dir, os_name, "zeek_conn").model_dump()
@@ -46,10 +46,7 @@ def test_network_only_storyline_has_endpoint_note_without_format_warnings(
 
     issues = ScenarioValidator(Scenario.model_validate(data)).validate()
 
-    notes = _coverage_notes(issues)
-    assert len(notes) == 1
-    assert notes[0].severity == "info"
-    assert notes[0].field_path == "environment.systems.0"
+    assert not _coverage_notes(issues)
     assert not [issue for issue in issues if issue.severity in {"warning", "error"}]
 
 
@@ -90,14 +87,14 @@ def test_each_applicable_endpoint_source_counts_without_requiring_sibling_format
         ({"missingness": 0.5}, True),
         ({"capabilities": []}, False),
         ({"capabilities": ["coherent_actor", "source_endpoint"]}, False),
-        ({"capabilities": ["network"]}, True),
+        ({"capabilities": ["network"]}, False),
         ({"format_missingness": {"ecar": 1.0}}, False),
         ({"windows": [{"start": "2024-01-16T10:00:00Z"}]}, False),
         ({"windows": [{"start": "2024-01-15T10:30:00Z"}]}, True),
         ({"windows": []}, False),
     ],
 )
-def test_endpoint_coverage_uses_effective_collection_on_the_exact_host(
+def test_authored_process_uses_effective_collection_on_the_exact_host(
     scenarios_dir: Path, os_name: str, override: dict[str, object], observable: bool
 ) -> None:
     data = _scenario(scenarios_dir, os_name, "ecar").model_dump()
@@ -107,12 +104,23 @@ def test_endpoint_coverage_uses_effective_collection_on_the_exact_host(
     data["environment"]["network"]["segments"][0]["systems"].append("TEST-02")
     data["environment"]["observation_overrides"] = [{"source_instance": "ecar:test-01", **override}]
 
-    notes = _coverage_notes(ScenarioValidator(Scenario.model_validate(data)).validate())
-
-    assert len(notes) == (0 if observable else 1)
-    if notes:
-        assert notes[0].field_path == "environment.systems.0"
-        assert "TEST-01" in notes[0].message
+    data["storyline"] = [
+        {
+            "id": "inspect",
+            "time": "+10m",
+            "actor": "test_user",
+            "system": "TEST-01",
+            "activity": "Run a diagnostic",
+            "events": [{"type": "process", "process_name": "whoami"}],
+        }
+    ]
+    issues = ScenarioValidator(Scenario.model_validate(data)).validate()
+    assert not _coverage_notes(issues)
+    warnings = [issue for issue in issues if "authored process execution" in issue.message]
+    assert len(warnings) == (0 if observable else 1)
+    if warnings:
+        assert warnings[0].field_path == "storyline.0.events.0"
+        assert warnings[0].severity == "warning"
 
 
 @pytest.mark.parametrize(
@@ -125,7 +133,7 @@ def test_endpoint_coverage_uses_effective_collection_on_the_exact_host(
         ("macOS 27", "macos_endpoint_security"),
     ],
 )
-def test_limited_endpoint_source_does_not_imply_general_process_execution_coverage(
+def test_other_source_families_do_not_request_process_execution_evidence(
     scenarios_dir: Path, os_name: str, source_format: str
 ) -> None:
     data = _scenario(scenarios_dir, os_name, source_format).model_dump()
@@ -144,17 +152,15 @@ def test_limited_endpoint_source_does_not_imply_general_process_execution_covera
 
     assert not _coverage_notes(issues)
     process_issues = [issue for issue in issues if "authored process execution" in issue.message]
-    assert len(process_issues) == 1
-    assert process_issues[0].severity == "warning"
-    assert process_issues[0].field_path == "storyline.0.events.0"
+    assert not process_issues
 
 
 @pytest.mark.parametrize(
-    "source_format, expected_warning",
-    [("ecar", False), ("windows_event_security", False), ("windows_event_sysmon", True)],
+    "source_format",
+    ["ecar", "windows_event_security", "windows_event_sysmon"],
 )
-def test_service_evidence_requires_the_specific_windows_source_capability(
-    scenarios_dir: Path, source_format: str, expected_warning: bool
+def test_service_installation_respects_selected_windows_sources(
+    scenarios_dir: Path, source_format: str
 ) -> None:
     data = _scenario(scenarios_dir, "Windows 11", source_format).model_dump()
     data["storyline"] = [
@@ -177,10 +183,7 @@ def test_service_evidence_requires_the_specific_windows_source_capability(
     issues = ScenarioValidator(Scenario.model_validate(data)).validate()
 
     assert not _coverage_notes(issues)
-    assert (
-        any("authored service installation" in issue.message for issue in issues)
-        is expected_warning
-    )
+    assert not any("authored service installation" in issue.message for issue in issues)
 
 
 def test_native_source_gate_still_rejects_an_ineligible_mac(scenarios_dir: Path) -> None:
@@ -191,7 +194,7 @@ def test_native_source_gate_still_rejects_an_ineligible_mac(scenarios_dir: Path)
     assert any(
         issue.severity == "error" and "Native ES requires" in issue.message for issue in issues
     )
-    assert len(_coverage_notes(issues)) == 1
+    assert not _coverage_notes(issues)
 
 
 @pytest.mark.parametrize(
@@ -265,18 +268,18 @@ def test_another_hosts_process_collection_cannot_cover_the_authored_host(
 
 
 @pytest.mark.parametrize(
-    "os_name, source_format, expected_warning",
+    "os_name, source_format",
     [
-        ("Ubuntu Linux 24.04", "ecar", False),
-        ("Ubuntu Linux 24.04", "syslog", False),
-        ("Ubuntu Linux 24.04", "bash_history", True),
-        ("macOS 27", "ecar", False),
-        ("macOS 27", "macos_unified_log", True),
-        ("macOS 27", "macos_endpoint_security", True),
+        ("Ubuntu Linux 24.04", "ecar"),
+        ("Ubuntu Linux 24.04", "syslog"),
+        ("Ubuntu Linux 24.04", "bash_history"),
+        ("macOS 27", "ecar"),
+        ("macOS 27", "macos_unified_log"),
+        ("macOS 27", "macos_endpoint_security"),
     ],
 )
-def test_ssh_session_visibility_requires_receiver_session_evidence(
-    scenarios_dir: Path, os_name: str, source_format: str, expected_warning: bool
+def test_ssh_session_respects_selected_receiver_sources(
+    scenarios_dir: Path, os_name: str, source_format: str
 ) -> None:
     data = _scenario(scenarios_dir, os_name, source_format).model_dump()
     data["storyline"] = [
@@ -295,9 +298,7 @@ def test_ssh_session_visibility_requires_receiver_session_evidence(
     findings = [
         issue for issue in issues if "authored SSH authentication/session evidence" in issue.message
     ]
-    assert bool(findings) is expected_warning
-    if findings:
-        assert findings[0].field_path == "storyline.0.events.0"
+    assert not findings
 
 
 def test_web_access_is_application_evidence_without_endpoint_collection(
@@ -308,12 +309,12 @@ def test_web_access_is_application_evidence_without_endpoint_collection(
 
     issues = ScenarioValidator(Scenario.model_validate(data)).validate()
 
-    assert len(_coverage_notes(issues)) == 1
+    assert not _coverage_notes(issues)
     assert not [issue for issue in issues if issue.severity in {"warning", "error"}]
 
 
 @pytest.mark.parametrize("os_name, host_type", [("macOS", "workstation"), ("macOS 27", "server")])
-def test_unavailable_workspace_profile_does_not_count_as_observable_endpoint_collection(
+def test_unavailable_workspace_profile_does_not_trigger_inventory_note(
     scenarios_dir: Path, os_name: str, host_type: str
 ) -> None:
     data = _scenario(scenarios_dir, os_name, "macos_unified_log").model_dump()
@@ -321,7 +322,7 @@ def test_unavailable_workspace_profile_does_not_count_as_observable_endpoint_col
 
     issues = ScenarioValidator(Scenario.model_validate(data)).validate()
 
-    assert len(_coverage_notes(issues)) == 1
+    assert not _coverage_notes(issues)
 
 
 def test_incorrect_output_format_keeps_its_original_compatibility_error(

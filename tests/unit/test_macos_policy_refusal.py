@@ -406,9 +406,7 @@ def test_policy_refusal_has_its_own_reachability_and_evaluation_source_group(nat
         for finding in analyze_evidence_reachability(scenario)
         if finding.behavior_id == "macos_authored_policy_refusal"
     ]
-    assert bool(findings) is not native
-    if findings:
-        assert findings[0].severity == "warning"
+    assert not findings
     groups = VisibilityModel(
         scenario, {"ecar", "macos_unified_log"} if native else {"ecar"}
     ).get_expected_format_groups(

@@ -37,3 +37,15 @@ has one web server and one external request. Its regression test checks the
 client IP, URI and status in the native access log. Companion cases cover
 a direct address, an unmapped destination and a mapped server with collection
 disabled while another server still exports access logs.
+
+## Visibility findings follow the selected collection
+
+Advisory checks now compare authored facts with the formats selected for the run.
+An unavailable source on the target still warrants a warning when a relevant format
+is selected. Explicit evidence requirements remain errors when no route can satisfy
+them. Validation no longer emits an informational finding for each host without
+endpoint collection. Lab 1.1 now validates with zero findings.
+
+The small NAT fixture also checks ground-truth agreement against the generated web
+log. Removing its authored HTTP 200 produces a missing-evidence finding during
+evaluation.
