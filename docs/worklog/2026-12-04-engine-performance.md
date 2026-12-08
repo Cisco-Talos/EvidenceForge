@@ -751,3 +751,143 @@ was 133.236 s (13.70%). The Talus reports matched and passed at
 96.9479/100 on 2,221,107 records. Both runs spilled and cleaned up
 scratch. Raw timings and reports are under
 `.artifacts/performance/scoring-scans-2026-12-07.tRBZHu/`.
+
+## December 7 current-engine benchmark protocol
+
+The live remote refs for `dev` and `codex/engine-performance` both resolved
+to `6738af06997cc5cb7b9b660f77b15512cb2cf6b0`. An isolated linked checkout
+on the performance branch keeps the primary checkout and the earlier linked
+checkout available. The benchmark host runs an archived source snapshot with
+the main research checkout's Python 3.12.16 environment. The existing
+research checkout remains at `89b3157a`.
+
+Authoritative bundle verification succeeded for both retained inputs before
+the new Talus run. The resolved Talus input has SHA-256
+`76e2516666314c91d568af9832f00d3b6a352802fdb39bada178248ed18f53fd`.
+The iteration-test input has SHA-256
+`87134855ef76ad3b72b4b97e798524952387709cb4e2e206a8a9a424e730dacb`.
+New run directories and instrumentation are under
+`.artifacts/performance/talus-engine-2026-12-07.QHNrwN/` on the research Mac.
+Generation uses the captured seed and formats, the default output target,
+and a 24-hour checkpoint cadence. Timing trials run sequentially in fresh
+processes. Profiled timings are reported separately from unprofiled
+comparisons. External sampling measures process RSS every 50 ms and
+allocated output and temporary storage every 500 ms, with an additional
+counter for the checkpoint workspace and temporary directories.
+
+For generation comparison, verify both bundles and compare deterministic
+file inventory and SHA-256 hashes plus the rest of the manifest. Exclude the
+manifest creation time, the optional profiler artifact and runtime log, and
+resume provenance when comparing a resumed run to an uninterrupted run.
+Check exact policy, cursor, and fingerprint agreement in resume provenance
+separately. For scoring, compare the complete JSON report with the exception
+of `evaluated_at` and workspace resource diagnostics. For validation,
+compare the exit status, stderr, and complete JSON diagnostics including
+their ordering. Live resource snapshot counters and a written receipt's
+completion timestamp are benchmark metadata. Compare forecast estimates
+and any resource pressures as substantive fields.
+
+### Candidate checks pending benchmark results
+
+The Talus profile collects statistical stacks, phase and emitter measurements,
+and timings around checkpoint retirement, participant capture and publication.
+The follow-up driver waits for it to exit, then runs fresh iteration-test
+controls at a four-hour cadence and the unprofiled Talus control at the
+production cadence. The shorter cadence exercises both the initial checkpoint
+and the next incremental checkpoint without editing the frozen input.
+
+The first generation candidate indexes the ledger's transport DNS lookup,
+which previously scanned a table that grows throughout the run. A compatible
+legacy checkpoint test verifies the first inserted binding wins and the
+payload matches. Its SQLite delta change streams the dirty-row query and
+reuses a column list and statements per table. Focused CLI checks verified
+fresh-process resume and full manifest equivalence on 18 default and 26
+SOF-ELK files, with the documented metadata exclusions. A separate experiment
+suppresses SQLite tracker writes during restore and reinstalls the tracker in
+the same transaction. The regression reproduces duplicate next-checkpoint
+rows on the control and verifies rollback and retry.
+
+The evaluator candidates share valid-only and full record sequences until
+a format encounters an invalid row, collect System Process Regularity
+streams during ingestion, and limit source-port index writes using existing
+verified occurrence hints. The candidates passed focused in-memory and
+forced-spill parity checks. They are staged separately for timing and
+remain provisional.
+
+Validation prototypes cover owned resolved inputs, one deployment compilation
+per validation call, and source-graph reuse inside a receipt inspection.
+Eleven fresh CLI parity cases matched with a fixed resource snapshot, and
+receipt contents matched after excluding the completion timestamp. The
+LibYAML fast-path experiment is rejected. It accepted some syntax rejected
+by the current loader and produced different values on other inputs accepted
+by both, so falling back only after C-parser errors could change validation.
+
+### Fresh Talus generation profile
+
+The current remote snapshot completed the 48 collection hours and one warm-up
+hour in a fresh Python 3.12.16 process. The default target generated a
+239-entry manifest, including the optional profile. Process wall time was
+3,162.427 s (52m 42s), with 3,197.640 s of process CPU time, 5.580 GiB peak
+sampled RSS, 6.027 GiB peak sampled allocated working disk, and 1.710 GiB
+of final logical bundle bytes. The sampler retained 273,208 stacks without
+drops. This profiled result is separate from the unprofiled comparison.
+
+| Talus span | Wall time |
+| --- | ---: |
+| Baseline, including scheduled checkpoints | 2,995.152 s |
+| System traffic within baseline | 2,451.993 s |
+| SMB within baseline | 213.587 s |
+| Hourly emitter barriers within baseline | 16.175 s |
+| Finalization | 140.420 s |
+| Windows Security seal within finalization | 62.449 s |
+| Sysmon seal within finalization | 41.832 s |
+| External sorted writer closes within finalization | 20.648 s |
+| Ground-truth documentation | 6.422 s |
+| Both manifest hash passes | 1.801 s |
+
+| Scheduled boundary | Whole boundary | Retirement | Participant capture and acknowledgment | Store publication |
+| --- | ---: | ---: | ---: | ---: |
+| Hour 24 | 46.404 s | 2.395 s | 38.193 s | 5.814 s |
+| Hour 48 | 73.468 s | 2.510 s | 65.211 s | 5.745 s |
+
+Store publication consumed 11.559 s, at most 0.37% of this invocation
+even if it could all overlap with generation. Participant preparation and
+acknowledgment consumed 103.404 s. The second boundary brought peak RSS
+from 4.43 GiB to 5.58 GiB. SQLite spool capture samples included a
+per-row column metadata lookup, and packed encoding appeared among the
+largest checkpoint-specific leaves.
+
+The ledger's DNS binding method accounted for 32.05% of exclusive
+samples. Of those, 76,010 were on the existing-binding probe, 6,261 on
+the unused-request lookup, and 3,735 on the unindexed transport fallback.
+The authored-action lookup at the ledger was another 27,645 leaf
+samples. Prior iteration diagnostics found low direct elapsed cost for
+the existing-binding probe, so use direct measurement to distinguish
+SQLite work from sampling attribution. The dispatcher projected source
+timing in 9.97% and delivered planned sources in 9.00% of inclusive
+samples. Those counts overlap broader generation work and do not
+represent exclusive elapsed times.
+
+### First unprofiled iteration-test comparison
+
+| Four-hour checkpoint cadence | Process wall | Peak sampled RSS | Peak allocated scratch excluding staged output |
+| --- | ---: | ---: | ---: |
+| Control | 220.574 s | 891.8 MiB | 383.2 MiB |
+| Transport lookup and SQLite capture candidate | 223.342 s | 877.3 MiB | 383.3 MiB |
+
+The candidate took 2.768 s longer (1.25%) in the first pair. Both verified
+bundles agreed on all 169 deterministic registered files and on the normalized
+manifest. The independent candidate process suspended at hour four in 84.970 s,
+passed full read-only hydration in 12.387 s, and finished an exact fresh-process
+resume in 148.632 s. Its completed bundle matched all deterministic artifacts
+from the uninterrupted candidate. The verification and resume timings are
+different invocations and should not be added into the uninterrupted time.
+
+The large comparison deliberately suspends both variants at their scheduled
+hour-24 checkpoint, measures read-only hydration in a separate fresh process,
+and finishes in another fresh process with exact resume. Both experiments
+use the same frozen Talus document, the same cadence and low-frequency stage
+timers, and no statistical sampler. Compare the sum of the two generation
+processes for wall time. Keep the independent verification time separate and
+compare both completed bundles to the uninterrupted Talus profile. Preserve
+the stopped checkpoints for subsequent read-only comparisons.
