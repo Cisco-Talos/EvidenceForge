@@ -12,6 +12,7 @@ from evidenceforge.evaluation import engine as evaluation_engine
 from evidenceforge.evaluation.engine import EvaluationEngine
 from evidenceforge.evaluation.indexes import HostTimeIndex
 from evidenceforge.evaluation.parsers import LogParser, ParsedRecord, get_parser
+from evidenceforge.evaluation.pillars import parseability
 from evidenceforge.evaluation.storage import (
     EvaluationWorkspace,
     PayloadSearch,
@@ -25,6 +26,7 @@ from evidenceforge.evaluation.storage import (
     evaluation_workspace,
     record_identity,
 )
+from evidenceforge.formats.validator import ValidationResult
 from evidenceforge.models.scenario import Scenario
 from evidenceforge.utils.files import load_yaml
 
@@ -154,6 +156,33 @@ def test_payload_search_preserves_joined_newline_semantics(parts: list[str], pat
         assert (value in index) == (value in normalized)
 
 
+def test_forced_spill_report_matches_full_rule_findings(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root = Path(__file__).parents[1] / "fixtures"
+    scenario = Scenario(**load_yaml(root / "scenarios/retail-store-ftp-attack.yaml"))
+
+    def evaluate() -> dict[str, Any]:
+        report = EvaluationEngine(
+            root / "eval/good", scenario, memory_budget_bytes=1, scratch_dir=tmp_path
+        ).run()
+        content = report.model_dump(exclude={"evaluated_at"})
+        assert content["supplementary"].pop("evaluation_resources")["spilled"]
+        return content
+
+    original = parseability.validate_event
+    optimized = evaluate()
+
+    def keep_all_findings(*args: Any, **kwargs: Any) -> ValidationResult:
+        assert kwargs["include_nonfailure_rule_findings"] is False
+        kwargs["include_nonfailure_rule_findings"] = True
+        return original(*args, **kwargs)
+
+    monkeypatch.setattr(parseability, "validate_event", keep_all_findings)
+    assert evaluate() == optimized
+    assert list(tmp_path.iterdir()) == []
+
+
 def test_fixture_evaluation_equivalent_with_forced_spill(tmp_path: Path) -> None:
 
     root = Path(__file__).parents[1] / "fixtures"
@@ -168,6 +197,43 @@ def test_fixture_evaluation_equivalent_with_forced_spill(tmp_path: Path) -> None
         reports.append(content)
     assert reports[0] == reports[1]
     assert list(tmp_path.iterdir()) == []
+
+
+@pytest.mark.parametrize("budget", [1, 10_000_000])
+def test_ingestion_only_copies_formats_with_schema_failures(tmp_path: Path, budget: int) -> None:
+    root = Path(__file__).parents[1] / "fixtures"
+    scenario = Scenario(**load_yaml(root / "scenarios/retail-store-ftp-attack.yaml"))
+    output = tmp_path / "logs"
+    first_shard = output / "sensor-a"
+    second_shard = output / "sensor-b"
+    first_shard.mkdir(parents=True)
+    second_shard.mkdir()
+    ecar = (root / "eval/good/ecar.json").read_text(encoding="utf-8")
+    (output / "ecar.json").write_text(ecar, encoding="utf-8")
+    first, *rest = (root / "eval/good/zeek_conn.json").read_text(encoding="utf-8").splitlines()
+    (first_shard / "conn.json").write_text(first + "\n", encoding="utf-8")
+    (second_shard / "conn.json").write_text(
+        "\n".join(["malformed", *rest, "malformed", ""]), encoding="utf-8"
+    )
+
+    workspace = EvaluationWorkspace(budget, tmp_path)
+    try:
+        with evaluation_workspace(workspace):
+            records, counts = EvaluationEngine(output, scenario)._parse_all_logs()
+            valid = workspace.shared["valid_records"]
+            all_zeek = list(records["zeek_conn"])
+            assert counts == {"ecar": 3, "zeek_conn": 5}
+            assert valid["ecar"] is records["ecar"]
+            assert [record.raw for record in all_zeek] == [first, "malformed", *rest, "malformed"]
+            assert [record_identity(record) for record in valid["zeek_conn"]] == [
+                record_identity(all_zeek[i]) for i in (0, 2, 3)
+            ]
+            schema, _ = workspace.shared["parseability_scores"]
+            assert len(schema.sample_failures) == 2
+            assert workspace.spilled == (budget == 1)
+    finally:
+        workspace.close()
+    assert list(tmp_path.iterdir()) == [output]
 
 
 @pytest.mark.parametrize(

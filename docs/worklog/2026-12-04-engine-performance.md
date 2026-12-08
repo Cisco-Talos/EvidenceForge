@@ -995,3 +995,146 @@ expected hour-24 cursor, exact resume policy, and matching originating
 and resuming fingerprints. The retained checkpoint snapshots, stage
 timers, resources and equality documents are in `talus-control/`,
 `talus-candidate/`, and `talus-generation-comparison.json`.
+
+### Repeat iteration-test and delivery experiment
+
+The final candidate's uninterrupted iteration-test run took 222.236 s
+with 844.2 MiB peak RSS and 385.8 MiB scratch. It falls between the
+two threaded controls at 220.574 s and 223.104 s. Those controls peaked
+at 891.8 and 880.9 MiB RSS. All three bundles matched every deterministic
+file and their normalized manifests. The short fixture provides a
+memory signal and a timing spread. Talus establishes the generation
+speedup at scale.
+
+Disabling the emitter workers in an isolated source snapshot took
+213.748 s, 6.826 s faster than the quickest threaded control (3.09%).
+Combining inline delivery with the production checkpoint and ledger
+changes took 212.858 s, 9.378 s faster than the threaded final candidate
+(4.22%). Both inline runs matched all 169 deterministic output entries.
+An independent inline run also passed exact fresh-process verification
+and resume from hour four. Ten selected local CLI checkpoint and
+interruption cases passed.
+
+That factory change is rejected for the production default. Ordinary
+Windows Security and Sysmon spool failures currently stop the worker,
+retain later queued work, and surface at the barrier. Inline delivery
+rolls back the current row and raises its failure synchronously to the
+producer. The earlier unwind can skip observation recording and
+delivery to later sources. Existing mode-specific source-finalization
+tests pin those behaviors. Preserving the production failure and retry
+contracts across all emitters would require a delivery redesign and
+additional platform qualification. The measured small-fixture saving
+places that work below the completed generation changes.
+
+An authored-action point lookup also ranked high in the Talus stack sample.
+The existing `occurrence_action` index bounds the query to the authored
+occurrence table. In the earlier direct iteration ledger probe, 57,088
+lookups returned 1,264 hits and spent 0.885 s elapsed and 0.394 s of
+calling-thread CPU in SQLite execute and fetch. These are about 0.40% and
+0.18% of the current small-run wall time. The earlier iteration profile
+placed 7.96% of its samples on the same lookup line, about twenty times
+the direct elapsed share. The Talus sampler lacks method call counts.
+The direct probe is retained as
+`.artifacts/performance/ledger-diagnostic-2026-12-04.6m10vz/ledger-metrics.json`
+in the original local performance worktree. The direct timing puts a cache
+with new insertion and restore rules below the completed changes.
+
+### Evaluator experiments on the current base
+
+The retained iteration-test and Talus bundles passed integrity verification
+before reuse. The evaluator process validates the bundle again at each launch.
+Run the 256 MiB control and candidates in separate fresh processes using
+Python 3.12.16 and separate scratch directories. The complete reports agree
+after the stated metadata exclusions, including the acceptance gates and
+bounded finding samples. Every iteration-test process spilled and removed
+its scratch files. Scratch in the table is sampled allocated disk usage.
+
+| Iteration-test experiment at 256 MiB | Process wall | Ingestion | Peak RSS | Peak scratch |
+| --- | ---: | ---: | ---: | ---: |
+| Control | 67.006 s | 29.324 s | 404.9 MiB | 256.8 MiB |
+| Lazily split the valid corpus | 64.916 s | 29.195 s | 470.5 MiB | 256.9 MiB |
+| Collect system regularity during ingestion | 66.011 s | 29.307 s | 405.3 MiB | 256.8 MiB |
+| Corpus and regularity combined | 64.159 s | 29.249 s | 470.6 MiB | 256.8 MiB |
+| Accumulate native field validation directly | 65.581 s | 28.191 s | 405.0 MiB | 256.9 MiB |
+| Skip nonfailure rule findings in parseability | 65.999 s | 28.253 s | 404.6 MiB | 256.8 MiB |
+| Admission hints for the source-port index | 66.536 s | 29.033 s | 408.2 MiB | 256.8 MiB |
+| Use zlib level zero for record spill | 59.109 s | 26.057 s | 405.1 MiB | 412.0 MiB |
+
+At a forced 16 MiB, the control took 72.303 s, the corpus and regularity
+variant took 71.103 s, and source-port admission took 71.892 s. The three
+peak RSS values were around 224 MiB with around 257 MiB of scratch. All
+reports match the default-budget control. A format that first fails schema
+validation late can reread its valid prefix once. The corpus change avoids
+a second reference list for clean formats, which can delay spill and
+raise measured process RSS at the same estimated workspace threshold.
+
+The repeated iteration-test control took 67.297 s and source-port admission
+took 66.244 s. The port candidate saved 0.470 s and 1.054 s across the two
+default-budget comparisons and 0.411 s at 16 MiB. Scratch stayed close to
+257 MiB. Reject the admission index on these measurements. Its extra
+occurrence-verification state, selection logic, and fallback would ship for
+about a second of savings on the workload with a measurable need for it.
+
+The fresh Talus evaluator control processed 2,221,107 records in 844.388 s.
+Ingestion took 590.496 s, Plausibility 121.363 s, Causality 97.435 s, and
+Timing 30.315 s. Bundle verification took 1.492 s. Peak sampled RSS was
+632.9 MiB, and allocated scratch reached 3.719 GiB. The complete report
+matched the retained qualification reference and passed at 96.9479/100.
+
+The four-change evaluator candidate took 61.986 s on iteration-test, saving
+5.020–5.312 s (7.49–7.89%) against the two controls. Ingestion fell to
+27.094 s and Timing to 0.378 s. Peak RSS reached 471.7 MiB and scratch
+stayed at 256.8 MiB. The candidate keeps the valid corpus shared until a
+format needs it, reuses exact system-regularity streams from ingestion,
+accumulates native validation in the existing result, and omits successful
+rule findings when parseability only needs diagnostics. Any unavailable-field
+history still follows the full finding path. Generation behavior revision 646
+records the shared validator change with impact `none`.
+
+Zlib level zero reduced iteration-test evaluation by 7.896 s (11.78%) and
+raised allocated scratch by 155.2 MiB (60.5%). Keeping level one and using
+an 11-bit history window took 67.034 s and 256.0 MiB of scratch. The smaller
+compression table at that same window took 69.552 s and 272.1 MiB of scratch.
+Fixed Huffman codes at level one took 63.856 s with 272.1 MiB of scratch and
+405.1 MiB peak RSS. They saved 3.150–3.442 s (4.70–5.11%) against the two
+controls and added about 15 MiB of scratch. The last comparison keeps the
+fixed-code variant and the four evaluator changes together. The smaller
+window and hash table showed insufficient speed gains. Level zero added
+about ten times as much scratch as fixed-code compression.
+
+The final iteration-test combination took 59.831 s against 67.006 and
+67.297 s. It saved 7.175–7.466 s (10.71–11.09%). Peak RSS was 470.4 MiB
+against about 405 MiB, and peak scratch was 256.1 MiB against 256.5–256.8 MiB.
+The final report matches both controls. The focused integrated evaluator,
+record-validation and behavior tests passed 561 cases. Fifteen slow
+same-build CLI checkpoint recovery cases passed with the validator changes.
+
+| Talus evaluation at 256 MiB | Control | Final candidate |
+| --- | ---: | ---: |
+| Process wall | 844.388 s | 739.085 s |
+| Process CPU | 838.076 s | 732.950 s |
+| Ingestion | 590.496 s | 536.006 s |
+| Plausibility | 121.363 s | 109.252 s |
+| Causality | 97.435 s | 82.126 s |
+| Timing | 30.315 s | 7.176 s |
+| Peak sampled RSS | 632.9 MiB | 672.6 MiB |
+| Peak allocated scratch | 3,808.4 MiB | 3,824.4 MiB |
+
+Talus saved 105.302 s (12.47%) in elapsed time and 105.126 s in CPU time.
+Peak RSS rose by 39.7 MiB (6.28%) and scratch by 16.0 MiB (0.42%). Both runs
+spill, clean up all scratch files, and agree on the full report. Talus passes
+at 96.9479 across 2,221,107 records. The phase results include a 54.490 s
+ingestion saving and 23.139 s reduction in the Timing scorer. The results,
+resource measurements and reference reports are in `evaluation-results/`.
+
+With a forced 16 MiB threshold on iteration-test, the final candidate took
+63.830 s versus 72.303 s, saving 8.473 s (11.72%). Peak RSS fell from 224.2
+to 221.4 MiB and scratch rose from 257.0 to 272.6 MiB. Both reports match
+the 256 MiB reference and both scratch workspaces cleaned up completely.
+
+An additional forced-spill fixture places one malformed Zeek row after
+30,000 valid rows and uses a 32 MiB threshold. The control and candidate
+produced identical full reports. The control took 8.090 s and the candidate
+7.523 s, both with about 177.4 MiB peak RSS and no leftover scratch files.
+This covers late prefix replay under spill. An isolated prefix edge can
+still require one additional read of that format's preceding rows.

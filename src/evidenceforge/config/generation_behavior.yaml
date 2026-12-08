@@ -1,7 +1,7 @@
 schema_version: '1.0'
-current_revision: 645
+current_revision: 646
 history_start_revision: 1
-behavior_surface_sha256: 792820179f04e897e1aa0b5c3979a80446893e53dc99b21cca9290bde34e9fdd
+behavior_surface_sha256: 9e2b87f9dc606286ebd978f86553ad886e34a0c3a9b27931daa7ff01142ae2f5
 changes:
 - revision: 1
   id: initial-generation-behavior-contract
@@ -7403,3 +7403,11 @@ changes:
   summary: Index DNS bindings by transport and destination address and retain first-inserted
     reuse across uninterrupted and resumed generation. Rebuild the index from the existing
     checkpoint rows.
+- revision: 646
+  id: reduce-record-validation-allocations
+  impact: none
+  domains:
+  - format-validation
+  formats: []
+  summary: Reuse native validation results and omit successful findings when evaluation needs
+    only diagnostics. Preserve errors, warnings, and generation's default finding behavior.

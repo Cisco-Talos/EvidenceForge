@@ -180,6 +180,7 @@ class RecordValidationAccumulator:
                 variant,
                 include_diagnostics=False,
                 unavailable_fields=unavailable,
+                include_nonfailure_rule_findings=False,
             )
             for finding in result.findings:
                 require_evaluated(finding)

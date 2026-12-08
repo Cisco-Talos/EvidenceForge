@@ -663,7 +663,7 @@ class EvaluationEngine:
             parser.scenario = self.scenario
             parser.output_target = self.output_target
             format_records = bounded_list()
-            format_valid = bounded_list()
+            format_valid = format_records
             for path in bounded_sorted(paths, key=lambda path: path.as_posix()):
                 logger.info("Parsing %s: %s", format_name, path.name)
                 source_instance = self._source_instance(path)
@@ -711,7 +711,11 @@ class EvaluationEngine:
                     valid = validation.consume(format_name, record)
                     if valid:
                         statistics.consume(format_name, record)
-                        format_valid.append(record)
+                        if format_valid is not format_records:
+                            format_valid.append(record)
+                    elif format_valid is format_records:
+                        # Every preceding record in this format is schema-valid.
+                        format_valid = bounded_list(format_records)
                     format_records.append(record)
             records[format_name] = format_records
             valid_records[format_name] = format_valid
@@ -720,10 +724,12 @@ class EvaluationEngine:
         if workspace is not None:
             workspace.shared["parseability_scores"] = validation.scores()
             workspace.shared["valid_records"] = valid_records
+            scoring_records = valid_records if malformed else records
             workspace.shared["host_log_profile_counts"] = (
-                valid_records if malformed else records,
+                scoring_records,
                 statistics.host_log_profile_counts,
             )
+            workspace.shared["system_regularity"] = (scoring_records, statistics.system_regularity)
         self.capacity = self.capacity.model_copy(update={"parsed_records": total_records})
 
         return records, source_counts
