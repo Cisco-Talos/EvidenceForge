@@ -70,6 +70,29 @@ def test_private_runtime_is_relocation_safe_and_isolates_python_environment(
         runtime.runtime_id()
 
 
+def test_frozen_studio_uses_its_adjacent_cli_with_another_install_on_path(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    studio = tmp_path / "studio"
+    studio.mkdir()
+    other = tmp_path / "other"
+    other.mkdir()
+    filename = "eforge.exe" if os.name == "nt" else "eforge"
+    for directory in (studio, other):
+        executable = directory / filename
+        executable.touch()
+        executable.chmod(0o755)
+    monkeypatch.setenv("PATH", str(other))
+    monkeypatch.delenv("EFORGE_DESKTOP_EFORGE_BIN", raising=False)
+    monkeypatch.setattr(sys, "frozen", True, raising=False)
+    monkeypatch.setattr(sys, "executable", str(studio / "launcher"))
+    (selected,) = _eforge_command()
+    assert Path(selected) == studio / filename
+    (studio / filename).unlink()
+    with pytest.raises(FileNotFoundError, match="packaged eforge CLI"):
+        _eforge_command()
+
+
 def test_finder_codex_discovery_and_explicit_setting_precedence(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:

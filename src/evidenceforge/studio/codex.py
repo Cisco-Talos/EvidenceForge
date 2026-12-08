@@ -133,11 +133,14 @@ class CodexClient:
                 await self._request(
                     "initialize",
                     {
+                        # turn/start.additionalContext refreshes the active tool binding
+                        # even when a resumed conversation retains old instructions.
+                        "capabilities": {"experimentalApi": True},
                         "clientInfo": {
                             "name": "evidenceforge_studio",
                             "title": "EvidenceForge Studio",
                             "version": "0.1.0",
-                        }
+                        },
                     },
                     timeout=15,
                 )

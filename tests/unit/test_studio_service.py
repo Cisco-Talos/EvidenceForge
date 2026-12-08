@@ -38,7 +38,6 @@ from evidenceforge.studio.jobs import (
 )
 from evidenceforge.studio.lifecycle import clone_scenario, rename_scenario
 from evidenceforge.studio.paths import StudioPaths, default_workspace, studio_paths
-from evidenceforge.studio.processes import shell_command
 from evidenceforge.studio.service import (
     MAX_BUNDLE_FILE_LISTING,
     StudioService,
@@ -1751,7 +1750,7 @@ def test_codex_turn_uses_item_context_and_preserves_fast_completion(
     monkeypatch.delenv("EFORGE_STUDIO_RUNTIME_ROOT", raising=False)
     if cli_selection == "packaged":
         monkeypatch.setattr(
-            "evidenceforge.desktop.jobs.runtime_root", lambda: tmp_path / "Private runtime ü"
+            "evidenceforge.studio.author_tools.runtime_root", lambda: tmp_path / "Private runtime ü"
         )
     elif cli_selection == "environment":
         monkeypatch.setenv("EFORGE_DESKTOP_EFORGE_BIN", str(tmp_path / "Selected CLI ü/eforge"))
@@ -1790,6 +1789,11 @@ def test_codex_turn_uses_item_context_and_preserves_fast_completion(
             )
             assert configured.status_code == 200, configured.text
             selected_context = configured.json()["context_path"]
+            # The same native thread must acquire the active Studio CLI on resume.
+            monkeypatch.setenv(
+                "EFORGE_DESKTOP_EFORGE_BIN", str(tmp_path / "replacement" / "eforge")
+            )
+            resumed_cli = _eforge_command()
             follow_up = client.post(
                 f"/v1/conversations/{chat['id']}/turns",
                 headers=headers,
@@ -1799,7 +1803,12 @@ def test_codex_turn_uses_item_context_and_preserves_fast_completion(
     records = [json.loads(line) for line in calls.read_text(encoding="utf-8").splitlines()]
     started = next(record for record in records if record["method"] == "thread/start")
     assert str(scenario) in started["params"]["developerInstructions"]
-    assert shell_command(selected_cli) in started["params"]["developerInstructions"]
+    server = started["params"]["config"]["mcp_servers"]["eforge_studio"]
+    assert server["args"][-len(selected_cli) :] == selected_cli
+    assert str(scenario) in server["args"]
+    if cli_selection == "packaged":
+        assert server["env"]["EFORGE_STUDIO_RUNTIME_ROOT"] == str(tmp_path / "Private runtime ü")
+    assert "current_cli" in started["params"]["developerInstructions"]
     assert "pack list --json --project-root" in started["params"]["developerInstructions"]
     assert "pack drafts --json --project-root" in started["params"]["developerInstructions"]
     assert str(workspace) in started["params"]["developerInstructions"]
@@ -1816,9 +1825,15 @@ def test_codex_turn_uses_item_context_and_preserves_fast_completion(
         assert resumed["params"]["threadId"] == "thread-alpha"
         assert "--context" in resumed["params"]["developerInstructions"]
         assert selected_context in resumed["params"]["developerInstructions"]
-        assert shell_command(selected_cli) in resumed["params"]["developerInstructions"]
-        assert "info configuration_context --json" in resumed["params"]["developerInstructions"]
+        assert (
+            resumed["params"]["config"]["mcp_servers"]["eforge_studio"]["args"][-len(resumed_cli) :]
+            == resumed_cli
+        )
         turns = [record for record in records if record["method"] == "turn/start"]
+        assert (
+            "validate_active_scenario"
+            in turns[-1]["params"]["additionalContext"]["eforge_studio"]["value"]
+        )
         assert turns[-1]["params"]["input"] == [
             {"type": "text", "text": "Check the updated configuration"}
         ]

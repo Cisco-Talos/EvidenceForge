@@ -1139,6 +1139,8 @@ def _validation_json_payload(
 ) -> dict[str, Any]:
     """Build the stable Scenario validation JSON envelope."""
 
+    from evidenceforge.studio.runtime import validation_engine
+
     counts = {
         severity: sum(issue.get("severity") == severity for issue in issues)
         for severity in ("error", "warning", "info")
@@ -1147,6 +1149,7 @@ def _validation_json_payload(
     status = "invalid" if not valid else "valid_with_warnings" if counts["warning"] else "valid"
     payload: dict[str, Any] = {
         "schema_version": "1.0",
+        "engine": validation_engine(),
         "valid": valid,
         "status": status,
         "input": {"path": str(scenario_file), "kind": input_kind},

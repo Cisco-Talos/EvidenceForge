@@ -311,6 +311,12 @@ path under **Settings → Authoring & tools → Codex executable**. Save, then c
 dot in the header and reconnect when authoring is idle.
 
 Studio installs missing bundled EvidenceForge Codex skills when a conversation needs them.
+Author chat resolves EvidenceForge commands through the running Studio instance on every
+turn, including after reopening a conversation in a different installation. Scenario validation
+uses the same CLI, workspace and configuration selection as the Validate button. Chat runs
+validation with `--no-record`; the button saves the report. Expand **Validation engine** in
+the results to see the selected command and, for engines that report it, the build identifier.
+
 The installation location defaults to **Global** under **Settings → Authoring & tools**.
 Existing skill directories and disabled skills are preserved; use **Install or update** to
 explicitly update or repair an installation.

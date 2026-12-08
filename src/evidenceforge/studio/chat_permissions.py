@@ -14,7 +14,7 @@ from evidenceforge.artifacts.lifecycle import _safe_path, inspect_artifact, safe
 from evidenceforge.studio.codex import CodexUnavailableError
 
 # Hooks, plugins and external tools can execute outside the command sandbox. Keep the
-# authoring transport's capabilities local; MCP servers are disabled per thread below.
+# authoring transport's capabilities local; user-configured MCP servers are disabled before Studio binds its own read-only tools.
 CHAT_CONFIG = (
     "features.apps=false",
     "features.plugins=false",
@@ -68,8 +68,8 @@ class ChatAccess(BaseModel):
     def instructions(self) -> str:
         """Explain the enforced boundary and the manual new-draft workflow."""
         validation = (
-            " Run scenario checks with eforge validate --no-record so validation does not "
-            "write project-level receipts outside this conversation's writable scope. "
+            " Use Studio's validate_active_scenario tool for scenario checks. It runs with "
+            "--no-record and preserves this conversation's writable scope. "
             "Studio's Validate action retains validation provenance through its helper."
         )
         if self.mode == "discussion":

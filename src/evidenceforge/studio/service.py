@@ -11,7 +11,6 @@ import re
 import secrets
 import shutil
 import sqlite3
-import subprocess
 import sys
 import tempfile
 import time
@@ -94,6 +93,7 @@ from evidenceforge.studio.assets import (
     inventory_revision,
     save_asset,
 )
+from evidenceforge.studio.author_tools import author_server_config
 from evidenceforge.studio.chat import (
     ChatMessageRequest,
     ChatQueuedUpdate,
@@ -184,10 +184,8 @@ from evidenceforge.studio.pack_lifecycle import (
 )
 from evidenceforge.studio.paths import StudioPaths, ensure_workspace, studio_paths
 from evidenceforge.studio.processes import (
-    launch_options,
     native_shell_guidance,
     shell_argument,
-    shell_command,
 )
 from evidenceforge.studio.runtime import runtime_id
 from evidenceforge.studio.runtime_cleanup import (
@@ -226,6 +224,7 @@ from evidenceforge.studio.store import (
     StudioStore,
 )
 from evidenceforge.studio.topology import PackTopology, RoutedNetworkChatContext
+from evidenceforge.studio.validation import ValidationResult, validate_source
 
 
 def _archive_stem(name: str) -> str:
@@ -574,16 +573,6 @@ class ValidationRequest(BaseModel):
     scenario_id: str
 
 
-class ValidationResult(BaseModel):
-    """Machine-readable CLI validation with its process status."""
-
-    model_config = ConfigDict(extra="forbid")
-
-    exit_code: int
-    report: dict[str, Any] | None = None
-    error: str = ""
-
-
 class ImportResult(BaseModel):
     """The imported scenario or number of prepared pack dependencies."""
 
@@ -595,32 +584,10 @@ class ImportResult(BaseModel):
 def _validate_source(settings: StudioSettings, source: Path, workspace: Path) -> ValidationResult:
     """Run advisory CLI validation against an explicit source and workspace."""
     try:
-        result = subprocess.run(
-            [
-                *_eforge_command(controller_settings(settings)),
-                "validate",
-                str(source),
-                *context_arguments(source, workspace),
-                "--json",
-            ],
-            cwd=workspace,
-            capture_output=True,
-            text=True,
-            check=False,
-            timeout=180,
-            **(launch_options() if os.name == "nt" else {}),
-        )
-        try:
-            report = json.loads(result.stdout)
-        except json.JSONDecodeError:
-            report = None
-        return ValidationResult(
-            exit_code=result.returncode,
-            report=report if isinstance(report, dict) else None,
-            error=result.stderr[-2000:],
-        )
-    except (OSError, subprocess.TimeoutExpired) as exc:
-        return ValidationResult(exit_code=-1, error=str(exc))
+        cli = _eforge_command(controller_settings(settings))
+    except OSError as error:
+        return ValidationResult(exit_code=-1, error=str(error))
+    return validate_source(cli, source, workspace, record=True)
 
 
 class ResumeRequest(BaseModel):
@@ -4530,7 +4497,25 @@ def create_app(
             if skill_name:
                 skill = await studio.resolve_turn_skill(skill_name, conversation.workspace)
                 inputs.append({"type": "skill", "name": skill_name, "path": str(skill["path"])})
-            cli_command = shell_command(_eforge_command(controller_settings(studio.settings)))
+            cli = _eforge_command(controller_settings(studio.settings))
+            kind = item.kind if item is not None else conversation.draft_kind
+            servers = protection["config"]["mcp_servers"]
+            server_name = "eforge_studio"
+            while server_name in servers:
+                server_name += "_local"
+            servers[server_name] = author_server_config(
+                cli, access.source, conversation.workspace, kind or "unknown"
+            )
+            tool_context = (
+                f"Use the {server_name} current_cli tool for this turn's EvidenceForge CLI. "
+                "Run other CLI operations with its exact command in the existing sandbox. "
+                "Earlier command paths in this conversation may belong to another installation."
+            )
+            if kind == "scenario":
+                tool_context += (
+                    f" For scenario validation use the {server_name} validate_active_scenario tool."
+                )
+
             # A project's default pack guides new authoring here; it is never inherited by the
             # scenario file itself, so CLI and skill users (who have no projects) are unaffected.
             project_id = item.project_id if item is not None else conversation.draft_project_id
@@ -4539,8 +4524,8 @@ def create_app(
                 item.kind if item is not None else conversation.draft_kind,
             )
             configuration_instructions = (
-                f" The EvidenceForge CLI command prefix selected by Studio is {cli_command}. "
-                "Use that exact command prefix for every EvidenceForge command in this conversation, "
+                f" {tool_context} "
+                "Use the current CLI for EvidenceForge commands, "
                 "including commands shown as eforge or uv run eforge in skills. "
                 "It uses the same engine as Studio's Validation button and generation jobs. "
                 "Do not substitute an eforge executable found on PATH or another Python environment. "
@@ -4643,6 +4628,9 @@ def create_app(
                 "threadId": conversation.thread_id,
                 "input": inputs,
                 "summary": "auto",
+                "additionalContext": {
+                    "eforge_studio": {"kind": "application", "value": tool_context}
+                },
                 "cwd": str(access.directory),
                 "approvalPolicy": "never",
                 "sandboxPolicy": access.sandbox,
