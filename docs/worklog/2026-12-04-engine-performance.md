@@ -1226,3 +1226,105 @@ negative wall changes, while changing the YAML parser changed acceptance
 semantics. The next startup steps would refactor imports shared with
 generation and checkpoints. These results put that work below the changes
 qualified here.
+
+## December 8 pre-branch to current generation comparison
+
+The direct generation comparison uses archived source at `89b3157a`, the
+engine before the performance effort began, and `578eb5df`, the verified
+feature-branch tip at the start of the experiment. The source snapshots
+have the same lockfile and load from their respective archive directories.
+Use the benchmark Mac's existing CPython 3.12.16 environment for all four
+processes. Filesystem cache state is uncontrolled.
+
+Both workloads use the existing verified frozen resolved inputs and run
+with seed 42, the default output target and a 24-hour checkpoint cadence.
+The trial order is iteration-test original and current, followed by Talus
+original and current. Each process runs uninterrupted in a fresh output
+root with no statistical profiler. Both engines pass preflight validation
+for both inputs on the host with no resource pressures.
+
+The same external launcher samples process RSS every 50 ms and allocated
+disk every 500 ms. Working disk includes the staged or published bundle
+and private temporary files. Scratch subtracts the staged bundle and
+includes the checkpoint workspace and platform temporary files. Talus
+phase intervals are estimated from the arrival of low-rate progress
+records with one-second sampling. They are separate from wall time and
+do not isolate scheduled checkpoint publication.
+
+Compare the two authoritative outputs after independent verification.
+Retain added, removed and changed manifest paths. Exclude only the
+manifest's wall-clock creation time and unregistered runtime logs from
+the cross-build comparison. A same-engine retained resume reference also
+has separate resume provenance. Fresh generation spans material TLS and
+persona/account/proxy changes, so differing artifacts remain visible.
+Raw output, measurements, launch and comparison scripts are on the
+research Mac under `.artifacts/performance/branch-generation-2026-12-08.78AG0S/`.
+
+### Branch-tip Talus failure and comparable build
+
+The normal `578eb5df` CLI failed at simulated hour 34 after 2,178.334 s,
+exiting 21. The deferred-session publication guard rejected the Windows
+Security emitter. Failure cleanup also reported a missing canonical
+renderer binding. The driver preserved the failed bundle and its durable
+hour-24 checkpoint. An APFS copy passed full checkpoint verification in
+72.121 s with exact behavior and matched run identity. Exact resume from
+the copy reproduced the same hour-34 publication failure after 851.571 s.
+
+The frozen Talus input retains Windows Security template SHA-256
+`17c6923e90ed7e5c73633b06d88c476f7b2c4dc20a2bbf1b5d3c33b76cee35bb`.
+The packaged template has SHA-256
+`a36450388906e2d10eb10e2703e9fbf90e0fbe9cee6cc02a34a9a4deb8050c3b`.
+The templates order the Event 4624 `LogonGuid` field differently. A bounded
+normal-CLI constructor probe reproduced the failure before simulation. The
+earlier CLI eagerly imported the evaluator, whose parseability variant map
+cached the packaged format. Deferral leaves the cache empty until the
+effective scenario scope loads the frozen format. The exact Windows
+renderer then refuses the noncanonical template. Restoring the earlier
+import in an isolated diagnostic reproduced the earlier constructor state.
+
+Run the uninterrupted Talus comparison at `e6ceb080` using the normal CLI.
+This is the parent of the evaluator import-deferral commit and contains all
+generation optimizations. The comparison driver waits for the separate
+exact recovery attempt to exit. The original input, host, flags, dependency
+lock, external sampler, and output target stay matched. The `578eb5df`
+failure and any recovery outcome are reported separately from this timing.
+
+### Completed uninterrupted measurements
+
+| Workload and metric | `89b3157a` | Later build | Relative change |
+| --- | ---: | ---: | ---: |
+| Iteration-test wall, `578eb5df` | 766.741 s | 212.629 s | −72.27% |
+| Iteration-test CPU | 786.054 s | 212.130 s | −73.01% |
+| Iteration-test peak RSS | 640.250 MiB | 627.234 MiB | −2.03% |
+| Iteration-test allocated scratch | 203.719 MiB | 199.578 MiB | −2.03% |
+| Iteration-test allocated working disk | 274.559 MiB | 274.473 MiB | −0.03% |
+| Iteration-test final bundle, logical | 152.540 MiB | 158.937 MiB | +4.19% |
+| Talus wall, `e6ceb080` | 7,354.043 s | 3,064.147 s | −58.33% |
+| Talus CPU | 7,457.198 s | 3,096.319 s | −58.48% |
+| Talus peak RSS | 5.545 GiB | 5.535 GiB | −0.17% |
+| Talus allocated scratch | 5,131.504 MiB | 5,133.637 MiB | +0.04% |
+| Talus allocated working disk | 6.031 GiB | 6.023 GiB | −0.13% |
+| Talus final bundle, logical | 1.607 GiB | 1.602 GiB | −0.32% |
+
+Iteration-test saved 554.112 s and used 13.016 MiB less peak RSS and
+4.141 MiB less scratch. Talus saved 4,289.897 s (1h 11m 30s). Talus peak
+RSS and allocated working disk fell by 9.813 MiB and about 8 MiB,
+respectively, and scratch rose by 2.133 MiB. A single large pair gives
+little evidence about repeatability of the small resource differences.
+
+Talus baseline generation, including warm-up and scheduled checkpoints,
+fell from roughly 6,762 s to 2,897 s. Finalization fell from roughly 569 s
+to 142 s. These phase estimates use the same external progress observer.
+Median sampled host CPU utilization during the two Talus runs was 17.3%
+and 20.5%. The whole-process CPU reduction closely tracks wall time.
+
+Every completed bundle passed authoritative verification. With the same
+frozen input hashes, seed, formats and target, the historical iteration-test
+pair has 166 and 169 registered artifacts. The Talus pair has 237 and 238.
+Log data bytes fell by 0.30% on iteration-test and 0.09% on Talus. The
+original builds match the retained original references on every registered
+payload hash, with runtime metadata differences. The later builds match
+all payload hashes and normalized manifest fields in the retained optimized
+references. The Talus optimized reference's resume provenance is compared
+separately in the earlier checkpoint work. The cross-build comparison keeps
+every added, removed and changed artifact in `comparison.json`.
