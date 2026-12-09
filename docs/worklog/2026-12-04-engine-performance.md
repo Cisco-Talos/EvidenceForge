@@ -802,7 +802,7 @@ legacy checkpoint test verifies the first inserted binding wins and the
 payload matches. Its SQLite delta change streams the dirty-row query and
 reuses a column list and statements per table. Focused CLI checks verified
 fresh-process resume and full manifest equivalence on 18 default and 26
-SOF-ELK files, with the documented metadata exclusions. A separate experiment
+SOF-ELK® files, with the documented metadata exclusions. A separate experiment
 suppresses SQLite tracker writes during restore and reinstalls the tracker in
 the same transaction. The regression reproduces duplicate next-checkpoint
 rows on the control and verifies rollback and retry.
