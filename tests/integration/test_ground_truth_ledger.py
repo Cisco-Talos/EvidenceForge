@@ -474,12 +474,20 @@ def test_modeled_launch_attempt_does_not_invent_process_creation(
         journal.close()
 
 
-def test_legitimate_noop_has_no_fabricated_occurrence(tmp_path: Path) -> None:
+@pytest.mark.parametrize(
+    ("event_type", "reason"),
+    [
+        ("workstation_lock", "workstation_already_locked"),
+        ("adversarial_payload", "not_emitted"),
+        ("spillage", "not_emitted"),
+    ],
+)
+def test_legitimate_noop_has_no_fabricated_occurrence(
+    tmp_path: Path, event_type: str, reason: str
+) -> None:
     journal, _dispatcher, intent_id = _journal(tmp_path)
     try:
-        journal.finish_intent(
-            intent_id, {"skipped_reason": "workstation_already_locked"}, "workstation_lock"
-        )
+        journal.finish_intent(intent_id, {"skipped_reason": reason}, event_type)
         journal.assert_complete()
         assert journal.intent_results()[intent_id]["status"] == "no_op"
         assert list(journal.rows()) == []

@@ -1,7 +1,7 @@
 schema_version: '1.0'
-current_revision: 650
+current_revision: 651
 history_start_revision: 1
-behavior_surface_sha256: cf0518d1eb8040cf724859535ca2316f28a77b4c1ca135c942d279fe45425e56
+behavior_surface_sha256: 23a8d980078a646225c615faca3802f8466ff60db2be4d7055aa6289919fa3c6
 changes:
 - revision: 1
   id: initial-generation-behavior-contract
@@ -7447,3 +7447,11 @@ changes:
   - windows_event_security
   summary: Scope format caches to the effective configuration and honor the approved historical
     Windows Security renderers from frozen inputs. Preserve renderer identity through exact resume.
+- revision: 651
+  id: record-suppressed-content-intents
+  impact: localized
+  domains:
+  - ground-truth-intent-outcomes
+  formats: []
+  summary: Record an explicit no-op when an authored content projection reports it was not
+    emitted. Keep unexpected unexecuted intents as generation errors.

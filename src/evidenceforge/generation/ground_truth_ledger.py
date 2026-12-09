@@ -1017,13 +1017,18 @@ class GroundTruthLedger:
     def finish_intent(self, intent_id: str, result: dict | None, event_type: str) -> None:
         """Distinguish modeled attempts/no-ops from unexpected unexecuted intent."""
         reason = (result or {}).get("skipped_reason")
-        if reason and reason not in {
+        expected_no_op = reason in {
             "workstation_already_locked",
             "native_job_control_evidence_unavailable",
             "outside_collection_window",
             "execution_denied_before_spawn",
             "exec_failed_caller_preserved",
-        }:
+        }
+        unemitted_content = reason == "not_emitted" and event_type in {
+            "adversarial_payload",
+            "spillage",
+        }
+        if reason and not (expected_no_op or unemitted_content):
             self._unfulfilled(intent_id, str(reason))
             raise StateError(f"Authored intent {intent_id} could not execute: {reason}")
         count = self._db.execute(
