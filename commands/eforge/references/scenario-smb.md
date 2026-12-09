@@ -125,7 +125,12 @@ imply authentication, a share, a file, object auditing, or mutation.
 
 Fields: `type`, required `operation`, `purpose`, `target`, `source`, `destination`, `batch`,
 `outcome`, `path_style`, `mapping`, `client`, `client_access`, `auth_protocol`, `smb_principal`,
-`ids_alerts`, `technique`, and `description`.
+`require_evidence`, `ids_alerts`, `technique`, and `description`.
+
+Set `require_evidence: true` when the exercise needs an observable trace of this action.
+Validation requires an eligible selected source and evaluation checks for a matching SMB session,
+transport, or share/file record. The default is `false`, so the engine can still simulate the
+action when the selected sources produce no SMB records.
 
 `purpose` is `auto` (default), `interactive`, `administrative`, `software`, `backup`, `collection`,
 or `ransomware`. `outcome` is `auto` (default), `success`, `access_denied`, `not_found`, or
