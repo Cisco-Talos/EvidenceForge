@@ -1274,12 +1274,18 @@ def test_smtp_starttls_certificate_files_fit_connection_response_budget(
         cert_fuids = ssl_row.get("cert_chain_fuids") or []
         if not cert_fuids:
             continue
-        cert_bytes = sum(int(ssl_file_by_fuid[fuid]["seen_bytes"]) for fuid in cert_fuids)
+        certificate_files = [ssl_file_by_fuid[fuid] for fuid in cert_fuids]
+        cert_bytes = sum(int(file["seen_bytes"]) for file in certificate_files)
         conn_row = conn_by_uid[ssl_row["uid"]]
         assert conn_row["service"] == "ssl,smtp"
         assert int(conn_row["resp_bytes"]) >= cert_bytes
         assert int(conn_row["resp_ip_bytes"]) >= cert_bytes
-        assert float(conn_row["duration"]) >= 1.05 + (0.075 * len(cert_fuids))
+        conn_end = conn_row["ts"] + float(conn_row["duration"])
+        assert conn_row["ts"] <= ssl_row["ts"] < conn_end
+        for file in certificate_files:
+            assert conn_row["uid"] in file["conn_uids"]
+            assert ssl_row["ts"] <= file["ts"] < conn_end
+            assert file["ts"] + float(file.get("duration") or 0) <= conn_end
         checked = True
     assert checked
 
@@ -1490,7 +1496,8 @@ def test_outbound_direct_mx_groups_external_recipients_by_domain(tmp_path: Path)
         if row["qtype_name"] == "MX" and row["query"] in {"example.net", "vendor.example.org"}
     }
     assert set(mx_queries) == {"example.net", "vendor.example.org"}
-    mx_hosts = {domain: answers[0].split(maxsplit=1)[1] for domain, answers in mx_queries.items()}
+    assert all(len(answers) == 1 for answers in mx_queries.values())
+    mx_hosts = {domain: answers[0] for domain, answers in mx_queries.items()}
     a_queries = {
         row["query"]: tuple(row["answers"])
         for row in dns_records
