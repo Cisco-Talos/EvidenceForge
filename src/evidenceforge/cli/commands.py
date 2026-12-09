@@ -85,7 +85,6 @@ from evidenceforge.composition.artifacts import (
 )
 from evidenceforge.composition.sidecars import SIDECAR_REGISTRY
 from evidenceforge.config.context import ConfigurationContextError, select_context
-from evidenceforge.evaluation.bundle import verify_evaluation_bundle as verify_generation_bundle
 from evidenceforge.generation import GenerationEngine
 from evidenceforge.generation.checkpoints import IncrementalCheckpointStore
 from evidenceforge.generation.checkpoints.errors import CheckpointError
@@ -2965,8 +2964,10 @@ def eval_cmd(
             bundle_root = None
 
         if bundle_root is not None:
+            from evidenceforge.evaluation.bundle import verify_evaluation_bundle
+
             status_console.print("Verifying authoritative bundle integrity...")
-            manifest = verify_generation_bundle(
+            manifest = verify_evaluation_bundle(
                 bundle_root,
                 memory_budget_bytes=memory_budget_mib * 1024 * 1024,
                 scratch_dir=scratch_dir,

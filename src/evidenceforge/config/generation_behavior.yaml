@@ -1,7 +1,7 @@
 schema_version: '1.0'
-current_revision: 647
+current_revision: 650
 history_start_revision: 1
-behavior_surface_sha256: d7d2431d9b82326cd32d6bcaccca065b65977be7466664d80d6cd1d57d9af701
+behavior_surface_sha256: cf0518d1eb8040cf724859535ca2316f28a77b4c1ca135c942d279fe45425e56
 changes:
 - revision: 1
   id: initial-generation-behavior-contract
@@ -7420,3 +7420,30 @@ changes:
   formats: []
   summary: Expose the selected concrete formats to preflight checks. Report advisory visibility
     gaps for selected evidence and preserve explicit evidence requirements and generated output.
+- revision: 648
+  id: ground-truth-dns-transport-lookup-index
+  impact: none
+  domains:
+  - ground-truth-dns-relationships
+  formats: []
+  summary: Index DNS bindings by transport and destination address and retain first-inserted
+    reuse across uninterrupted and resumed generation. Rebuild the index from the existing
+    checkpoint rows.
+- revision: 649
+  id: reduce-record-validation-allocations
+  impact: none
+  domains:
+  - format-validation
+  formats: []
+  summary: Reuse native validation results and omit successful findings when evaluation needs
+    only diagnostics. Preserve errors, warnings, and generation's default finding behavior.
+- revision: 650
+  id: honor-frozen-windows-security-renderer
+  impact: localized
+  domains:
+  - format-resolution
+  - windows-source-finalization
+  formats:
+  - windows_event_security
+  summary: Scope format caches to the effective configuration and honor the approved historical
+    Windows Security renderers from frozen inputs. Preserve renderer identity through exact resume.

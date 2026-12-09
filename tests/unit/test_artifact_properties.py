@@ -6,14 +6,17 @@ import json
 import shutil
 from hashlib import sha256
 from pathlib import Path
+from typing import Any
 
 import pytest
 from typer.testing import CliRunner
 
 from evidenceforge import __version__
+from evidenceforge.artifacts import lifecycle, properties
 from evidenceforge.artifacts.bundle_properties import inspect_bundle_properties
 from evidenceforge.artifacts.lifecycle import (
     ArtifactError,
+    canonical_bytes,
     create_draft,
     create_new_draft,
     inspect_artifact,
@@ -30,6 +33,7 @@ from evidenceforge.artifacts.properties import (
 from evidenceforge.cli import app
 from evidenceforge.composition.publisher import PublisherIdentity, set_publisher
 from evidenceforge.schema import update_top_level
+from evidenceforge.utils import LoadedSourceGraph
 
 
 @pytest.fixture
@@ -234,6 +238,84 @@ def test_configuration_change_invalidates_validation(properties_project: Path) -
     overlay.parent.mkdir(parents=True)
     overlay.write_text("dns_ttl_values: [60, 120]\n")
     assert inspect_properties(draft, project_root=properties_project).validated_with is None
+
+
+def test_inspect_artifact_reuses_included_graph_with_exact_companion_bytes(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    files = {
+        "scenario.yaml": (
+            b"version: '1.0'\nname: &title example\ndisplay_name: *title\n"
+            b"includes: [parts/environment.yaml]\n"
+        ),
+        "parts/environment.yaml": b"environment:\n  email:\n    corpus: corpus.yaml\n",
+        "parts/corpus.yaml": b"# Included scenario owns this corpus path\nmessages: []\n",
+        "README.md": b"Exact companion content\r\n",
+    }
+    for name, content in files.items():
+        member = tmp_path / name
+        member.parent.mkdir(exist_ok=True)
+        member.write_bytes(content)
+    (tmp_path / "GROUND_TRUTH.md").write_text("Generated companion is excluded")
+    source = tmp_path / "scenario.yaml"
+    load_source_graph = lifecycle.load_scenario_source_graph
+    loaded_paths: list[Path] = []
+
+    def track_graph_load(path: Path) -> LoadedSourceGraph:
+        loaded_paths.append(path)
+        return load_source_graph(path)
+
+    monkeypatch.setattr(lifecycle, "load_scenario_source_graph", track_graph_load)
+    details = inspect_artifact(source)
+
+    identity = {f"source/{name}": sha256(content).hexdigest() for name, content in files.items()}
+    assert details["digest"] == sha256(canonical_bytes(identity)).hexdigest()
+    assert details["display_name"] == "example"
+    assert loaded_paths == [source]
+
+
+@pytest.mark.parametrize("changed_file", ["scenario.yaml", "details.yaml", "README.md"])
+def test_source_change_during_validation_rejects_receipt(
+    properties_project: Path, monkeypatch: pytest.MonkeyPatch, changed_file: str
+) -> None:
+    source = scenario_draft(properties_project)
+    include = source.parent / "details.yaml"
+    include.write_text("description: Included description\n")
+    source.write_bytes(
+        update_top_level(source.read_bytes(), {"includes": [include.name]}, remove={"description"})
+    )
+    companion = source.parent / "README.md"
+    companion.write_text("Original companion\n")
+    old_digest = inspect_artifact(source)["digest"]
+    changed = {"scenario.yaml": source, "details.yaml": include, "README.md": companion}[
+        changed_file
+    ]
+    validation_findings = properties.validation_findings
+
+    def change_after_validation(
+        source: Path, *, project_root: Path, context: Path | None = None
+    ) -> list[dict[str, Any]]:
+        findings = validation_findings(source, project_root=project_root, context=context)
+        changed.write_bytes(changed.read_bytes() + b"\n# Edited during validation\n")
+        return findings
+
+    with monkeypatch.context() as during_validation:
+        during_validation.setattr(properties, "validation_findings", change_after_validation)
+        with pytest.raises(ArtifactError, match="inputs changed during validation; validate again"):
+            check_artifact(source, project_root=properties_project)
+    receipts = properties_project / ".eforge/artifacts/validations"
+    assert not receipts.exists()
+
+    result = check_artifact(source, project_root=properties_project)
+
+    assert result["valid"]
+    new_digest = inspect_artifact(source)["digest"]
+    assert new_digest != old_digest
+    receipt = receipts / f"{new_digest}.json"
+    assert list(receipts.glob("*.json")) == [receipt]
+    record = json.loads(receipt.read_bytes())
+    assert record == result["validated_with"]
+    assert record["input_digest"] == properties.validation_signature(source, properties_project)
 
 
 def test_notes_history_distinguishes_current_draft_missing_and_published_ancestors(

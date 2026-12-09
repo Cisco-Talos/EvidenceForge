@@ -4,16 +4,24 @@ from __future__ import annotations
 
 import hashlib
 import sqlite3
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Generator, Sequence
+from contextlib import closing
 from dataclasses import dataclass
+from itertools import groupby
+from operator import itemgetter
 
 from .errors import CheckpointCorruptionError
-from .packed import dumps, loads
+from .packed import dumps, dumps_with_streamed_list, loads
 from .participants import OwnerStateField, ParticipantSeal
 from .store import HeadDraft, SegmentDraft
 
 _SCHEMA_VERSION = "1"
 _CHANGE_TABLE = "_eforge_checkpoint_changes"
+_CHANGE_OPERATIONS = (
+    ("insert", "NEW", 0),
+    ("update", "NEW", 0),
+    ("delete", "OLD", 1),
+)
 
 
 @dataclass(frozen=True)
@@ -104,6 +112,10 @@ class SQLiteSpoolParticipant:
     def _install_change_tracking(self, connection: sqlite3.Connection) -> None:
         if connection.in_transaction:
             raise RuntimeError("SQLite checkpoint tracking requires a quiescent connection")
+        self._create_change_tracking(connection)
+        connection.commit()
+
+    def _create_change_tracking(self, connection: sqlite3.Connection) -> None:
         self._validate_tables(connection)
         connection.execute(
             f"""CREATE TABLE IF NOT EXISTS {_identifier(_CHANGE_TABLE)} (
@@ -116,11 +128,7 @@ class SQLiteSpoolParticipant:
         for table_index, table in enumerate(self._tables):
             quoted = _identifier(table)
             table_value = _literal(table)
-            for operation, reference, deleted in (
-                ("insert", "NEW", 0),
-                ("update", "NEW", 0),
-                ("delete", "OLD", 1),
-            ):
+            for operation, reference, deleted in _CHANGE_OPERATIONS:
                 trigger = _identifier(f"_eforge_checkpoint_{table_index}_{operation}")
                 connection.execute(
                     f"""CREATE TRIGGER IF NOT EXISTS {trigger}
@@ -131,7 +139,6 @@ class SQLiteSpoolParticipant:
                         VALUES ({table_value}, {reference}.rowid, {deleted});
                     END"""
                 )
-        connection.commit()
 
     def _schema_document(self, connection: sqlite3.Connection) -> list[dict[str, object]]:
         names = set(self._tables)
@@ -162,31 +169,31 @@ class SQLiteSpoolParticipant:
             raise RuntimeError(f"SQLite checkpoint table has no columns: {table}")
         return columns
 
-    def _full_rows(self, connection: sqlite3.Connection) -> list[dict[str, object]]:
-        changes: list[dict[str, object]] = []
+    def _full_rows(
+        self, connection: sqlite3.Connection
+    ) -> Generator[dict[str, object], None, None]:
         for table in self._tables:
             columns = self._columns(connection, table)
             projection = ", ".join(_identifier(column) for column in columns)
-            for row in connection.execute(
+            rows = connection.execute(
                 f"SELECT rowid, {projection} FROM {_identifier(table)} ORDER BY rowid"
-            ):
-                changes.append(
-                    {
+            )
+            with closing(rows):
+                for row in rows:
+                    yield {
                         "columns": columns,
                         "deleted": False,
                         "rowid": int(row[0]),
                         "table": table,
                         "values": [_primitive(value) for value in row[1:]],
                     }
-                )
-        return changes
 
     def _changed_rows(
         self,
         connection: sqlite3.Connection,
         *,
         watermark: int,
-    ) -> list[dict[str, object]]:
+    ) -> Generator[dict[str, object], None, None]:
         latest = connection.execute(
             f"""SELECT changes.table_name, changes.rowid_value, changes.deleted
             FROM {_identifier(_CHANGE_TABLE)} AS changes
@@ -198,30 +205,29 @@ class SQLiteSpoolParticipant:
             ) AS newest ON newest.latest_sequence = changes.change_sequence
             ORDER BY changes.table_name, changes.rowid_value""",
             (watermark,),
-        ).fetchall()
-        changes: list[dict[str, object]] = []
-        for table, rowid, deleted in latest:
-            if table not in self._tables:
-                raise RuntimeError("SQLite checkpoint change log named an undeclared table")
-            columns = self._columns(connection, table)
-            change: dict[str, object] = {
-                "columns": columns,
-                "deleted": bool(deleted),
-                "rowid": int(rowid),
-                "table": str(table),
-                "values": [],
-            }
-            if not deleted:
+        )
+        with closing(latest):
+            for table, dirty_rows in groupby(latest, key=itemgetter(0)):
+                if table not in self._tables:
+                    raise RuntimeError("SQLite checkpoint change log named an undeclared table")
+                columns = self._columns(connection, table)
                 projection = ", ".join(_identifier(column) for column in columns)
-                row = connection.execute(
-                    f"SELECT {projection} FROM {_identifier(table)} WHERE rowid = ?", (rowid,)
-                ).fetchone()
-                if row is None:
-                    change["deleted"] = True
-                else:
-                    change["values"] = [_primitive(value) for value in row]
-            changes.append(change)
-        return changes
+                select_row = f"SELECT {projection} FROM {_identifier(table)} WHERE rowid = ?"
+                for _, rowid, deleted in dirty_rows:
+                    change: dict[str, object] = {
+                        "columns": columns,
+                        "deleted": bool(deleted),
+                        "rowid": int(rowid),
+                        "table": str(table),
+                        "values": [],
+                    }
+                    if not deleted:
+                        row = connection.execute(select_row, (rowid,)).fetchone()
+                        if row is None:
+                            change["deleted"] = True
+                        else:
+                            change["values"] = [_primitive(value) for value in row]
+                    yield change
 
     def prepare_checkpoint(self, sequence: int) -> ParticipantSeal:
         """Seal current rows initially and only dirty rows thereafter."""
@@ -249,24 +255,28 @@ class SQLiteSpoolParticipant:
             if initial
             else self._changed_rows(connection, watermark=self._committed_watermark)
         )
-        self.last_rows_read = len(changes)
-        segment_document: dict[str, object] = {
-            "changes": changes,
-            "kind": "base" if initial else "delta",
-            "schema": schema if initial else [],
-            "schema_sha256": schema_sha256,
-        }
+        with closing(changes):
+            segment_payload, count = dumps_with_streamed_list(
+                {
+                    "kind": "base" if initial else "delta",
+                    "schema": schema if initial else [],
+                    "schema_sha256": schema_sha256,
+                },
+                list_key="changes",
+                items=changes,
+            )
+        self.last_rows_read = count
         segments = (
             (
                 SegmentDraft(
                     owner=self.checkpoint_owner,
                     schema_version=self.checkpoint_schema_version,
-                    payload=dumps(segment_document),
-                    record_count=len(changes),
+                    payload=segment_payload,
+                    record_count=count,
                     compression="zlib-1",
                 ),
             )
-            if initial or changes
+            if initial or count
             else ()
         )
         segment_count = self._segment_count + len(segments)
@@ -364,8 +374,9 @@ class SQLiteSpoolParticipant:
             for row in connection.execute(
                 "SELECT name FROM sqlite_schema WHERE type = 'table' AND name NOT LIKE 'sqlite_%'"
             ).fetchall()
-            if row[0] != _CHANGE_TABLE
         }
+        tracking_exists = _CHANGE_TABLE in existing
+        existing.discard(_CHANGE_TABLE)
         if existing and existing != set(self._tables):
             raise RuntimeError("SQLite checkpoint restore found an incompatible table set")
         create_schema = not existing
@@ -375,6 +386,14 @@ class SQLiteSpoolParticipant:
                 raise RuntimeError("SQLite checkpoint restore found an incompatible schema")
         connection.execute("BEGIN IMMEDIATE")
         try:
+            if tracking_exists:
+                # Hydrated rows already belong to the stored prefix. Recreate the
+                # private triggers in this transaction so failed replay rolls back both.
+                for index in range(len(self._tables)):
+                    for operation, _, _ in _CHANGE_OPERATIONS:
+                        trigger = _identifier(f"_eforge_checkpoint_{index}_{operation}")
+                        connection.execute(f"DROP TRIGGER IF EXISTS {trigger}")
+                connection.execute(f"DELETE FROM {_identifier(_CHANGE_TABLE)}")
             if create_schema:
                 for raw in schema:
                     if type(raw) is not dict or raw.get("type") not in {"table", "index"}:
@@ -387,6 +406,10 @@ class SQLiteSpoolParticipant:
             else:
                 for table in reversed(self._tables):
                     connection.execute(f"DELETE FROM {_identifier(table)}")
+            delete_rows = {
+                table: f"DELETE FROM {_identifier(table)} WHERE rowid = ?" for table in self._tables
+            }
+            insert_rows: dict[str, tuple[list[str], str]] = {}
             for segment in decoded:
                 for raw in segment["changes"]:
                     if type(raw) is not dict:
@@ -406,19 +429,22 @@ class SQLiteSpoolParticipant:
                     ):
                         raise CheckpointCorruptionError("SQLite spool row delta changed")
                     if deleted:
-                        connection.execute(
-                            f"DELETE FROM {_identifier(table)} WHERE rowid = ?", (rowid,)
-                        )
+                        connection.execute(delete_rows[table], (rowid,))
                         continue
                     if len(columns) != len(values):
                         raise CheckpointCorruptionError("SQLite spool row width changed")
-                    quoted_columns = ", ".join(_identifier(column) for column in columns)
-                    placeholders = ", ".join("?" for _ in values)
-                    connection.execute(
-                        f"INSERT OR REPLACE INTO {_identifier(table)} "
-                        f"(rowid, {quoted_columns}) VALUES (?, {placeholders})",
-                        (rowid, *values),
-                    )
+                    cached_insert = insert_rows.get(table)
+                    if cached_insert is None or cached_insert[0] != columns:
+                        quoted_columns = ", ".join(_identifier(column) for column in columns)
+                        placeholders = ", ".join("?" for _ in values)
+                        insert_row = (
+                            f"INSERT OR REPLACE INTO {_identifier(table)} "
+                            f"(rowid, {quoted_columns}) VALUES (?, {placeholders})"
+                        )
+                        cached_insert = (columns, insert_row)
+                        insert_rows[table] = cached_insert
+                    connection.execute(cached_insert[1], (rowid, *values))
+            self._create_change_tracking(connection)
             connection.commit()
         except BaseException:
             connection.rollback()
@@ -427,6 +453,5 @@ class SQLiteSpoolParticipant:
         self._segment_count = segment_count
         self._committed_watermark = 0
         self._prepared = None
-        self._install_change_tracking(connection)
         if self._restore_complete is not None:
             self._restore_complete()

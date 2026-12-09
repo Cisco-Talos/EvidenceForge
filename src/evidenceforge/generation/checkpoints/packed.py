@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Iterable
 from struct import Struct
 
 from .errors import CheckpointCorruptionError
@@ -78,27 +79,60 @@ def dumps(value: object) -> bytes:
     return bytes(payload)
 
 
+def dumps_with_streamed_list(
+    fields: dict[str, object], *, list_key: str, items: Iterable[object]
+) -> tuple[bytes, int]:
+    """Encode a mapping with a streamed list and return its item count."""
+
+    keys = (*fields, list_key)
+    if any(type(key) is not str for key in keys):
+        raise TypeError("checkpoint document mappings require string keys")
+    if list_key in fields:
+        raise ValueError("checkpoint streamed list key already exists")
+    payload = bytearray(PACKED_DOCUMENT_MAGIC)
+    payload.append(_DICT)
+    _append_length(payload, len(keys))
+    count = 0
+    for key in sorted(keys):
+        _encode(key, payload)
+        if key != list_key:
+            _encode(fields[key], payload)
+            continue
+        payload.append(_LIST)
+        count_offset = len(payload)
+        _append_length(payload, 0)
+        for item in items:
+            _encode(item, payload)
+            count += 1
+        _LENGTH.pack_into(payload, count_offset, count)
+    return bytes(payload), count
+
+
 class _Reader:
     def __init__(self, payload: bytes) -> None:
-        self.payload = memoryview(payload)
+        self.payload = bytes(payload)
         self.position = len(PACKED_DOCUMENT_MAGIC)
 
-    def read(self, size: int) -> memoryview:
-        end = self.position + size
+    def _advance(self, size: int) -> int:
+        start = self.position
+        end = start + size
         if size < 0 or end > len(self.payload):
             raise CheckpointCorruptionError("packed checkpoint document is truncated")
-        value = self.payload[self.position : end]
         self.position = end
-        return value
+        return start
+
+    def read(self, size: int) -> bytes:
+        start = self._advance(size)
+        return self.payload[start : self.position]
 
     def length(self) -> int:
-        value = _LENGTH.unpack(self.read(_LENGTH.size))[0]
+        value = _LENGTH.unpack_from(self.payload, self._advance(_LENGTH.size))[0]
         if value > len(self.payload) or value > _MAX_CONTAINER_ITEMS:
             raise CheckpointCorruptionError("packed checkpoint document length is unreasonable")
         return value
 
     def decode(self) -> object:
-        tag = int(self.read(1)[0])
+        tag = self.payload[self._advance(1)]
         if tag == _NONE:
             return None
         if tag == _FALSE:
@@ -107,18 +141,18 @@ class _Reader:
             return True
         if tag == _INT:
             try:
-                return int(bytes(self.read(self.length())).decode("ascii"))
+                return int(self.read(self.length()).decode("ascii"))
             except (UnicodeDecodeError, ValueError) as error:
                 raise CheckpointCorruptionError("packed checkpoint integer is invalid") from error
         if tag == _FLOAT_VALUE:
-            return _FLOAT.unpack(self.read(_FLOAT.size))[0]
+            return _FLOAT.unpack_from(self.payload, self._advance(_FLOAT.size))[0]
         if tag == _STRING:
             try:
-                return bytes(self.read(self.length())).decode("utf-8")
+                return self.read(self.length()).decode("utf-8")
             except UnicodeDecodeError as error:
                 raise CheckpointCorruptionError("packed checkpoint string is invalid") from error
         if tag == _BYTES:
-            return bytes(self.read(self.length()))
+            return self.read(self.length())
         if tag == _LIST:
             return [self.decode() for _ in range(self.length())]
         if tag == _DICT:

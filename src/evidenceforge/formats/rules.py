@@ -272,6 +272,23 @@ def evaluate_rule(
     invalid_fields: set[str] | None = None,
 ) -> Finding:
     """Evaluate a rule, preserving non-applicability and execution failures."""
+    finding = _evaluate_rule(
+        rule, fields, format_name, variant, invalid_fields, include_nonfailure_findings=True
+    )
+    assert finding is not None
+    return finding
+
+
+def _evaluate_rule(
+    rule: RecordRule,
+    fields: dict[str, Any],
+    format_name: str,
+    variant: str | None,
+    invalid_fields: set[str] | None,
+    *,
+    include_nonfailure_findings: bool = False,
+) -> Finding | None:
+    """Construct all outcomes only for callers that retain them."""
     references = rule_fields(rule)
     outcome: Literal["pass", "fail", "not_applicable", "evaluation_error"]
     try:
@@ -285,6 +302,8 @@ def evaluate_rule(
             outcome = "pass" if all(predicate_passes(c, fields) for c in rule.checks) else "fail"
     except (TypeError, ValueError, OverflowError):
         outcome = "evaluation_error"
+    if not include_nonfailure_findings and outcome in ("pass", "not_applicable"):
+        return None
     return Finding(
         rule_id=rule.id,
         format=format_name,

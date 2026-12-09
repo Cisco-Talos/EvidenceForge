@@ -20,7 +20,7 @@ from evidenceforge.evaluation.pillars.plausibility import (
     distribution_profile_applies,
 )
 from evidenceforge.evaluation.pillars.timing import (
-    _extract_system_service,
+    SystemRegularityAccumulator,
     _is_rate_plausibility_user_event,
     _rate_observation,
     _rate_plausibility_principal,
@@ -74,8 +74,7 @@ class IngestionStatistics:
                 )
         self.users = bounded_groups(ordered=True)
         self.rate_users = bounded_groups(ordered=True)
-        self.services = bounded_groups(ordered=True)
-        self.system_events = 0
+        self.system_regularity = SystemRegularityAccumulator()
         self.user_types = bounded_counter_groups()
         self.process_frequency = bounded_counter()
         self.failed_logons = bounded_counter()
@@ -147,7 +146,4 @@ class IngestionStatistics:
                     sort=timestamp,
                 )
             if user in self.system_accounts:
-                service = _extract_system_service(record)
-                if hostname and service != "other":
-                    append_group(self.services, (hostname, service), timestamp, sort=timestamp)
-                    self.system_events += 1
+                self.system_regularity.consume(format_name, record, hostname, timestamp)

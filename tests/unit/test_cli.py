@@ -67,6 +67,33 @@ from tests.support.output_equivalence import (
 runner = CliRunner()
 
 
+def test_cli_validation_defers_evaluation_engine_import(scenarios_dir: Path) -> None:
+    script = (
+        "import sys\n"
+        "import evidenceforge.__main__\n"
+        "from evidenceforge.cli.commands import app\n"
+        "from typer.testing import CliRunner\n"
+        "result = CliRunner().invoke(app, ['validate', sys.argv[1], '--json', '--no-record'])\n"
+        "assert result.exit_code == 0, result.stdout\n"
+        "from evidenceforge import evaluation\n"
+        "assert 'EvaluationEngine' in dir(evaluation)\n"
+        "assert 'evidenceforge.evaluation.engine' not in sys.modules\n"
+        "from evidenceforge.evaluation import *\n"
+        "from evidenceforge.evaluation.engine import EvaluationEngine as EngineClass\n"
+        "assert EvaluationEngine is EngineClass is evaluation.EvaluationEngine\n"
+        "assert QualityReport is evaluation.QualityReport\n"
+    )
+    result = subprocess.run(
+        [sys.executable, "-B", "-c", script, str(scenarios_dir / "minimal.yaml")],
+        capture_output=True,
+        encoding="utf-8",
+        errors="replace",
+        check=False,
+        timeout=30,
+    )
+    assert result.returncode == EXIT_SUCCESS, result.stderr
+
+
 def _configure_mock_generation(
     mock_engine_class: Mock,
     *,
@@ -763,7 +790,9 @@ class TestEvalCommand:
         }
 
         with (
-            patch("evidenceforge.cli.commands.verify_generation_bundle", return_value=manifest),
+            patch(
+                "evidenceforge.evaluation.bundle.verify_evaluation_bundle", return_value=manifest
+            ),
             patch("evidenceforge.cli.commands.compile_scenario", return_value=compiled),
             patch("evidenceforge.evaluation.engine.EvaluationEngine") as mock_engine_class,
             patch("evidenceforge.evaluation.report.format_text_report"),
@@ -797,7 +826,9 @@ class TestEvalCommand:
             "formats": ["windows", "zeek"],
         }
         with (
-            patch("evidenceforge.cli.commands.verify_generation_bundle", return_value=manifest),
+            patch(
+                "evidenceforge.evaluation.bundle.verify_evaluation_bundle", return_value=manifest
+            ),
             patch(
                 "evidenceforge.cli.commands.compile_scenario",
                 side_effect=[compiled, candidate],

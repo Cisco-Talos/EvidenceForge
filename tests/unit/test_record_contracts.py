@@ -12,7 +12,12 @@ from pydantic import ValidationError
 
 from evidenceforge.evaluation.parsers import ParsedRecord, get_parser
 from evidenceforge.evaluation.pillars.parseability import ParseabilityScorer, _get_variant
-from evidenceforge.formats.format_def import FieldConstraint, FieldDefinition, FieldType
+from evidenceforge.formats.format_def import (
+    FieldConstraint,
+    FieldDefinition,
+    FieldType,
+    FormatDefinition,
+)
 from evidenceforge.formats.loader import load_all_formats, load_format
 from evidenceforge.formats.rules import RecordRule, evaluate_rule
 from evidenceforge.formats.validator import validate_event, validate_field
@@ -281,6 +286,79 @@ def test_rule_execution_error_never_becomes_a_warning() -> None:
     finding = evaluate_rule(rule, {"a": [], "b": 1}, "test", None)
     assert finding.outcome == "evaluation_error"
     assert finding.severity == "error"
+
+
+def test_native_event_can_omit_nonfailure_rule_findings() -> None:
+    class UnorderableInt(int):
+        def __gt__(self, other: object) -> bool:
+            raise TypeError("Cannot order test sentinel")
+
+    definition = FormatDefinition.model_validate(
+        {
+            "name": "test",
+            "description": "Rule outcome selection",
+            "category": "host",
+            "fields": [
+                {"name": "count", "type": "integer"},
+                {"name": "execution_error", "type": "integer"},
+                {"name": "optional", "type": "boolean", "required": False},
+            ],
+            "output": {"format": "text", "template": "t", "file_extension": ".txt"},
+            "validators": [
+                {
+                    "id": rule_id,
+                    "message": rule_id,
+                    "checks": [{"op": "compare", "field": field, "relation": relation, "value": 0}],
+                    "when": when,
+                }
+                for rule_id, field, relation, when in (
+                    ("test.pass", "count", "gt", []),
+                    (
+                        "test.optional",
+                        "count",
+                        "gt",
+                        [{"op": "compare", "field": "optional", "relation": "eq", "value": True}],
+                    ),
+                    ("test.fail", "count", "lt", []),
+                    ("test.execution", "execution_error", "gt", []),
+                )
+            ],
+        }
+    )
+    values = {"count": 1, "execution_error": UnorderableInt(1)}
+    full = validate_event(definition, values)
+    compact = validate_event(definition, values, include_nonfailure_rule_findings=False)
+    assert [finding.outcome for finding in full.findings] == [
+        "pass",
+        "not_applicable",
+        "fail",
+        "evaluation_error",
+    ]
+    assert compact.findings == full.findings[2:]
+    assert (
+        compact.errors
+        == full.errors
+        == [
+            "_cross_field: test.fail: test.fail",
+            "_cross_field: test.execution: test.execution",
+        ]
+    )
+    assert not compact.valid and not full.valid
+
+    for historical_values in (values, {**values, "optional": False}):
+        unavailable = frozenset({"optional"})
+        historical = validate_event(definition, historical_values, unavailable_fields=unavailable)
+        historical_compact = validate_event(
+            definition,
+            historical_values,
+            unavailable_fields=unavailable,
+            include_nonfailure_rule_findings=False,
+        )
+        assert historical_compact.findings == historical.findings
+        assert historical_compact.errors == historical.errors
+        assert historical_compact.valid == historical.valid
+        assert historical.findings[1].outcome == "not_applicable"
+        assert "optional" in historical.findings[1].fields
 
 
 def test_format_field_plan_is_cached_per_variant() -> None:

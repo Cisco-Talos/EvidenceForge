@@ -22,7 +22,26 @@
 
 """EvidenceForge Data Quality Evaluation Framework."""
 
-from evidenceforge.evaluation.engine import EvaluationEngine
+from __future__ import annotations
+
+from typing import TYPE_CHECKING
+
 from evidenceforge.evaluation.models import QualityReport
 
+if TYPE_CHECKING:
+    from evidenceforge.evaluation.engine import EvaluationEngine
+
 __all__ = ["EvaluationEngine", "QualityReport"]
+
+
+def __getattr__(name: str) -> type[EvaluationEngine]:
+    if name != "EvaluationEngine":
+        raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+    from evidenceforge.evaluation.engine import EvaluationEngine
+
+    globals()[name] = EvaluationEngine
+    return EvaluationEngine
+
+
+def __dir__() -> list[str]:
+    return sorted(set(globals()) | set(__all__))

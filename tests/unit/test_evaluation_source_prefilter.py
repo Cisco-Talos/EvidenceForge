@@ -11,9 +11,15 @@ from typing import Any
 import pytest
 
 from evidenceforge.evaluation import anomaly
+from evidenceforge.evaluation.engine import EvaluationEngine
 from evidenceforge.evaluation.parsers import ParsedRecord
+from evidenceforge.evaluation.pillars import timing
 from evidenceforge.evaluation.pillars.timing import TimingScorer
-from evidenceforge.evaluation.storage import record_identity
+from evidenceforge.evaluation.storage import (
+    EvaluationWorkspace,
+    evaluation_workspace,
+    record_identity,
+)
 from evidenceforge.models.scenario import Scenario
 from evidenceforge.utils.files import load_yaml
 
@@ -150,3 +156,44 @@ def test_system_regularity_skips_unrelated_sources(representation: str) -> None:
         == "3 independently identified service streams, 36 starts; mean interval CV 0.000"
     )
     assert unrelated.iterations == 0
+
+
+@pytest.mark.parametrize("budget", [1, 10_000_000])
+def test_system_regularity_reuses_valid_ingested_streams(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, budget: int
+) -> None:
+    fixtures = Path(__file__).parents[1] / "fixtures"
+    scenario = Scenario(**load_yaml(fixtures / "scenarios/retail-store-ftp-attack.yaml"))
+    output = tmp_path / "logs"
+    output.mkdir()
+    rows = [
+        f"<86>1 {(_TIME + timedelta(minutes=i)).isoformat()} linux cron 123 - - "
+        "(root) CMD (/usr/bin/true)"
+        for i in range(12)
+    ]
+    rows.insert(5, "<999>1 2026-01-01T12:04:30+00:00 linux cron 123 - - (root) CMD (/usr/bin/true)")
+    (output / "syslog.log").write_text("\n".join([*rows, ""]), encoding="utf-8")
+
+    workspace = EvaluationWorkspace(budget, tmp_path)
+    try:
+        with evaluation_workspace(workspace):
+            records, _ = EvaluationEngine(output, scenario)._parse_all_logs()
+            valid = workspace.shared["valid_records"]
+            scorer = TimingScorer()
+            # Another corpus in the same workspace still uses the standalone scan.
+            expected = scorer._score_system_regularity(dict(valid))
+            assert expected.score == 100.0
+            assert expected.details == (
+                "1 independently identified service streams, 12 starts; mean interval CV 0.000"
+            )
+            assert scorer._score_system_regularity(records) != expected
+
+            def reject_scan(_record: ParsedRecord) -> str | None:
+                pytest.fail("System regularity rescanned the ingested corpus")
+
+            monkeypatch.setattr(timing, "_extract_username", reject_scan)
+            assert scorer._score_system_regularity(valid) == expected
+            assert workspace.spilled == (budget == 1)
+    finally:
+        workspace.close()
+    assert list(tmp_path.iterdir()) == [output]

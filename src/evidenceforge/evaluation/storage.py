@@ -249,7 +249,9 @@ class EvaluationWorkspace:
     @staticmethod
     def _encode_record(record: ParsedRecord) -> bytes:
         """Keep repeated native text and field names compact in disposable spill storage."""
-        return zlib.compress(pickle.dumps(record.__dict__, protocol=5), level=1)
+        # Fixed Huffman codes retain repeated-string compression with less CPU work.
+        compressor = zlib.compressobj(level=1, strategy=zlib.Z_FIXED)
+        return compressor.compress(pickle.dumps(record.__dict__, protocol=5)) + compressor.flush()
 
     @staticmethod
     def _encode_value(value: Any) -> tuple[int | None, bytes | None]:

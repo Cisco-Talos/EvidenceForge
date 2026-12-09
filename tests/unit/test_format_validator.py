@@ -34,6 +34,7 @@ from evidenceforge.formats.format_def import (
     FormatDefinition,
     OutputTemplate,
 )
+from evidenceforge.formats.rules import Finding
 from evidenceforge.formats.validator import (
     ValidationResult,
     validate_event,
@@ -606,3 +607,109 @@ class TestValidateEvent:
         result = validate_event(format_def, event_data)
         assert result.valid is False
         assert len(result.errors) == 2
+
+    def test_mixed_field_findings_keep_their_order_and_metadata(self) -> None:
+        invalid = FieldDefinition(
+            name="invalid", type=FieldType.INTEGER, constraints=FieldConstraint(allowed_values=[1])
+        )
+        items = FieldDefinition(
+            name="items",
+            type=FieldType.LIST,
+            item_type=FieldType.INTEGER,
+            constraints=FieldConstraint(allowed_values=[1, 2]),
+        )
+        label = FieldDefinition(
+            name="label",
+            type=FieldType.STRING,
+            constraints=FieldConstraint(pattern=r"^a", min_length=3),
+        )
+        format_def = FormatDefinition(
+            name="test",
+            description="Mixed field validation",
+            category="host",
+            fields=[
+                invalid,
+                FieldDefinition(name="missing", type=FieldType.STRING),
+                FieldDefinition(name="historical", type=FieldType.STRING),
+                FieldDefinition(name="nullable", type=FieldType.STRING, nullable=True),
+                FieldDefinition(name="optional", type=FieldType.STRING, required=False),
+                items,
+                label,
+            ],
+            variants=[EventVariant(name="variant")],
+            output=OutputTemplate(format="text", template="t", file_extension=".txt"),
+            validators=[
+                {
+                    "id": "test.invalid",
+                    "message": "Integer is positive",
+                    "checks": [{"op": "compare", "field": "invalid", "relation": "gt", "value": 0}],
+                }
+            ],
+        )
+        values = {"invalid": "bad", "nullable": None, "items": ["bad", 2, False], "label": "b"}
+        result = validate_event(
+            format_def,
+            values,
+            "variant",
+            "record 7",
+            unavailable_fields=frozenset({"historical"}),
+        )
+        assert not result.valid
+        assert result.errors == [
+            "missing: Required field missing (record 7)",
+            "invalid: Expected integer, got str",
+            "items[0]: Expected integer, got str",
+            "items[2]: Expected integer, got bool",
+            "items: Value must be one of [1, 2], got ['bad', 2, False]",
+            "label: Value does not match pattern ^a: b",
+            "label: Length 1 less than minimum 3",
+        ]
+        item_result = validate_field(items, values["items"])
+        type_result = validate_field_type("invalid", values["invalid"], FieldType.INTEGER)
+        assert label.constraints is not None
+        constraint_result = validate_field_constraints("label", values["label"], label.constraints)
+        assert [local.errors for local in (type_result, item_result, constraint_result)] == [
+            result.errors[1:2],
+            result.errors[2:5],
+            result.errors[5:],
+        ]
+        expected = [
+            Finding(
+                rule_id="missing",
+                fields=("missing",),
+                category="schema",
+                message="Required field missing (record 7)",
+            ),
+            Finding(
+                rule_id="historical",
+                fields=("historical",),
+                category="schema",
+                severity="warning",
+                outcome="not_applicable",
+                message="Field unavailable in historical Snare representation",
+            ),
+            *type_result.findings,
+            *item_result.findings,
+            *constraint_result.findings,
+            Finding(
+                rule_id="test.invalid",
+                fields=("invalid",),
+                outcome="not_applicable",
+                message="Integer is positive",
+            ),
+        ]
+        assert [finding.category for finding in expected] == [
+            "schema",
+            "schema",
+            "schema",
+            "schema",
+            "schema",
+            "constraint",
+            "constraint",
+            "constraint",
+            "constraint",
+        ]
+        assert result.findings == [
+            finding.model_copy(update={"format": "test", "variant": "variant"})
+            for finding in expected
+        ]
