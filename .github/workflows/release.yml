@@ -191,7 +191,7 @@ jobs:
   build-installers-legacy:
     if: github.event_name != 'pull_request' && !inputs.qualify-only && needs.release-scope.outputs.cleanup != 'true' && needs.validate-release-version.outputs.ci-modern == 'false'
     needs: [release-scope, validate-release-version, release-ci-legacy, release-slow-legacy]
-    uses: Cisco-Talos/EvidenceForge/.github/workflows/installers.yml@4302afd5f38126118ad4346efb7c76b3dac8d06d
+    uses: Cisco-Talos/EvidenceForge/.github/workflows/installers.yml@f91a368d63f980f6d4e71e49f692ea2392b2cf77
     with:
       source-ref: ${{ needs.validate-release-version.outputs.sha }}
       release: true
