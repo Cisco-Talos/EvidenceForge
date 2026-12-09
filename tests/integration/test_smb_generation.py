@@ -397,6 +397,8 @@ def test_organization_pack_tiny_storage_vocabulary_generates_with_auto_populatio
         "organization",
         "tiny-storage-org",
         "1.0.0",
+        publisher="testing",
+        publisher_display_name="Testing",
     )
     write_yaml(
         {
@@ -491,6 +493,7 @@ def test_organization_pack_tiny_storage_vocabulary_generates_with_auto_populatio
             "composition": {
                 "organization": {
                     "source": "project",
+                    "publisher": "testing",
                     "name": "tiny-storage-org",
                     "version": "1.0.0",
                 }
@@ -542,7 +545,7 @@ def test_organization_pack_tiny_storage_vocabulary_generates_with_auto_populatio
 
     manifest = json.loads((output / "STORAGE_MANIFEST.json").read_text(encoding="utf-8"))
     share = next(item for item in manifest["shares"] if item["ref"] == "TINY-FILE-01.records")
-    assert share["preset"] == "tiny-storage-org:records"
+    assert share["preset"] == "testing/tiny-storage-org:records"
     assert share["file_count"] == 36
     assert share["population_resolution"] == {
         "requested_file_count": 64,
@@ -857,8 +860,12 @@ def test_external_smb_client_keeps_network_locality_and_server_only_endpoint_evi
         and connection["uid"] in record.get("conn_uids", [])
     )
     assert connection["local_orig"] is False
-    assert file_record["local_orig"] is False
+    assert connection["local_resp"] is True
     assert file_record["is_orig"] is False
+    # Zeek files.log describes the file sender, which is the local SMB responder.
+    assert file_record["local_orig"] is connection["local_resp"]
+    assert file_record["tx_hosts"] == [connection["id.resp_h"]]
+    assert file_record["rx_hosts"] == [connection["id.orig_h"]]
     assert not any(
         record.get("hostname") == "198.51.100.42" for record in _json_records(tmp_path, "ecar.json")
     )
