@@ -943,7 +943,7 @@ dependencies = [
 
 [[package]]
 name = "evidenceforge-studio"
-version = "3.0.0"
+version = "3.1.0"
 dependencies = [
  "libc",
  "objc2",
