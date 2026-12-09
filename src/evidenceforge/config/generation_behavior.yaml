@@ -1,7 +1,7 @@
 schema_version: '1.0'
-current_revision: 652
+current_revision: 653
 history_start_revision: 1
-behavior_surface_sha256: c90f982a21c7ec84ed775d2e2c8465f1b26b3821c2e88248790fc62f42434259
+behavior_surface_sha256: a05bc0f19b98ef1fcf4d3ac8acd0e5b7836087cf0d09840801fc1810bb92cbe2
 changes:
 - revision: 1
   id: initial-generation-behavior-contract
@@ -7465,3 +7465,14 @@ changes:
   - windows_event_security
   summary: Skip both unlock records when required reauthentication spacing would put the
     unlock at or after the planned activity deadline. Leave the existing lock state intact.
+- revision: 653
+  id: stabilize-failed-logon-profile-order
+  impact: localized
+  domains:
+  - windows-failed-logon
+  formats:
+  - windows_event_security
+  - ecar
+  - zeek_conn
+  summary: Order weighted failed-logon process, transport, and validation profiles by weight
+    and name so freezing the same configuration preserves its seeded selections.

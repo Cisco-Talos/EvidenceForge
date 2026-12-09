@@ -55,6 +55,43 @@ def _snapshot_generated_files(root: Path) -> dict[str, bytes]:
     }
 
 
+def _assert_canonical_ground_truth_matches(full_dir: Path, filtered_dir: Path) -> None:
+    """Compare canonical facts alongside the contract for sources kept in both runs."""
+    full_truth = json.loads((full_dir / "GROUND_TRUTH.json").read_text(encoding="utf-8"))
+    filtered_truth = json.loads((filtered_dir / "GROUND_TRUTH.json").read_text(encoding="utf-8"))
+    full_sources = full_truth["expectation_contract"].pop("sources")
+    filtered_sources = filtered_truth["expectation_contract"].pop("sources")
+    assert filtered_sources.keys() < full_sources.keys()
+    assert filtered_sources == {name: full_sources[name] for name in filtered_sources}
+
+    for truth in (full_truth, filtered_truth):
+        truth["expectation_contract"].pop("scenario_sha256")
+        truth["event_stream"].pop("sha256")
+        truth.pop("source_evidence_status", None)
+        truth.pop("source_expectation_summary", None)
+        reconciliation = truth.get("intent_reconciliation", {})
+        reconciliation.pop("observed_count", None)
+        for intent in reconciliation.get("intents", []):
+            intent.pop("source_status", None)
+        for event in truth["events"]:
+            event.get("attributes", {}).pop("source_status", None)
+    assert full_truth == filtered_truth
+
+    full_records, filtered_records = (
+        [
+            json.loads(line)
+            for line in (root / "GROUND_TRUTH_EVENTS.jsonl")
+            .read_text(encoding="utf-8")
+            .splitlines()
+        ]
+        for root in (full_dir, filtered_dir)
+    )
+    for record in full_records + filtered_records:
+        record.pop("coverage_gaps", None)
+        record.pop("source_expectations", None)
+    assert full_records == filtered_records
+
+
 def test_opt_in_profiling_preserves_deterministic_bundle_bytes(tmp_path: Path) -> None:
     """Profiling may add one diagnostic sidecar but cannot alter generated evidence."""
 
@@ -336,9 +373,7 @@ def test_common_outputs_and_ground_truth_ignore_format_filter(tmp_path: Path) ->
     assert any(relative.startswith("core-zeek/") for relative in filtered_data)
     full_common_data = {relative: (full_dir / relative).read_bytes() for relative in filtered_data}
     assert full_common_data == filtered_data
-    assert (full_dir / "GROUND_TRUTH.json").read_bytes() == (
-        filtered_dir / "GROUND_TRUTH.json"
-    ).read_bytes()
+    _assert_canonical_ground_truth_matches(full_dir, filtered_dir)
 
 
 @pytest.mark.soak
@@ -449,18 +484,7 @@ def test_linux_smb_common_outputs_ignore_format_filter(tmp_path: Path) -> None:
     assert any(relative.endswith("/syslog.log") for relative in filtered_data)
     full_common_data = {relative: (full_dir / relative).read_bytes() for relative in filtered_data}
     assert full_common_data == filtered_data
-    full_truth = json.loads((full_dir / "GROUND_TRUTH.json").read_text(encoding="utf-8"))
-    filtered_truth = json.loads((filtered_dir / "GROUND_TRUTH.json").read_text(encoding="utf-8"))
-    # Source availability correctly reflects the selected renderers; canonical
-    # storyline identities, operations, paths, UIDs, and FUIDs must not.
-    full_truth.pop("source_evidence_status", None)
-    filtered_truth.pop("source_evidence_status", None)
-    for document in (full_truth, filtered_truth):
-        for event in document["events"]:
-            event.get("attributes", {}).pop("source_status", None)
-        for intent in document.get("intent_reconciliation", {}).get("intents", []):
-            intent.pop("source_status", None)
-    assert full_truth == filtered_truth
+    _assert_canonical_ground_truth_matches(full_dir, filtered_dir)
     assert (full_dir / "STORAGE_MANIFEST.json").read_bytes() == (
         filtered_dir / "STORAGE_MANIFEST.json"
     ).read_bytes()

@@ -3181,6 +3181,30 @@ class _LinuxSudoLogoffContinuation:
 _FailedLogonAttemptKey = tuple[str, str, int, str]
 
 
+def _choose_failed_logon_profile(
+    profiles: dict[str, Any], rng: random.Random
+) -> dict[str, Any] | None:
+    """Sample a weighted profile independently of serialized mapping order."""
+    profiles_with_weights = [
+        (name, profile, int(profile.get("weight", 0)))
+        for name, profile in profiles.items()
+        if isinstance(profile, dict)
+    ]
+    # Weight order preserves the packaged catalog's seeded draws. Names break ties
+    # consistently when a frozen scenario serializes the same mapping in key order.
+    weighted_options = sorted(
+        (entry for entry in profiles_with_weights if entry[2] > 0),
+        key=lambda entry: (-entry[2], entry[0]),
+    )
+    if not weighted_options:
+        return None
+    return rng.choices(
+        [profile for _, profile, _ in weighted_options],
+        weights=[weight for _, _, weight in weighted_options],
+        k=1,
+    )[0]
+
+
 def _failed_logon_attempt_deadline(
     times: tuple[datetime, ...],
     window_end: datetime,
@@ -14484,30 +14508,15 @@ class ActivityGenerator:
             }
 
         network = config.get("network", {})
-        process_profiles = [
-            value
-            for value in (network.get("logon_process_weights") or {}).values()
-            if isinstance(value, dict) and int(value.get("weight", 0)) > 0
-        ]
-        if process_profiles:
-            weights = [int(profile.get("weight", 1)) for profile in process_profiles]
-            selected = rng.choices(process_profiles, weights=weights, k=1)[0]
-        else:
+        selected = _choose_failed_logon_profile(network.get("logon_process_weights") or {}, rng)
+        if selected is None:
             selected = {
                 "authentication_package_name": "NTLM",
                 "logon_process_name": "NtLmSsp",
                 "lm_package_name": "NTLM V2",
             }
-        ports = [
-            value
-            for value in (network.get("network_ports") or {}).values()
-            if isinstance(value, dict) and int(value.get("weight", 0)) > 0
-        ]
-        if ports:
-            port_weights = [int(port.get("weight", 1)) for port in ports]
-            network_port = int(rng.choices(ports, weights=port_weights, k=1)[0].get("port", 445))
-        else:
-            network_port = 445
+        port_profile = _choose_failed_logon_profile(network.get("network_ports") or {}, rng)
+        network_port = int(port_profile.get("port", 445)) if port_profile is not None else 445
         return {
             "auth_package": str(selected.get("authentication_package_name") or "NTLM"),
             "logon_process": str(selected.get("logon_process_name") or "NtLmSsp"),
@@ -14532,14 +14541,8 @@ class ActivityGenerator:
         if logon_type in (2, 4, 5, 7, 11):
             return {"emit_4776": False, "emit_4771": False}
         config = failed_logon_config().get("network", {})
-        paths = [
-            value
-            for value in (config.get("validation_path_weights") or {}).values()
-            if isinstance(value, dict) and int(value.get("weight", 0)) > 0
-        ]
-        if paths:
-            weights = [int(path.get("weight", 1)) for path in paths]
-            selected = rng.choices(paths, weights=weights, k=1)[0]
+        selected = _choose_failed_logon_profile(config.get("validation_path_weights") or {}, rng)
+        if selected is not None:
             return {
                 "emit_4776": bool(selected.get("emit_4776", False)),
                 "emit_4771": bool(selected.get("emit_4771", False)),
