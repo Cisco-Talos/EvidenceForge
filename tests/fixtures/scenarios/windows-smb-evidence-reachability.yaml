@@ -49,6 +49,18 @@ baseline_activity:
   intensity: low
   variation: low
 
+storyline:
+  - id: inspect-share
+    time: "+2m"
+    actor: analyst
+    system: WS-01
+    activity: Inspect the shared directory
+    events:
+      - type: smb_activity
+        operation: browse
+        target: {type: share, share: FS-01.collaboration}
+        require_evidence: true
+
 output:
   logs:
     - format: windows

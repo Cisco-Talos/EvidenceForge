@@ -50,11 +50,14 @@ def test_authored_denial_preserves_precursors_suppresses_child_effects_and_is_de
     ]
     scenario = tmp_path / "denied.yaml"
     scenario.write_text(yaml.safe_dump(data))
-    outputs = []
-    for name, hash_seed, formats in [
-        ("first", "11", ""),
-        ("second", "97", ""),
-        ("filtered", "23", "ecar"),
+    control = tmp_path / "caller-only.yaml"
+    control.write_text(yaml.safe_dump(data | {"storyline": data["storyline"][:1]}))
+    outputs: dict[str, Path] = {}
+    for name, scenario_file, hash_seed, formats in [
+        ("first", scenario, "11", ""),
+        ("second", scenario, "97", ""),
+        ("filtered", scenario, "23", "ecar"),
+        ("control", control, "11", ""),
     ]:
         out = tmp_path / name
         args = [
@@ -62,7 +65,7 @@ def test_authored_denial_preserves_precursors_suppresses_child_effects_and_is_de
             "-m",
             "evidenceforge",
             "generate",
-            str(scenario),
+            str(scenario_file),
             "--output",
             str(out),
             "--seed",
@@ -82,8 +85,10 @@ def test_authored_denial_preserves_precursors_suppresses_child_effects_and_is_de
             env=os.environ | {"PYTHONHASHSEED": hash_seed},
         )
         assert result.returncode == 0, result.stdout + result.stderr
-        outputs.append(out)
-    first, second, filtered = map(deterministic_bundle_files, outputs)
+        outputs[name] = out
+    first, second, filtered = (
+        deterministic_bundle_files(outputs[name]) for name in ("first", "second", "filtered")
+    )
     assert first == second
 
     def endpoints(files: dict[str, bytes]) -> dict[str, bytes]:
@@ -100,12 +105,12 @@ def test_authored_denial_preserves_precursors_suppresses_child_effects_and_is_de
         for row in rows
     )
     assert b"invented-blocked-helper" not in b"".join(
-        path.read_bytes() for path in (outputs[0] / "data").rglob("*") if path.is_file()
+        path.read_bytes() for path in (outputs["first"] / "data").rglob("*") if path.is_file()
     )
     assert b"never-executed.example.test" not in b"".join(
-        path.read_bytes() for path in (outputs[0] / "data").rglob("*") if path.is_file()
+        path.read_bytes() for path in (outputs["first"] / "data").rglob("*") if path.is_file()
     )
-    ground_truth = json.loads((outputs[0] / "GROUND_TRUTH.json").read_text())
+    ground_truth = json.loads((outputs["first"] / "GROUND_TRUTH.json").read_text())
     denied = next(event for event in ground_truth["events"] if event["storyline_id"] == "denied")
     assert denied["emitted"] is False
     assert denied["attributes"]["outcome"] == outcome
@@ -119,7 +124,15 @@ def test_authored_denial_preserves_precursors_suppresses_child_effects_and_is_de
     # Canonical starts use fork/exec; this fixture selects no native source.
     census = host["process_census"]
     assert census["aggregate_births"] == 0
-    assert census["expected_forks"] == census["expected_execs"] == 1
+    control_truth = json.loads((outputs["control"] / "GROUND_TRUTH.json").read_text())
+    control_census = next(
+        host["process_census"]
+        for host in control_truth["macos_native_coverage"]["hosts"]
+        if host["hostname"] == "MAC-01"
+    )
+    # The denied operation adds no process starts to the caller and baseline census.
+    assert census["expected_forks"] == control_census["expected_forks"] > 0
+    assert census["expected_execs"] == control_census["expected_execs"] > 0
     assert census["published_forks"] == census["published_execs"] == 0
     assert not census["complete"]
-    assert not (outputs[0] / "data" / ".eforge-es-ingress").exists()
+    assert not (outputs["first"] / "data" / ".eforge-es-ingress").exists()

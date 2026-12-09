@@ -6403,8 +6403,22 @@ class SourceTimingPlanner:
     ) -> datetime:
         """Project canonical time through the engine-owned endpoint clock."""
 
-        if not hostname or os_category not in {"windows", "linux", "macos"}:
+        clock = self._endpoint_clock_inputs(hostname=hostname, os_category=os_category)
+        if clock is None:
             return ensure_utc(canonical_time)
+        key, spec = clock
+        return self.timing_runtime.clocks.project(ensure_utc(canonical_time), key=key, spec=spec)
+
+    def _endpoint_clock_inputs(
+        self,
+        *,
+        hostname: str,
+        os_category: str,
+    ) -> tuple[SourceClockKey, SourceClockSpec] | None:
+        """Resolve the clock key and specification for one endpoint projection."""
+
+        if not hostname or os_category not in {"windows", "linux", "macos"}:
+            return None
         timing = endpoint_clock_timing(self.clock_profile_name, os_category)
         spec = SourceClockSpec(
             offset_microseconds=self._clock_distribution(
@@ -6416,14 +6430,13 @@ class SourceTimingPlanner:
                 timing.host_drift_max_ppm,
             ),
         )
-        return self.timing_runtime.clocks.project(
-            ensure_utc(canonical_time),
-            key=SourceClockKey(
+        return (
+            SourceClockKey(
                 kind="endpoint-host",
                 identity=hostname.casefold(),
                 profile=self.clock_profile_name,
             ),
-            spec=spec,
+            spec,
         )
 
     @staticmethod
@@ -7037,20 +7050,19 @@ class SourceTimingPlanner:
         )
         os_category = getattr(host, "os_category", "windows")
         canonical_start, canonical_end = self._ecar_flow_interval(event, seed_parts)
-        interval_start = self._runtime_endpoint_clock_time(
-            canonical_start,
-            hostname=hostname,
-            os_category=os_category,
-        )
-        not_after = (
-            self._runtime_endpoint_clock_time(
-                canonical_end,
-                hostname=hostname,
-                os_category=os_category,
+        clock = self._endpoint_clock_inputs(hostname=hostname, os_category=os_category)
+        if clock is None:
+            interval_start = ensure_utc(canonical_start)
+            not_after = ensure_utc(canonical_end) if canonical_end is not None else None
+        else:
+            key, spec = clock
+            clocks = self.timing_runtime.clocks
+            interval_start = clocks.project(ensure_utc(canonical_start), key=key, spec=spec)
+            not_after = (
+                clocks.project(ensure_utc(canonical_end), key=key, spec=spec)
+                if canonical_end is not None
+                else None
             )
-            if canonical_end is not None
-            else None
-        )
         identity_safe = not_before is None
         lower_bound = interval_start
         if not_before is not None:

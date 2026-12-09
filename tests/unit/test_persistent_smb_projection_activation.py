@@ -364,6 +364,17 @@ def test_target_replacement_after_reservation_fails_before_certification() -> No
     )
 
 
+def test_empty_projection_cannot_ignore_a_newly_configured_target() -> None:
+    dispatcher, _planner, _group, member, preparation = _prepared_member(
+        {"windows_event_sysmon": _uninitialized_exact(SysmonEventEmitter)}
+    )
+    assert dispatcher.persistent_smb_configured_projection_targets() == ()
+    dispatcher.emitters["ecar"] = _uninitialized_exact(EcarEmitter)
+    with pytest.raises(EventContractError, match="omit configured projection targets"):
+        with preparation.claimed_commit() as claimed:
+            _certify(dispatcher, member, claimed.expected_receipt, target_formats=())
+
+
 def test_empty_duplicate_and_nonexact_target_collections_are_rejected_neutrally() -> None:
     for targets in ((), ("ecar", "ecar")):
         dispatcher, _planner, group, member, preparation = _prepared_member()

@@ -587,6 +587,8 @@ class GroundTruthLedger:
                 PRIMARY KEY(client,domain,ip,time));
             CREATE TABLE resolution_uses (connection TEXT PRIMARY KEY, resolution TEXT NOT NULL, ip TEXT NOT NULL, mode TEXT NOT NULL, transport TEXT NOT NULL);
             CREATE INDEX resolution_used ON resolution_uses(resolution);
+            -- Rebuilt with the ledger, including on restore. The checkpoint schema omits it.
+            CREATE INDEX _eforge_checkpoint_resolution_transport ON resolution_uses(transport,ip);
             CREATE TABLE ownership (entity TEXT PRIMARY KEY, intent TEXT NOT NULL);
             CREATE TABLE resolutions (id TEXT PRIMARY KEY, client TEXT NOT NULL,
                 domain TEXT NOT NULL, time REAL NOT NULL, expires REAL NOT NULL, payload TEXT NOT NULL);
@@ -927,7 +929,8 @@ class GroundTruthLedger:
         if request is None:
             if network.application_layer_only:
                 previous = self._db.execute(
-                    "SELECT resolution FROM resolution_uses WHERE transport=? AND ip=? LIMIT 1",
+                    "SELECT resolution FROM resolution_uses WHERE transport=? AND ip=? "
+                    "ORDER BY rowid LIMIT 1",
                     (network.stable_id, network.dst_ip),
                 ).fetchone()
                 if previous is not None:
@@ -1014,13 +1017,18 @@ class GroundTruthLedger:
     def finish_intent(self, intent_id: str, result: dict | None, event_type: str) -> None:
         """Distinguish modeled attempts/no-ops from unexpected unexecuted intent."""
         reason = (result or {}).get("skipped_reason")
-        if reason and reason not in {
+        expected_no_op = reason in {
             "workstation_already_locked",
             "native_job_control_evidence_unavailable",
             "outside_collection_window",
             "execution_denied_before_spawn",
             "exec_failed_caller_preserved",
-        }:
+        }
+        unemitted_content = reason == "not_emitted" and event_type in {
+            "adversarial_payload",
+            "spillage",
+        }
+        if reason and not (expected_no_op or unemitted_content):
             self._unfulfilled(intent_id, str(reason))
             raise StateError(f"Authored intent {intent_id} could not execute: {reason}")
         count = self._db.execute(

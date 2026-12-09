@@ -2531,6 +2531,7 @@ class NetworkObservationPlanner:
                 if not formats:
                     continue
             tuple_view, local_orig, local_resp = self._sensor_view(event, sensor)
+            clock = self._sensor_clock_inputs(sensor_identity, timing)
             observed_start, observed_close = self._observed_interval(
                 transaction.started_at,
                 transaction.closed_at,
@@ -2539,6 +2540,7 @@ class NetworkObservationPlanner:
                 path_role,
                 transaction.conn_id or transaction.zeek_uid or transaction.stable_id,
                 runtime,
+                clock=clock,
                 parent_group_id=(
                     event.lifecycle.parent_group_id
                     if event.lifecycle is not None and event.lifecycle.parent_group_id is not None
@@ -2636,6 +2638,7 @@ class NetworkObservationPlanner:
                 runtime=runtime,
                 observed_traffic=observed_traffic,
                 observed_history=history,
+                clock=clock,
             )
             admitted_formats = self._admitted_source_formats(
                 formats,
@@ -3201,11 +3204,11 @@ class NetworkObservationPlanner:
         runtime: TimingRuntime | SourceTimingPlanningRuntime,
         *,
         parent_group_id: str = "",
+        clock: tuple[SourceClockKey, SourceClockSpec] | None = None,
     ) -> tuple[datetime, datetime | None]:
         """Project one canonical interval through a physical sensor clock and route."""
 
-        clock_key = cls._sensor_clock_key(sensor_identity, timing.profile_name)
-        clock_spec = cls._sensor_clock_spec(timing)
+        clock_key, clock_spec = clock or cls._sensor_clock_inputs(sensor_identity, timing)
         coherent_proxy_group = (
             parent_group_id if parent_group_id.startswith("proxy-transaction-") else ""
         )
@@ -3261,6 +3264,14 @@ class NetworkObservationPlanner:
             kind="network_sensor",
             identity=sensor_identity.casefold(),
             profile=profile_name,
+        )
+
+    @classmethod
+    def _sensor_clock_inputs(
+        cls, sensor_identity: str, timing: NetworkSensorObservationTiming
+    ) -> tuple[SourceClockKey, SourceClockSpec]:
+        return cls._sensor_clock_key(sensor_identity, timing.profile_name), cls._sensor_clock_spec(
+            timing
         )
 
     @classmethod
@@ -3326,12 +3337,14 @@ class NetworkObservationPlanner:
         runtime: TimingRuntime | SourceTimingPlanningRuntime,
         observed_traffic: NetworkTrafficLedger | None = None,
         observed_history: str | None = None,
+        clock: tuple[SourceClockKey, SourceClockSpec] | None = None,
     ) -> tuple[tuple[tuple[str, datetime], ...], tuple[tuple[str, float], ...]]:
         """Freeze Zeek connection, analyzer, and file timing before rendering."""
 
         network = event.network
         if network is None:
             return (), ()
+        clock = clock or cls._sensor_clock_inputs(sensor_identity, timing)
         source_times: dict[str, datetime] = {}
         source_durations: dict[str, float] = {}
         scope = TimingScope(
@@ -3473,8 +3486,7 @@ class NetworkObservationPlanner:
                     canonical_tls_time,
                     canonical_start=canonical_start,
                     observed_start=observed_start,
-                    sensor_identity=sensor_identity,
-                    timing=timing,
+                    clock=clock,
                     runtime=runtime,
                 )
             else:
@@ -3509,8 +3521,7 @@ class NetworkObservationPlanner:
         projected_file_durations = cls._project_file_elapsed_durations(
             event,
             canonical_start=canonical_start,
-            sensor_identity=sensor_identity,
-            timing=timing,
+            clock=clock,
             runtime=runtime,
         )
         http_time: datetime | None = None
@@ -3527,8 +3538,7 @@ class NetworkObservationPlanner:
                         ensure_utc(canonical_request),
                         canonical_start=canonical_start,
                         observed_start=observed_start,
-                        sensor_identity=sensor_identity,
-                        timing=timing,
+                        clock=clock,
                         runtime=runtime,
                     ),
                 )
@@ -3607,8 +3617,7 @@ class NetworkObservationPlanner:
                     ensure_utc(transfer.observation_not_before),
                     canonical_start=canonical_start,
                     observed_start=observed_start,
-                    sensor_identity=sensor_identity,
-                    timing=timing,
+                    clock=clock,
                     runtime=runtime,
                 )
                 if observed_close is None or projected_not_before < observed_close:
@@ -3793,21 +3802,18 @@ class NetworkObservationPlanner:
             runtime=runtime,
         )
 
-    @classmethod
+    @staticmethod
     def _project_phase_time(
-        cls,
         canonical_time: datetime,
         *,
         canonical_start: datetime,
         observed_start: datetime,
-        sensor_identity: str,
-        timing: NetworkSensorObservationTiming,
+        clock: tuple[SourceClockKey, SourceClockSpec],
         runtime: TimingRuntime | SourceTimingPlanningRuntime,
     ) -> datetime:
         """Project a canonical child phase through the owning sensor clock."""
 
-        key = cls._sensor_clock_key(sensor_identity, timing.profile_name)
-        spec = cls._sensor_clock_spec(timing)
+        key, spec = clock
         projected_start = runtime.clocks.project(canonical_start, key=key, spec=spec)
         route_delay = observed_start - projected_start
         return runtime.clocks.project(canonical_time, key=key, spec=spec) + route_delay
@@ -3861,20 +3867,17 @@ class NetworkObservationPlanner:
             runtime.audit.record_saturation(f"{relationship_key}.admissible_window")
             raise
 
-    @classmethod
+    @staticmethod
     def _project_file_elapsed_durations(
-        cls,
         event: CanonicalOccurrence,
         *,
         canonical_start: datetime,
-        sensor_identity: str,
-        timing: NetworkSensorObservationTiming,
+        clock: tuple[SourceClockKey, SourceClockSpec],
         runtime: TimingRuntime | SourceTimingPlanningRuntime,
     ) -> dict[str, float]:
         """Project shared elapsed values, independently of analyzer emission delay."""
         durations: dict[str, float] = {}
-        clock_key = cls._sensor_clock_key(sensor_identity, timing.profile_name)
-        clock_spec = cls._sensor_clock_spec(timing)
+        clock_key, clock_spec = clock
         for transfer in event.protocol.file_transfers:
             if transfer.duration <= 0:
                 durations[transfer.fuid] = 0.0

@@ -212,6 +212,111 @@ def test_dns_keeps_all_answers_and_marks_used_subset_with_cache_reuse(tmp_path: 
         journal.close()
 
 
+def test_dns_transport_reuse_keeps_first_binding_after_legacy_checkpoint(tmp_path: Path) -> None:
+    source, dispatcher, _ = _journal(tmp_path)
+    restored, restored_dispatcher, _ = _journal(tmp_path / "restored")
+    try:
+        connection = source.checkpoint_connection()
+        # Write the actual pre-index schema and row deltas with the old checkpoint format.
+        connection.execute("DROP INDEX IF EXISTS _eforge_checkpoint_resolution_transport")
+        participant = SQLiteSpoolParticipant(
+            owner="ground-truth-occurrences",
+            connection=source.checkpoint_connection,
+            tables=source.tables,
+        )
+        plan = replace(
+            network_plan(
+                src_ip="10.0.10.10",
+                src_port=53001,
+                dst_ip="93.184.216.34",
+                dst_port=8080,
+                protocol="tcp",
+                zeek_uid="CretainedTransport",
+            ),
+            hostname="transport-reuse.example.net",
+        )
+        for index in range(2):
+            at = plan.started_at + timedelta(seconds=index)
+            dns_plan = network_plan(
+                src_ip=plan.src_ip,
+                src_port=53002 + index,
+                dst_ip="9.9.9.9",
+                dst_port=53,
+                protocol="udp",
+                service="dns",
+                zeek_uid=f"CdnsTransport{index}",
+                source_visible_start_time=at,
+            )
+            dispatcher.dispatch_builder(
+                OccurrenceBuilder(
+                    timestamp=at,
+                    event_type="connection",
+                    network=dns_plan,
+                    dns=DnsContext(query=plan.hostname, answers=[plan.dst_ip], TTLs=[300.0]),
+                )
+            )
+            source.note_dns_resolution(
+                client=plan.src_ip,
+                domain=plan.hostname,
+                selected_ip=plan.dst_ip,
+                at=at,
+                resolver=dns_plan.dst_ip,
+                cached=False,
+            )
+            anchor = ActionAnchor(family="http", stable_id=str(index), source="test")
+            dispatcher.dispatch_builder(
+                OccurrenceBuilder(
+                    timestamp=at,
+                    event_type="connection",
+                    network=replace(plan, application_layer_only=index > 0),
+                    occurrence_key=anchor.occurrence_key(OccurrenceRole.PRIMARY, str(index)),
+                )
+            )
+        first, second = connection.execute(
+            "SELECT resolution FROM resolution_uses ORDER BY rowid"
+        ).fetchall()
+        assert first != second
+
+        sealed = participant.prepare_checkpoint(0)
+        participant.checkpoint_committed(0)
+        recovery = SQLiteSpoolParticipant(
+            owner="ground-truth-occurrences",
+            connection=restored.checkpoint_connection,
+            tables=restored.tables,
+            initialize_tracking=False,
+        )
+        recovery.restore_checkpoint(
+            sealed.head.payload, tuple(item.payload for item in sealed.segments)
+        )
+        assert restored.checkpoint_connection().execute(
+            "SELECT 1 FROM sqlite_schema WHERE name=? AND type='index'",
+            ("_eforge_checkpoint_resolution_transport",),
+        ).fetchone() == (1,)
+
+        anchor = ActionAnchor(family="http", stable_id="later", source="test")
+        for current in (dispatcher, restored_dispatcher):
+            current.dispatch_builder(
+                OccurrenceBuilder(
+                    timestamp=plan.started_at + timedelta(seconds=2),
+                    event_type="connection",
+                    network=replace(plan, application_layer_only=True),
+                    occurrence_key=anchor.occurrence_key(OccurrenceRole.PRIMARY, "later"),
+                )
+            )
+        for journal in (source, restored):
+            assert journal.checkpoint_connection().execute(
+                "SELECT resolution FROM resolution_uses WHERE mode='existing_transport'"
+            ).fetchall() == [first]
+        source.export(tmp_path / "control")
+        restored.export(tmp_path / "resumed")
+        assert (tmp_path / "control/GROUND_TRUTH_EVENTS.jsonl").read_bytes() == (
+            tmp_path / "resumed/GROUND_TRUTH_EVENTS.jsonl"
+        ).read_bytes()
+    finally:
+        source.close()
+        restored.close()
+
+
 def test_nat_preserves_public_destination_and_translated_tuple(tmp_path: Path) -> None:
     journal, dispatcher, _intent_id = _journal(tmp_path)
     try:
@@ -369,12 +474,20 @@ def test_modeled_launch_attempt_does_not_invent_process_creation(
         journal.close()
 
 
-def test_legitimate_noop_has_no_fabricated_occurrence(tmp_path: Path) -> None:
+@pytest.mark.parametrize(
+    ("event_type", "reason"),
+    [
+        ("workstation_lock", "workstation_already_locked"),
+        ("adversarial_payload", "not_emitted"),
+        ("spillage", "not_emitted"),
+    ],
+)
+def test_legitimate_noop_has_no_fabricated_occurrence(
+    tmp_path: Path, event_type: str, reason: str
+) -> None:
     journal, _dispatcher, intent_id = _journal(tmp_path)
     try:
-        journal.finish_intent(
-            intent_id, {"skipped_reason": "workstation_already_locked"}, "workstation_lock"
-        )
+        journal.finish_intent(intent_id, {"skipped_reason": reason}, event_type)
         journal.assert_complete()
         assert journal.intent_results()[intent_id]["status"] == "no_op"
         assert list(journal.rows()) == []

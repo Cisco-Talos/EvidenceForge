@@ -1394,6 +1394,8 @@ def test_organization_pack_storage_catalog_composes_with_samba_server(tmp_path: 
         "organization",
         "tiny-samba-org",
         "1.0.0",
+        publisher="testing",
+        publisher_display_name="Testing",
     )
     write_yaml(
         {
@@ -1497,6 +1499,7 @@ def test_organization_pack_storage_catalog_composes_with_samba_server(tmp_path: 
             "composition": {
                 "organization": {
                     "source": "project",
+                    "publisher": "testing",
                     "name": "tiny-samba-org",
                     "version": "1.0.0",
                 }
@@ -1552,7 +1555,7 @@ def test_organization_pack_storage_catalog_composes_with_samba_server(tmp_path: 
     assert volume["platform"] == "linux"
     assert volume["mount"] == "/srv/samba/data"
     assert volume["filesystem"] == "xfs"
-    assert share["preset"] == "tiny-samba-org:records"
+    assert share["preset"] == "testing/tiny-samba-org:records"
     assert share["smb_native_filesystem"] == "NTFS"
     assert share["file_count"] == 36
     assert not {"C$", "ADMIN$"}.intersection(item["name"] for item in manifest["shares"])

@@ -28,6 +28,7 @@ from evidenceforge.events.application import (
     ApplicationTransportBinding,
 )
 from evidenceforge.events.contracts import OccurrenceRole, SemanticOccurrenceKey
+from evidenceforge.events.cryptography import CertificateAuthorityMaterial, CertificateIdentityPlan
 from evidenceforge.events.dispatcher import EventDispatcher
 from evidenceforge.events.identity import ProcessIdentity, SessionIdentity, ThreadIdentity
 from evidenceforge.events.ids_evaluation import IdsDigest
@@ -63,6 +64,7 @@ from evidenceforge.events.rdp import (
     RdpTransportPlan,
 )
 from evidenceforge.formats import load_format
+from evidenceforge.generation import rsa_material
 from evidenceforge.generation.activity import ActivityGenerator, bash_commands
 from evidenceforge.generation.activity.public_identity_profiles import PublicIdentityBinding
 from evidenceforge.generation.application_channels import ApplicationChannelRegistry
@@ -159,7 +161,12 @@ from evidenceforge.generation.checkpoints.owner_inventory import (
     assert_complete_owner_inventory,
     assert_transient_owner_state_empty,
 )
-from evidenceforge.generation.checkpoints.packed import dumps, loads
+from evidenceforge.generation.checkpoints.packed import (
+    PACKED_DOCUMENT_MAGIC,
+    dumps,
+    dumps_with_streamed_list,
+    loads,
+)
 from evidenceforge.generation.checkpoints.participant_set import (
     _email_artifact_files_participant,
 )
@@ -452,6 +459,36 @@ def test_packed_primitive_codec_is_deterministic_and_inert() -> None:
         loads(encoded + b"x")
     with pytest.raises(TypeError, match="unsupported"):
         dumps(Path("unsafe"))
+
+
+@pytest.mark.parametrize("count", [0, 2])
+def test_packed_streamed_list_preserves_wire_bytes(count: int) -> None:
+    fields = {"kind": "delta", "schema_sha256": "digest", "schema": []}
+    changes = [{"values": [None, True, 2, 3.5, "text", b"bytes"]}, {}][:count]
+    encoded, actual_count = dumps_with_streamed_list(
+        fields, list_key="changes", items=iter(changes)
+    )
+    assert actual_count == count
+    assert encoded == dumps({**fields, "changes": changes})
+
+
+@pytest.mark.parametrize(
+    ("body", "diagnostic"),
+    [
+        (b"", "packed checkpoint document is truncated"),
+        (b"\x04" + b"\x00" * 7, "packed checkpoint document is truncated"),
+        (b"\x05\x00", "packed checkpoint document is truncated"),
+        (b"\x05" + (2).to_bytes(8, "big") + b"a", "packed checkpoint document is truncated"),
+        (b"\x06" + b"\xff" * 8, "packed checkpoint document length is unreasonable"),
+        (b"\x03" + (1).to_bytes(8, "big") + b"x", "packed checkpoint integer is invalid"),
+        (b"\x05" + (1).to_bytes(8, "big") + b"\xff", "packed checkpoint string is invalid"),
+        (b"\xff", "packed checkpoint document tag is unsupported: 255"),
+    ],
+)
+def test_packed_primitive_codec_rejects_malformed_primitives(body: bytes, diagnostic: str) -> None:
+    with pytest.raises(CheckpointCorruptionError) as error:
+        loads(PACKED_DOCUMENT_MAGIC + body)
+    assert str(error.value) == diagnostic
 
 
 def test_rng_numeric_schema_restores_exact_stream() -> None:
@@ -1395,6 +1432,125 @@ def test_cryptographic_material_uses_only_new_identity_segments() -> None:
     assert restored.resolve_dkim_key("example.test", "selector-a") == dkim
     unchanged = restored_participant.prepare_checkpoint(2)
     assert not unchanged.segments
+
+
+def test_tls_rsa_identities_round_trip_without_prime_search(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def prohibit_prime_search(_identity: str, _bits: int) -> int:
+        pytest.fail("modeled TLS should not search for RSA primes")
+
+    def resolve_material(
+        registry: CryptographicMaterialRegistry,
+    ) -> tuple[CertificateAuthorityMaterial, CertificateIdentityPlan]:
+        authority = registry.resolve_authority(
+            subject_name="CN=Metadata Checkpoint Root",
+            issuer_name="CN=Metadata Checkpoint Root",
+            key_type="rsa",
+            key_size=2048,
+        )
+        certificate = registry.resolve_certificate(
+            backend_identity="metadata-checkpoint-backend",
+            subject_name="CN=metadata-checkpoint.example.test",
+            issuer_name=authority.subject_name,
+            not_valid_before=1_700_000_000,
+            not_valid_after=1_800_000_000,
+            key_type="rsa",
+            key_size=4096,
+            signature_algorithm="sha256WithRSAEncryption",
+            san_dns=("metadata-checkpoint.example.test",),
+        )
+        return authority, certificate
+
+    monkeypatch.setattr(rsa_material, "_deterministic_rsa_prime", prohibit_prime_search)
+    registry = CryptographicMaterialRegistry()
+    participant = CryptographicMaterialParticipant(registry)
+    with generation_seed_scope(3246):
+        expected = resolve_material(registry)
+        seal = participant.prepare_checkpoint(0)
+        participant.checkpoint_committed(0)
+
+    restored = CryptographicMaterialRegistry()
+    restored_participant = CryptographicMaterialParticipant(restored)
+    with generation_seed_scope(3246):
+        restored_participant.restore_checkpoint(
+            seal.head.payload, tuple(segment.payload for segment in seal.segments)
+        )
+        assert resolve_material(restored) == expected
+        assert restored.state_digest() == registry.state_digest()
+        assert not restored_participant.prepare_checkpoint(1).segments
+
+
+def test_tls_rsa_checkpoint_without_derivation_field_continues_legacy() -> None:
+    # Captured from the schema-1 writer at 89b3157a with generation seed 3247.
+    old_head = dumps(
+        {
+            "capacity": 100_000,
+            "next_preparation_id": 1,
+            "schema_version": "1",
+            "state_digest": "cc4bf5e2e923fa933cd5b12e7a393b0266d223b988eb31f1498a399c9c3fae74",
+        }
+    )
+    public_key = ("certificate:old.example.test:CN=old.example.test", "rsa", 2048)
+    certificate = (
+        "old.example.test",
+        "CN=old.example.test",
+        "CN=Legacy Checkpoint Root",
+        1_700_000_000,
+        1_800_000_000,
+        "rsa",
+        2048,
+        "sha256WithRSAEncryption",
+        ("old.example.test",),
+        False,
+        True,
+        False,
+    )
+    old_segment = dumps(
+        {
+            "dkim": [],
+            "points": [
+                [encode_state_value(("public_key", public_key)), encode_state_value((1, True))],
+                [encode_state_value(("certificate", certificate)), encode_state_value((1, True))],
+            ],
+            "schema_version": "1",
+        }
+    )
+
+    def fingerprint(registry: CryptographicMaterialRegistry, hostname: str) -> str:
+        return registry.resolve_certificate(
+            backend_identity=hostname,
+            subject_name=f"CN={hostname}",
+            issuer_name="CN=Legacy Checkpoint Root",
+            not_valid_before=1_700_000_000,
+            not_valid_after=1_800_000_000,
+            key_type="rsa",
+            key_size=2048,
+            signature_algorithm="sha256WithRSAEncryption",
+            san_dns=(hostname,),
+        ).fingerprint
+
+    restored = CryptographicMaterialRegistry()
+    participant = CryptographicMaterialParticipant(restored)
+    with generation_seed_scope(3247):
+        participant.restore_checkpoint(old_head, (old_segment,))
+        assert (
+            fingerprint(restored, "old.example.test") == "bb754f2804ce89305c83bffd26218a9a9f5ea22a"
+        )
+        new_fingerprint = fingerprint(restored, "new.example.test")
+        assert new_fingerprint == "cc84c84c3ca984caa0efdfcf7a47d59e62c39f7a"
+        continued = participant.prepare_checkpoint(1)
+        participant.checkpoint_committed(1)
+
+    reopened = CryptographicMaterialRegistry()
+    reopened_participant = CryptographicMaterialParticipant(reopened)
+    with generation_seed_scope(3247):
+        reopened_participant.restore_checkpoint(
+            continued.head.payload,
+            (old_segment, *(segment.payload for segment in continued.segments)),
+        )
+        assert fingerprint(reopened, "new.example.test") == new_fingerprint
+        assert reopened.state_digest() == restored.state_digest()
 
 
 def test_cryptographic_material_rejects_prepared_overlay() -> None:
@@ -3097,6 +3253,53 @@ def test_email_manifest_spool_restores_row_deltas_and_append_cursor(tmp_path: Pa
     ]
 
 
+def test_sqlite_restore_delta_only_contains_new_mutations() -> None:
+    with sqlite3.connect(":memory:") as source, sqlite3.connect(":memory:") as target:
+        for connection in (source, target):
+            connection.execute("CREATE TABLE rows (id INTEGER PRIMARY KEY, value TEXT)")
+        writer = SQLiteSpoolParticipant(owner="test", tables=("rows",), connection=lambda: source)
+        reader = SQLiteSpoolParticipant(owner="test", tables=("rows",), connection=lambda: target)
+        source.execute("INSERT INTO rows VALUES (1, 'one'), (2, 'two'), (3, 'three')")
+        source.commit()
+        base = writer.prepare_checkpoint(0)
+        writer.checkpoint_committed(0)
+        source.execute("UPDATE rows SET value = 'changed' WHERE id = 2")
+        source.commit()
+        history = writer.prepare_checkpoint(1)
+        writer.checkpoint_committed(1)
+        segments = (base.segments[0].payload, history.segments[0].payload)
+
+        target.execute("INSERT INTO rows VALUES (4, 'keep')")
+        target.commit()
+        original_dirty_rows = target.execute("SELECT * FROM _eforge_checkpoint_changes").fetchall()
+        corrupt = loads(segments[0])
+        assert isinstance(corrupt, dict)
+        corrupt["changes"][1]["values"] = []
+        with pytest.raises(CheckpointCorruptionError, match="SQLite spool row width changed"):
+            reader.restore_checkpoint(history.head.payload, (dumps(corrupt), segments[1]))
+        assert target.execute("SELECT * FROM rows").fetchall() == [(4, "keep")]
+        assert target.execute("SELECT * FROM _eforge_checkpoint_changes").fetchall() == (
+            original_dirty_rows
+        )
+
+        reader.restore_checkpoint(history.head.payload, segments)
+        assert target.execute("SELECT * FROM rows ORDER BY id").fetchall() == [
+            (1, "one"),
+            (2, "changed"),
+            (3, "three"),
+        ]
+
+        for connection in (source, target):
+            connection.execute("UPDATE rows SET value = 'new' WHERE id = 3")
+            connection.commit()
+
+        uninterrupted = writer.prepare_checkpoint(2)
+        resumed = reader.prepare_checkpoint(2)
+        assert uninterrupted.segments == resumed.segments
+        reader.checkpoint_aborted(2)
+        assert reader.prepare_checkpoint(2) == resumed
+
+
 def _fake_deferred_source_emitter() -> SimpleNamespace:
     emitter = SimpleNamespace(
         _source_finalization_bound=True,
@@ -3859,8 +4062,49 @@ def test_sqlite_spool_seals_only_dirty_rows_and_rebuilds_fresh_database(
     source.execute("INSERT INTO events VALUES (3, 'three', 'candidate')")
     source.execute("UPDATE state SET value = 3 WHERE name = 'count'")
     source.commit()
+    statements: list[str] = []
+    source.set_trace_callback(statements.append)
     second = participant.prepare_checkpoint(1)
+    source.set_trace_callback(None)
     assert participant.last_rows_read == 4
+    assert [sql for sql in statements if sql.startswith("PRAGMA table_info")] == [
+        'PRAGMA table_info("events")',
+        'PRAGMA table_info("state")',
+    ]
+    event_columns = ["sequence", "payload", "phase"]
+    assert second.segments[0].payload == dumps(
+        {
+            "changes": [
+                dict(
+                    table="events",
+                    rowid=1,
+                    columns=event_columns,
+                    deleted=False,
+                    values=[1, "one", "final"],
+                ),
+                dict(table="events", rowid=2, columns=event_columns, deleted=True, values=[]),
+                dict(
+                    table="events",
+                    rowid=3,
+                    columns=event_columns,
+                    deleted=False,
+                    values=[3, "three", "candidate"],
+                ),
+                dict(
+                    table="state",
+                    rowid=1,
+                    columns=["name", "value"],
+                    deleted=False,
+                    values=["count", 3],
+                ),
+            ],
+            "kind": "delta",
+            "schema": [],
+            "schema_sha256": loads(first.head.payload)["schema_sha256"],
+        }
+    )
+    participant.checkpoint_aborted(1)
+    assert participant.prepare_checkpoint(1) == second
     participant.checkpoint_committed(1)
     unchanged = participant.prepare_checkpoint(2)
     assert participant.last_rows_read == 0

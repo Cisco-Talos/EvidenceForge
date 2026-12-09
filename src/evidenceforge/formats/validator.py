@@ -36,7 +36,7 @@ from datetime import datetime
 from typing import Any
 
 from .format_def import FieldConstraint, FieldDefinition, FieldType, FormatDefinition
-from .rules import Finding, evaluate_rule, rule_fields
+from .rules import Finding, _evaluate_rule, evaluate_rule, rule_fields
 
 # Deduplicate unknown field warnings: only warn once per (format, field) pair
 _warned_unknown_fields: set[tuple[str, str]] = set()
@@ -87,7 +87,13 @@ def validate_field_type(
         ValidationResult with errors if type mismatch
     """
     result = ValidationResult()
+    _validate_field_type(field_name, field_value, field_type, result)
+    return result
 
+
+def _validate_field_type(
+    field_name: str, field_value: Any, field_type: FieldType, result: ValidationResult
+) -> None:
     if field_type == FieldType.STRING:
         if not isinstance(field_value, str):
             result.add_error(field_name, f"Expected string, got {type(field_value).__name__}")
@@ -155,8 +161,6 @@ def validate_field_type(
         # (handled in validate_field_constraints)
         pass
 
-    return result
-
 
 def validate_field_constraints(
     field_name: str, field_value: Any, constraints: FieldConstraint
@@ -172,13 +176,20 @@ def validate_field_constraints(
         ValidationResult with errors if constraints violated
     """
     result = ValidationResult()
+    _validate_field_constraints(field_name, field_value, constraints, result)
+    return result
 
+
+def _validate_field_constraints(
+    field_name: str, field_value: Any, constraints: FieldConstraint, result: ValidationResult
+) -> None:
     # Pattern matching (for strings)
     if constraints.pattern and isinstance(field_value, str):
         if not re.match(constraints.pattern, field_value):
             result.add_error(
                 field_name,
                 f"Value does not match pattern {constraints.pattern}: {field_value}",
+                category="constraint",
             )
 
     # Min/max value (for integers)
@@ -187,11 +198,13 @@ def validate_field_constraints(
             result.add_error(
                 field_name,
                 f"Value {field_value} less than minimum {constraints.min_value}",
+                category="constraint",
             )
         if constraints.max_value is not None and field_value > constraints.max_value:
             result.add_error(
                 field_name,
                 f"Value {field_value} greater than maximum {constraints.max_value}",
+                category="constraint",
             )
 
     # Min/max length (for strings)
@@ -200,11 +213,13 @@ def validate_field_constraints(
             result.add_error(
                 field_name,
                 f"Length {len(field_value)} less than minimum {constraints.min_length}",
+                category="constraint",
             )
         if constraints.max_length is not None and len(field_value) > constraints.max_length:
             result.add_error(
                 field_name,
                 f"Length {len(field_value)} greater than maximum {constraints.max_length}",
+                category="constraint",
             )
 
     # Allowed values (for enums)
@@ -213,11 +228,8 @@ def validate_field_constraints(
             result.add_error(
                 field_name,
                 f"Value must be one of {constraints.allowed_values}, got {field_value}",
+                category="constraint",
             )
-
-    result.findings = [f.model_copy(update={"category": "constraint"}) for f in result.findings]
-
-    return result
 
 
 def validate_field(field_def: FieldDefinition, field_value: Any) -> ValidationResult:
@@ -231,30 +243,25 @@ def validate_field(field_def: FieldDefinition, field_value: Any) -> ValidationRe
         ValidationResult with any validation errors
     """
     result = ValidationResult()
+    _validate_field(field_def, field_value, result)
+    return result
 
+
+def _validate_field(field_def: FieldDefinition, field_value: Any, result: ValidationResult) -> None:
     if field_value is None and field_def.nullable:
-        return result
+        return
 
-    # Type validation
-    type_result = validate_field_type(field_def.name, field_value, field_def.type)
-    result.merge(type_result)
-
-    if not type_result.valid:
-        return result
+    prior_errors = len(result.errors)
+    _validate_field_type(field_def.name, field_value, field_def.type, result)
+    if len(result.errors) != prior_errors:
+        return
     if field_def.item_type and isinstance(field_value, list):
         for index, item in enumerate(field_value):
-            result.merge(
-                validate_field_type(f"{field_def.name}[{index}]", item, field_def.item_type)
-            )
+            _validate_field_type(f"{field_def.name}[{index}]", item, field_def.item_type, result)
 
     # Constraint validation
     if field_def.constraints:
-        constraint_result = validate_field_constraints(
-            field_def.name, field_value, field_def.constraints
-        )
-        result.merge(constraint_result)
-
-    return result
+        _validate_field_constraints(field_def.name, field_value, field_def.constraints, result)
 
 
 # ---------------------------------------------------------------------------
@@ -453,6 +460,7 @@ def validate_event(
     *,
     include_diagnostics: bool = True,
     unavailable_fields: frozenset[str] = frozenset(),
+    include_nonfailure_rule_findings: bool = True,
 ) -> ValidationResult:
     """Validate an event against a format definition.
 
@@ -462,6 +470,8 @@ def validate_event(
         variant_name: Optional variant name (for formats with variants)
         event_context: Optional context string for better messages
             (e.g., "EventID 4720, account_created" or "dns.log")
+        include_nonfailure_rule_findings: Include pass and ordinary not-applicable rule findings.
+            Historical unavailable-field validation always keeps them.
 
     Returns:
         ValidationResult with all validation errors
@@ -504,14 +514,21 @@ def validate_event(
             continue
 
         # Validate field
-        field_result = validate_field(field_def, field_value)
-        result.merge(field_result)
+        _validate_field(field_def, field_value, result)
 
     invalid_fields = {f.fields[0].split("[", 1)[0] for f in result.findings if f.fields}
+    format_name = format_def.name
+    rule_evaluator = (
+        evaluate_rule if include_nonfailure_rule_findings or unavailable_fields else _evaluate_rule
+    )
     for rule in format_def.validators or []:
         if not include_diagnostics and rule.severity == "warning":
             continue
-        unavailable = set(rule_fields(rule)) & unavailable_fields - event_data.keys()
+        unavailable = (
+            set(rule_fields(rule)) & (unavailable_fields - event_data.keys())
+            if unavailable_fields
+            else None
+        )
         if unavailable:
             result.findings.append(
                 Finding(
@@ -523,7 +540,9 @@ def validate_event(
                 )
             )
             continue
-        finding = evaluate_rule(rule, event_data, format_def.name, variant_name, invalid_fields)
+        finding = rule_evaluator(rule, event_data, format_name, variant_name, invalid_fields)
+        if finding is None:
+            continue
         result.findings.append(finding)
         if finding.outcome == "evaluation_error" or (
             finding.outcome == "fail" and finding.severity == "error"
@@ -531,7 +550,9 @@ def validate_event(
             result.valid = False
             result.errors.append(f"_cross_field: {finding.rule_id}: {finding.message}")
     result.findings = [
-        finding.model_copy(update={"format": format_def.name, "variant": variant_name})
+        finding
+        if finding.format == format_name and finding.variant == variant_name
+        else finding.model_copy(update={"format": format_name, "variant": variant_name})
         for finding in result.findings
     ]
     return result

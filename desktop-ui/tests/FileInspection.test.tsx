@@ -91,6 +91,15 @@ test("validation findings fold by severity with counts while the summary and rep
   expect(screen.getByText("Quiet baseline")).not.toBeVisible();
 });
 
+test("validation provenance identifies the CLI that emitted the report", async () => {
+  const result = { exit_code: 0, error: "", report: { valid: true, issues: [],
+    engine: { version: "3.0.0", runtime_id: "source-abc" }, cli_command: ["/workspace/.venv/bin/python", "-m", "evidenceforge"] } };
+  render(<ValidationPanel result={result} embedded />);
+  await userEvent.click(screen.getByText("Validation engine · 3.0.0"));
+  expect(screen.getByText("source-abc")).toBeVisible();
+  expect(screen.getByText("/workspace/.venv/bin/python -m evidenceforge")).toBeVisible();
+});
+
 test("findingGroups orders severities error, warning, info and keeps unknown severities last", () => {
   const groups = findingGroups([
     { severity: "INFO", message: "a" }, { severity: "notice", message: "b" }, { message: "c" },

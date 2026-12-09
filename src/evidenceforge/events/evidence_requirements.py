@@ -185,6 +185,24 @@ PERSISTENT_WINDOWS_SMB_TARGET_FORMATS = tuple(
 ) + (FormatKind.CISCO_ASA.value,)
 
 
+# Samba also exposes its server-side session through syslog.
+AUTHORED_SMB_EVIDENCE = BehaviorEvidenceContract(
+    behavior_id="authored_smb_evidence",
+    label="required SMB evidence",
+    alternatives=(
+        EvidenceProjectionAlternative(
+            formats=frozenset((*PERSISTENT_WINDOWS_SMB_EVIDENCE.format_names, "syslog"))
+        ),
+    ),
+    source_scope=EvidenceSourceScope.PARTICIPANT_OR_SENSOR,
+    unreachable_severity=EvidenceReachabilitySeverity.ERROR,
+    suggestion=(
+        "Enable an applicable endpoint or Zeek source for this SMB action, "
+        "or omit require_evidence if the action can be unobserved."
+    ),
+)
+
+
 def _host_event_contracts() -> dict[str, BehaviorEvidenceContract]:
     process_guidance = "Enable ecar or the applicable Windows endpoint format."
     security_guidance = "Enable windows_event_security (or the windows output group)."
@@ -318,6 +336,7 @@ AUTHORED_EVENT_EVIDENCE_CONTRACTS: Mapping[str, BehaviorEvidenceContract] = Mapp
 BEHAVIOR_EVIDENCE_CONTRACTS: Mapping[str, BehaviorEvidenceContract] = MappingProxyType(
     {
         PERSISTENT_WINDOWS_SMB_EVIDENCE.behavior_id: PERSISTENT_WINDOWS_SMB_EVIDENCE,
+        AUTHORED_SMB_EVIDENCE.behavior_id: AUTHORED_SMB_EVIDENCE,
         MACOS_POLICY_REFUSAL_EVIDENCE.behavior_id: MACOS_POLICY_REFUSAL_EVIDENCE,
         **{
             contract.behavior_id: contract
@@ -333,6 +352,7 @@ BEHAVIOR_EVIDENCE_CONTRACTS: Mapping[str, BehaviorEvidenceContract] = MappingPro
 
 __all__ = [
     "AUTHORED_EVENT_EVIDENCE_CONTRACTS",
+    "AUTHORED_SMB_EVIDENCE",
     "MACOS_LAUNCH_ITEM_EVIDENCE_CONTRACTS",
     "MACOS_POLICY_REFUSAL_EVIDENCE",
     "BEHAVIOR_EVIDENCE_CONTRACTS",

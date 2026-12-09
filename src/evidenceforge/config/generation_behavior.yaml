@@ -1,7 +1,7 @@
 schema_version: '1.0'
-current_revision: 638
+current_revision: 653
 history_start_revision: 1
-behavior_surface_sha256: 9de902f94b836a0ef38a1ec32a73559d1d71a73ec4c7f5a54ccc56eb83b0d5c0
+behavior_surface_sha256: a05bc0f19b98ef1fcf4d3ac8acd0e5b7836087cf0d09840801fc1810bb92cbe2
 changes:
 - revision: 1
   id: initial-generation-behavior-contract
@@ -7333,3 +7333,146 @@ changes:
   - zeek_conn
   summary: Keep the authored SSH session active through dependents of a named parent that
     inherited the remote session in a later storyline group.
+- revision: 639
+  id: synthetic-tls-rsa-identities
+  impact: material
+  domains:
+  - certificate-identity
+  - certificate-status
+  - tls-wire-accounting
+  formats:
+  - cisco_asa
+  - proxy_access
+  - zeek_conn
+  - zeek_files
+  - zeek_http
+  - zeek_ocsp
+  - zeek_ssl
+  - zeek_x509
+  summary: Derive seeded RSA-shaped public material for modeled TLS certificates and issuers.
+    Preserve original TLS identities when resuming earlier checkpoints.
+- revision: 640
+  id: windows-security-template-compilation-reuse
+  impact: none
+  domains:
+  - windows-security-source-finalization
+  formats:
+  - windows_event_security
+  summary: Reuse immutable compiled code for the built-in Windows Security exact projection.
+    Render each event in a fresh sandbox.
+- revision: 641
+  id: source-projection-clock-input-reuse
+  impact: none
+  domains:
+  - source-projection-timing
+  formats: []
+  summary: Reuse clock inputs within endpoint intervals and sensor observations, and finalize each
+    target during the source planning pass. Preserve logical clock operations and source timestamps.
+- revision: 642
+  id: persona-shift-calendars-and-account-domains
+  impact: material
+  domains:
+  - baseline-scheduling
+  - windows-account-naming
+  - proxy-attribution
+  formats: []
+  summary: Schedule overnight and site-local shifts by their start day, resolve explicit Windows
+    short domain names, and attribute workstation proxy requests to their initiating session.
+- revision: 643
+  id: lifecycle-close-entry-reuse
+  impact: none
+  domains:
+  - connection-lifecycle
+  formats: []
+  summary: Reuse the locked entry through a fresh unbound transport's close request and terminal
+    close. Apply the existing validation, route updates, and receipt construction.
+- revision: 644
+  id: reuse-native-validation-findings
+  impact: none
+  domains:
+  - format-validation
+  formats: []
+  summary: Reuse findings with the expected format and variant, and skip historical field lookups
+    when all declared fields are available. Preserve validation outcomes and diagnostics.
+- revision: 645
+  id: validate-filtered-host-source-disables
+  impact: none
+  domains:
+  - generation-admission
+  - source-deployment-validation
+  formats: []
+  summary: Accept disabled eligible host sources omitted from the selected output formats and
+    report invalid observation overrides during validation.
+- revision: 646
+  id: simulate-smb-without-direct-collection
+  impact: none
+  domains:
+  - generation-admission
+  - smb-projection
+  formats: []
+  summary: Allow planned SMB activity to complete with no configured projection target.
+    Existing executable plans retain their state transitions and published records.
+- revision: 647
+  id: scope-visibility-advice-to-selected-formats
+  impact: none
+  domains:
+  - source-deployment-validation
+  formats: []
+  summary: Expose the selected concrete formats to preflight checks. Report advisory visibility
+    gaps for selected evidence and preserve explicit evidence requirements and generated output.
+- revision: 648
+  id: ground-truth-dns-transport-lookup-index
+  impact: none
+  domains:
+  - ground-truth-dns-relationships
+  formats: []
+  summary: Index DNS bindings by transport and destination address and retain first-inserted
+    reuse across uninterrupted and resumed generation. Rebuild the index from the existing
+    checkpoint rows.
+- revision: 649
+  id: reduce-record-validation-allocations
+  impact: none
+  domains:
+  - format-validation
+  formats: []
+  summary: Reuse native validation results and omit successful findings when evaluation needs
+    only diagnostics. Preserve errors, warnings, and generation's default finding behavior.
+- revision: 650
+  id: honor-frozen-windows-security-renderer
+  impact: localized
+  domains:
+  - format-resolution
+  - windows-source-finalization
+  formats:
+  - windows_event_security
+  summary: Scope format caches to the effective configuration and honor the approved historical
+    Windows Security renderers from frozen inputs. Preserve renderer identity through exact resume.
+- revision: 651
+  id: record-suppressed-content-intents
+  impact: localized
+  domains:
+  - ground-truth-intent-outcomes
+  formats: []
+  summary: Record an explicit no-op when an authored content projection reports it was not
+    emitted. Keep unexpected unexecuted intents as generation errors.
+- revision: 652
+  id: keep-workstation-unlock-inside-session
+  impact: localized
+  domains:
+  - workstation-session-lifecycle
+  formats:
+  - ecar
+  - windows_event_security
+  summary: Skip both unlock records when required reauthentication spacing would put the
+    unlock at or after the planned activity deadline. Leave the existing lock state intact.
+- revision: 653
+  id: stabilize-failed-logon-profile-order
+  impact: localized
+  domains:
+  - windows-failed-logon
+  formats:
+  - windows_event_security
+  - ecar
+  - zeek_conn
+  summary: Order weighted failed-logon process, transport, and validation profiles by weight
+    and name so freezing the same configuration preserves its seeded selections.

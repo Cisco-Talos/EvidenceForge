@@ -21,6 +21,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from evidenceforge.config.observation_profiles import get_observation_profile
 from evidenceforge.events.collection_policy import canonical_source_hostname, sensor_source_hostname
 from evidenceforge.events.evidence_projection import (
+    NativeEvidenceRequirement,
     candidate_formats,
     file_analyzer_visible,
     host_routes,
@@ -29,6 +30,7 @@ from evidenceforge.events.evidence_projection import (
     required_capabilities,
     source_event_contracts,
 )
+from evidenceforge.events.evidence_requirements import AUTHORED_SMB_EVIDENCE
 from evidenceforge.events.evidence_source_rules import (
     ecar_file_object_id,
     endpoint_local_destination_ip,
@@ -54,10 +56,13 @@ from evidenceforge.models.scenario import (
     NetworkSensor,
 )
 
+from ._shared import NATIVE_HOST_FIELDS
 from .dns_answers import dns_answer_values
 from .finding_samples import FindingSamples
 from .parsers import ParsedRecord, RecordCorpus
+from .pivot_fields import PROCESS_ACCOUNT_PIVOTS, PivotFields, pivot_namespace
 from .process_commands import process_commands_agree
+from .record_assignment import Candidate, Claim, assign_records
 from .routed_placement import RoutedPlacement
 from .storage import (
     SpillGroups,
@@ -70,6 +75,8 @@ from .storage import (
     current_workspace,
     record_identity,
 )
+
+_PORT_INDEX_FORMATS = frozenset({"cisco_asa", "ecar"})
 
 
 class ActionAgreement(BaseModel):
@@ -177,6 +184,7 @@ class _RecordIndex:
             or record.source_instance
             or str(record.fields.get("hostname") or record.fields.get("Computer") or "")
         )
+        sort_time = 0.0
         if record.timestamp is not None:
             timestamp = record.timestamp
             if timestamp.tzinfo is None:
@@ -189,21 +197,22 @@ class _RecordIndex:
                 )
                 timestamp = zone.localize(timestamp)
             timestamp = timestamp.astimezone(UTC)
+            sort_time = timestamp.timestamp()
             if current_workspace() is None:
                 self.timestamps[record_identity(record)] = timestamp
-        append_group(
-            self.buckets,
-            (fmt, host),
-            record,
-            sort=timestamp.timestamp() if record.timestamp is not None else 0.0,
-        )
+        append_group(self.buckets, (fmt, host), record, sort=sort_time)
+        if (
+            fmt in _PORT_INDEX_FORMATS
+            and (port := _integer_field(record.fields.get("src_port"))) is not None
+        ):
+            append_group(self.buckets, (fmt, host, port), record, sort=sort_time)
         for field in ("uid", "fuid", "objectID", "execution_id", "logon_id", "ppid", "pid"):
             if record.fields.get(field):
                 append_group(
                     self.ids,
                     (fmt, host, field, str(record.fields[field])),
                     record,
-                    sort=timestamp.timestamp() if record.timestamp is not None else 0.0,
+                    sort=sort_time,
                 )
 
     def host(self, value: str) -> str:
@@ -281,7 +290,10 @@ class _RecordIndex:
         expectation: GroundTruthSourceExpectation,
         selector: dict,
         timing: str,
-    ) -> list[ParsedRecord]:
+        *,
+        source_port: int | None = None,
+    ) -> Sequence[ParsedRecord]:
+        """Return the original time window or its exact source-port subset."""
         fmt, host = expectation.format, self.host(expectation.source_host)
         for context in (row.facts.get("src_host"), row.facts.get("dst_host")):
             if (
@@ -337,7 +349,7 @@ class _RecordIndex:
             network = row.facts.get("network") or {}
             if network.get("closed_at"):
                 end = max(end, datetime.fromisoformat(network["closed_at"]).timestamp() + 2)
-        key = (fmt, host)
+        key = (fmt, host) if source_port is None else (fmt, host, source_port)
         items = self.buckets.get(key, [])
         exclusive = ecar_client_file or bool(quantum and timing == "point")
         if isinstance(items, SpillSequence):
@@ -386,6 +398,23 @@ def _short_ip(value: str) -> ipaddress.IPv4Address | ipaddress.IPv6Address | Non
     return result
 
 
+def _integer_field(value: object) -> int | None:
+    if type(value) is int:
+        return value
+    if value is None:
+        return None
+    try:
+        text = str(value)
+        return int(text, 16 if text.lower().startswith("0x") else 10)
+    except (TypeError, ValueError):
+        return None
+
+
+def _selector_source_port(fmt: str, selector: dict) -> int | None:
+    port = selector.get("src_port")
+    return port if fmt in _PORT_INDEX_FORMATS and type(port) is int else None
+
+
 def _equal(actual: object, expected: object, key: str) -> bool:
     if isinstance(expected, bool):
         if isinstance(actual, bool):
@@ -418,10 +447,7 @@ def _equal(actual: object, expected: object, key: str) -> bool:
             else False
         )
     if isinstance(expected, int):
-        try:
-            return int(str(actual), 16 if str(actual).lower().startswith("0x") else 10) == expected
-        except (TypeError, ValueError):
-            return False
+        return _integer_field(actual) == expected
     if any(part in key.lower() for part in ("ip", "address", "orig_h", "resp_h")):
         a_text, b_text = str(actual), str(expected)
         a = _short_ip(a_text) if len(a_text) <= 128 else _normalize_ip(a_text)
@@ -472,6 +498,81 @@ def _fields_match(record: ParsedRecord, fields: dict, *, native_dns_answers: boo
         any(matches(alias, expected) for alias in key.split("|"))
         for key, expected in fields.items()
     )
+
+
+def _collect_pivot_fields(
+    pivots: PivotFields,
+    step: str,
+    occurrence: GroundTruthOccurrence,
+    source: GroundTruthSourceExpectation,
+    requirement: NativeEvidenceRequirement,
+    records: Sequence[ParsedRecord],
+    matched: Sequence[ParsedRecord],
+    index: _RecordIndex,
+) -> None:
+    """Retain promised and witnessed field values, including when no evidence matched."""
+    prefix = (step, source.source_host, source.format)
+    host_field = NATIVE_HOST_FIELDS.get(source.format)
+    if host_field:
+        key = (*prefix, host_field, source.source_host)
+        if not pivots.get(key):
+            pivots[key] = any(
+                index.host(str(record.fields.get(host_field) or ""))
+                == index.host(source.source_host)
+                for record in records
+            )
+    route = PROCESS_ACCOUNT_PIVOTS.get(source.format)
+    if (
+        route
+        and occurrence.kind in {"process_create", "system_process_create"}
+        and route.applies_to(requirement.selector)
+    ):
+        account = (occurrence.facts.get("process") or {}).get("username")
+        if isinstance(account, str) and account not in {"", "-"}:
+            key = (*prefix, route.field, account)
+            if not pivots.get(key):
+                pivots[key] = route.witnessed((record.fields for record in matched), account)
+    for aliases, expected in (requirement.selector | requirement.required).items():
+        values = expected if isinstance(expected, list) else [expected]
+        for field in aliases.split("|"):
+            if not pivot_namespace(source.format, field):
+                continue
+            for value in values:
+                if not isinstance(value, str) or value in {"", "-"}:
+                    continue
+                key = (*prefix, field, value)
+                if pivots.get(key):
+                    continue
+                pivots[key] = False
+                for record in records:
+                    native = _field_value(record.fields, field)
+                    actual_values = native if isinstance(native, list) else [native]
+                    if any(_equal(actual, value, field) for actual in actual_values):
+                        pivots[key] = True
+                        break
+
+
+def _exclusive_web_request(
+    source: GroundTruthSourceExpectation, requirement: NativeEvidenceRequirement
+) -> bool:
+    return (
+        source.format == "web_access"
+        and source.expected == requirement.expected == "present"
+        and requirement.timing == "point"
+        and requirement.minimum == requirement.maximum == 1
+    )
+
+
+def _web_fact_errors(
+    record: ParsedRecord, requirement: NativeEvidenceRequirement, facts: dict
+) -> int:
+    errors = sum(
+        not _fields_match(record, {key: value}) for key, value in requirement.required.items()
+    )
+    body_size = (facts.get("http") or {}).get("response_body_len")
+    if body_size is not None and record.fields.get("bytes_sent") is not None:
+        errors += not _fields_match(record, {"bytes_sent": body_size})
+    return errors + sum(value not in record.raw for value in requirement.contains)
 
 
 def _operation_selector(
@@ -1161,6 +1262,8 @@ def evaluate_ground_truth(
     document: GroundTruthDocument,
     scenario: Scenario,
     records: RecordCorpus,
+    *,
+    pivot_fields: PivotFields | None = None,
 ) -> tuple[GroundTruthAgreementResult, RecordCorpus]:
     """Verify all three contracts and score each authored action with equal weight."""
     authored = AuthoredIntentLedger.from_scenario(scenario)
@@ -1184,6 +1287,8 @@ def evaluate_ground_truth(
         else _RecordIndex(records, scenario)
     )
     inventory = _source_inventory(scenario)
+    observed_smb_intents: set[str] = set()
+    smb_formats = AUTHORED_SMB_EVIDENCE.format_names
     smb_results: dict[str, set[str]] = defaultdict(set)
     seen_by_intent: dict[str, set[str]] = defaultdict(set)
     specs = {}
@@ -1198,6 +1303,8 @@ def evaluate_ground_truth(
 
     timing_points = TimingPoints()
     owned_records = bounded_set()
+    exclusive_claims = bounded_groups()
+    assigned_rows = bounded_map()
     history_clears: dict[tuple[str, str], list[tuple[datetime, str]]] = defaultdict(list)
     if document.event_stream is not None:
         for point in read_ground_truth_occurrences(root, document.event_stream):
@@ -1227,13 +1334,17 @@ def evaluate_ground_truth(
                 except (ValueError, KeyError):
                     # The main pass reports unsupported or malformed contracts.
                     continue
-                for requirement in requirements:
+                for ordinal, requirement in enumerate(requirements):
                     if requirement.expected != "present":
                         continue
                     selected = bounded_list(
                         record
                         for record in index.candidates(
-                            point, source, requirement.selector, requirement.timing
+                            point,
+                            source,
+                            requirement.selector,
+                            requirement.timing,
+                            source_port=_selector_source_port(source.format, requirement.selector),
                         )
                         if _fields_match(
                             record,
@@ -1247,6 +1358,30 @@ def evaluate_ground_truth(
                             ),
                         )
                     )
+                    if _exclusive_web_request(source, requirement):
+                        anchor = index.anchor(
+                            point, source, requirement.timing, requirement.selector
+                        )
+                        bucket = (
+                            source.source_instance,
+                            source.format,
+                            anchor.replace(microsecond=0),
+                        )
+                        claim = Claim(
+                            (point.occurrence_id, source.expectation_id, ordinal),
+                            tuple(
+                                Candidate(
+                                    record_identity(record),
+                                    record.source_path or "",
+                                    record.line_number or 0,
+                                    _web_fact_errors(record, requirement, point.facts),
+                                    hashlib.sha256(record.raw.encode()).digest(),
+                                )
+                                for record in selected
+                            ),
+                        )
+                        append_group(exclusive_claims, bucket, claim)
+                        continue
                     if len(selected) < requirement.minimum or (
                         requirement.maximum is not None and len(selected) > requirement.maximum
                     ):
@@ -1319,6 +1454,13 @@ def evaluate_ground_truth(
                         timing_points.add(
                             (source.source_instance, str(key)), native_point, point.occurrence_id
                         )
+    for claims in exclusive_claims.values():
+        for key, assigned in assign_records(claims).items():
+            assigned_rows[key] = frozenset(candidate.record_id for candidate in assigned)
+            for candidate in assigned:
+                if not candidate.disagreements:
+                    owned_records.add(candidate.record_id)
+    del exclusive_claims
     for section, steps in [
         ("storyline", scenario.storyline),
         ("red_herring", scenario.red_herrings),
@@ -1857,7 +1999,7 @@ def evaluate_ground_truth(
                 for requirement in requirements
             )
             action.policy_only_checks += int(policy_only)
-            for requirement in requirements:
+            for ordinal, requirement in enumerate(requirements):
                 if (
                     policy_verified
                     and (
@@ -1871,9 +2013,23 @@ def evaluate_ground_truth(
                 candidates = index.candidates(
                     row, expectation, requirement.selector, requirement.timing
                 )
+                source_port = _selector_source_port(expectation.format, requirement.selector)
+                # Count the original window for diagnostics. Load only records that
+                # can satisfy the exact native port in the mandatory selector.
+                scan = (
+                    candidates
+                    if source_port is None
+                    else index.candidates(
+                        row,
+                        expectation,
+                        requirement.selector,
+                        requirement.timing,
+                        source_port=source_port,
+                    )
+                )
                 selected = bounded_list(
                     record
-                    for record in candidates
+                    for record in scan
                     if _fields_match(
                         record,
                         _operation_selector(
@@ -1886,18 +2042,32 @@ def evaluate_ground_truth(
                         ),
                     )
                 )
-                matched = bounded_list(
-                    record
-                    for record in selected
-                    # The reconstructed Zeek requirement already carries the rendered
-                    # answer. Decoding only the observed side changes its representation.
-                    if _fields_match(
-                        record,
-                        requirement.required,
-                        native_dns_answers=expectation.format == "zeek_dns",
+                exclusive = _exclusive_web_request(expectation, requirement)
+                selector_count = len(selected)
+                if exclusive:
+                    allocated = assigned_rows.get(
+                        (row.occurrence_id, expectation.expectation_id, ordinal), ()
                     )
-                    and all(value in record.raw for value in requirement.contains)
-                )
+                    selected = bounded_list(
+                        record for record in selected if record_identity(record) in allocated
+                    )
+                    matched = bounded_list(
+                        record
+                        for record in selected
+                        if not _web_fact_errors(record, requirement, row.facts)
+                    )
+                else:
+                    matched = bounded_list(
+                        record
+                        for record in selected
+                        # Zeek requirements already carry the rendered DNS answer.
+                        if _fields_match(
+                            record,
+                            requirement.required,
+                            native_dns_answers=expectation.format == "zeek_dns",
+                        )
+                        and all(value in record.raw for value in requirement.contains)
+                    )
                 requirement_diagnostics.append(
                     {
                         "selector": _bounded_facts(requirement.selector),
@@ -1913,12 +2083,27 @@ def evaluate_ground_truth(
                         ).isoformat(),
                         "tolerance_seconds": expectation.timing_tolerance_seconds,
                         "candidate_count": len(candidates),
+                        **(
+                            {
+                                "selector_count": selector_count,
+                                "expected_body_bytes": (row.facts.get("http") or {}).get(
+                                    "response_body_len"
+                                ),
+                            }
+                            if exclusive
+                            else {}
+                        ),
                         "selected_count": len(selected),
                         "matched_count": len(matched),
                         "selected_evidence": [
                             {
                                 "path": record.source_path,
                                 "line": record.line_number,
+                                **(
+                                    {"bytes_sent": record.fields.get("bytes_sent")}
+                                    if exclusive
+                                    else {}
+                                ),
                                 "time": index.time(record).isoformat()
                                 if index.time(record)
                                 else None,
@@ -1949,6 +2134,17 @@ def evaluate_ground_truth(
                         found.extend(selected)
                         cardinality_ok = False
                     continue
+                if pivot_fields is not None and row.section == "storyline":
+                    _collect_pivot_fields(
+                        pivot_fields,
+                        action.storyline_id,
+                        row,
+                        expectation,
+                        requirement,
+                        matched or selected,
+                        matched,
+                        index,
+                    )
                 found.extend(matched or selected)
                 if len(matched) < requirement.minimum:
                     if selected:
@@ -2022,6 +2218,21 @@ def evaluate_ground_truth(
                     errors.append("missing_or_duplicate_evidence")
                 if not found and not policy_only:
                     errors.append("missing_evidence")
+            if (
+                spec.type == "smb_activity"
+                and spec.require_evidence
+                and expectation.expected == "present"
+                and expectation.format in smb_formats
+                and found
+                and not errors
+                and not policy_only
+                and (
+                    row.facts.get("smb")
+                    or (row.facts.get("auth") or {}).get("session_kind") == "smb"
+                    or (row.facts.get("network") or {}).get("dst_port") == 445
+                )
+            ):
+                observed_smb_intents.add(row.intent_id)
             if errors:
                 action.incorrect += 1
                 for code in sorted(set(errors)):
@@ -2198,6 +2409,12 @@ def evaluate_ground_truth(
             and "proxy" not in seen_facts[identity]
         ):
             semantic_errors[identity].add("missing_authored_http_consequence")
+        if (
+            spec.type == "smb_activity"
+            and spec.require_evidence
+            and identity not in observed_smb_intents
+        ):
+            semantic_errors[identity].add("missing_required_smb_evidence")
         if spec.type == "smb_activity" and not allowed_noop:
             results = smb_results[identity]
             if spec.outcome != "auto" and (

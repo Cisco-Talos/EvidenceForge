@@ -5,6 +5,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import random
 from functools import lru_cache
 
@@ -97,6 +98,22 @@ def deterministic_rsa_public_numbers(identity: str, key_size: int) -> rsa.RSAPub
     return rsa.RSAPublicNumbers(
         _PUBLIC_EXPONENT, _deterministic_rsa_modulus(scoped_identity, key_size)
     )
+
+
+def synthetic_tls_rsa_public_numbers(identity: str, key_size: int) -> rsa.RSAPublicNumbers:
+    """Build the public-key shape used to derive modeled TLS evidence."""
+
+    if key_size not in {2048, 3072, 4096}:
+        raise ValueError("Synthetic TLS RSA material requires 2048, 3072 or 4096 bits")
+    scope = f"tls-rsa-public-material:{identity}:{key_size}"
+    scoped_identity = stable_hex_digest(
+        "tls-rsa-public-material", scope, _stable_seed(scope), length=64
+    )
+    # DER needs a positive modulus of the advertised width. TLS emits its
+    # derived identifiers and key metadata, so synthetic bits suffice.
+    material = hashlib.shake_256(bytes.fromhex(scoped_identity)).digest(key_size // 8)
+    modulus = int.from_bytes(material, "big") | (1 << (key_size - 1)) | 1
+    return rsa.RSAPublicNumbers(_PUBLIC_EXPONENT, modulus)
 
 
 _register_trusted_derived_cache(

@@ -291,12 +291,20 @@ def test_returned_execution_error_aborts_cli(monkeypatch, tmp_path: Path, owner:
         assert detail in result.stderr
 
 
-def test_validate_event_retains_returned_error_compatibility(monkeypatch) -> None:
+@pytest.mark.parametrize(
+    ("format_name", "variant"),
+    [("", None), ("zeek_conn", None), ("zeek_conn", "other")],
+)
+def test_validate_event_retains_returned_error_compatibility(
+    monkeypatch: pytest.MonkeyPatch, format_name: str, variant: str | None
+) -> None:
     from evidenceforge.formats.rules import Finding
     from evidenceforge.formats.validator import validate_event
 
     failure = Finding(
         rule_id="test.returned",
+        format=format_name,
+        variant=variant,
         outcome="evaluation_error",
         category="evaluation",
         message="cannot execute",
@@ -306,6 +314,22 @@ def test_validate_event_retains_returned_error_compatibility(monkeypatch) -> Non
     result = validate_event(load_all_formats()["zeek_conn"], {})
     assert result.valid is False
     assert any("test.returned" in message for message in result.errors)
-    assert failure.rule_id in {
-        f.rule_id for f in result.findings if f.outcome == "evaluation_error"
-    }
+    returned_errors = [f for f in result.findings if f.outcome == "evaluation_error"]
+    assert returned_errors
+    for finding in returned_errors:
+        assert finding == failure.model_copy(update={"format": "zeek_conn", "variant": None})
+        if format_name == "zeek_conn" and variant is None:
+            assert finding is failure
+
+
+def test_validate_event_skips_unavailable_rule_checks_when_all_fields_available(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from evidenceforge.formats import validator
+
+    def unexpected_lookup(*_args: object) -> tuple[str, ...]:
+        pytest.fail("Validation checked for unavailable rule fields without any exclusions")
+
+    monkeypatch.setattr(validator, "rule_fields", unexpected_lookup)
+    result = validator.validate_event(load_all_formats()["zeek_conn"], {})
+    assert any(f.category == "constraint" for f in result.findings)

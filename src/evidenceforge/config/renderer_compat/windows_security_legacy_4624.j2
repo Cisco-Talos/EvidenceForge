@@ -1,0 +1,355 @@
+<Event xmlns="http://schemas.microsoft.com/win/2004/08/events/event">
+  <System>
+    {% if EventID == 1102 %}
+    <Provider Name="Microsoft-Windows-Eventlog" Guid="{fc65ddd8-d6ef-4962-83d5-6e5cfe9ce148}"/>
+    {% else %}
+    <Provider Name="Microsoft-Windows-Security-Auditing" Guid="{54849625-5478-4994-a5ba-3e3b0328c30d}"/>
+    {% endif %}
+    <EventID>{{ EventID }}</EventID>
+    <Version>{{ 2 if EventID in [4688, 4624] else 1 if EventID in [4656, 4663, 5140, 5156] else 0 }}</Version>
+    <Level>{{ Level }}</Level>
+    <Task>{{ {1102: 104, 4624: 12544, 4625: 12544, 4634: 12545, 4648: 12544, 4656: 12800, 4658: 12800, 4663: 12800, 4672: 12548, 4688: 13312, 4689: 13313, 4697: 12289, 4698: 12804, 4699: 12804, 4700: 12804, 4701: 12804, 4720: 13824, 4723: 13824, 4724: 13824, 4726: 13824, 4728: 13826, 4729: 13826, 4732: 13826, 4733: 13826, 4738: 13824, 4756: 13826, 4757: 13826, 4768: 14339, 4769: 14337, 4770: 14339, 4771: 14339, 4776: 14336, 4778: 12551, 4779: 12551, 4800: 12551, 4801: 12551, 5140: 12808, 5145: 12811, 5156: 12810}.get(EventID, 0) }}</Task>
+    <Opcode>0</Opcode>
+    <Keywords>{{ Keywords | default('0x8020000000000000') }}</Keywords>
+    <TimeCreated SystemTime="{{ TimeCreated }}"/>
+    <EventRecordID>{{ EventRecordID }}</EventRecordID>
+    <Correlation/>
+    <Execution ProcessID="{{ ExecutionProcessID }}" ThreadID="{{ ExecutionThreadID }}"/>
+    <Channel>{{ Channel }}</Channel>
+    <Computer>{{ Computer }}</Computer>
+    {% if EventID == 1102 %}
+    <Security UserID="{{ SubjectUserSid }}"/>
+    {% else %}
+    <Security/>
+    {% endif %}
+  </System>
+  {% if EventID == 1102 %}
+  <UserData>
+    <LogFileCleared xmlns="http://manifests.microsoft.com/win/2004/08/windows/eventlog">
+      <SubjectUserSid>{{ SubjectUserSid }}</SubjectUserSid>
+      <SubjectUserName>{{ SubjectUserName }}</SubjectUserName>
+      <SubjectDomainName>{{ SubjectDomainName }}</SubjectDomainName>
+      <SubjectLogonId>{{ SubjectLogonId }}</SubjectLogonId>
+    </LogFileCleared>
+  </UserData>
+  {% else %}
+  <EventData>
+    {% if EventID == 4624 %}
+    <Data Name="SubjectUserSid">{{ SubjectUserSid }}</Data>
+    <Data Name="SubjectUserName">{{ SubjectUserName }}</Data>
+    <Data Name="SubjectDomainName">{{ SubjectDomainName }}</Data>
+    <Data Name="SubjectLogonId">{{ SubjectLogonId }}</Data>
+    <Data Name="TargetUserSid">{{ TargetUserSid }}</Data>
+    <Data Name="TargetUserName">{{ TargetUserName }}</Data>
+    <Data Name="TargetDomainName">{{ TargetDomainName }}</Data>
+    <Data Name="TargetLogonId">{{ TargetLogonId }}</Data>
+    <Data Name="LogonType">{{ LogonType }}</Data>
+    <Data Name="LogonGuid">{{ LogonGuid | default('{00000000-0000-0000-0000-000000000000}') }}</Data>
+    <Data Name="LogonProcessName">{{ LogonProcessName | default('-') }}</Data>
+    <Data Name="AuthenticationPackageName">{{ AuthenticationPackageName | default('-') }}</Data>
+    <Data Name="WorkstationName">{{ WorkstationName }}</Data>
+    <Data Name="TransmittedServices">{{ TransmittedServices | default('-') }}</Data>
+    <Data Name="LmPackageName">{{ LmPackageName | default('-') }}</Data>
+    <Data Name="KeyLength">{{ KeyLength | default(0) }}</Data>
+    <Data Name="ProcessId">{{ ProcessId | default('0x0') }}</Data>
+    <Data Name="ProcessName">{{ ProcessName | default('-') }}</Data>
+    <Data Name="IpAddress">{{ IpAddress }}</Data>
+    <Data Name="IpPort">{{ '-' if IpAddress == '-' else (IpPort | default(0)) }}</Data>
+    <Data Name="ImpersonationLevel">{{ ImpersonationLevel | default('%%1833') }}</Data>
+    <Data Name="RestrictedAdminMode">{{ RestrictedAdminMode | default('-') }}</Data>
+    <Data Name="TargetOutboundUserName">{{ TargetOutboundUserName | default('-') }}</Data>
+    <Data Name="TargetOutboundDomainName">{{ TargetOutboundDomainName | default('-') }}</Data>
+    <Data Name="VirtualAccount">{{ VirtualAccount | default('%%1843') }}</Data>
+    <Data Name="TargetLinkedLogonId">{{ TargetLinkedLogonId | default('0x0') }}</Data>
+    <Data Name="ElevatedToken">{{ ElevatedToken | default('%%1842') }}</Data>
+    {% elif EventID == 4634 %}
+    <Data Name="TargetUserSid">{{ TargetUserSid }}</Data>
+    <Data Name="TargetUserName">{{ TargetUserName }}</Data>
+    <Data Name="TargetDomainName">{{ TargetDomainName }}</Data>
+    <Data Name="TargetLogonId">{{ TargetLogonId }}</Data>
+    <Data Name="LogonType">{{ LogonType }}</Data>
+    {% elif EventID in [4778, 4779] %}
+    <Data Name="AccountName">{{ AccountName }}</Data>
+    <Data Name="AccountDomain">{{ AccountDomain }}</Data>
+    <Data Name="LogonID">{{ LogonID }}</Data>
+    <Data Name="SessionName">{{ SessionName }}</Data>
+    <Data Name="ClientName">{{ ClientName }}</Data>
+    <Data Name="ClientAddress">{{ ClientAddress }}</Data>
+    {% elif EventID == 4688 %}
+    <Data Name="SubjectUserSid">{{ SubjectUserSid }}</Data>
+    <Data Name="SubjectUserName">{{ SubjectUserName }}</Data>
+    <Data Name="SubjectDomainName">{{ SubjectDomainName }}</Data>
+    <Data Name="SubjectLogonId">{{ SubjectLogonId | default('0x0') }}</Data>
+    <Data Name="NewProcessId">{{ NewProcessId | default('0x0') }}</Data>
+    <Data Name="NewProcessName">{{ NewProcessName }}</Data>
+    <Data Name="TokenElevationType">{{ TokenElevationType }}</Data>
+    <Data Name="ProcessId">{{ ProcessId | default('0x0') }}</Data>
+    <Data Name="CommandLine">{{ CommandLine | default('') }}</Data>
+    <Data Name="TargetUserSid">{{ TargetUserSid | default('-') }}</Data>
+    <Data Name="TargetUserName">{{ TargetUserName | default('-') }}</Data>
+    <Data Name="TargetDomainName">{{ TargetDomainName | default('-') }}</Data>
+    <Data Name="TargetLogonId">{{ TargetLogonId | default('0x0') }}</Data>
+    <Data Name="ParentProcessName">{{ ParentProcessName | default('-') }}</Data>
+    <Data Name="MandatoryLabel">{{ MandatoryLabel | default('S-1-16-8192') }}</Data>
+    {% elif EventID == 4625 %}
+    <Data Name="SubjectUserSid">{{ SubjectUserSid }}</Data>
+    <Data Name="SubjectUserName">{{ SubjectUserName | default('-') }}</Data>
+    <Data Name="SubjectDomainName">{{ SubjectDomainName | default('-') }}</Data>
+    <Data Name="SubjectLogonId">{{ SubjectLogonId | default('0x0') }}</Data>
+    <Data Name="TargetUserSid">{{ TargetUserSid }}</Data>
+    <Data Name="TargetUserName">{{ TargetUserName }}</Data>
+    <Data Name="TargetDomainName">{{ TargetDomainName }}</Data>
+    <Data Name="Status">{{ Status }}</Data>
+    <Data Name="FailureReason">{{ FailureReason }}</Data>
+    <Data Name="SubStatus">{{ SubStatus }}</Data>
+    <Data Name="LogonType">{{ LogonType }}</Data>
+    <Data Name="LogonProcessName">{{ LogonProcessName | default('NtLmSsp') }}</Data>
+    <Data Name="AuthenticationPackageName">{{ AuthenticationPackageName | default('NTLM') }}</Data>
+    <Data Name="WorkstationName">{{ WorkstationName | default('-') }}</Data>
+    <Data Name="TransmittedServices">{{ TransmittedServices | default('-') }}</Data>
+    <Data Name="LmPackageName">{{ LmPackageName | default('-') }}</Data>
+    <Data Name="KeyLength">{{ KeyLength | default(0) }}</Data>
+    <Data Name="ProcessId">{{ ProcessId | default('0x0') }}</Data>
+    <Data Name="ProcessName">{{ ProcessName | default('-') }}</Data>
+    <Data Name="IpAddress">{{ IpAddress }}</Data>
+    <Data Name="IpPort">{{ '-' if IpAddress == '-' else (IpPort | default(0)) }}</Data>
+    {% elif EventID == 4672 %}
+    <Data Name="SubjectUserSid">{{ SubjectUserSid }}</Data>
+    <Data Name="SubjectUserName">{{ SubjectUserName }}</Data>
+    <Data Name="SubjectDomainName">{{ SubjectDomainName }}</Data>
+    <Data Name="SubjectLogonId">{{ SubjectLogonId | default('0x0') }}</Data>
+    <Data Name="PrivilegeList">{{ PrivilegeList }}</Data>
+    {% elif EventID == 4689 %}
+    <Data Name="SubjectUserSid">{{ SubjectUserSid }}</Data>
+    <Data Name="SubjectUserName">{{ SubjectUserName }}</Data>
+    <Data Name="SubjectDomainName">{{ SubjectDomainName }}</Data>
+    <Data Name="SubjectLogonId">{{ SubjectLogonId | default('0x0') }}</Data>
+    <Data Name="Status">{{ Status | default('0x0') }}</Data>
+    <Data Name="ProcessId">{{ ProcessId | default('0x0') }}</Data>
+    <Data Name="ProcessName">{{ ProcessName }}</Data>
+    {% elif EventID == 4648 %}
+    <Data Name="SubjectUserSid">{{ SubjectUserSid }}</Data>
+    <Data Name="SubjectUserName">{{ SubjectUserName }}</Data>
+    <Data Name="SubjectDomainName">{{ SubjectDomainName }}</Data>
+    <Data Name="SubjectLogonId">{{ SubjectLogonId }}</Data>
+    <Data Name="LogonGuid">{{ LogonGuid | default('{00000000-0000-0000-0000-000000000000}') }}</Data>
+    <Data Name="TargetUserName">{{ TargetUserName }}</Data>
+    <Data Name="TargetDomainName">{{ TargetDomainName }}</Data>
+    <Data Name="TargetLogonGuid">{{ TargetLogonGuid | default('{00000000-0000-0000-0000-000000000000}') }}</Data>
+    <Data Name="TargetServerName">{{ TargetServerName }}</Data>
+    <Data Name="TargetInfo">{{ TargetInfo | default('-') }}</Data>
+    <Data Name="ProcessId">{{ ProcessId }}</Data>
+    <Data Name="ProcessName">{{ ProcessName }}</Data>
+    <Data Name="IpAddress">{{ IpAddress | default('-') }}</Data>
+    <Data Name="IpPort">{{ '-' if (IpAddress | default('-')) == '-' else (IpPort | default(0)) }}</Data>
+    {% elif EventID == 4768 %}
+    <Data Name="TargetUserName">{{ TargetUserName }}</Data>
+    <Data Name="TargetDomainName">{{ TargetDomainName }}</Data>
+    <Data Name="TargetSid">{{ TargetSid }}</Data>
+    <Data Name="ServiceName">{{ ServiceName }}</Data>
+    <Data Name="ServiceSid">{{ ServiceSid }}</Data>
+    <Data Name="TicketOptions">{{ TicketOptions }}</Data>
+    <Data Name="Status">{{ Status }}</Data>
+    <Data Name="TicketEncryptionType">{{ TicketEncryptionType }}</Data>
+    <Data Name="PreAuthType">{{ PreAuthType | default(2) }}</Data>
+    <Data Name="IpAddress">{{ IpAddress }}</Data>
+    <Data Name="IpPort">{{ '-' if IpAddress == '-' else (IpPort | default(0)) }}</Data>
+    <Data Name="CertIssuerName">{{ CertIssuerName | default('') }}</Data>
+    <Data Name="CertSerialNumber">{{ CertSerialNumber | default('') }}</Data>
+    <Data Name="CertThumbprint">{{ CertThumbprint | default('') }}</Data>
+    {% elif EventID == 4769 %}
+    <Data Name="TargetUserName">{{ TargetUserName }}</Data>
+    <Data Name="TargetDomainName">{{ TargetDomainName }}</Data>
+    <Data Name="ServiceName">{{ ServiceName }}</Data>
+    <Data Name="ServiceSid">{{ ServiceSid }}</Data>
+    <Data Name="TicketOptions">{{ TicketOptions }}</Data>
+    <Data Name="TicketEncryptionType">{{ TicketEncryptionType }}</Data>
+    <Data Name="IpAddress">{{ IpAddress }}</Data>
+    <Data Name="IpPort">{{ '-' if IpAddress == '-' else (IpPort | default(0)) }}</Data>
+    <Data Name="Status">{{ Status }}</Data>
+    <Data Name="LogonGuid">{{ LogonGuid | default('{00000000-0000-0000-0000-000000000000}') }}</Data>
+    <Data Name="TransmittedServices">{{ TransmittedServices | default('-') }}</Data>
+    {% elif EventID == 4770 %}
+    <Data Name="TargetUserName">{{ TargetUserName }}</Data>
+    <Data Name="TargetDomainName">{{ TargetDomainName }}</Data>
+    <Data Name="ServiceName">{{ ServiceName }}</Data>
+    <Data Name="ServiceSid">{{ ServiceSid }}</Data>
+    <Data Name="TicketOptions">{{ TicketOptions }}</Data>
+    <Data Name="TicketEncryptionType">{{ TicketEncryptionType }}</Data>
+    <Data Name="IpAddress">{{ IpAddress }}</Data>
+    <Data Name="IpPort">{{ '-' if IpAddress == '-' else (IpPort | default(0)) }}</Data>
+    <Data Name="Status">{{ Status | default('0x0') }}</Data>
+    {% elif EventID == 4776 %}
+    <Data Name="PackageName">{{ PackageName }}</Data>
+    <Data Name="TargetUserName">{{ TargetUserName }}</Data>
+    <Data Name="Workstation">{{ Workstation }}</Data>
+    <Data Name="Status">{{ Status }}</Data>
+    {% elif EventID == 4771 %}
+    <Data Name="TargetUserName">{{ TargetUserName }}</Data>
+    <Data Name="TargetSid">{{ TargetSid }}</Data>
+    <Data Name="ServiceName">{{ ServiceName }}</Data>
+    <Data Name="TicketOptions">{{ TicketOptions }}</Data>
+    <Data Name="Status">{{ Status }}</Data>
+    <Data Name="PreAuthType">{{ PreAuthType | default(0) }}</Data>
+    <Data Name="IpAddress">{{ IpAddress }}</Data>
+    <Data Name="IpPort">{{ '-' if IpAddress == '-' else (IpPort | default(0)) }}</Data>
+    <Data Name="CertIssuerName">{{ CertIssuerName | default('') }}</Data>
+    <Data Name="CertSerialNumber">{{ CertSerialNumber | default('') }}</Data>
+    <Data Name="CertThumbprint">{{ CertThumbprint | default('') }}</Data>
+    {% elif EventID == 4697 %}
+    <Data Name="SubjectUserSid">{{ SubjectUserSid }}</Data>
+    <Data Name="SubjectUserName">{{ SubjectUserName }}</Data>
+    <Data Name="SubjectDomainName">{{ SubjectDomainName }}</Data>
+    <Data Name="SubjectLogonId">{{ SubjectLogonId }}</Data>
+    <Data Name="ServiceName">{{ ServiceName }}</Data>
+    <Data Name="ServiceFileName">{{ ServiceFileName }}</Data>
+    <Data Name="ServiceType">{{ ServiceType | default('0x10') }}</Data>
+    <Data Name="ServiceStartType">{{ ServiceStartType | default('3') }}</Data>
+    <Data Name="ServiceAccount">{{ ServiceAccount | default('LocalSystem') }}</Data>
+    {% elif EventID in [4698, 4699, 4700, 4701] %}
+    <Data Name="SubjectUserSid">{{ SubjectUserSid }}</Data>
+    <Data Name="SubjectUserName">{{ SubjectUserName }}</Data>
+    <Data Name="SubjectDomainName">{{ SubjectDomainName }}</Data>
+    <Data Name="SubjectLogonId">{{ SubjectLogonId }}</Data>
+    <Data Name="TaskName">{{ TaskName }}</Data>
+    <Data Name="TaskContent">{{ TaskContent | default('') }}</Data>
+    {% elif EventID in [4728, 4729, 4732, 4733, 4756, 4757] %}
+    <Data Name="MemberName">{{ MemberName | default('-') }}</Data>
+    <Data Name="MemberSid">{{ MemberSid }}</Data>
+    <Data Name="TargetUserName">{{ TargetUserName }}</Data>
+    <Data Name="TargetDomainName">{{ TargetDomainName }}</Data>
+    <Data Name="TargetSid">{{ TargetSid }}</Data>
+    <Data Name="SubjectUserSid">{{ SubjectUserSid }}</Data>
+    <Data Name="SubjectUserName">{{ SubjectUserName }}</Data>
+    <Data Name="SubjectDomainName">{{ SubjectDomainName }}</Data>
+    <Data Name="SubjectLogonId">{{ SubjectLogonId }}</Data>
+    <Data Name="PrivilegeList">{{ PrivilegeList | default('-') }}</Data>
+    {% elif EventID in [4720, 4738] %}
+    <Data Name="TargetUserName">{{ TargetUserName }}</Data>
+    <Data Name="TargetDomainName">{{ TargetDomainName }}</Data>
+    <Data Name="TargetSid">{{ TargetSid }}</Data>
+    <Data Name="SubjectUserSid">{{ SubjectUserSid }}</Data>
+    <Data Name="SubjectUserName">{{ SubjectUserName }}</Data>
+    <Data Name="SubjectDomainName">{{ SubjectDomainName }}</Data>
+    <Data Name="SubjectLogonId">{{ SubjectLogonId }}</Data>
+    <Data Name="PrivilegeList">{{ PrivilegeList | default('-') }}</Data>
+    <Data Name="SamAccountName">{{ SamAccountName | default('-') }}</Data>
+    <Data Name="DisplayName">{{ DisplayName | default('-') }}</Data>
+    <Data Name="UserPrincipalName">{{ UserPrincipalName | default('-') }}</Data>
+    <Data Name="HomeDirectory">{{ HomeDirectory | default('-') }}</Data>
+    <Data Name="HomePath">{{ HomePath | default('-') }}</Data>
+    <Data Name="ScriptPath">{{ ScriptPath | default('-') }}</Data>
+    <Data Name="ProfilePath">{{ ProfilePath | default('-') }}</Data>
+    <Data Name="UserWorkstations">{{ UserWorkstations | default('-') }}</Data>
+    <Data Name="PasswordLastSet">{{ PasswordLastSet | default('-') }}</Data>
+    <Data Name="AccountExpires">{{ AccountExpires | default('-') }}</Data>
+    <Data Name="PrimaryGroupId">{{ PrimaryGroupId | default('513') }}</Data>
+    <Data Name="AllowedToDelegateTo">{{ AllowedToDelegateTo | default('-') }}</Data>
+    <Data Name="OldUacValue">{{ OldUacValue | default('0x0') }}</Data>
+    <Data Name="NewUacValue">{{ NewUacValue | default('0x15') }}</Data>
+    <Data Name="UserAccountControl">{{ UserAccountControl | default('-') }}</Data>
+    <Data Name="UserParameters">{{ UserParameters | default('-') }}</Data>
+    <Data Name="SidHistory">{{ SidHistory | default('-') }}</Data>
+    <Data Name="LogonHours">{{ LogonHours | default('-') }}</Data>
+    {% elif EventID in [4723, 4724, 4726] %}
+    <Data Name="TargetUserName">{{ TargetUserName }}</Data>
+    <Data Name="TargetDomainName">{{ TargetDomainName }}</Data>
+    <Data Name="TargetSid">{{ TargetSid }}</Data>
+    <Data Name="SubjectUserSid">{{ SubjectUserSid }}</Data>
+    <Data Name="SubjectUserName">{{ SubjectUserName }}</Data>
+    <Data Name="SubjectDomainName">{{ SubjectDomainName }}</Data>
+    <Data Name="SubjectLogonId">{{ SubjectLogonId }}</Data>
+    {% if EventID in [4723, 4726] %}
+    <Data Name="PrivilegeList">{{ PrivilegeList | default('-') }}</Data>
+    {% endif %}
+    {% elif EventID in [4800, 4801] %}
+    <Data Name="TargetUserSid">{{ TargetUserSid }}</Data>
+    <Data Name="TargetUserName">{{ TargetUserName }}</Data>
+    <Data Name="TargetDomainName">{{ TargetDomainName }}</Data>
+    <Data Name="TargetLogonId">{{ TargetLogonId }}</Data>
+    <Data Name="SessionId">{{ SessionId }}</Data>
+    {% elif EventID == 4656 %}
+    <Data Name="SubjectUserSid">{{ SubjectUserSid }}</Data>
+    <Data Name="SubjectUserName">{{ SubjectUserName }}</Data>
+    <Data Name="SubjectDomainName">{{ SubjectDomainName }}</Data>
+    <Data Name="SubjectLogonId">{{ SubjectLogonId }}</Data>
+    <Data Name="ObjectServer">{{ ObjectServer }}</Data>
+    <Data Name="ObjectType">{{ ObjectType }}</Data>
+    <Data Name="ObjectName">{{ ObjectName }}</Data>
+    <Data Name="HandleId">{{ HandleId }}</Data>
+    <Data Name="TransactionId">{{ TransactionId }}</Data>
+    <Data Name="AccessList">{{ AccessList }}</Data>
+    <Data Name="AccessReason">{{ AccessReason }}</Data>
+    <Data Name="AccessMask">{{ AccessMask }}</Data>
+    <Data Name="PrivilegeList">{{ PrivilegeList }}</Data>
+    <Data Name="RestrictedSidCount">{{ RestrictedSidCount }}</Data>
+    <Data Name="ProcessId">{{ ProcessId }}</Data>
+    <Data Name="ProcessName">{{ ProcessName }}</Data>
+    <Data Name="ResourceAttributes">{{ ResourceAttributes }}</Data>
+    {% elif EventID == 4658 %}
+    <Data Name="SubjectUserSid">{{ SubjectUserSid }}</Data>
+    <Data Name="SubjectUserName">{{ SubjectUserName }}</Data>
+    <Data Name="SubjectDomainName">{{ SubjectDomainName }}</Data>
+    <Data Name="SubjectLogonId">{{ SubjectLogonId }}</Data>
+    <Data Name="ObjectServer">{{ ObjectServer }}</Data>
+    <Data Name="HandleId">{{ HandleId }}</Data>
+    <Data Name="ProcessId">{{ ProcessId }}</Data>
+    <Data Name="ProcessName">{{ ProcessName }}</Data>
+    {% elif EventID == 4663 %}
+    <Data Name="SubjectUserSid">{{ SubjectUserSid }}</Data>
+    <Data Name="SubjectUserName">{{ SubjectUserName }}</Data>
+    <Data Name="SubjectDomainName">{{ SubjectDomainName }}</Data>
+    <Data Name="SubjectLogonId">{{ SubjectLogonId }}</Data>
+    <Data Name="ObjectServer">{{ ObjectServer }}</Data>
+    <Data Name="ObjectType">{{ ObjectType }}</Data>
+    <Data Name="ObjectName">{{ ObjectName }}</Data>
+    <Data Name="HandleId">{{ HandleId }}</Data>
+    <Data Name="AccessList">{{ AccessList }}</Data>
+    <Data Name="AccessMask">{{ AccessMask }}</Data>
+    <Data Name="ProcessId">{{ ProcessId }}</Data>
+    <Data Name="ProcessName">{{ ProcessName }}</Data>
+    <Data Name="ResourceAttributes">{{ ResourceAttributes }}</Data>
+    {% elif EventID == 5140 %}
+    <Data Name="SubjectUserSid">{{ SubjectUserSid }}</Data>
+    <Data Name="SubjectUserName">{{ SubjectUserName }}</Data>
+    <Data Name="SubjectDomainName">{{ SubjectDomainName }}</Data>
+    <Data Name="SubjectLogonId">{{ SubjectLogonId }}</Data>
+    <Data Name="ObjectType">{{ ObjectType }}</Data>
+    <Data Name="IpAddress">{{ IpAddress }}</Data>
+    <Data Name="IpPort">{{ IpPort }}</Data>
+    <Data Name="ShareName">{{ ShareName }}</Data>
+    <Data Name="ShareLocalPath">{{ ShareLocalPath }}</Data>
+    <Data Name="AccessMask">{{ AccessMask }}</Data>
+    <Data Name="AccessList">{{ AccessList }}</Data>
+    {% elif EventID == 5145 %}
+    <Data Name="SubjectUserSid">{{ SubjectUserSid }}</Data>
+    <Data Name="SubjectUserName">{{ SubjectUserName }}</Data>
+    <Data Name="SubjectDomainName">{{ SubjectDomainName }}</Data>
+    <Data Name="SubjectLogonId">{{ SubjectLogonId }}</Data>
+    <Data Name="ObjectType">{{ ObjectType }}</Data>
+    <Data Name="IpAddress">{{ IpAddress }}</Data>
+    <Data Name="IpPort">{{ IpPort }}</Data>
+    <Data Name="ShareName">{{ ShareName }}</Data>
+    <Data Name="ShareLocalPath">{{ ShareLocalPath }}</Data>
+    <Data Name="RelativeTargetName">{{ RelativeTargetName }}</Data>
+    <Data Name="AccessMask">{{ AccessMask }}</Data>
+    <Data Name="AccessList">{{ AccessList }}</Data>
+    <Data Name="AccessReason">{{ AccessReason }}</Data>
+    {% elif EventID == 5156 %}
+    <Data Name="ProcessID">{{ ProcessID }}</Data>
+    <Data Name="Application">{{ Application }}</Data>
+    <Data Name="Direction">{{ Direction }}</Data>
+    <Data Name="SourceAddress">{{ SourceAddress }}</Data>
+    <Data Name="SourcePort">{{ SourcePort }}</Data>
+    <Data Name="DestAddress">{{ DestAddress }}</Data>
+    <Data Name="DestPort">{{ DestPort }}</Data>
+    <Data Name="Protocol">{{ Protocol }}</Data>
+    <Data Name="FilterRTID">{{ FilterRTID | default(0) }}</Data>
+    <Data Name="LayerName">{{ LayerName | default('%%14610' if Direction == '%%14592' else '%%14611') }}</Data>
+    <Data Name="LayerRTID">{{ LayerRTID | default(44 if Direction == '%%14592' else 48) }}</Data>
+    <Data Name="RemoteUserID">{{ RemoteUserID | default('S-1-0-0') }}</Data>
+    <Data Name="RemoteMachineID">{{ RemoteMachineID | default('S-1-0-0') }}</Data>
+    {% endif %}
+  </EventData>
+  {% endif %}
+</Event>

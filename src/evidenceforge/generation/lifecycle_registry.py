@@ -15,7 +15,7 @@ from array import array
 from bisect import bisect_right
 from collections import OrderedDict
 from collections.abc import Iterator
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 from copy import deepcopy
 from dataclasses import FrozenInstanceError, dataclass, field, replace
 from datetime import UTC, datetime, timedelta
@@ -4231,101 +4231,110 @@ class _LifecyclePartition:
         """Freeze a close barrier and resolve its effective canonical close time."""
 
         with self._locked_subject(barrier.subject) as entry, self._catalog_lock:
-            prior_barrier = self._barriers.get(barrier.barrier_id)
-            if prior_barrier is not None:
-                if prior_barrier != barrier:
-                    raise StateError(
-                        f"Lifecycle close barrier ID {barrier.barrier_id} is already in use"
-                    )
-                if entry.closure_ticket is None or entry.closure_ticket.ticket_id != ticket_id:
-                    raise StateError(
-                        f"Close barrier {barrier.barrier_id} already resolved to another ticket"
-                    )
-                return entry.closure_ticket
+            return self._request_close_entry_locked(entry, barrier, ticket_id=ticket_id)
 
-            self._reject_behind_watermark(barrier.requested_at, "close barrier")
-            if entry.close_barrier is not None:
-                raise StateError(
-                    f"Lifecycle {barrier.subject.object_id} already has close barrier "
-                    f"{entry.close_barrier.barrier_id}"
-                )
-            if entry.closed_at is not None:
-                raise StateError(f"Lifecycle {barrier.subject.object_id} is already closed")
-            if barrier.requested_at < self._entry_started_at(entry):
-                raise StateError(
-                    f"Lifecycle close for {barrier.subject.object_id} precedes its start"
-                )
-            if (
-                isinstance(entry, _TransportEntry)
-                and barrier.requested_at != entry.identity.close_deadline
-            ):
-                raise StateError(
-                    "Transport close barrier must equal the canonical network-plan deadline"
-                )
-            latest_dependent_at = entry.state.latest_dependent_at
-            if latest_dependent_at is not None and latest_dependent_at >= barrier.requested_at:
-                raise StateError(
-                    f"Lifecycle close barrier for {barrier.subject.object_id} precedes "
-                    "an existing dependent transition"
-                )
+    def _request_close_entry_locked(
+        self,
+        entry: _LifecycleEntry,
+        barrier: LifecycleCloseBarrier,
+        *,
+        ticket_id: str,
+    ) -> LifecycleClosureTicket:
+        """Validate and record the close request for a locked subject."""
 
-            latest_hold = entry.state.latest_hold_until or barrier.requested_at
-            latest_resource_lease = self._resource_lease_deadline_for(barrier.subject)
-            latest_dependency = max(
-                latest_hold,
-                latest_resource_lease or barrier.requested_at,
+        prior_barrier = self._barriers.get(barrier.barrier_id)
+        if prior_barrier is not None:
+            if prior_barrier != barrier:
+                raise StateError(
+                    f"Lifecycle close barrier ID {barrier.barrier_id} is already in use"
+                )
+            if entry.closure_ticket is None or entry.closure_ticket.ticket_id != ticket_id:
+                raise StateError(
+                    f"Close barrier {barrier.barrier_id} already resolved to another ticket"
+                )
+            return entry.closure_ticket
+
+        self._reject_behind_watermark(barrier.requested_at, "close barrier")
+        if entry.close_barrier is not None:
+            raise StateError(
+                f"Lifecycle {barrier.subject.object_id} already has close barrier "
+                f"{entry.close_barrier.barrier_id}"
             )
-            if barrier.authority == "authoritative" and latest_dependency > barrier.requested_at:
-                if latest_resource_lease is not None and latest_resource_lease > latest_hold:
-                    raise StateError(
-                        f"Authoritative close for {barrier.subject.object_id} at "
-                        f"{barrier.requested_at.isoformat()} conflicts with a resource lease "
-                        f"through {latest_resource_lease.isoformat()}"
-                    )
+        if entry.closed_at is not None:
+            raise StateError(f"Lifecycle {barrier.subject.object_id} is already closed")
+        if barrier.requested_at < self._entry_started_at(entry):
+            raise StateError(f"Lifecycle close for {barrier.subject.object_id} precedes its start")
+        if (
+            isinstance(entry, _TransportEntry)
+            and barrier.requested_at != entry.identity.close_deadline
+        ):
+            raise StateError(
+                "Transport close barrier must equal the canonical network-plan deadline"
+            )
+        latest_dependent_at = entry.state.latest_dependent_at
+        if latest_dependent_at is not None and latest_dependent_at >= barrier.requested_at:
+            raise StateError(
+                f"Lifecycle close barrier for {barrier.subject.object_id} precedes "
+                "an existing dependent transition"
+            )
+
+        latest_hold = entry.state.latest_hold_until or barrier.requested_at
+        latest_resource_lease = self._resource_lease_deadline_for(barrier.subject)
+        latest_dependency = max(
+            latest_hold,
+            latest_resource_lease or barrier.requested_at,
+        )
+        if barrier.authority == "authoritative" and latest_dependency > barrier.requested_at:
+            if latest_resource_lease is not None and latest_resource_lease > latest_hold:
                 raise StateError(
                     f"Authoritative close for {barrier.subject.object_id} at "
-                    f"{barrier.requested_at.isoformat()} conflicts with a hold through "
-                    f"{latest_hold.isoformat()}"
+                    f"{barrier.requested_at.isoformat()} conflicts with a resource lease "
+                    f"through {latest_resource_lease.isoformat()}"
                 )
-            effective_at = max(barrier.requested_at, latest_dependency)
-            ticket = LifecycleClosureTicket(
-                ticket_id=ticket_id,
-                barrier_id=barrier.barrier_id,
-                subject=barrier.subject,
-                requested_at=barrier.requested_at,
-                effective_at=effective_at,
-                authority=barrier.authority,
-                action_id=barrier.action_id,
+            raise StateError(
+                f"Authoritative close for {barrier.subject.object_id} at "
+                f"{barrier.requested_at.isoformat()} conflicts with a hold through "
+                f"{latest_hold.isoformat()}"
             )
-            requested_transition = LifecycleTransition(
-                transition_id=f"{barrier.barrier_id}:requested",
-                subject=barrier.subject,
-                kind="close_requested",
-                canonical_time=barrier.requested_at,
-                action_id=barrier.action_id,
-                transition_ordinal=0,
-            )
-            scheduled_transition = LifecycleTransition(
-                transition_id=f"{ticket.ticket_id}:scheduled",
-                subject=barrier.subject,
-                kind="close_scheduled",
-                canonical_time=ticket.effective_at,
-                action_id=barrier.action_id,
-                transition_ordinal=1,
-            )
-            self._validate_barrier_claim(barrier)
-            self._validate_ticket_claim(ticket)
-            self._validate_transition_claim(requested_transition)
-            self._validate_transition_claim(scheduled_transition)
+        effective_at = max(barrier.requested_at, latest_dependency)
+        ticket = LifecycleClosureTicket(
+            ticket_id=ticket_id,
+            barrier_id=barrier.barrier_id,
+            subject=barrier.subject,
+            requested_at=barrier.requested_at,
+            effective_at=effective_at,
+            authority=barrier.authority,
+            action_id=barrier.action_id,
+        )
+        requested_transition = LifecycleTransition(
+            transition_id=f"{barrier.barrier_id}:requested",
+            subject=barrier.subject,
+            kind="close_requested",
+            canonical_time=barrier.requested_at,
+            action_id=barrier.action_id,
+            transition_ordinal=0,
+        )
+        scheduled_transition = LifecycleTransition(
+            transition_id=f"{ticket.ticket_id}:scheduled",
+            subject=barrier.subject,
+            kind="close_scheduled",
+            canonical_time=ticket.effective_at,
+            action_id=barrier.action_id,
+            transition_ordinal=1,
+        )
+        self._validate_barrier_claim(barrier)
+        self._validate_ticket_claim(ticket)
+        self._validate_transition_claim(requested_transition, subject_entry=entry)
+        self._validate_transition_claim(scheduled_transition, subject_entry=entry)
 
-            self._ensure_full_state(entry)
-            entry.state.close_barrier = barrier
-            entry.state.closure_ticket = ticket
-            self._barriers[barrier.barrier_id] = barrier
-            self._tickets[ticket.ticket_id] = ticket
-            self._append_transition(entry, requested_transition, claim_validated=True)
-            self._append_transition(entry, scheduled_transition, claim_validated=True)
-            return ticket
+        state = self._ensure_full_state(entry)
+        state.close_barrier = barrier
+        state.closure_ticket = ticket
+        self._barriers[barrier.barrier_id] = barrier
+        self._tickets[ticket.ticket_id] = ticket
+        self._append_transition(entry, requested_transition, claim_validated=True)
+        self._append_transition(entry, scheduled_transition, claim_validated=True)
+        return ticket
 
     def close(
         self,
@@ -4343,39 +4352,55 @@ class _LifecyclePartition:
         if ticket is None:
             raise StateError(f"Unknown lifecycle closure ticket {ticket_id}")
         with self._locked_subject(ticket.subject) as entry, self._catalog_lock:
-            if self._tickets.get(ticket_id) is not ticket:
-                raise StateError(f"Lifecycle closure ticket {ticket_id} changed during close")
-            if entry.closed_at is not None:
-                if entry.closure_ticket == ticket and entry.closed_at == ticket.effective_at:
-                    return self._snapshot(entry)
-                raise StateError(f"Lifecycle {ticket.subject.object_id} is already closed")
-            self._reject_behind_watermark(ticket.effective_at, "lifecycle close")
-            transition = LifecycleTransition(
-                transition_id=f"{ticket.ticket_id}:closed",
-                subject=ticket.subject,
-                kind="closed",
-                canonical_time=ticket.effective_at,
-                action_id=ticket.action_id,
-                transition_ordinal=2,
-            )
-            self._validate_descendants_closed(ticket.subject, ticket.effective_at)
-            self._validate_transition_claim(transition)
-            entry.state.closed_at = ticket.effective_at
-            self._append_transition(entry, transition, claim_validated=True)
-            if ticket.subject.kind == "process":
-                assert isinstance(entry, _ProcessEntry)
-                self._record_process_closed(entry, ticket.effective_at)
-                self._live_processes -= 1
-            elif ticket.subject.kind == "session":
-                self._live_sessions -= 1
-            elif ticket.subject.kind == "service":
-                assert isinstance(entry, _ServiceEntry)
-                self._record_service_closed(entry, ticket.effective_at)
-                self._live_service_instances -= 1
-            else:
-                self._live_transports -= 1
-            self._schedule_retention(ticket.subject, entry)
-            return self._snapshot(entry)
+            return self._close_entry_locked(entry, ticket, ticket_id=ticket_id)
+
+    def _close_entry_locked(
+        self,
+        entry: _LifecycleEntry,
+        ticket: LifecycleClosureTicket,
+        *,
+        ticket_id: str,
+    ) -> (
+        ProcessLifecycleSnapshot
+        | SessionLifecycleSnapshotView
+        | ServiceInstanceLifecycleSnapshot
+        | TransportLifecycleSnapshot
+    ):
+        """Validate and record the terminal close for a locked subject."""
+
+        if self._tickets.get(ticket_id) is not ticket:
+            raise StateError(f"Lifecycle closure ticket {ticket_id} changed during close")
+        if entry.closed_at is not None:
+            if entry.closure_ticket == ticket and entry.closed_at == ticket.effective_at:
+                return self._snapshot(entry)
+            raise StateError(f"Lifecycle {ticket.subject.object_id} is already closed")
+        self._reject_behind_watermark(ticket.effective_at, "lifecycle close")
+        transition = LifecycleTransition(
+            transition_id=f"{ticket.ticket_id}:closed",
+            subject=ticket.subject,
+            kind="closed",
+            canonical_time=ticket.effective_at,
+            action_id=ticket.action_id,
+            transition_ordinal=2,
+        )
+        self._validate_descendants_closed(ticket.subject, ticket.effective_at, entry)
+        self._validate_transition_claim(transition, subject_entry=entry)
+        entry.state.closed_at = ticket.effective_at
+        self._append_transition(entry, transition, claim_validated=True)
+        if ticket.subject.kind == "process":
+            assert isinstance(entry, _ProcessEntry)
+            self._record_process_closed(entry, ticket.effective_at)
+            self._live_processes -= 1
+        elif ticket.subject.kind == "session":
+            self._live_sessions -= 1
+        elif ticket.subject.kind == "service":
+            assert isinstance(entry, _ServiceEntry)
+            self._record_service_closed(entry, ticket.effective_at)
+            self._live_service_instances -= 1
+        else:
+            self._live_transports -= 1
+        self._schedule_retention(ticket.subject, entry)
+        return self._snapshot(entry)
 
     def add_retention_lease(self, lease: LifecycleRetentionLease) -> LifecycleRetentionLease:
         """Retain one exact identity until a bounded canonical deadline."""
@@ -5980,6 +6005,7 @@ class _LifecyclePartition:
         self,
         subject: LifecycleEntityRef,
         canonical_time: datetime,
+        entry: _LifecycleEntry,
     ) -> None:
         if subject.kind == "process":
             aggregates = (
@@ -6009,12 +6035,13 @@ class _LifecyclePartition:
                 ),
             )
         else:
-            entry = self._transports.get(subject.object_id)
+            assert isinstance(entry, _TransportEntry)
+            binding_count = entry.active_binding_count
             aggregates = (
                 (
                     None
-                    if entry is None or entry.active_binding_count == 0
-                    else _DependentClosureAggregate(unclosed=entry.active_binding_count),
+                    if binding_count == 0
+                    else _DependentClosureAggregate(unclosed=binding_count),
                     "session bindings",
                 ),
             )
@@ -6223,6 +6250,7 @@ class _LifecyclePartition:
         transition: LifecycleTransition,
         *,
         subject_route_digest: int | None = None,
+        subject_entry: _LifecycleEntry | None = None,
     ) -> None:
         existing = self._transitions.get(transition.transition_id)
         if existing is not None and existing != transition:
@@ -6248,14 +6276,16 @@ class _LifecyclePartition:
                 f"{transition.action_id}[{transition.transition_ordinal}] for "
                 f"{transition.subject.object_id}"
             )
-        entry = (
-            self._transports.get_digest(
-                transition.subject.object_id,
-                subject_route_digest,
+        entry = subject_entry
+        if entry is None:
+            entry = (
+                self._transports.get_digest(
+                    transition.subject.object_id,
+                    subject_route_digest,
+                )
+                if transition.subject.kind == "transport" and subject_route_digest is not None
+                else self._entry(transition.subject)
             )
-            if transition.subject.kind == "transport" and subject_route_digest is not None
-            else self._entry(transition.subject)
-        )
         committed_id: str | None = None
         if entry is not None:
             commit_key = (transition.action_id, transition.transition_ordinal)
@@ -13743,17 +13773,37 @@ class LifecycleRegistry:
                 )
 
         barrier = request.barrier
-        ticket = transport_partition.request_close(barrier, ticket_id=request.ticket_id)
-        expected_ticket, requested, scheduled, closed_transition = (
-            self._expected_closed_transport_control(request)
+        # A fresh unbound transport can keep one authenticated packed entry and
+        # its host lane through both close steps under the claimed commit locks.
+        locked_entry = (
+            transport_partition._locked_subject(barrier.subject)
+            if plan.transport.existing is None and binding_identity is None
+            else nullcontext()
         )
-        if ticket != expected_ticket:
-            raise StateError("Prepared transport close ticket changed during primitive commit")
-        self._routes.set_locked("barrier", barrier.barrier_id, barrier)
-        self._routes.set_locked("ticket", request.ticket_id, ticket)
-        self._routes.set_locked("transition", requested.transition_id, requested)
-        self._routes.set_locked("transition", scheduled.transition_id, scheduled)
-        closed = transport_partition.close(request.ticket_id)
+        with locked_entry as entry:
+            ticket = (
+                transport_partition.request_close(barrier, ticket_id=request.ticket_id)
+                if entry is None
+                else transport_partition._request_close_entry_locked(
+                    entry, barrier, ticket_id=request.ticket_id
+                )
+            )
+            expected_ticket, requested, scheduled, closed_transition = (
+                self._expected_closed_transport_control(request)
+            )
+            if ticket != expected_ticket:
+                raise StateError("Prepared transport close ticket changed during primitive commit")
+            self._routes.set_locked("barrier", barrier.barrier_id, barrier)
+            self._routes.set_locked("ticket", request.ticket_id, ticket)
+            self._routes.set_locked("transition", requested.transition_id, requested)
+            self._routes.set_locked("transition", scheduled.transition_id, scheduled)
+            closed = (
+                transport_partition.close(request.ticket_id)
+                if entry is None
+                else transport_partition._close_entry_locked(
+                    entry, ticket, ticket_id=request.ticket_id
+                )
+            )
         if not isinstance(closed, TransportLifecycleSnapshot):
             raise StateError("Prepared transport close returned an incompatible lifecycle")
         self._routes.set_locked(

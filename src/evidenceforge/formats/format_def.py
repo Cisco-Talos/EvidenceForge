@@ -223,17 +223,26 @@ class FormatDefinition(BaseModel):
     validators: list[RecordRule] | None = Field(None, description="Typed record validators")
 
     _field_plans: dict[str | None, dict[str, FieldDefinition]] = PrivateAttr(default_factory=dict)
+    _event_variants: dict[int, str] = PrivateAttr(default_factory=dict)
 
     def validation_fields(self, variant: str | None) -> dict[str, FieldDefinition] | None:
         """Return the cached literal-key field plan for this definition and variant."""
         return self._field_plans.get(variant)
+
+    def event_variant(self, event_id: int) -> str | None:
+        """Resolve an event ID using this definition's compiled variants."""
+        return self._event_variants.get(event_id)
+
+    def event_variants(self) -> dict[int, str]:
+        """Return an independent copy of this definition's event variant map."""
+        return self._event_variants.copy()
 
     @model_validator(mode="after")
     def validate_contract(self) -> "FormatDefinition":
         """Compile references and variant identities against declared fields."""
         fields = {f.name: f for f in self.fields}
         variant_names: set[str] = set()
-        event_ids: set[int] = set()
+        event_variants: dict[int, str] = {}
         for variant in self.variants or []:
             if variant.name in variant_names:
                 raise ValueError(f"Duplicate variant {variant.name}")
@@ -246,10 +255,11 @@ class FormatDefinition(BaseModel):
             for event_id in variant.event_ids or (
                 [int(variant.event_id)] if variant.event_id else []
             ):
-                if event_id in event_ids:
+                if event_id in event_variants:
                     raise ValueError(f"Duplicate variant event ID {event_id}")
-                event_ids.add(event_id)
+                event_variants[event_id] = variant.name
             fields.update({f.name: f for f in variant.fields})
+        self._event_variants = event_variants
         self._field_plans = {None: {field.name: field for field in self.fields}}
         for variant in self.variants or []:
             self._field_plans[variant.name] = {

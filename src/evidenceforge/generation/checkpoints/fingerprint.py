@@ -14,6 +14,7 @@ from typing import Any, Literal
 from evidenceforge import __version__
 from evidenceforge.composition.identity import semantic_resolved_payload
 from evidenceforge.composition.models import CompiledScenario
+from evidenceforge.models.exceptions import ConfigurationError
 
 from .behavior import (
     BehaviorChange,
@@ -21,6 +22,7 @@ from .behavior import (
     behavior_fingerprint_components,
     classify_behavior_change,
 )
+from .errors import CheckpointCompatibilityError
 from .models import CHECKPOINT_SCHEMA_VERSION
 
 _RUNTIME_DISTRIBUTIONS = (
@@ -53,8 +55,16 @@ _BEHAVIOR_FIELDS = frozenset(
         "behavior_surface_sha256",
     }
 )
+_WINDOWS_SECURITY_RENDERER = "windows_security_renderer"
 _RUN_IDENTITY_FIELDS = frozenset(
-    {"checkpoint_schema", "formats", "oob_hosts", "output_target", "resolved_sha256"}
+    {
+        "checkpoint_schema",
+        "formats",
+        "oob_hosts",
+        "output_target",
+        "resolved_sha256",
+        _WINDOWS_SECURITY_RENDERER,
+    }
 )
 
 
@@ -121,11 +131,16 @@ def classify_resume_compatibility(
         for key in sorted(set(stored_components) | set(current_components))
         if stored_components.get(key) != current_components.get(key)
     }
+    renderer_identity_missing = (
+        _WINDOWS_SECURITY_RENDERER not in stored_components
+        and _WINDOWS_SECURITY_RENDERER in current_components
+    )
     run_differences = {
         key: value
         for key, value in mismatches.items()
         if key in _RUN_IDENTITY_FIELDS
         and not (authoritative_resolved_scenario and key == "resolved_sha256")
+        and not (renderer_identity_missing and key == _WINDOWS_SECURITY_RENDERER)
     }
     runtime_differences = {
         key: value for key, value in mismatches.items() if key in _RUNTIME_FIELDS
@@ -133,7 +148,9 @@ def classify_resume_compatibility(
     behavior_differences = {
         key: value
         for key, value in mismatches.items()
-        if key in _BEHAVIOR_FIELDS or key in _BUILD_FIELDS
+        if key in _BEHAVIOR_FIELDS
+        or key in _BUILD_FIELDS
+        or (renderer_identity_missing and key == _WINDOWS_SECURITY_RENDERER)
     }
     known = _RUN_IDENTITY_FIELDS | _RUNTIME_FIELDS | _BEHAVIOR_FIELDS | _BUILD_FIELDS
     state_contract_differences = {
@@ -147,6 +164,22 @@ def classify_resume_compatibility(
         same_build=same_build,
         stored_components=stored_components,
     )
+    current_renderer = current_components.get(_WINDOWS_SECURITY_RENDERER)
+    if (
+        renderer_identity_missing
+        and isinstance(current_renderer, str)
+        and current_renderer.startswith("windows-security-legacy-")
+        and behavior.change not in {"material", "unknown"}
+    ):
+        behavior = behavior.model_copy(
+            update={
+                "change": "material",
+                "reason": (
+                    "checkpoint predates Windows Security renderer identity and the frozen "
+                    "format selects a historical renderer"
+                ),
+            }
+        )
     categories = {
         "run_differences": run_differences,
         "runtime_differences": runtime_differences,
@@ -245,6 +278,24 @@ def _dependency_versions() -> dict[str, str]:
     return versions
 
 
+def _windows_security_renderer(compiled: CompiledScenario, formats: list[str]) -> str | None:
+    from evidenceforge.events.dispatcher import expand_formats
+
+    if "windows_event_security" not in expand_formats(formats):
+        return None
+
+    from evidenceforge.config.provider import effective_config_scope
+    from evidenceforge.formats.loader import load_format
+    from evidenceforge.generation.emitters.base import ExactPublicationError
+    from evidenceforge.generation.emitters.windows import windows_exact_renderer_identity
+
+    with effective_config_scope(compiled.effective_config, refresh_legacy_globals=False):
+        try:
+            return windows_exact_renderer_identity(load_format("windows_event_security"))
+        except (ConfigurationError, ExactPublicationError) as error:
+            raise CheckpointCompatibilityError(str(error)) from error
+
+
 def run_fingerprint(
     compiled: CompiledScenario,
     *,
@@ -272,7 +323,7 @@ def run_fingerprint_payload(
 ) -> dict[str, Any]:
     """Return the canonical compatibility inputs used by ``run_fingerprint``."""
 
-    return {
+    payload = {
         **behavior_fingerprint_components(),
         "checkpoint_schema": CHECKPOINT_SCHEMA_VERSION,
         "dependencies": _dependency_versions(),
@@ -290,6 +341,10 @@ def run_fingerprint_payload(
         "resolved": semantic_resolved_payload(compiled),
         "sys_byteorder": sys.byteorder,
     }
+    renderer = _windows_security_renderer(compiled, formats)
+    if renderer is not None:
+        payload[_WINDOWS_SECURITY_RENDERER] = renderer
+    return payload
 
 
 def run_fingerprint_components(

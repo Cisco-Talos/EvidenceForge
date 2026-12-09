@@ -34,7 +34,9 @@ browsing_intensity: light
 | `name` | Required identifier; must match the filename. |
 | `description` | Required human-readable role description. |
 | `typical_activities` | Required list of normal activities. |
-| `work_hours` | Required `9am-5pm`-style range; half-hours and optional `(lunch 12pm-1pm)` are supported. |
+| `work_hours` | Required. Accepts daytime and overnight ranges such as `22:00-06:00`, fractional hours expressed as minutes, and optional `(lunch 01:00-01:30)`. |
+| `work_timezone` | Optional IANA timezone. Defaults to the scenario's clock. |
+| `work_days` | Optional weekday list such as `[thu, fri]`. Each names the start day of a shift. |
 | `application_usage` | Required descriptive list. It does not grant application access. |
 | `risk_profile` | `low`, `medium`, or `high`; affects baseline event volume and Hawkes burstiness. |
 | `browsing_intensity` | `light`, `normal`, or `heavy`; affects browsing-session depth and subresources. |

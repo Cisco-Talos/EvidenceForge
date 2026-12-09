@@ -41,13 +41,11 @@ _USER_FIELD_MAP: dict[str, list[str]] = {
     "syslog": [],  # user extracted from message
 }
 
-# Formats that carry hostname
-_HOST_FIELD_MAP: dict[str, str] = {
+NATIVE_HOST_FIELDS = {
     "windows_event_security": "Computer",
-    "bash_history": "hostname",
-    "zsh_history": "hostname",
-    "ecar": "hostname",
+    "windows_event_sysmon": "Computer",
     "syslog": "hostname",
+    "ecar": "hostname",
 }
 
 
@@ -90,7 +88,10 @@ def _extract_username(record: ParsedRecord) -> str | None:
 
 def _extract_hostname(record: ParsedRecord) -> str | None:
     """Extract hostname from a parsed record, normalizing FQDN to bare hostname."""
-    field_name = _HOST_FIELD_MAP.get(record.source_format)
+    field_name = NATIVE_HOST_FIELDS.get(record.source_format)
+    if record.source_format in {"bash_history", "zsh_history"}:
+        # History parsers derive this field from the export path.
+        field_name = "hostname"
     if field_name:
         val = record.fields.get(field_name)
         if val and isinstance(val, str):

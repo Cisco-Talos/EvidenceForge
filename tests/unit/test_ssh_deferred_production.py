@@ -85,6 +85,8 @@ from evidenceforge.generation.ssh_channels import (
 )
 from evidenceforge.generation.state_manager import StateManager
 from evidenceforge.generation.timing import TimingRuntime
+from evidenceforge.generation.timing.clocks import SourceClockKey, SourceClockSpec
+from evidenceforge.generation.timing.distributions import ConstantDistribution
 from evidenceforge.generation.world_model import SessionPlan, WorldPlanner
 from evidenceforge.models.exceptions import EventContractError, StateError
 from evidenceforge.models.scenario import System, User
@@ -1681,20 +1683,22 @@ def test_modeled_ssh_source_positive_clock_orders_flow_and_retains_hold(
 ) -> None:
     """A forced late client FLOW precedes LOGIN on both publication paths."""
 
-    def forced_endpoint_clock(
-        _planner: SourceTimingPlanner,
-        canonical_time: datetime,
+    def forced_endpoint_clock_inputs(
+        planner: SourceTimingPlanner,
         *,
         hostname: str,
         os_category: str,
-    ) -> datetime:
-        del os_category
-        return canonical_time + (
-            timedelta(seconds=300)
-            if hostname == "WS-01"
-            else -timedelta(seconds=300)
-            if hostname == "DB-01"
-            else timedelta(0)
+    ) -> tuple[SourceClockKey, SourceClockSpec] | None:
+        if not hostname or os_category not in {"windows", "linux", "macos"}:
+            return None
+        offset_us = {"WS-01": 300_000_000.0, "DB-01": -300_000_000.0}.get(hostname, 0.0)
+        return (
+            SourceClockKey(
+                kind="endpoint-host",
+                identity=hostname.casefold(),
+                profile=planner.clock_profile_name,
+            ),
+            SourceClockSpec(offset_microseconds=ConstantDistribution(offset_us)),
         )
 
     def forced_positive_headroom(
@@ -1706,8 +1710,8 @@ def test_modeled_ssh_source_positive_clock_orders_flow_and_retains_hold(
 
     monkeypatch.setattr(
         SourceTimingPlanner,
-        "_runtime_endpoint_clock_time",
-        forced_endpoint_clock,
+        "_endpoint_clock_inputs",
+        forced_endpoint_clock_inputs,
     )
     monkeypatch.setattr(
         SourceTimingPlanner,

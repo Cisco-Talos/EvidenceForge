@@ -1283,7 +1283,9 @@ class GenerationEngine(EmitterSetupMixin, BaselineMixin, StorylineMixin):
 
         # Phase 6.3: Resolve AD domain for FQDNs and domain name fields
         self._ad_domain = self._resolve_ad_domain()
-        self._netbios_domain = self._ad_domain.split(".")[0].upper() if self._ad_domain else "CORP"
+        self._netbios_domain = (
+            self.scenario.environment.netbios_domain or self._ad_domain.split(".")[0].upper()
+        )
         self.activity_generator._ad_domain = self._ad_domain
         self.activity_generator._netbios_domain = self._netbios_domain
         self.activity_generator._users_by_username = {

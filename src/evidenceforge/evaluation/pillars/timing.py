@@ -63,12 +63,18 @@ from evidenceforge.evaluation.storage import (
 )
 from evidenceforge.evaluation.storyline import resolve_storyline
 from evidenceforge.models.scenario import Scenario
-from evidenceforge.utils.time import resolve_time_window
+from evidenceforge.utils.time import resolve_time_window, shift_weekday
 from evidenceforge.validation.schema import BUILTIN_ACCOUNTS
 
 logger = logging.getLogger(__name__)
 
 _VOLUME_TARGETS = {"low": 200, "medium": 2000, "high": 5000}
+_SYSTEM_REGULARITY_SOURCE_RANK = {
+    "windows_event_sysmon": 3,
+    "windows_event_security": 2,
+    "ecar": 1,
+    "syslog": 0,
+}
 _RATE_PLAUSIBILITY_WINDOWS_EVENT_IDS = frozenset(
     {
         4624,  # successful logon
@@ -237,33 +243,26 @@ class TimingScorer(DimensionScorer):
 
     def _score_system_regularity(self, records: RecordCorpus) -> SubScore:
         """Measure separate service starts, not pooled multi-source lifecycle rows."""
-        accounts = {a.lower() for a in BUILTIN_ACCOUNTS}
-        streams = bounded_groups(ordered=True)
-        preferred: dict[str, int] = {}
-        priorities = {
-            "windows_event_sysmon": 3,
-            "windows_event_security": 2,
-            "ecar": 1,
-            "syslog": 0,
-        }
-        for fmt, rows in records.items():
-            for record in rows:
-                if record.timestamp is None or _extract_username(record) not in accounts:
+        workspace = current_workspace()
+        ingested = workspace.shared.get("system_regularity") if workspace else None
+        if ingested is not None and records is ingested[0]:
+            accumulation = ingested[1]
+        else:
+            accumulation = SystemRegularityAccumulator()
+            accounts = {account.lower() for account in BUILTIN_ACCOUNTS}
+            for fmt, rows in records.items():
+                if fmt not in _SYSTEM_REGULARITY_SOURCE_RANK:
                     continue
-                key = _service_stream_key(record)
-                host = _extract_hostname(record)
-                if key is None or not host:
-                    continue
-                rank = priorities.get(fmt, -1)
-                preferred[host] = max(preferred.get(host, -1), rank)
-                timestamp = record.timestamp
-                timestamp = timestamp if timestamp.tzinfo else timestamp.replace(tzinfo=UTC)
-                append_group(streams, (host, rank, key), timestamp, sort=timestamp)
+                for record in rows:
+                    if record.timestamp is not None and _extract_username(record) in accounts:
+                        accumulation.consume(
+                            fmt, record, _extract_hostname(record), record.timestamp
+                        )
         cvs: list[float] = []
         scores: list[float] = []
         starts = 0
-        for (host, rank, key), timestamps in streams.items():
-            if rank != preferred[host]:
+        for (host, rank, key), timestamps in accumulation.streams.items():
+            if rank != accumulation.preferred[host]:
                 continue
             ordered = bounded_sorted(timestamps)
             starts += len(ordered)
@@ -326,38 +325,50 @@ class TimingScorer(DimensionScorer):
             scenario_tz = UTC
 
         start, end = resolve_time_window(scenario.time_window)
-        exposure: dict[tuple[int, int], float] = defaultdict(float)
-        cursor = start
-        while cursor < end:
-            local = cursor.astimezone(scenario_tz)
-            boundary = min(end, cursor.replace(second=0, microsecond=0) + timedelta(minutes=1))
-            exposure[local.weekday(), local.hour] += (boundary - cursor).total_seconds()
-            cursor = boundary
-        weekdays = {day for day, _hour in exposure}
         span_hours = (end - start).total_seconds() / 3600
-        if span_hours < 24 or len(weekdays) < 2:
+        if span_hours < 24:
             return SubScore(
                 name="Diurnal Pattern",
                 key="diurnal_pattern",
                 weight=0.20,
                 score=None,
                 skipped=True,
-                details=f"Collection spans {span_hours:.1f}h across {len(weekdays)} weekday(s)",
+                details=f"Collection spans {span_hours:.1f}h",
             )
 
+        exposures = {}
         user_scores = bounded_list()
         for username, persona in user_to_persona.items():
+            zone = ZoneInfo(persona.work_timezone) if persona.work_timezone else scenario_tz
+            if zone not in exposures:
+                exposure: dict[tuple[int, int], float] = defaultdict(float)
+                cursor = start
+                while cursor < end:
+                    local = cursor.astimezone(zone)
+                    boundary = min(
+                        end, cursor.replace(second=0, microsecond=0) + timedelta(minutes=1)
+                    )
+                    exposure[local.weekday(), local.hour] += (boundary - cursor).total_seconds()
+                    cursor = boundary
+                exposures[zone] = exposure
+            exposure = exposures[zone]
             observed: dict[tuple[int, int], int] = defaultdict(int)
             for ts in user_events.get(username, ()):
                 if start <= ts < end:
-                    local_ts = ts.astimezone(scenario_tz)
+                    local_ts = ts.astimezone(zone)
                     observed[local_ts.weekday(), local_ts.hour] += 1
             total = sum(observed.values())
             if total < 30:
                 continue
 
-            hours = (persona.work_hours_parsed or {}).get("hours") or range(8, 18)
-            work = {(day, hour) for day in range(5) for hour in hours}
+            parsed = persona.effective_work_hours or {}
+            hours = parsed.get("hours") or range(8, 18)
+            work = {
+                (day, hour)
+                for day in range(7)
+                for hour in hours
+                if persona.allows_shift_day(shift_weekday(day, hour, parsed))
+            }
             if not (work & exposure.keys()) or not (exposure.keys() - work):
                 continue
             work_rate = 0.85 / len(work)
@@ -656,33 +667,26 @@ def _is_rate_plausibility_user_event(record: ParsedRecord) -> bool:
     return fmt in {"bash_history", "zsh_history", "web_access"}
 
 
-def _extract_system_service(record: ParsedRecord) -> str:
-    fmt = record.source_format
-    f = record.fields
-    if fmt == "zeek_conn":
-        svc = f.get("service", "")
-        if svc:
-            return svc
-        port = f.get("id.resp_p")
-        if port == 53:
-            return "dns"
-        if port == 123:
-            return "ntp"
-        if port == 445:
-            return "smb"
-        proto = f.get("proto", "")
-        if proto == "icmp":
-            return "icmp"
-    if fmt in ("windows_event_security", "ecar"):
-        proc = f.get("NewProcessName", "") or f.get("image_path", "")
-        proc_lower = proc.lower()
-        if "svchost" in proc_lower or "taskhostw" in proc_lower or "usoclient" in proc_lower:
-            return "scheduled_task"
-    if fmt == "syslog":
-        app = f.get("app_name", "")
-        if app in ("cron", "anacron", "systemd"):
-            return "scheduled_task"
-    return "other"
+class SystemRegularityAccumulator:
+    """Retain ordered timestamps per service and the preferred source rank per host."""
+
+    def __init__(self) -> None:
+        self.streams = bounded_groups(ordered=True)
+        self.preferred: dict[str, int] = {}
+
+    def consume(
+        self, fmt: str, record: ParsedRecord, host: str | None, timestamp: datetime
+    ) -> None:
+        """Collect an identifiable service start observed under a system account."""
+        rank = _SYSTEM_REGULARITY_SOURCE_RANK.get(fmt)
+        if rank is None or not host:
+            return
+        key = _service_stream_key(record)
+        if key is None:
+            return
+        self.preferred[host] = max(self.preferred.get(host, -1), rank)
+        timestamp = timestamp if timestamp.tzinfo else timestamp.replace(tzinfo=UTC)
+        append_group(self.streams, (host, rank, key), timestamp, sort=timestamp)
 
 
 def _service_stream_key(record: ParsedRecord) -> str | None:

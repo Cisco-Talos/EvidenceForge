@@ -17,6 +17,15 @@ observations, and unusual certificate validity intervals can be legitimate evide
 lifecycle, collection-visibility, cryptographic, and cross-record evaluators retain their ownership;
 partial observation does not excuse contradictions within a visible record.
 
+For off-hours findings, read the resolved persona's `work_hours`, `work_timezone` (defaulting
+to the scenario timezone), and `work_days`. Attribute the post-midnight portion of an
+overnight shift to its local start day. Check the actor before counting update or service
+traffic as user activity.
+
+When checking domain identity, compare a Windows domain user's short account prefix with
+`environment.netbios_domain` or its first-DNS-label default. Compare host suffixes and
+Kerberos realms with `environment.domain`. These fields can legitimately differ for one account.
+
 Rules and thresholds are package-owned developer interfaces. They cannot be overridden in scenario
 YAML, `.eforge/config`, pack catalogs, or environment variables. Supported Scenario 1.0/2.0, overlay
 syntax and merge precedence, pack/release schemas, and project-root resolution are unchanged.

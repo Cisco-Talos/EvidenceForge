@@ -4,6 +4,62 @@ Detailed development history for the EvidenceForge project. Transferred from TOD
 
 ---
 
+## v3.1.0 (2026-12-09)
+
+### Performance
+
+- **Generation.** Speed up synthetic TLS certificate identity derivation, reuse compiled
+  Windows Security templates and source clock calculations, and reduce repeated work when
+  closing network connections. Index ground-truth DNS lookups so they stay fast as connection
+  history grows (`5cf4a85c`, `ea91bc12`, `943cfdce`, `829f7f11`, `a57e7f10`).
+- **Checkpointing.** Stream changed SQLite rows into checkpoint segments and avoid marking
+  restored rows as new changes. In a focused benchmark, capturing a 204,167-change delta fell
+  from **4.32 s to 1.40 s**, with identical checkpoint bytes. Loading the checkpoint data fell
+  from **10.33 s to 5.56 s** (`a57e7f10`).
+- **Evaluation.** Avoid repeated passes over records during Ground Truth Agreement, Causal
+  Ordering, and system-process regularity checks. Reduce sorting and validation work during
+  ingestion and use faster compression for temporary records written to disk. The paired
+  evaluation produced matching reports across **2,221,107 records** with a **256 MiB evaluation
+  memory budget** (`829f7f11`, `d36760b2`, `6738af06`, `4afa55ca`).
+- **Validation.** Defer evaluator imports during scenario validation and reuse the scenario’s
+  source graph when recording validation results. Median time for validation with a receipt fell
+  from **5.08 s to 4.70 s** in five paired runs on a six-hour mixed-OS scenario (`e6ceb080`, `578eb5df`).
+
+| Benchmark | Control | Optimized | Less elapsed time |
+|---|---:|---:|---:|
+| Generate 48 hours of activity across 85 hosts, about 2.2 million records | 2 h 2 m 34 s | 50 m 46 s | 58.6% |
+| Generate 6 hours of mixed-OS activity across 23 hosts, about 140,000 records | 12 m 47 s | 3 m 33 s | 72.3% |
+| Evaluate a 2.2 million-record bundle | 14 m 4 s | 12 m 19 s | 12.5% |
+
+In our testing, the generation pairs used the same frozen inputs, seed, output target, and 24-hour
+checkpoint cadence. The evaluation pair used the same retained bundle. Fresh generation can
+produce different synthetic TLS fingerprints and related file IDs. Checkpoints retain the TLS
+derivation used by their run (`747e303d`, `8159bec0`, `0cd245db`, `15639825`).
+[Performance worklog](docs/worklog/2026-12-04-engine-performance.md)
+
+### Scenario authoring
+
+- Model overnight shifts with explicit workdays and local time zones. Configure Windows
+  account-domain names independently of the environment’s DNS domain (`30842261`, `31f44c91`).
+
+### Bug fixes
+
+- **Studio and validation.** Studio Author validates with the active EvidenceForge CLI. Visibility
+  advice reflects the selected evidence sources, and an SMB action can still affect the simulation
+  when collection omits its records. Use `require_evidence: true` when an exercise requires an
+  observable SMB trace (`53e10c70`, `16602056`, `7923c1de`, `1c3868e1`).
+- **Evidence matching.** Match web access records across static NAT, improve Ground Truth
+  Agreement and investigative pivot scoring, and attribute Sysmon records to the correct host
+  (`684c7dbf`, `afc0639d`, `03b6a1c2`).
+- **Generation and recovery.** Honor supported historical Windows Security formats in frozen
+  scenarios and preserve renderer identity through exact resume. Keep workstation unlocks within
+  their session deadlines, preserve seeded failed-logon choices when freezing a scenario, and
+  record intentionally suppressed content without failing generation (`0cd245db`, `d4a2749b`,
+  `a789b699`, `f6e73a2c`).
+- **Regression coverage.** Update proxy, macOS reference, SMB, shell history, syslog, SMTP, and
+  DNS fixtures to check the current source contracts (`7dbd1429`, `a5d9b353`, `a83f8278`,
+  `3faa3090`, `29874a47`).
+
 ## v3.0.0 (2026-12-03)
 
 EvidenceForge 3.0 introduces EvidenceForge Studio and simulated macOS workstations.

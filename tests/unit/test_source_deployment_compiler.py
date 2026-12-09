@@ -546,21 +546,54 @@ def test_compiler_requires_a_deployment_for_selected_sensor_formats() -> None:
         )
 
 
-def test_compiler_rejects_undeployed_exact_overrides() -> None:
+def test_filtered_host_disables_preserve_selected_sources_and_digest() -> None:
+    control = compile_scenario_source_deployment(_scenario(logs=["web_access"]))
     scenario = _scenario(
-        logs=["ecar"],
-        observation_overrides=[
-            {"source_instance": "sysmon:win-01", "enabled": False},
-        ],
+        logs=["web_access"],
+        observation_overrides=[{"source_instance": "ecar:linux-01", "enabled": False}],
+    )
+    result = compile_scenario_source_deployment(
+        scenario,
+        project_pack_overrides={"syslog:linux-01": SourceCollectionOverride(enabled=False)},
+    )
+    assert result.source_instances == control.source_instances == ("web:linux-01",)
+    assert result.digest == control.digest
+
+
+@pytest.mark.parametrize(
+    "override",
+    [
+        {"source_instance": "syslog:win-01", "enabled": False},
+        {"source_instance": "web:win-01", "enabled": False},
+        {"source_instance": "ecar:linux-01:missing", "enabled": False},
+        {"source_instance": "sysmon:win-01", "enabled": True},
+        {"source_instance": "sysmon:win-01", "missingness": 0.25},
+        {"source_instance": "sysmon:win-01", "enabled": False, "capabilities": ["http"]},
+    ],
+)
+def test_validation_reports_invalid_observation_overrides(override: dict[str, object]) -> None:
+    from evidenceforge.validation import ScenarioValidator
+
+    scenario = _scenario(logs=["ecar"], observation_overrides=[override])
+    with pytest.raises(SourceDeploymentCompilationError) as failure:
+        compile_scenario_source_deployment(scenario)
+    assert str(override["source_instance"]) in str(failure.value)
+    assert any(
+        issue.field_path == "environment.observation_overrides"
+        and issue.severity == "error"
+        and issue.message == str(failure.value)
+        for issue in ScenarioValidator(scenario).validate()
     )
 
-    with pytest.raises(SourceDeploymentCompilationError, match="undeployed sources"):
-        compile_scenario_source_deployment(scenario, named_profile=_COMPLETE_PROFILE)
 
-    with pytest.raises(SourceDeploymentCompilationError, match="undeployed sources"):
+def test_filtered_host_reenabled_over_pack_disable_requires_selected_format() -> None:
+    scenario = _scenario(
+        logs=["ecar"],
+        observation_overrides=[{"source_instance": "sysmon:win-01", "enabled": True}],
+    )
+    with pytest.raises(SourceDeploymentCompilationError, match="sysmon:win-01"):
         compile_scenario_source_deployment(
-            _scenario(logs=["ecar"]),
-            named_profile=_COMPLETE_PROFILE,
+            scenario,
             project_pack_overrides={"sysmon:win-01": SourceCollectionOverride(enabled=False)},
         )
 

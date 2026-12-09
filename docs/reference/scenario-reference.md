@@ -320,7 +320,13 @@ Scenario `users` are logical people. During generation, EvidenceForge builds an
 internal identity directory that maps each logical user to optional Windows and
 Linux platform accounts. Existing scenarios do not need any identity block:
 
-- If `environment.domain` or a domain controller exists, scenario users get
+- `environment.domain` sets the Active Directory DNS domain used for host FQDNs and the
+  Kerberos realm. Set the optional `environment.netbios_domain` to choose the short account
+  domain. For example, `domain: ad.orchard.example` and `netbios_domain: ORCHARD` produce
+  `ws01.ad.orchard.example`, `ORCHARD\lee` and realm `AD.ORCHARD.EXAMPLE`. Omitting
+  the short name uses the first DNS label in uppercase.
+  [Microsoft's AD domain naming guidance](https://learn.microsoft.com/en-us/windows-server/identity/ad-ds/manage/dc-locator#discovery-process)
+- If the environment declares an AD DNS name, a short account domain, or a domain controller, scenario users get
   Windows domain accounts by default.
 - If no Windows domain exists, Windows accounts default to host-local accounts on
   the user's assigned or primary Windows workstation.
@@ -465,6 +471,12 @@ compiled. Host families are `windows_security`, `sysmon`, `ecar`, `syslog`, `bas
 are `zeek`, `ids` and `asa`. For example, `macos_endpoint_security:mac-01` with `enabled: false`
 removes that Mac's native ES source; because complete macOS process coverage is then impossible,
 validation requires `macos_process_coverage: partial`.
+
+An `enabled: false` override for an eligible host source also works when a scenario or
+`--formats` omits its output format. For example, an organization pack can disable
+`syslog:nas01` on a Linux NAS and a web-only scenario can reuse that pack. Validation checks
+the exact host, platform, required roles, and policy fields. The filtered source contributes
+no output or expected evidence. Enabling a host source requires selecting its format.
 
 When exact source overrides are active, `OBSERVATION_MANIFEST.json` may include a
 `source_deployment_digest` that binds collection diagnostics to the immutable compiled source
@@ -653,8 +665,9 @@ proxy:
 
 If `proxy_access` is requested and `environment.proxy` is omitted, validation warns and defaults to `transparent`. If `mode: explicit` is set without `listener_port`, validation warns and defaults to `8080`.
 
-`auth_policy.mode: realistic` renders ordinary browser/SaaS proxy rows with the
-assigned human user, while allowlisted infrastructure classes such as software
+`auth_policy.mode: realistic` attributes ordinary browser/SaaS proxy rows to the
+interactive user who owns the initiating process. Without a client PID, an active session
+for the workstation's assigned user can supply the identity. Allowlisted classes such as software
 updates, telemetry, CRL, and OCSP can render unauthenticated (`-`) proxy rows.
 Machine/service-account proxy usernames are not emitted routinely; set
 `non_human_principals: true` with low `machine_account_probability` or
@@ -1081,6 +1094,20 @@ The `work_hours` field supports these formats:
 - `"9am-5pm (lunch 12pm-1pm)"` - With lunch break
 - `"8:30am-5:30pm (lunch 12:30pm-1:30pm)"` - Both combined
 
+- `"22:30-06:30 (lunch 01:00-01:30)"` - Overnight shift on a 24-hour clock
+
+Optional persona fields `work_timezone` (an IANA name such as `Europe/Paris`) and
+`work_days` (for example `[mon, tue, wed, thu, fri]`) apply in scenarios, pack persona
+catalogs and configuration personas. Each day names the day the shift **starts**. Friday
+night's shift continues into Saturday morning. The default clock is
+`environment.timezone.default`. An explicit workday enables a full shift on that day,
+including weekends. Hourly activity ramps and individual arrival/departure variation still apply.
+
+For overnight or explicitly localized/day-selected shifts, ordinary persona web traffic
+uses the shift window. Pack traffic with its own cadence uses its authored windows and days
+in the persona's clock. A valid interactive session is required. Host and service traffic
+can run throughout the day.
+
 Work hours are automatically parsed into a `work_hours_parsed` dict containing:
 - `start`: Start hour as float (e.g., 9.0, 8.5)
 - `end`: End hour as float (e.g., 17.0, 17.5)
@@ -1306,7 +1333,7 @@ minutes or hours. `explicit_offsets` accepts one offset per child event, such as
 | `failed_logon` | 4625, eCAR LOGIN failure | | `source_ip`, `logon_type` (default 3), `target_username` |
 | `logoff` | 4634, eCAR LOGOUT; closes only a session opened by an earlier storyline action for the same actor/system, never a baseline or warm-up session (author a warm-up `logon` to close a pre-window session) | | |
 | `connection` | Zeek conn, eCAR FLOW, + web_access/zeek_http/files when `service: http` | `dst_ip` | `dst_port` (default 443), `hostname`, `service`, `source_ip`, `method`, `uri`, `status_code`, `user_agent`, `referrer`, `request_body_len`, `request_multipart`, `response_body_len`, `response_multipart`, `orig_bytes`, `resp_bytes`, `conn_state`, `ids_alerts` |
-| `smb_activity` | SMB transport/auth/session/tree/file lifecycle; Zeek SMB/files, platform-eligible Windows or Samba audit, eCAR | `operation` plus its share/client location shape | `purpose`, `batch`, `outcome`, `path_style`, `mapping`, `client_access`, `auth_protocol`, `smb_principal`, external `client`, `ids_alerts` |
+| `smb_activity` | SMB transport/auth/session/tree/file lifecycle; Zeek SMB/files, platform-eligible Windows or Samba audit, eCAR | `operation` plus its share/client location shape | `purpose`, `batch`, `outcome`, `path_style`, `mapping`, `client_access`, `auth_protocol`, `smb_principal`, external `client`, `require_evidence`, `ids_alerts` |
 | `ssh_session` | canonical SSH connection (Zeek conn) + platform receiver evidence + EDR/eCAR | | `source_ip`, `ids_alerts`, `pty` (qualified Mac receiver) |
 | `rdp_session` | Zeek conn + 4624 type 10 + eCAR | | `source_ip`, `ids_alerts` |
 | `account_created` | 4720 (on DC) | `target_username` | `target_sid` |
@@ -1347,6 +1374,15 @@ For Linux process command lines, an exact two-token `sleep <duration>` after she
 
 Use `smb_activity` for file/share semantics. A generic `connection` on TCP/445 is
 transport-only and never infers authentication or file activity from byte counts.
+
+The engine simulates planned SMB activity even when the selected sources collect no SMB
+records. File state, session state, and timing can still affect later observable actions.
+Set `require_evidence: true` on an SMB event when the exercise requires a trace of that
+action. Validation checks for an eligible Windows Security, Samba syslog, eCAR, or
+Zeek source on its endpoints or network path.
+Evaluation requires a matching session, SMB transport, or share/file record from the
+run. A transport record can establish contact without identifying the file. When the
+field is omitted, evaluation still checks authored outcomes and any expected source records.
 
 ```yaml
 - type: smb_activity
@@ -2034,14 +2070,15 @@ file shapes, such as SOF-ELK® Snare Windows events or year-partitioned RFC3164
 syslog, with `eforge generate --target default|sof-elk|splunk`; do not encode a parser
 target in scenario YAML.
 
-Windows, Linux, and macOS do not require a particular endpoint format or every format in an OS
-group. Validation checks each host's effective collection deployment, including source
-applicability, capabilities, enablement, missingness, and collection windows. No observable
-endpoint source produces an informational note; network/application-only exercises are valid.
-Specific authored actions without a supported evidence projection still produce actionable
-reachability findings. eCAR is an endpoint alternative on all three platforms. Native and shell
-history sources have narrower coverage: selecting one does not imply complete process, session,
-or file visibility, guarantee records, or waive native-source eligibility and evidence gates.
+An authored outcome describes the simulated activity. Validation checks its visibility when
+the selected output includes a format for that evidence. For example, a web-only export can
+show an HTTP response without an endpoint or transport record. If the access log belongs to
+a different server, validation warns that the selected collection cannot show the authored
+HTTP result. These checks account for host and sensor placement, source policy, and collection
+windows. Explicit evidence requirements, including SMB `require_evidence: true`, apply with
+any output selection. eCAR provides endpoint evidence on Windows, Linux, and macOS.
+Native and shell history sources cover narrower sets of activity and retain their platform
+eligibility checks.
 
 `proxy_access` requires at least one system with `roles: [forward_proxy]`. If it is requested without a forward proxy system, validation warns because no proxy access log file will be generated. When proxy logs are requested, add `environment.proxy.mode` to make transparent vs explicit proxy semantics clear. Current proxy behavior assumes TLS interception, so HTTPS can include CONNECT plus inspected request rows; non-intercepting tunnel-only proxy behavior is deferred.
 

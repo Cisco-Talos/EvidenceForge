@@ -6,6 +6,7 @@
 import importlib.util
 import io
 import json
+import os
 import plistlib
 import re
 import sys
@@ -306,7 +307,7 @@ def test_setup_and_manifest_bind_guards_code_codec_and_installed_images(
             pw_name=_CANARY,
             pw_dir=f"/Users/{_CANARY}",
             pw_uid=owner.st_uid,
-            pw_gid=owner.st_gid,
+            pw_gid=os.getgid(),
         ),
     )
     manifest = _manifest()

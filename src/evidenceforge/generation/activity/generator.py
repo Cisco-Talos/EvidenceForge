@@ -3181,6 +3181,30 @@ class _LinuxSudoLogoffContinuation:
 _FailedLogonAttemptKey = tuple[str, str, int, str]
 
 
+def _choose_failed_logon_profile(
+    profiles: dict[str, Any], rng: random.Random
+) -> dict[str, Any] | None:
+    """Sample a weighted profile independently of serialized mapping order."""
+    profiles_with_weights = [
+        (name, profile, int(profile.get("weight", 0)))
+        for name, profile in profiles.items()
+        if isinstance(profile, dict)
+    ]
+    # Weight order preserves the packaged catalog's seeded draws. Names break ties
+    # consistently when a frozen scenario serializes the same mapping in key order.
+    weighted_options = sorted(
+        (entry for entry in profiles_with_weights if entry[2] > 0),
+        key=lambda entry: (-entry[2], entry[0]),
+    )
+    if not weighted_options:
+        return None
+    return rng.choices(
+        [profile for _, profile, _ in weighted_options],
+        weights=[weight for _, _, weight in weighted_options],
+        k=1,
+    )[0]
+
+
 def _failed_logon_attempt_deadline(
     times: tuple[datetime, ...],
     window_end: datetime,
@@ -6413,6 +6437,10 @@ class ActivityGenerator:
             )
         return profile
 
+    def _host_netbios_domain(self, ad_domain: str) -> str:
+        """Use the resolved short name, with the legacy default for standalone generators."""
+        return getattr(self, "_netbios_domain", None) or (ad_domain or "CORP").split(".")[0].upper()
+
     def _build_host_context(self, system: System) -> HostContext:
         """Build a HostContext from a System model object.
 
@@ -6433,7 +6461,7 @@ class ActivityGenerator:
             fqdn=(hostname if "." in hostname else f"{hostname}.{ad_domain}")
             if ad_domain
             else hostname,
-            netbios_domain=ad_domain.split(".")[0].upper() if ad_domain else "CORP",
+            netbios_domain=self._host_netbios_domain(ad_domain),
             roles=list(system.roles),
         )
 
@@ -9434,7 +9462,7 @@ class ActivityGenerator:
             system_type="domain_controller",
             domain=ad_domain,
             fqdn=f"{dc_hostname}.{ad_domain}" if ad_domain else dc_hostname,
-            netbios_domain=ad_domain.split(".")[0].upper() if ad_domain else "CORP",
+            netbios_domain=self._host_netbios_domain(ad_domain),
         )
 
     def _proxy_fqdn(self, proxy_sys: "System") -> str:
@@ -9463,6 +9491,7 @@ class ActivityGenerator:
         cache_result: str,
         hostname: str | None = None,
         time: datetime | None = None,
+        client_pid: int = -1,
     ) -> str:
         """Return the source-native authenticated proxy username for a client request."""
         if source_system is None or cache_result.upper() == "AUTH_REQUIRED":
@@ -9508,6 +9537,19 @@ class ActivityGenerator:
             return ""
 
         assigned_user = getattr(source_system, "assigned_user", None)
+        owner_logon_id = None
+        if (
+            client_pid > 0
+            and time is not None
+            and not _is_machine_context_proxy_user_agent(user_agent)
+        ):
+            owner = self.state_manager.get_process_identity_at(
+                source_system.hostname, client_pid, time
+            )
+            if owner is None or not owner.logon_id:
+                return ""
+            assigned_user = owner.principal
+            owner_logon_id = owner.logon_id
         if not assigned_user or assigned_user in _SYSTEM_ACCOUNTS or assigned_user.endswith("$"):
             return ""
 
@@ -9524,6 +9566,7 @@ class ActivityGenerator:
             )
             has_active_user_session = any(
                 session.system == source_hostname
+                and (owner_logon_id is None or session.logon_id == owner_logon_id)
                 and session.logon_type in {2, 7, 10, 11}
                 and ensure_utc(session.start_time) <= current_time
                 for session in sessions_at_time
@@ -9532,7 +9575,7 @@ class ActivityGenerator:
                 return ""
 
             deadline = self._proxy_auth_session_deadlines.get((source_hostname, assigned_user))
-            if deadline is not None and ensure_utc(time) >= deadline:
+            if owner_logon_id is None and deadline is not None and current_time >= deadline:
                 newer_session_started = any(
                     session.system == source_hostname
                     and ensure_utc(session.start_time) > deadline
@@ -9729,6 +9772,7 @@ class ActivityGenerator:
         explicit_mode: bool = False,
         time: datetime | None = None,
         client_user_agent: str | None = None,
+        client_pid: int = -1,
     ) -> ProxyContext:
         """Build a proxy access context from the logical origin request."""
         rng = _get_rng()
@@ -9972,6 +10016,7 @@ class ActivityGenerator:
                 cache_result=cache_result,
                 hostname=proxy_hostname,
                 time=time,
+                client_pid=client_pid,
             ),
             method=proxy_method,
             url=url,
@@ -14463,30 +14508,15 @@ class ActivityGenerator:
             }
 
         network = config.get("network", {})
-        process_profiles = [
-            value
-            for value in (network.get("logon_process_weights") or {}).values()
-            if isinstance(value, dict) and int(value.get("weight", 0)) > 0
-        ]
-        if process_profiles:
-            weights = [int(profile.get("weight", 1)) for profile in process_profiles]
-            selected = rng.choices(process_profiles, weights=weights, k=1)[0]
-        else:
+        selected = _choose_failed_logon_profile(network.get("logon_process_weights") or {}, rng)
+        if selected is None:
             selected = {
                 "authentication_package_name": "NTLM",
                 "logon_process_name": "NtLmSsp",
                 "lm_package_name": "NTLM V2",
             }
-        ports = [
-            value
-            for value in (network.get("network_ports") or {}).values()
-            if isinstance(value, dict) and int(value.get("weight", 0)) > 0
-        ]
-        if ports:
-            port_weights = [int(port.get("weight", 1)) for port in ports]
-            network_port = int(rng.choices(ports, weights=port_weights, k=1)[0].get("port", 445))
-        else:
-            network_port = 445
+        port_profile = _choose_failed_logon_profile(network.get("network_ports") or {}, rng)
+        network_port = int(port_profile.get("port", 445)) if port_profile is not None else 445
         return {
             "auth_package": str(selected.get("authentication_package_name") or "NTLM"),
             "logon_process": str(selected.get("logon_process_name") or "NtLmSsp"),
@@ -14511,14 +14541,8 @@ class ActivityGenerator:
         if logon_type in (2, 4, 5, 7, 11):
             return {"emit_4776": False, "emit_4771": False}
         config = failed_logon_config().get("network", {})
-        paths = [
-            value
-            for value in (config.get("validation_path_weights") or {}).values()
-            if isinstance(value, dict) and int(value.get("weight", 0)) > 0
-        ]
-        if paths:
-            weights = [int(path.get("weight", 1)) for path in paths]
-            selected = rng.choices(paths, weights=weights, k=1)[0]
+        selected = _choose_failed_logon_profile(config.get("validation_path_weights") or {}, rng)
+        if selected is not None:
             return {
                 "emit_4776": bool(selected.get("emit_4776", False)),
                 "emit_4771": bool(selected.get("emit_4771", False)),
@@ -31661,7 +31685,6 @@ class ActivityGenerator:
         if lock_time is not None:
             min_reauth_time = lock_time + timedelta(seconds=min_unlock_gap_seconds())
             reauth_not_before = max(reauth_not_before, min_reauth_time)
-            self._last_workstation_lock_time.pop(lock_key, None)
         timing_graph = TemporalConstraintGraph()
         timing_graph.add_node(
             "reauth",
@@ -31673,10 +31696,12 @@ class ActivityGenerator:
         resolved_times = timing_graph.resolve()
         reauth_time = resolved_times["reauth"]
         unlock_time = resolved_times["unlock"]
+        if not _session_active_for_activity(session, unlock_time):
+            return
+        if lock_time is not None:
+            lock_times.pop(lock_key, None)
 
-        session = self.state_manager.get_session(logon_id)
-        if session is not None:
-            session.last_activity_time = unlock_time
+        session.last_activity_time = unlock_time
         # Unlock is a re-authentication: Windows records the Type 7 4624 before
         # the workstation-unlocked audit event for the same terminal session.
         self.generate_logon(

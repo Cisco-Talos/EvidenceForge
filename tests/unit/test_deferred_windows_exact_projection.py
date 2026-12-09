@@ -11,11 +11,15 @@ from dataclasses import replace
 from datetime import datetime, timedelta
 from pathlib import Path
 from time import perf_counter
+from types import CodeType
+from typing import Never
 
 import pytest
 from jinja2.environment import Environment, Template
+from jinja2.sandbox import SandboxedEnvironment
 
 import evidenceforge.generation.emitters.windows as windows_emitter_module
+from evidenceforge.config import get_config_directory
 from evidenceforge.events.base import CanonicalOccurrence
 from evidenceforge.events.collection_policy import (
     SourceCollectionPolicy,
@@ -41,7 +45,9 @@ from evidenceforge.generation.emitters.sysmon import SysmonEventEmitter
 from evidenceforge.generation.emitters.windows import (
     WindowsEventEmitter,
     _render_windows_exact_projection,
+    _render_windows_legacy_exact_projection,
     _spool_decode,
+    windows_exact_renderer_identity,
 )
 from evidenceforge.generation.source_deployment_compiler import exact_source_instance_id
 from evidenceforge.generation.source_finalization import (
@@ -867,7 +873,7 @@ def test_windows_terminal_uses_closure_renderer_after_root_function_mutation(
     _assert_deferred_dispatcher_reservations_released(publication.dispatcher)
 
 
-def test_windows_canonical_renderer_closure_retains_only_immutable_source(
+def test_windows_canonical_renderer_closure_retains_only_immutable_code(
     tmp_path: Path,
 ) -> None:
     """No reusable Jinja renderer reachable from the closure can forge exact XML."""
@@ -901,7 +907,7 @@ def test_windows_canonical_renderer_closure_retains_only_immutable_source(
             template.root_render_func = original_root_render
 
     rendered = _output_bytes(output, OutputTarget.DEFAULT).decode("utf-8")
-    assert retained and all(type(item) is str for item in retained)
+    assert len(retained) == 1 and type(retained[0]) is CodeType
     assert not any(isinstance(item, (Environment, Template)) for item in retained)
     assert callback_reads == 0
     assert "FORGED-CLOSURE-RENDER" not in rendered
@@ -909,6 +915,63 @@ def test_windows_canonical_renderer_closure_retains_only_immutable_source(
     assert coordinator.complete
     _assert_windows_zero(windows)
     _assert_deferred_dispatcher_reservations_released(publication.dispatcher)
+
+
+def test_windows_canonical_renderer_reuses_code_with_fresh_sandboxes(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    source = load_format("windows_event_security").output.template
+    reference = SandboxedEnvironment(autoescape=False).from_string(source)
+    events = [_ordinary_windows_event(ordinal) for ordinal in range(2)]
+    expected = [reference.render(**event) for event in events]
+    environments: list[SandboxedEnvironment] = []
+
+    class TrackedSandbox(SandboxedEnvironment):
+        def __init__(self, *, autoescape: bool) -> None:
+            super().__init__(autoescape=autoescape)
+            environments.append(self)
+
+        def compile(self, *args: object, **kwargs: object) -> Never:
+            pytest.fail("Built-in Windows Security template compiled during rendering")
+
+    monkeypatch.setattr(windows_emitter_module, "SandboxedEnvironment", TrackedSandbox)
+
+    assert [_render_windows_exact_projection(event) for event in events] == expected
+    assert len(environments) == 2
+    assert environments[0] is not environments[1]
+
+
+@pytest.mark.parametrize(
+    ("version", "expected_mode", "expected_digest"),
+    [
+        (1, "legacy-4624-v1", "9105da9f0bac0972d9bf29c11e121097f935cfeb5149e6c962497483aba7a87d"),
+        (0, "legacy-5140-v0", "935590ab7d51c4c652b916556a1dddec2ccc2f20555cc4c908d576fd8ac3b728"),
+    ],
+)
+def test_windows_historical_renderer_requires_the_complete_known_definition(
+    version: int, expected_mode: str, expected_digest: str
+) -> None:
+    current = load_format("windows_event_security")
+    mode, digest = windows_exact_renderer_identity(current).split(":")
+    assert mode == "windows-security-current-v1"
+    assert len(digest) == 64 and int(digest, 16) >= 0
+
+    historical = current.model_copy(deep=True)
+    historical.output.template = (
+        get_config_directory() / "renderer_compat" / "windows_security_legacy_4624.j2"
+    ).read_text(encoding="utf-8")
+    if version == 0:
+        historical.output.template = historical.output.template.replace("4663, 5140,", "4663,", 1)
+    identity, digest = windows_exact_renderer_identity(historical).split(":")
+    assert (identity, digest) == (f"windows-security-{expected_mode}", expected_digest)
+    rendered = _render_windows_legacy_exact_projection(
+        identity, _ordinary_windows_event(0) | {"EventID": 5140}
+    )
+    assert f"<Version>{version}</Version>" in rendered
+
+    historical.description = "Unrecognized definition using the historical template"
+    with pytest.raises(ExactPublicationError, match="no package-owned exact renderer"):
+        windows_exact_renderer_identity(historical)
 
 
 @pytest.mark.parametrize("threaded", (False, True), ids=("sync", "threaded"))

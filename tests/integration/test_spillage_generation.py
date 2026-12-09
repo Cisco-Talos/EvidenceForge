@@ -88,10 +88,6 @@ def _spill_records_or_empty(out: Path) -> list[dict]:
     return [record for record in _records_or_empty(out) if record.get("kind") == "spillage"]
 
 
-def _iso(epoch: int) -> str:
-    return datetime.datetime.fromtimestamp(epoch, datetime.UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
-
-
 def _parse_windows_log(file_path: Path) -> list[dict]:
     with open(file_path) as f:
         content = f.read()
@@ -842,14 +838,18 @@ class TestSpillageAccuracy:
         bash = [line for p in out.rglob("*.bash_history") for line in p.read_text().splitlines()]
         sh = [r for r in _records(out) if r["surface"] == "shell_history"]
         assert len(sh) == 2
-        epochs = {
-            _iso(int(bash[i][1:]))
-            for r in sh
-            for i, line in enumerate(bash)
-            if line.startswith("#") and i + 1 < len(bash) and r["rendered_value"] in bash[i + 1]
-        }
-        assert {r["time"] for r in sh} == epochs
-        assert len({r["time"] for r in sh}) == 2  # dwell shifted the second event
+        observed_seconds: set[int] = set()
+        for spill in sh:
+            epochs = {
+                int(line[1:])
+                for i, line in enumerate(bash[:-1])
+                if line.startswith("#") and spill["rendered_value"] in bash[i + 1]
+            }
+            # Bash history stores integer epoch seconds.
+            emitted_second = int(datetime.datetime.fromisoformat(spill["time"]).timestamp())
+            assert epochs == {emitted_second}
+            observed_seconds.update(epochs)
+        assert len(observed_seconds) == 2  # dwell shifted the second event
 
     @pytest.mark.slow
     def test_spillage_traces_despite_dwell_drift_beyond_tolerance(self):

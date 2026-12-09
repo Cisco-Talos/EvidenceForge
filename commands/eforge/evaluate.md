@@ -155,5 +155,5 @@ action. Keep recommendations read-only unless the user asks to act.
 
 ## Validation policy
 
-Read `/eforge:references:record-validation` when explaining input checks, evidence acceptance,
-structured findings, or compatibility with existing projects.
+Consult `/eforge:references:record-validation` for input checks, acceptance, findings, compatibility,
+overnight shifts, and Windows domain names.

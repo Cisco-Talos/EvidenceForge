@@ -84,11 +84,11 @@ class IdentityDirectory:
     def from_scenario(cls, scenario: Scenario) -> IdentityDirectory:
         """Build an identity directory from scenario environment data."""
         env = scenario.environment
-        has_windows_domain = _has_windows_domain(env.domain, env.systems)
+        has_windows_domain = _has_windows_domain(env.domain or env.netbios_domain, env.systems)
         domain = env.domain or _infer_domain_from_users(env.users) or "corp.local"
         domain_sid_base = _domain_sid_base(scenario.name)
         directory = cls(
-            windows_domain=domain,
+            windows_domain=env.netbios_domain or domain,
             domain_sid_base=domain_sid_base,
             has_windows_domain=has_windows_domain,
             windows_account_control={

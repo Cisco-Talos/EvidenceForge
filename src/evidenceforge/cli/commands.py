@@ -85,7 +85,6 @@ from evidenceforge.composition.artifacts import (
 )
 from evidenceforge.composition.sidecars import SIDECAR_REGISTRY
 from evidenceforge.config.context import ConfigurationContextError, select_context
-from evidenceforge.evaluation.bundle import verify_evaluation_bundle as verify_generation_bundle
 from evidenceforge.generation import GenerationEngine
 from evidenceforge.generation.checkpoints import IncrementalCheckpointStore
 from evidenceforge.generation.checkpoints.errors import CheckpointError
@@ -1139,6 +1138,8 @@ def _validation_json_payload(
 ) -> dict[str, Any]:
     """Build the stable Scenario validation JSON envelope."""
 
+    from evidenceforge.studio.runtime import validation_engine
+
     counts = {
         severity: sum(issue.get("severity") == severity for issue in issues)
         for severity in ("error", "warning", "info")
@@ -1147,6 +1148,7 @@ def _validation_json_payload(
     status = "invalid" if not valid else "valid_with_warnings" if counts["warning"] else "valid"
     payload: dict[str, Any] = {
         "schema_version": "1.0",
+        "engine": validation_engine(),
         "valid": valid,
         "status": status,
         "input": {"path": str(scenario_file), "kind": input_kind},
@@ -2962,8 +2964,10 @@ def eval_cmd(
             bundle_root = None
 
         if bundle_root is not None:
+            from evidenceforge.evaluation.bundle import verify_evaluation_bundle
+
             status_console.print("Verifying authoritative bundle integrity...")
-            manifest = verify_generation_bundle(
+            manifest = verify_evaluation_bundle(
                 bundle_root,
                 memory_budget_bytes=memory_budget_mib * 1024 * 1024,
                 scratch_dir=scratch_dir,

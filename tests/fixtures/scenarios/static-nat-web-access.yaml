@@ -1,0 +1,49 @@
+version: "1.0"
+name: static-nat-web-access
+description: One external HTTP request to a public address mapped to a web server.
+environment:
+  description: A web server behind a firewall with static NAT.
+  users:
+    - {username: operator, full_name: Site Operator, email: operator@example.test, primary_system: web01}
+  systems:
+    - hostname: web01
+      ip: 10.0.0.10
+      os: Ubuntu 24.04
+      type: server
+      roles: [web_server]
+      services: [http]
+      public_hostnames: [status.example.test]
+  network_identities:
+    - {id: status_site, hosts: [status.example.test], ips: [198.51.100.10], dns: true}
+  network:
+    segments:
+      - {name: dmz, cidr: 10.0.0.0/24, exposure: external, systems: [web01]}
+    sensors:
+      - type: firewall
+        name: edge
+        monitoring_segments: [dmz]
+        log_formats: [cisco_asa]
+        nat_rules:
+          - {type: static, real_ip: 10.0.0.10, mapped_ip: 198.51.100.10}
+time_window: {start: "2026-01-14T00:00:00Z", duration: 5m, warmup: 1h}
+baseline_activity: {description: Quiet web service, intensity: low, variation: low}
+storyline:
+  - id: health-check
+    time: "+2m"
+    actor: SYSTEM
+    system: web01
+    activity: Check the public service status.
+    events:
+      - type: connection
+        source_ip: 192.0.2.50
+        dst_ip: 198.51.100.10
+        dst_port: 80
+        service: http
+        hostname: status.example.test
+        method: GET
+        uri: /service-status
+        status_code: 200
+output:
+  logs: [{format: web_access}]
+  destination: ./output
+  compression: false

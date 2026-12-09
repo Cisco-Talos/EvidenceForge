@@ -93,6 +93,7 @@ from evidenceforge.generation.emitters import (
     ZeekX509Emitter,
     ZshHistoryEmitter,
 )
+from evidenceforge.generation.emitters.windows import windows_exact_renderer_identity
 from evidenceforge.generation.identity import IdentityDirectory
 from evidenceforge.generation.lifecycle_authority import (
     GeneratorLifecycleAuthority,
@@ -440,6 +441,8 @@ class EmitterSetupMixin:
                 logger.debug(f"No emitter class for format: {format_name}")
                 continue
             format_def = load_format(format_name)
+            if format_name == "windows_event_security":
+                windows_exact_renderer_identity(format_def)
 
             if format_name in _SENSOR_FORMATS:
                 sensor_hostnames = _sensor_hostnames_by_format.get(format_name, [])

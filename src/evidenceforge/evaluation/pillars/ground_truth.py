@@ -10,6 +10,7 @@ from evidenceforge.evaluation.ground_truth_agreement import (
 )
 from evidenceforge.evaluation.models import PillarScore, SubScore
 from evidenceforge.evaluation.parsers import RecordCorpus
+from evidenceforge.evaluation.storage import bounded_map
 from evidenceforge.models import Scenario
 from evidenceforge.models.exceptions import EvaluationError
 
@@ -21,10 +22,11 @@ def prepare_ground_truth_agreement(
     if "result" not in context.ground_truth_agreement:
         if context.ground_truth is None or context.ground_truth_root is None:
             raise EvaluationError("Ground-truth agreement requires a complete schema-v5 bundle")
+        pivots = bounded_map()
         result, bindings = evaluate_ground_truth(
-            context.ground_truth_root, context.ground_truth, scenario, records
+            context.ground_truth_root, context.ground_truth, scenario, records, pivot_fields=pivots
         )
-        context.ground_truth_agreement.update(result=result, bindings=bindings)
+        context.ground_truth_agreement.update(result=result, bindings=bindings, pivot_fields=pivots)
     return context.ground_truth_agreement["result"]
 
 

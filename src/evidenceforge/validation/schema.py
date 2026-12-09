@@ -3156,7 +3156,7 @@ class ScenarioValidator:
         return formats
 
     def _validate_format_os_compatibility(self) -> None:
-        """Reject incompatible OS formats and describe effective endpoint coverage."""
+        """Reject selected OS-bound formats when no matching platform is present."""
         expanded_formats = self._get_expanded_formats()
         os_categories = {
             system.hostname: _get_os_category(system.os)
@@ -3180,21 +3180,6 @@ class ScenarioValidator:
                         ),
                     )
                 )
-
-        # Collection coverage is independent of OS compatibility. Network-only
-        # exercises are valid; specific invisible actions are diagnosed by the
-        # shared behavior reachability contracts instead of demanding OS bundles.
-        from evidenceforge.validation.evidence_reachability import analyze_host_endpoint_coverage
-
-        self.issues.extend(
-            ValidationIssue(
-                severity=finding.severity,
-                field_path=finding.field_path,
-                message=finding.message,
-                suggestion=finding.suggestion,
-            )
-            for finding in analyze_host_endpoint_coverage(self.scenario)
-        )
 
     def _validate_segment_sensor_coverage(self) -> None:
         """Check that network segments with systems have sensor coverage."""

@@ -5430,6 +5430,7 @@ class NetworkTransactionPlanner:
                     cache_result=cache_result,
                     hostname=proxy_hostname,
                     time=event.timestamp,
+                    client_pid=event.network.initiating_pid or -1,
                 ),
                 method=proxy_method,
                 url=url,

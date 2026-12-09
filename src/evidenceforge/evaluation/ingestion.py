@@ -2,12 +2,14 @@
 
 from __future__ import annotations
 
+from collections import defaultdict
 from datetime import UTC
 
 from evidenceforge.evaluation._shared import _extract_hostname, _extract_username
 from evidenceforge.evaluation.anomaly import _extract_process_key
 from evidenceforge.evaluation.ground_truth_agreement import _RecordIndex
 from evidenceforge.evaluation.parsers import ParsedRecord
+from evidenceforge.evaluation.pillars.causality import _host_log_profile_hostname
 from evidenceforge.evaluation.pillars.plausibility import (
     _MAX_PIVOT_BUCKET_RECORDS,
     PlausibilityAccumulator,
@@ -18,7 +20,7 @@ from evidenceforge.evaluation.pillars.plausibility import (
     distribution_profile_applies,
 )
 from evidenceforge.evaluation.pillars.timing import (
-    _extract_system_service,
+    SystemRegularityAccumulator,
     _is_rate_plausibility_user_event,
     _rate_observation,
     _rate_plausibility_principal,
@@ -47,8 +49,16 @@ class IngestionStatistics:
         available_formats: set[str] | None = None,
     ) -> None:
         self.source_index = _RecordIndex({}, scenario) if source_index else None
-        enabled = {item["format"] for item in scenario.output.logs if "format" in item}
-        self.plausibility = PlausibilityAccumulator(VisibilityModel(scenario, enabled))
+        self._visibility = VisibilityModel(scenario)
+        self.plausibility = PlausibilityAccumulator(self._visibility)
+        # Retain one count per declared host and discovered format. Arbitrary
+        # hostnames in records cannot grow the profile's working state.
+        self._profile_hosts = {
+            system.hostname.lower()
+            for system in scenario.environment.systems
+            if self._visibility.get_expected_formats(system.hostname.lower())
+        }
+        self.host_log_profile_counts: dict[str, dict[str, int]] = defaultdict(dict)
         self.pair_definitions = load_rules_file("cross_source_pairs.yaml").get("pairs", [])
         self.pair_a = {index: bounded_list() for index in range(len(self.pair_definitions))}
         self.pair_b = {index: bounded_groups() for index in range(len(self.pair_definitions))}
@@ -64,8 +74,7 @@ class IngestionStatistics:
                 )
         self.users = bounded_groups(ordered=True)
         self.rate_users = bounded_groups(ordered=True)
-        self.services = bounded_groups(ordered=True)
-        self.system_events = 0
+        self.system_regularity = SystemRegularityAccumulator()
         self.user_types = bounded_counter_groups()
         self.process_frequency = bounded_counter()
         self.failed_logons = bounded_counter()
@@ -77,6 +86,13 @@ class IngestionStatistics:
 
     def consume(self, format_name: str, record: ParsedRecord) -> None:
         """Consume only schema-valid records, preserving downstream exclusion semantics."""
+        hostname = _extract_hostname(record)
+        profile_host = _host_log_profile_hostname(
+            format_name, hostname, record.source_instance, self._visibility
+        )
+        if profile_host is not None and profile_host in self._profile_hosts:
+            counts = self.host_log_profile_counts[profile_host]
+            counts[format_name] = counts.get(format_name, 0) + 1
         if self.source_index is not None:
             self.source_index.add(format_name, record)
         self.plausibility.consume_value(format_name, record)
@@ -130,8 +146,4 @@ class IngestionStatistics:
                     sort=timestamp,
                 )
             if user in self.system_accounts:
-                hostname = _extract_hostname(record)
-                service = _extract_system_service(record)
-                if hostname and service != "other":
-                    append_group(self.services, (hostname, service), timestamp, sort=timestamp)
-                    self.system_events += 1
+                self.system_regularity.consume(format_name, record, hostname, timestamp)

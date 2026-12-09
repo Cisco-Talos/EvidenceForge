@@ -69,7 +69,7 @@ _EXPECTED_WARNINGS: dict[tuple[str, str], list[str]] = {
     ("juniper-vale-macos-dns", "1.1.0"): [_OPAQUE_HTTPS],
     ("lantern-works-web-compromise", "1.0.0"): [],
     # The support portal is HTTPS; web access logs carry its request results.
-    ("lantern-works-web-compromise", "1.1.0"): [_OPAQUE_HTTPS] * 3,
+    ("lantern-works-web-compromise", "1.1.0"): [],
     # Superseded by 1.1.0, which uses Northstar Health 1.2.0's authored routing.
     ("northstar-stolen-credentials", "1.0.0"): ["use legacy segment-based visibility"],
     ("northstar-stolen-credentials", "1.1.0"): [],

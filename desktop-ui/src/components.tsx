@@ -194,7 +194,13 @@ export function ValidationPanel({ result, onFix, fixing = false, embedded = fals
   const valid = Boolean(report.valid) && result.exit_code === 0;
   const hasWarnings = valid && issues.some((issue) => issue.severity === "warning");
   const scenario = report.scenario as Record<string, unknown> | undefined;
+  const engine = report.engine as { version?: string; runtime_id?: string; python?: string } | undefined;
+  const cli = Array.isArray(report.cli_command) ? report.cli_command.join(" ") : engine?.python;
   return <div className="validation-panel">
+    {(cli || engine) && <details><summary>Validation engine{engine?.version ? ` · ${engine.version}` : ""}</summary>
+      {cli && <p><code>{cli}</code></p>}
+      {engine?.runtime_id && <p>Build <code>{engine.runtime_id}</code></p>}
+    </details>}
     {!embedded && <div className={`validation-summary ${valid ? (hasWarnings ? "warning" : "valid") : "invalid"}`}><div className="validation-icon">{valid ? (hasWarnings ? <TriangleAlert size={20} /> : <Check size={20} />) : <X size={20} />}</div><div className="validation-summary-copy"><h3>{valid ? (issues.length ? "Valid with findings" : "Scenario is valid") : "Needs changes"}</h3><p>{String(scenario?.name || "Scenario")} · {issues.length} finding{issues.length === 1 ? "" : "s"}</p></div>{issues.length > 0 && onFix && <button className="button-quiet validation-fix" disabled={fixing} onClick={onFix} title="Open a new conversation with a prepared request and the current findings">Fix in chat</button>}</div>}
     {issues.length === 0 ? valid ? <p className="muted">No validation issues found.</p> : <p className="error-text" role="alert">{result.error || `Validation failed without detailed findings (exit code ${result.exit_code}). Revalidate to check the current files.`}</p> : <div className="findings-list" aria-label="Validation findings">{findingGroups(issues).map((group) => <details className={`finding-group finding-group-${group.severity}`} key={group.severity}>
       <summary><ChevronRight size={15} aria-hidden="true" className="finding-group-chevron" /><span>{group.label}</span><span className={`finding-group-count severity-${group.severity}`}>{group.issues.length}</span></summary>

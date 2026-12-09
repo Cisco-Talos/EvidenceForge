@@ -2106,7 +2106,7 @@ class TestFormatOsCompatibility:
         ]
         assert len(errors) >= 1
 
-    def test_linux_system_no_endpoint_format_is_informational(self):
+    def test_linux_system_without_selected_endpoint_format_needs_no_note(self):
         scenario = Scenario(
             version="1.0",
             name="test",
@@ -2133,8 +2133,7 @@ class TestFormatOsCompatibility:
             for i in issues
             if "LNX-01" in i.message and "no observable host endpoint source" in i.message
         ]
-        assert len(notes) == 1
-        assert notes[0].severity == "info"
+        assert not notes
 
     def test_matching_os_and_formats_no_issues(self):
         """Systems matching output formats should produce no OS compatibility issues."""
@@ -2705,8 +2704,7 @@ class TestNoiseFeasibility:
 class TestStorylineFormatCoverage:
     """Storyline coverage follows behavior contracts rather than OS bundles."""
 
-    def test_linux_system_no_linux_format_warning(self):
-        """Storyline Linux system with only Windows formats should warn."""
+    def test_windows_only_export_does_not_request_linux_ssh_evidence(self):
         scenario = Scenario(
             version="1.0",
             name="test",
@@ -2744,8 +2742,7 @@ class TestStorylineFormatCoverage:
             if i.severity == "warning"
             and "authored SSH authentication/session evidence" in i.message
         ]
-        assert len(warnings) == 1
-        assert warnings[0].field_path == "storyline.0.events.0"
+        assert not warnings
 
 
 class TestStorylineOsPlausibility:

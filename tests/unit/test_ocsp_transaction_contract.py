@@ -6,14 +6,20 @@
 from __future__ import annotations
 
 import base64
+import hashlib
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from urllib.parse import unquote
 
 import pytest
+from cryptography.hazmat.primitives import serialization
 from cryptography.x509.ocsp import load_der_ocsp_request
 
+import evidenceforge.generation.rsa_material as rsa_material
 from evidenceforge.events.base import OccurrenceBuilder
+from evidenceforge.events.cryptography import TlsCertificatePresentationPlan
+from evidenceforge.generation.actions import ocsp_transaction as ocsp_module
+from evidenceforge.generation.actions import tls_certificate as tls_certificate_module
 from evidenceforge.generation.actions.ocsp_transaction import (
     OcspTransactionActionBundle,
     OcspTransactionPlanner,
@@ -22,6 +28,7 @@ from evidenceforge.generation.actions.ocsp_transaction import (
 from evidenceforge.generation.actions.tls_certificate import TlsCertificatePlanner
 from evidenceforge.generation.cryptographic_material import CryptographicMaterialRegistry
 from evidenceforge.models.scenario import System
+from evidenceforge.utils.rng import generation_seed_scope
 from tests.network_factories import network_plan
 
 _EVENT_TIME = datetime(2024, 10, 14, 12, 0, tzinfo=UTC)
@@ -37,7 +44,7 @@ def _presentation(
     registry: CryptographicMaterialRegistry,
     *,
     backend: str = "www.example.com",
-):
+) -> tuple[TlsCertificatePlanner, TlsCertificatePresentationPlan]:
     planner = TlsCertificatePlanner(registry)
     return planner, planner.plan(
         backend_identity=backend,
@@ -51,7 +58,9 @@ def _presentation(
     )
 
 
-def _tls_event(presentation, *, timestamp: datetime = _EVENT_TIME) -> OccurrenceBuilder:
+def _tls_event(
+    presentation: TlsCertificatePresentationPlan, *, timestamp: datetime = _EVENT_TIME
+) -> OccurrenceBuilder:
     return OccurrenceBuilder(
         timestamp=timestamp,
         event_type="connection",
@@ -91,6 +100,62 @@ def test_ocsp_request_round_trips_exact_certificate_and_issuer_identity() -> Non
     assert parsed.hash_algorithm.name == plan.hash_algorithm == "sha1"
     assert plan.certificate_status == "good"
     assert plan.revocation_time is None
+
+
+@pytest.mark.parametrize("algorithm", ["sha1", "sha256"])
+def test_ocsp_rsa_issuer_hash_stays_stable_across_leaves_without_prime_search(
+    monkeypatch: pytest.MonkeyPatch, algorithm: str
+) -> None:
+    def unexpected_prime_search(_identity: str, _bits: int) -> int:
+        pytest.fail("Synthetic TLS issuer material entered RSA prime search")
+
+    monkeypatch.setattr(rsa_material, "_deterministic_rsa_prime", unexpected_prime_search)
+    config = {**ocsp_module.ocsp_config(), "request_hash_algorithm": algorithm}
+    monkeypatch.setattr(ocsp_module, "ocsp_config", lambda: config)
+    chain_config = {
+        **tls_certificate_module.certificate_chain_config(),
+        "include_intermediate_probability": 1.0,
+    }
+    monkeypatch.setattr(tls_certificate_module, "certificate_chain_config", lambda: chain_config)
+
+    registry = CryptographicMaterialRegistry()
+    tls_planner = TlsCertificatePlanner(registry)
+    with generation_seed_scope(63102):
+        issuer = tls_planner.authority_material(str(_ISSUER_CONFIG["name"]))
+        _, first_leaf = _presentation(registry, backend="one.ocsp.example")
+        _, second_leaf = _presentation(registry, backend="two.ocsp.example")
+        planner = OcspTransactionPlanner(registry, tls_planner)
+        first, second = (
+            planner.plan(
+                OcspTransactionRequest(
+                    tls_event=_tls_event(presentation),
+                    certificate=presentation.leaf,
+                    issuer=issuer,
+                    cert_name=presentation.backend_identity,
+                )
+            )
+            for presentation in (first_leaf, second_leaf)
+        )
+
+    first_request = load_der_ocsp_request(first.request_der)
+    second_request = load_der_ocsp_request(second.request_der)
+    assert issuer.key_type == "rsa"
+    assert first_leaf.certificates[1] == second_leaf.certificates[1]
+    assert first_leaf.certificates[1].subject_name == issuer.subject_name
+    assert first_leaf.leaf.public_key_spki_der != second_leaf.leaf.public_key_spki_der
+    public_key = serialization.load_der_public_key(issuer.public_key_spki_der)
+    public_key_der = public_key.public_bytes(
+        serialization.Encoding.DER, serialization.PublicFormat.PKCS1
+    )
+    assert issuer.public_key_bitstring == public_key_der
+    expected_key_hash = hashlib.new(algorithm, public_key_der, usedforsecurity=False)
+    expected_key_digest = expected_key_hash.digest()
+    assert first_request.issuer_key_hash == first.issuer_key_hash == expected_key_digest
+    assert second_request.issuer_key_hash == second.issuer_key_hash == expected_key_digest
+    assert first_request.serial_number == first_leaf.leaf.serial_number_int
+    assert second_request.serial_number == second_leaf.leaf.serial_number_int
+    assert first_request.serial_number != second_request.serial_number
+    assert first_request.hash_algorithm.name == second_request.hash_algorithm.name == algorithm
 
 
 def test_ocsp_cache_bucket_is_stable_and_certificate_identity_changes_request() -> None:
@@ -170,8 +235,6 @@ def test_shared_ocsp_responder_has_independent_issuer_refresh_phases(monkeypatch
 
 @pytest.mark.parametrize("status", ["unknown", "revoked"])
 def test_non_good_ocsp_status_requires_explicit_profile(monkeypatch, status: str) -> None:
-    from evidenceforge.generation.actions import ocsp_transaction as ocsp_module
-
     registry = CryptographicMaterialRegistry()
     tls_planner, presentation = _presentation(registry)
     planner = OcspTransactionPlanner(registry, tls_planner)

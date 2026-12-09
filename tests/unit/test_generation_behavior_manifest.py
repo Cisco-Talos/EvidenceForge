@@ -16,6 +16,7 @@ from evidenceforge.generation.checkpoints.behavior import (
     generation_behavior_surface_digest,
     load_generation_behavior_manifest,
 )
+from evidenceforge.generation.checkpoints.fingerprint import classify_resume_compatibility
 
 
 def _manifest(*impacts: str) -> GenerationBehaviorManifest:
@@ -62,6 +63,50 @@ def test_same_revision_with_conflicting_surface_is_unknown() -> None:
     result = classify_behavior_change(same_build=False, stored_components=stored)
 
     assert result.change == "unknown"
+
+
+@pytest.mark.parametrize(
+    ("mode", "requires_confirmation"),
+    [("current-v1", False), ("legacy-4624-v1", True)],
+)
+def test_resume_classifies_checkpoint_written_before_renderer_identity(
+    mode: str, requires_confirmation: bool
+) -> None:
+    stored = behavior_fingerprint_components()
+    stored["evidenceforge_build_sha256"] = "a" * 64
+    current = stored | {
+        "evidenceforge_build_sha256": "b" * 64,
+        "windows_security_renderer": f"windows-security-{mode}:{'c' * 64}",
+    }
+
+    result = classify_resume_compatibility(
+        stored_fingerprint="d" * 64,
+        current_fingerprint="e" * 64,
+        stored_components=stored,
+        current_components=current,
+    )
+
+    assert result.level == "load-compatible"
+    assert result.output_equivalence == "not-guaranteed"
+    assert result.confirmation_required is requires_confirmation
+    assert "windows_security_renderer" in result.behavior_differences
+
+
+def test_resume_rejects_explicit_windows_renderer_change() -> None:
+    stored = behavior_fingerprint_components()
+    stored["windows_security_renderer"] = f"windows-security-current-v1:{'c' * 64}"
+    current = stored | {"windows_security_renderer": f"windows-security-legacy-4624-v1:{'d' * 64}"}
+
+    result = classify_resume_compatibility(
+        stored_fingerprint="a" * 64,
+        current_fingerprint="b" * 64,
+        stored_components=stored,
+        current_components=current,
+        authoritative_resolved_scenario=True,
+    )
+
+    assert result.level == "incompatible"
+    assert result.hard_mismatches == ("windows_security_renderer",)
 
 
 @pytest.mark.parametrize(

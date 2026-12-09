@@ -67,6 +67,33 @@ from tests.support.output_equivalence import (
 runner = CliRunner()
 
 
+def test_cli_validation_defers_evaluation_engine_import(scenarios_dir: Path) -> None:
+    script = (
+        "import sys\n"
+        "import evidenceforge.__main__\n"
+        "from evidenceforge.cli.commands import app\n"
+        "from typer.testing import CliRunner\n"
+        "result = CliRunner().invoke(app, ['validate', sys.argv[1], '--json', '--no-record'])\n"
+        "assert result.exit_code == 0, result.stdout\n"
+        "from evidenceforge import evaluation\n"
+        "assert 'EvaluationEngine' in dir(evaluation)\n"
+        "assert 'evidenceforge.evaluation.engine' not in sys.modules\n"
+        "from evidenceforge.evaluation import *\n"
+        "from evidenceforge.evaluation.engine import EvaluationEngine as EngineClass\n"
+        "assert EvaluationEngine is EngineClass is evaluation.EvaluationEngine\n"
+        "assert QualityReport is evaluation.QualityReport\n"
+    )
+    result = subprocess.run(
+        [sys.executable, "-B", "-c", script, str(scenarios_dir / "minimal.yaml")],
+        capture_output=True,
+        encoding="utf-8",
+        errors="replace",
+        check=False,
+        timeout=30,
+    )
+    assert result.returncode == EXIT_SUCCESS, result.stderr
+
+
 def _configure_mock_generation(
     mock_engine_class: Mock,
     *,
@@ -384,7 +411,7 @@ class TestValidateCommand:
     """Tests for 'eforge validate' command."""
 
     @pytest.mark.parametrize("os_name", ["Windows 11", "Ubuntu Linux 24.04", "macOS 27"])
-    def test_validate_network_only_output_reports_endpoint_info_without_warnings(
+    def test_validate_network_only_output_omits_endpoint_inventory_notes(
         self, scenarios_dir: Path, tmp_path: Path, os_name: str
     ) -> None:
         scenario_data = yaml.safe_load((scenarios_dir / "minimal.yaml").read_text())
@@ -411,8 +438,7 @@ class TestValidateCommand:
             for issue in payload["issues"]
             if "no observable host endpoint source" in issue["message"]
         ]
-        assert len(notes) == 1
-        assert notes[0]["severity"] == "info"
+        assert not notes
 
     @pytest.mark.parametrize(
         "format_name", ["ecar", "zsh_history", "macos_unified_log", "macos_endpoint_security"]
@@ -440,7 +466,7 @@ class TestValidateCommand:
         scenarios_dir: Path,
         tmp_path: Path,
     ) -> None:
-        """Validation should reject guaranteed generation-time projection failures."""
+        """Validation should reject an unreachable authored evidence requirement."""
 
         scenario_data = yaml.safe_load(
             (scenarios_dir / "windows-smb-evidence-reachability.yaml").read_text(encoding="utf-8")
@@ -454,12 +480,10 @@ class TestValidateCommand:
         assert result.exit_code == EXIT_SCHEMA_VALIDATION
         payload = json.loads(result.stdout)
         issue = next(
-            issue
-            for issue in payload["issues"]
-            if "persistent Windows SMB activity" in issue["message"]
+            issue for issue in payload["issues"] if "required SMB evidence" in issue["message"]
         )
         assert issue["severity"] == "error"
-        assert issue["field_path"] == "output.logs"
+        assert issue["field_path"] == "storyline.0.events.0.require_evidence"
         assert "no possible evidence projection" in issue["message"]
 
     def test_validate_accepts_included_environment(self, tmp_path):
@@ -766,7 +790,9 @@ class TestEvalCommand:
         }
 
         with (
-            patch("evidenceforge.cli.commands.verify_generation_bundle", return_value=manifest),
+            patch(
+                "evidenceforge.evaluation.bundle.verify_evaluation_bundle", return_value=manifest
+            ),
             patch("evidenceforge.cli.commands.compile_scenario", return_value=compiled),
             patch("evidenceforge.evaluation.engine.EvaluationEngine") as mock_engine_class,
             patch("evidenceforge.evaluation.report.format_text_report"),
@@ -800,7 +826,9 @@ class TestEvalCommand:
             "formats": ["windows", "zeek"],
         }
         with (
-            patch("evidenceforge.cli.commands.verify_generation_bundle", return_value=manifest),
+            patch(
+                "evidenceforge.evaluation.bundle.verify_evaluation_bundle", return_value=manifest
+            ),
             patch(
                 "evidenceforge.cli.commands.compile_scenario",
                 side_effect=[compiled, candidate],
@@ -2889,7 +2917,7 @@ output:
 
         assert result.exit_code == EXIT_SCHEMA_VALIDATION
         assert "Format filter changed evidence reachability" in result.stdout
-        assert "persistent Windows SMB activity" in result.stdout
+        assert "required SMB evidence" in result.stdout
         assert "Cannot proceed with generation" in " ".join(result.stdout.split())
         mock_engine_class.assert_not_called()
 

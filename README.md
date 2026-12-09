@@ -75,32 +75,20 @@ systems and sensors.
   while the generation engine makes no LLM calls. The same scenario, seed, formats, and version
   reproduce the same dataset without API costs or model variability.
 
-## What's New in EvidenceForge 3.0.0
+## What's New in EvidenceForge 3.1.0
 
-EvidenceForge 3.0 adds **macOS workstations as simulated hosts** and introduces
-**EvidenceForge Studio**, a desktop application for creating and reviewing synthetic security datasets.
+EvidenceForge 3.1 cuts the time it takes to generate and evaluate large security datasets.
 
-- **Simulate macOS alongside Windows and Linux.** Include modeled macOS 27 arm64 workstations
-  in the same scenario as Windows and Linux systems. Mac hosts can produce Endpoint Security
-  process and selected file events, selected Unified Log messages, and interactive shell history,
-  correlated with other endpoint and network evidence. You can generate these datasets from any
-  supported host platform. [See the macOS simulation guide](docs/macos.md).
-- **Build exercises in EvidenceForge Studio.** Author and validate scenarios, build reusable
-  environment packs, generate logs, and review evaluation results in one desktop application.
-  Studio ships with five example scenarios you can run or duplicate into your own project.
-  The CLI and agent-skill workflows remain supported.
-- **Visualize scenario and organization pack networks in Studio.** Use the interactive diagram
-  to inspect network topology, routes, sensor coverage, firewall rules, and NAT. We used the
-  visualizer to find and fix network configuration issues in the bundled organization packs and
-  example scenarios.
-- **Check generated evidence against ground truth.** New bundles record authored occurrences,
-  their consequences, and what each log source is expected to show. The new Ground Truth
-  Agreement score checks those expectations, and `eforge eval` can process complete datasets
-  within a configurable memory budget.
+- **Faster log generation.** In our testing, generating about **2.2 million records** for a
+  **48-hour scenario with 85 simulated hosts** took **51 minutes**, down from **2 hours 3 minutes**,
+  a **59% reduction**. A **six-hour mixed-OS scenario with 23 hosts** and about **140,000 records**
+  went from **12 minutes 47 seconds to 3 minutes 33 seconds**, a **72% reduction**.
+- **Faster evaluation.** In a separate test, `eforge eval` processed a **2.2 million-record bundle**
+  in **12 minutes 19 seconds**, down from **14 minutes 4 seconds**, a **12.5% reduction** with
+  matching evaluation results.
 
-Studio installers are available for Apple Silicon macOS, Ubuntu 24.04 Linux on ARM64 and x86_64,
-and Windows 11 x86_64. Each bundles Python and the EvidenceForge engine. Install Codex
-separately for assisted authoring.
+Scenario authors can now model overnight shifts and configure Windows account domains
+independently of DNS domains. This release also includes bug fixes. [See the changelog](CHANGELOG.md)
 
 ## What's New in 2.0
 

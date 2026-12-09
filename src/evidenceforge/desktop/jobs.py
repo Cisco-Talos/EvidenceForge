@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import os
-import shutil
 import subprocess
 import sys
 import time
@@ -19,7 +18,7 @@ from evidenceforge.studio.processes import (
     isolated_python_options,
     launch_options,
 )
-from evidenceforge.studio.runtime import command_environment, runtime_root
+from evidenceforge.studio.runtime import command_environment
 
 _detached_processes: list[subprocess.Popen[bytes]] = []
 
@@ -32,12 +31,11 @@ def _eforge_command(settings: AppSettings | None = None) -> list[str]:
     if settings is not None and settings.eforge_path is not None:
         return executable_command(settings.eforge_path.expanduser().resolve())
     if getattr(sys, "frozen", False):
-        executable = shutil.which("eforge")
-        if executable is None:
+        executable = Path(sys.executable).with_name("eforge.exe" if os.name == "nt" else "eforge")
+        if not executable.is_file() or not os.access(executable, os.X_OK):
             raise FileNotFoundError("Set EFORGE_DESKTOP_EFORGE_BIN to a packaged eforge CLI")
-        return [executable]
-    options = isolated_python_options() if runtime_root() is not None else []
-    return [sys.executable, *options, "-m", "evidenceforge"]
+        return [str(executable)]
+    return [sys.executable, *isolated_python_options(), "-m", "evidenceforge"]
 
 
 def _start_process(command: list[str], *, cwd: Path, log_file: Path) -> tuple[int, float]:

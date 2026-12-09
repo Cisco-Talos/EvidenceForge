@@ -429,6 +429,15 @@ def _merge_keyed_list(
         key = str(incoming[key_field]).casefold()
         if key in positions:
             index = positions[key]
+            if (
+                path == ("personas",)
+                and "work_hours" in incoming
+                and incoming["work_hours"] != result[index].get("work_hours")
+                and "work_hours_parsed" not in incoming
+            ):
+                # A pack persona already carries its parsed defaults. Re-parse an
+                # authored replacement shift after merging instead of inheriting those hours.
+                result[index].pop("work_hours_parsed", None)
             result[index] = _merge_registered(
                 result[index],
                 incoming,

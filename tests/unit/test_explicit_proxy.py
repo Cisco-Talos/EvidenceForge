@@ -3855,7 +3855,7 @@ class TestExplicitProxyVisibility:
         assert {event.protocol.http.status_code for event in http_events}.issubset({301, 302})
         assert all(event.protocol.http.response_body_len < 1000 for event in http_events)
 
-    def test_egress_sensor_sees_proxy_to_origin_only(self):
+    def test_egress_sensor_sees_proxy_to_origin_only(self, monkeypatch: pytest.MonkeyPatch) -> None:
         generator, emitters = _generator(
             [
                 NetworkSensor(
@@ -3867,6 +3867,9 @@ class TestExplicitProxyVisibility:
                 )
             ]
         )
+
+        # Exercise the proxy origin's DNS evidence independently of OCSP lookups.
+        monkeypatch.setattr(generator, "_maybe_emit_ocsp_transaction", Mock(return_value=None))
 
         generator.generate_connection(
             src_ip="10.0.1.10",
@@ -4432,6 +4435,8 @@ class TestExplicitProxyVisibility:
                 )
             ]
         )
+        # Isolate the proxy's shared registry counts from optional OCSP traffic.
+        monkeypatch.setattr(generator, "_maybe_emit_ocsp_transaction", Mock(return_value=None))
         start_time = datetime(2024, 1, 15, 10, 0, 0, tzinfo=UTC)
 
         first_uid = generator.generate_connection(

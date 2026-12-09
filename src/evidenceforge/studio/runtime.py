@@ -64,6 +64,19 @@ def runtime_id() -> str:
     return release.runtime_id
 
 
+def validation_engine() -> dict[str, str]:
+    """Identify the CLI emitting a report, including an explicitly selected external CLI."""
+    from evidenceforge import __version__
+
+    root = runtime_root()
+    identity = (
+        _source_runtime_id(Path(__file__).resolve().parent.parent)
+        if root is not None and not Path(sys.executable).resolve().is_relative_to(root)
+        else runtime_id()
+    )
+    return {"version": __version__, "runtime_id": identity, "python": sys.executable}
+
+
 def command_environment() -> dict[str, str]:
     """Expose the private CLI only to Studio's subprocesses."""
     environment = dict(os.environ)

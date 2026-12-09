@@ -2122,8 +2122,8 @@ class EventDispatcher:
         )
         if type(target_formats) is not tuple:
             raise EventContractError("Persistent SMB target formats require an exact tuple")
-        if not target_formats or len(target_formats) > len(_PERSISTENT_SMB_PROJECTION_TARGET_ORDER):
-            raise EventContractError("Persistent SMB target formats exceed their non-empty bound")
+        if len(target_formats) > len(_PERSISTENT_SMB_PROJECTION_TARGET_ORDER):
+            raise EventContractError("Persistent SMB target formats exceed their bound")
         selected: set[str] = set()
         for target_format in target_formats:
             if type(target_format) is not str:
@@ -2148,6 +2148,13 @@ class EventDispatcher:
             if topology is None or topology.generation_id != group_generation:
                 raise EventContractError("Persistent SMB topology generation is foreign or stale")
             retained_targets = {target.format_name: target for target in topology.targets}
+            if not canonical_targets and (
+                retained_targets
+                or any(name in emitter_map for name in _PERSISTENT_SMB_PROJECTION_TARGET_ORDER)
+            ):
+                raise EventContractError(
+                    "Empty SMB targets cannot omit configured projection targets"
+                )
             emitter_count = dict.__len__(emitter_map)
             target_generations: list[str] = []
             for target_format in canonical_targets:
@@ -2210,10 +2217,6 @@ class EventDispatcher:
                     f"Persistent SMB projection target {format_name!r} requires its exact type"
                 )
             configured.append(format_name)
-        if not configured:
-            raise EventContractError(
-                "Persistent SMB production requires at least one configured supported source target"
-            )
         return tuple(configured)
 
     def reserve_persistent_smb_projection_group(
@@ -18628,7 +18631,7 @@ class EventDispatcher:
             for target in targets
         ]
         base_source_timing = event.source_timing
-        planned_targets: list[_ProjectionTarget] = []
+        finalized_targets: list[_ProjectionTarget] = []
         for target in targets:
             envelope = target.envelope
             decision = target.decision
@@ -18639,7 +18642,7 @@ class EventDispatcher:
                 or decision is None
                 or decision.status == "dropped"
             ):
-                planned_targets.append(target)
+                finalized_targets.append(target)
                 continue
             planning_event = replace(
                 event,
@@ -18654,31 +18657,6 @@ class EventDispatcher:
                 projection_role=target.role.value,
                 output_end_time=self._projection_output_end(envelope),
             )
-            planned_targets.append(
-                replace(
-                    target,
-                    projected_timestamp=planned_event.timestamp,
-                    source_timing=(
-                        None
-                        if planned_event.source_timing is None
-                        else planned_event.source_timing._clone()
-                    ),
-                )
-            )
-
-        finalized_targets: list[_ProjectionTarget] = []
-        for target in planned_targets:
-            envelope = target.envelope
-            decision = target.decision
-            if (
-                envelope is None
-                or not envelope.admitted
-                or not target.topology_visible
-                or decision is None
-                or decision.status == "dropped"
-            ):
-                finalized_targets.append(target)
-                continue
             target_observations = event.network_observations
             if target.role is ProjectionRole.SENSOR:
                 sensor_identity = envelope.source.hostname
@@ -18688,12 +18666,12 @@ class EventDispatcher:
                     if observation.sensor_identity.casefold() == sensor_identity
                     and target.format_name in observation.visible_formats
                 )
-            timing_snapshot = target.source_timing
-            if timing_snapshot is None:
+            if planned_event.source_timing is None:
                 raise RuntimeError("projection timing must be frozen after source planning")
+            timing_snapshot = planned_event.source_timing._clone()
             projected_event = replace(
                 event,
-                timestamp=target.projected_timestamp or event.timestamp,
+                timestamp=planned_event.timestamp,
                 source_timing=timing_snapshot,
                 network_observations=target_observations,
             )
@@ -18702,6 +18680,7 @@ class EventDispatcher:
                 replace(
                     target,
                     envelope=envelope.with_observed_time(observed_time),
+                    projected_timestamp=planned_event.timestamp,
                     source_timing=timing_snapshot,
                     network_observations=target_observations,
                 )

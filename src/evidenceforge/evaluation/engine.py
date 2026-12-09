@@ -663,7 +663,7 @@ class EvaluationEngine:
             parser.scenario = self.scenario
             parser.output_target = self.output_target
             format_records = bounded_list()
-            format_valid = bounded_list()
+            format_valid = format_records
             for path in bounded_sorted(paths, key=lambda path: path.as_posix()):
                 logger.info("Parsing %s: %s", format_name, path.name)
                 source_instance = self._source_instance(path)
@@ -674,7 +674,13 @@ class EvaluationEngine:
                 }:
                     source_instance = path.parent.parent.name
                 parsed = bounded_list()
+                previous_line: int | None = None
+                needs_sort = False
                 for record in parser.parse_file(path):
+                    if not needs_sort:
+                        line = record.line_number or 0
+                        needs_sort = previous_line is not None and line <= previous_line
+                        previous_line = line
                     total_records += 1
                     if total_records % 10_000 == 0:
                         self._progress(
@@ -695,13 +701,21 @@ class EvaluationEngine:
                     if workspace is not None:
                         workspace.add_record(record)
                     parsed.append(record)
-                for record in bounded_sorted(
-                    parsed, key=lambda record: (record.line_number or 0, record.raw)
+                # Strictly increasing lines already have the required order and
+                # need no second spill sequence or raw record sort keys.
+                for record in (
+                    bounded_sorted(parsed, key=lambda record: (record.line_number or 0, record.raw))
+                    if needs_sort
+                    else parsed
                 ):
                     valid = validation.consume(format_name, record)
                     if valid:
                         statistics.consume(format_name, record)
-                        format_valid.append(record)
+                        if format_valid is not format_records:
+                            format_valid.append(record)
+                    elif format_valid is format_records:
+                        # Every preceding record in this format is schema-valid.
+                        format_valid = bounded_list(format_records)
                     format_records.append(record)
             records[format_name] = format_records
             valid_records[format_name] = format_valid
@@ -710,6 +724,12 @@ class EvaluationEngine:
         if workspace is not None:
             workspace.shared["parseability_scores"] = validation.scores()
             workspace.shared["valid_records"] = valid_records
+            scoring_records = valid_records if malformed else records
+            workspace.shared["host_log_profile_counts"] = (
+                scoring_records,
+                statistics.host_log_profile_counts,
+            )
+            workspace.shared["system_regularity"] = (scoring_records, statistics.system_regularity)
         self.capacity = self.capacity.model_copy(update={"parsed_records": total_records})
 
         return records, source_counts

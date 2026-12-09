@@ -931,10 +931,8 @@ class TestGenerationEngine:
     @patch("evidenceforge.generation.engine.emitter_setup.ZeekEmitter")
     @patch("evidenceforge.generation.engine.emitter_setup.SysmonEventEmitter")
     @patch("evidenceforge.generation.engine.emitter_setup.WindowsEventEmitter")
-    @patch("evidenceforge.generation.engine.emitter_setup.load_format")
     def test_initialize_creates_emitters(
         self,
-        mock_load_format,
         mock_windows,
         mock_sysmon,
         mock_zeek,
@@ -956,10 +954,6 @@ class TestGenerationEngine:
     ):
         """Engine initialization should create emitters for each format."""
         # Mock format definitions
-        mock_format_def = Mock()
-        mock_format_def.output.file_extension = ".log"
-        mock_load_format.return_value = mock_format_def
-
         minimal_scenario.environment.network = NetworkConfig.model_validate(
             {
                 "segments": [
@@ -1057,10 +1051,8 @@ class TestGenerationEngine:
     @patch("evidenceforge.generation.engine.emitter_setup.ZeekEmitter")
     @patch("evidenceforge.generation.engine.emitter_setup.WindowsEventEmitter")
     @patch("evidenceforge.generation.engine.emitter_setup.SysmonEventEmitter")
-    @patch("evidenceforge.generation.engine.emitter_setup.load_format")
     def test_initialize_resolves_time_window(
         self,
-        mock_load_format,
         mock_sysmon,
         mock_windows,
         mock_zeek,
@@ -1081,10 +1073,6 @@ class TestGenerationEngine:
         tmp_path,
     ):
         """Engine should correctly resolve time window from duration."""
-        mock_format_def = Mock()
-        mock_format_def.output.file_extension = ".log"
-        mock_load_format.return_value = mock_format_def
-
         engine = GenerationEngine(minimal_scenario, tmp_path)
         engine._initialize()
 
@@ -1108,10 +1096,8 @@ class TestGenerationEngine:
     @patch("evidenceforge.generation.engine.emitter_setup.ZeekEmitter")
     @patch("evidenceforge.generation.engine.emitter_setup.WindowsEventEmitter")
     @patch("evidenceforge.generation.engine.emitter_setup.SysmonEventEmitter")
-    @patch("evidenceforge.generation.engine.emitter_setup.load_format")
     def test_initialize_creates_output_directory(
         self,
-        mock_load_format,
         mock_sysmon,
         mock_windows,
         mock_zeek,
@@ -1132,10 +1118,6 @@ class TestGenerationEngine:
         tmp_path,
     ):
         """Engine should create output directory if it doesn't exist."""
-        mock_format_def = Mock()
-        mock_format_def.output.file_extension = ".log"
-        mock_load_format.return_value = mock_format_def
-
         output_dir = tmp_path / "nonexistent"
         engine = GenerationEngine(minimal_scenario, output_dir)
         engine._initialize()
@@ -1158,10 +1140,8 @@ class TestGenerationEngine:
     @patch("evidenceforge.generation.engine.emitter_setup.ZeekEmitter")
     @patch("evidenceforge.generation.engine.emitter_setup.WindowsEventEmitter")
     @patch("evidenceforge.generation.engine.emitter_setup.SysmonEventEmitter")
-    @patch("evidenceforge.generation.engine.emitter_setup.load_format")
     def test_initialize_sets_state_manager_time(
         self,
-        mock_load_format,
         mock_sysmon,
         mock_windows,
         mock_zeek,
@@ -1182,10 +1162,6 @@ class TestGenerationEngine:
         tmp_path,
     ):
         """Engine should set StateManager initial time to warm-up start."""
-        mock_format_def = Mock()
-        mock_format_def.output.file_extension = ".log"
-        mock_load_format.return_value = mock_format_def
-
         engine = GenerationEngine(minimal_scenario, tmp_path)
         engine._initialize()
 
@@ -1208,10 +1184,8 @@ class TestGenerationEngine:
     @patch("evidenceforge.generation.engine.emitter_setup.ZeekEmitter")
     @patch("evidenceforge.generation.engine.emitter_setup.WindowsEventEmitter")
     @patch("evidenceforge.generation.engine.emitter_setup.SysmonEventEmitter")
-    @patch("evidenceforge.generation.engine.emitter_setup.load_format")
     def test_warmup_snaps_to_whole_hours(
         self,
-        mock_load_format,
         mock_sysmon,
         mock_windows,
         mock_zeek,
@@ -1231,10 +1205,6 @@ class TestGenerationEngine:
         tmp_path,
     ):
         """Sub-hour warmup values snap up to whole hours to prevent overlap."""
-        mock_format_def = Mock()
-        mock_format_def.output.file_extension = ".log"
-        mock_load_format.return_value = mock_format_def
-
         scenario = Scenario(
             version="1.0",
             name="test-warmup-snap",
@@ -1396,10 +1366,8 @@ class TestGenerationEngine:
     @patch("evidenceforge.generation.engine.emitter_setup.ZeekEmitter")
     @patch("evidenceforge.generation.engine.emitter_setup.WindowsEventEmitter")
     @patch("evidenceforge.generation.engine.emitter_setup.SysmonEventEmitter")
-    @patch("evidenceforge.generation.engine.emitter_setup.load_format")
     def test_generate_baseline_filters_enabled_users(
         self,
-        mock_load_format,
         mock_sysmon,
         mock_windows,
         mock_zeek,
@@ -1430,10 +1398,6 @@ class TestGenerationEngine:
             )
         )
 
-        mock_format_def = Mock()
-        mock_format_def.output.file_extension = ".log"
-        mock_load_format.return_value = mock_format_def
-
         mock_activity_instance = Mock()
         mock_activity_instance.get_baseline_pattern.return_value = []
         mock_activity_gen.side_effect = _mock_activity_generator_factory(mock_activity_instance)
@@ -1462,10 +1426,8 @@ class TestGenerationEngine:
     @patch("evidenceforge.generation.engine.emitter_setup.ZeekEmitter")
     @patch("evidenceforge.generation.engine.emitter_setup.WindowsEventEmitter")
     @patch("evidenceforge.generation.engine.emitter_setup.SysmonEventEmitter")
-    @patch("evidenceforge.generation.engine.emitter_setup.load_format")
     def test_generate_baseline_hour_by_hour(
         self,
-        mock_load_format,
         mock_sysmon,
         mock_windows,
         mock_zeek,
@@ -1486,10 +1448,6 @@ class TestGenerationEngine:
         tmp_path,
     ):
         """Baseline generation should iterate hour-by-hour."""
-        mock_format_def = Mock()
-        mock_format_def.output.file_extension = ".log"
-        mock_load_format.return_value = mock_format_def
-
         mock_activity_instance = Mock()
         mock_activity_instance.get_baseline_pattern.return_value = []
         mock_activity_gen.side_effect = _mock_activity_generator_factory(mock_activity_instance)
@@ -1567,10 +1525,8 @@ class TestGenerationEngine:
     @patch("evidenceforge.generation.engine.emitter_setup.ZeekEmitter")
     @patch("evidenceforge.generation.engine.emitter_setup.WindowsEventEmitter")
     @patch("evidenceforge.generation.engine.emitter_setup.SysmonEventEmitter")
-    @patch("evidenceforge.generation.engine.emitter_setup.load_format")
     def test_execute_storyline_tracks_malicious_events(
         self,
-        mock_load_format,
         mock_sysmon,
         mock_windows,
         mock_zeek,
@@ -1592,10 +1548,6 @@ class TestGenerationEngine:
         tmp_path,
     ):
         """Storyline execution should track malicious events."""
-        mock_format_def = Mock()
-        mock_format_def.output.file_extension = ".log"
-        mock_load_format.return_value = mock_format_def
-
         mock_activity_instance = Mock()
         mock_activity_instance.get_baseline_pattern.return_value = []
         mock_activity_instance.generate_process.return_value = 1234
@@ -1628,10 +1580,8 @@ class TestGenerationEngine:
     @patch("evidenceforge.generation.engine.emitter_setup.ZeekEmitter")
     @patch("evidenceforge.generation.engine.emitter_setup.WindowsEventEmitter")
     @patch("evidenceforge.generation.engine.emitter_setup.SysmonEventEmitter")
-    @patch("evidenceforge.generation.engine.emitter_setup.load_format")
     def test_generate_calls_ground_truth_when_malicious_events(
         self,
-        mock_load_format,
         mock_sysmon,
         mock_windows,
         mock_zeek,
@@ -1653,10 +1603,6 @@ class TestGenerationEngine:
         tmp_path,
     ):
         """Should generate ground truth when malicious events exist."""
-        mock_format_def = Mock()
-        mock_format_def.output.file_extension = ".log"
-        mock_load_format.return_value = mock_format_def
-
         mock_activity_instance = Mock()
         mock_activity_instance.get_baseline_pattern.return_value = []
         mock_activity_instance.generate_process.return_value = 1234
@@ -1690,10 +1636,8 @@ class TestGenerationEngine:
     @patch("evidenceforge.generation.engine.emitter_setup.ZeekEmitter")
     @patch("evidenceforge.generation.engine.emitter_setup.WindowsEventEmitter")
     @patch("evidenceforge.generation.engine.emitter_setup.SysmonEventEmitter")
-    @patch("evidenceforge.generation.engine.emitter_setup.load_format")
     def test_generate_calls_ground_truth_without_malicious_events(
         self,
-        mock_load_format,
         mock_sysmon,
         mock_windows,
         mock_zeek,
@@ -1715,10 +1659,6 @@ class TestGenerationEngine:
         tmp_path,
     ):
         """Baseline-only scenarios should still generate the matched report set."""
-        mock_format_def = Mock()
-        mock_format_def.output.file_extension = ".log"
-        mock_load_format.return_value = mock_format_def
-
         mock_activity_instance = Mock()
         mock_activity_instance.get_baseline_pattern.return_value = []
         mock_activity_gen.side_effect = _mock_activity_generator_factory(mock_activity_instance)
@@ -1753,10 +1693,8 @@ class TestGenerationEngine:
     @patch("evidenceforge.generation.engine.emitter_setup.ZeekEmitter")
     @patch("evidenceforge.generation.engine.emitter_setup.WindowsEventEmitter")
     @patch("evidenceforge.generation.engine.emitter_setup.SysmonEventEmitter")
-    @patch("evidenceforge.generation.engine.emitter_setup.load_format")
     def test_generate_baseline_only_writes_ground_truth_and_manifest(
         self,
-        mock_load_format,
         mock_sysmon,
         mock_windows,
         mock_zeek,
@@ -1777,10 +1715,6 @@ class TestGenerationEngine:
         tmp_path,
     ):
         """A successful baseline-only generation writes the complete report set."""
-        mock_format_def = Mock()
-        mock_format_def.output.file_extension = ".log"
-        mock_load_format.return_value = mock_format_def
-
         mock_activity_instance = Mock()
         mock_activity_instance.get_baseline_pattern.return_value = []
         mock_activity_gen.side_effect = _mock_activity_generator_factory(mock_activity_instance)
@@ -1846,10 +1780,8 @@ class TestGenerationEngine:
     @patch("evidenceforge.generation.engine.emitter_setup.ZeekEmitter")
     @patch("evidenceforge.generation.engine.emitter_setup.WindowsEventEmitter")
     @patch("evidenceforge.generation.engine.emitter_setup.SysmonEventEmitter")
-    @patch("evidenceforge.generation.engine.emitter_setup.load_format")
     def test_finalize_closes_emitters(
         self,
-        mock_load_format,
         mock_sysmon,
         mock_windows,
         mock_zeek,
@@ -1870,10 +1802,6 @@ class TestGenerationEngine:
         tmp_path,
     ):
         """Finalize should close all emitters."""
-        mock_format_def = Mock()
-        mock_format_def.output.file_extension = ".log"
-        mock_load_format.return_value = mock_format_def
-
         mock_windows_instance = Mock()
         mock_zeek_instance = Mock()
         mock_windows.return_value = mock_windows_instance
@@ -1903,10 +1831,8 @@ class TestGenerationEngine:
     @patch("evidenceforge.generation.engine.emitter_setup.ZeekEmitter")
     @patch("evidenceforge.generation.engine.emitter_setup.WindowsEventEmitter")
     @patch("evidenceforge.generation.engine.emitter_setup.SysmonEventEmitter")
-    @patch("evidenceforge.generation.engine.emitter_setup.load_format")
     def test_progress_callback_invoked(
         self,
-        mock_load_format,
         mock_sysmon,
         mock_windows,
         mock_zeek,
@@ -1927,10 +1853,6 @@ class TestGenerationEngine:
         tmp_path,
     ):
         """Progress callback should be invoked during generation."""
-        mock_format_def = Mock()
-        mock_format_def.output.file_extension = ".log"
-        mock_load_format.return_value = mock_format_def
-
         mock_activity_instance = Mock()
         mock_activity_instance.get_baseline_pattern.return_value = []
         mock_activity_gen.side_effect = _mock_activity_generator_factory(mock_activity_instance)
@@ -1965,10 +1887,8 @@ class TestGenerationEngine:
     @patch("evidenceforge.generation.engine.emitter_setup.ZeekEmitter")
     @patch("evidenceforge.generation.engine.emitter_setup.WindowsEventEmitter")
     @patch("evidenceforge.generation.engine.emitter_setup.SysmonEventEmitter")
-    @patch("evidenceforge.generation.engine.emitter_setup.load_format")
     def test_progress_callback_not_required(
         self,
-        mock_load_format,
         mock_sysmon,
         mock_windows,
         mock_zeek,
@@ -1989,10 +1909,6 @@ class TestGenerationEngine:
         tmp_path,
     ):
         """Generation should work without progress callback."""
-        mock_format_def = Mock()
-        mock_format_def.output.file_extension = ".log"
-        mock_load_format.return_value = mock_format_def
-
         mock_activity_instance = Mock()
         mock_activity_instance.get_baseline_pattern.return_value = []
         mock_activity_gen.side_effect = _mock_activity_generator_factory(mock_activity_instance)
@@ -2019,10 +1935,8 @@ class TestGenerationEngine:
     @patch("evidenceforge.generation.engine.emitter_setup.ZeekEmitter")
     @patch("evidenceforge.generation.engine.emitter_setup.WindowsEventEmitter")
     @patch("evidenceforge.generation.engine.emitter_setup.SysmonEventEmitter")
-    @patch("evidenceforge.generation.engine.emitter_setup.load_format")
     def test_execute_storyline_event_logon_type(
         self,
-        mock_load_format,
         mock_sysmon,
         mock_windows,
         mock_zeek,
@@ -2043,10 +1957,6 @@ class TestGenerationEngine:
         tmp_path,
     ):
         """Storyline logon events should use network logon type."""
-        mock_format_def = Mock()
-        mock_format_def.output.file_extension = ".log"
-        mock_load_format.return_value = mock_format_def
-
         mock_activity_instance = Mock()
         mock_activity_instance.generate_logon.return_value = "0x12345"
         mock_activity_gen.side_effect = _mock_activity_generator_factory(mock_activity_instance)
@@ -2082,10 +1992,8 @@ class TestGenerationEngine:
     @patch("evidenceforge.generation.engine.emitter_setup.ZeekEmitter")
     @patch("evidenceforge.generation.engine.emitter_setup.WindowsEventEmitter")
     @patch("evidenceforge.generation.engine.emitter_setup.SysmonEventEmitter")
-    @patch("evidenceforge.generation.engine.emitter_setup.load_format")
     def test_execute_storyline_event_connection_validation(
         self,
-        mock_load_format,
         mock_sysmon,
         mock_windows,
         mock_zeek,
@@ -2106,10 +2014,6 @@ class TestGenerationEngine:
         tmp_path,
     ):
         """Storyline connections should validate dst_ip != src_ip."""
-        mock_format_def = Mock()
-        mock_format_def.output.file_extension = ".log"
-        mock_load_format.return_value = mock_format_def
-
         mock_activity_instance = Mock()
         mock_activity_instance.generate_connection.return_value = "UID123"
         mock_activity_instance.generate_logon.return_value = "0x12345"
@@ -2153,10 +2057,8 @@ class TestGenerationEngine:
     @patch("evidenceforge.generation.engine.emitter_setup.ZeekEmitter")
     @patch("evidenceforge.generation.engine.emitter_setup.WindowsEventEmitter")
     @patch("evidenceforge.generation.engine.emitter_setup.SysmonEventEmitter")
-    @patch("evidenceforge.generation.engine.emitter_setup.load_format")
     def test_generate_user_activity_uses_primary_system(
         self,
-        mock_load_format,
         mock_sysmon,
         mock_windows,
         mock_zeek,
@@ -2177,10 +2079,6 @@ class TestGenerationEngine:
         tmp_path,
     ):
         """User activity should prefer primary_system if set."""
-        mock_format_def = Mock()
-        mock_format_def.output.file_extension = ".log"
-        mock_load_format.return_value = mock_format_def
-
         mock_activity_instance = Mock()
         mock_activity_instance.get_baseline_pattern.return_value = [("logon", 1.0)]
         mock_activity_instance.execute_baseline_activity.return_value = None
@@ -2224,10 +2122,8 @@ class TestGenerationEngine:
     @patch("evidenceforge.generation.engine.emitter_setup.ZeekEmitter")
     @patch("evidenceforge.generation.engine.emitter_setup.WindowsEventEmitter")
     @patch("evidenceforge.generation.engine.emitter_setup.SysmonEventEmitter")
-    @patch("evidenceforge.generation.engine.emitter_setup.load_format")
     def test_execute_storyline_skips_missing_actor(
         self,
-        mock_load_format,
         mock_sysmon,
         mock_windows,
         mock_zeek,
@@ -2248,10 +2144,6 @@ class TestGenerationEngine:
         tmp_path,
     ):
         """Storyline should skip events with missing actor."""
-        mock_format_def = Mock()
-        mock_format_def.output.file_extension = ".log"
-        mock_load_format.return_value = mock_format_def
-
         mock_activity_instance = Mock()
         mock_activity_gen.side_effect = _mock_activity_generator_factory(mock_activity_instance)
 

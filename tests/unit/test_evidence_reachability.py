@@ -54,20 +54,91 @@ def test_persistent_smb_runtime_targets_derive_from_the_reachability_contract() 
 def test_persistent_windows_smb_without_projection_is_a_validation_error(
     scenarios_dir: Path,
 ) -> None:
-    """A guaranteed persistent-SMB runtime failure is rejected before generation."""
+    """An author can require an observable SMB session for an exercise."""
 
     scenario = _smb_scenario(scenarios_dir, "windows_event_sysmon")
 
     issue = next(
         issue
         for issue in ScenarioValidator(scenario).validate()
-        if "persistent Windows SMB activity" in issue.message
+        if "required SMB evidence" in issue.message
     )
 
     assert issue.severity == "error"
-    assert issue.field_path == "output.logs"
+    assert issue.field_path == "storyline.0.events.0.require_evidence"
     assert "Potentially observable source formats: windows_event_sysmon" in issue.message
-    assert "windows, ecar, or applicable Zeek" in issue.suggestion
+    assert "endpoint or Zeek" in issue.suggestion
+
+
+@pytest.mark.parametrize("authored", [False, True])
+def test_unobserved_smb_can_be_simulated(scenarios_dir: Path, authored: bool) -> None:
+    data = load_yaml(scenarios_dir / "windows-smb-evidence-reachability.yaml")
+    data["output"]["logs"] = [{"format": "windows_event_sysmon"}]
+    if authored:
+        del data["storyline"][0]["events"][0]["require_evidence"]
+    else:
+        del data["storyline"]
+    assert not analyze_evidence_reachability(Scenario.model_validate(data))
+
+
+def test_unrelated_host_cannot_supply_required_smb_evidence(scenarios_dir: Path) -> None:
+    data = load_yaml(scenarios_dir / "windows-smb-evidence-reachability.yaml")
+    data["output"]["logs"] = [{"format": "ecar"}]
+    data["environment"]["systems"].append(
+        {"hostname": "WS-02", "ip": "10.0.10.11", "type": "workstation", "os": "Windows 11"}
+    )
+    data["environment"]["observation_overrides"] = [
+        {"source_instance": f"ecar:{host}", "enabled": False} for host in ("ws-01", "fs-01")
+    ]
+    findings = analyze_evidence_reachability(Scenario.model_validate(data))
+    assert [finding.behavior_id for finding in findings] == ["authored_smb_evidence"]
+
+
+@pytest.mark.parametrize(
+    "capabilities,reachable",
+    [
+        (["network", "source_endpoint"], True),
+        (["network", "destination_endpoint"], False),
+        (["process"], False),
+    ],
+)
+def test_required_smb_evidence_respects_client_projection_role(
+    scenarios_dir: Path,
+    capabilities: list[str],
+    reachable: bool,
+) -> None:
+    data = load_yaml(scenarios_dir / "windows-smb-evidence-reachability.yaml")
+    data["output"]["logs"] = [{"format": "ecar"}]
+    data["environment"]["observation_overrides"] = [
+        {"source_instance": "ecar:ws-01", "capabilities": capabilities},
+        {"source_instance": "ecar:fs-01", "enabled": False},
+    ]
+    findings = analyze_evidence_reachability(Scenario.model_validate(data))
+    assert (not findings) is reachable
+
+
+def test_unrouted_sensor_cannot_supply_required_smb_evidence(scenarios_dir: Path) -> None:
+    data = load_yaml(scenarios_dir / "windows-smb-evidence-reachability.yaml")
+    data["output"]["logs"] = [{"format": "zeek_conn"}]
+    network = data["environment"]["network"]
+    network["segments"].append(
+        {
+            "name": "other",
+            "cidr": "192.168.0.0/24",
+            "exposure": "internal",
+            "systems": [],
+        }
+    )
+    network["sensors"] = [
+        {
+            "type": "network",
+            "name": "remote-tap",
+            "monitoring_segments": ["other"],
+            "log_formats": ["zeek_conn"],
+        }
+    ]
+    findings = analyze_evidence_reachability(Scenario.model_validate(data))
+    assert [finding.behavior_id for finding in findings] == ["authored_smb_evidence"]
 
 
 @pytest.mark.parametrize("source_format", ["windows_event_security", "ecar", "zeek_conn"])
@@ -94,12 +165,12 @@ def test_persistent_windows_smb_accepts_each_supported_projection_family(
 
     findings = analyze_evidence_reachability(scenario)
 
-    assert not any(finding.behavior_id == "persistent_windows_smb" for finding in findings)
+    assert not any(finding.behavior_id == "authored_smb_evidence" for finding in findings)
 
 
-def test_authored_unobservable_process_is_a_nonblocking_warning(scenarios_dir: Path) -> None:
-    """Valid but wholly invisible authored behavior remains an intentional author choice."""
-
+def test_network_only_export_does_not_request_authored_process_evidence(
+    scenarios_dir: Path,
+) -> None:
     data = load_yaml(scenarios_dir / "minimal.yaml")
     data["output"]["logs"] = [{"format": "zeek_conn"}]
     data["storyline"] = [
@@ -120,15 +191,10 @@ def test_authored_unobservable_process_is_a_nonblocking_warning(scenarios_dir: P
     ]
     scenario = Scenario.model_validate(data)
 
-    finding = next(
-        finding
+    assert not any(
+        finding.behavior_id == "authored_process"
         for finding in analyze_evidence_reachability(scenario)
-        if finding.behavior_id == "authored_process"
     )
-
-    assert finding.severity == "warning"
-    assert finding.field_path == "storyline.0.events.0"
-    assert "no possible evidence projection" in finding.message
 
 
 @pytest.mark.parametrize("missingness, expected_warning", [(0.5, False), (1.0, True)])

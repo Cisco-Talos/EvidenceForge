@@ -74,6 +74,7 @@ scenario. That historical report is retained. The reviewed replacement,
 `tests/fixtures/eval/reference-example-validation-fixes.json`, records the intentional
 applicability, anomaly-population and unmeasured-timing corrections described in the
 [example validation worklog](worklog/2026-11-16-example-validation-fixes.md).
+The [pivot and host inventory changes](worklog/2026-12-08-studio-validation-runtime.md#process-account-pivots-and-host-inventory) update that report for source-qualified links and grouped Windows collection.
 Tests compare both memory and forced-spill paths against the replacement report, excluding
 only `evaluated_at` and resource diagnostics.
 

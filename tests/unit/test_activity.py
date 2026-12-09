@@ -4618,6 +4618,41 @@ class TestActivityGenerator:
         )
         assert unlock_logon.auth.source_ip == "-"
 
+    def test_workstation_unlock_skips_if_required_gap_crosses_planned_logoff(
+        self,
+        activity_gen: ActivityGenerator,
+        test_user: User,
+        test_system: System,
+        state_manager: StateManager,
+        mock_emitters: dict[str, Mock],
+    ) -> None:
+        lock_time = datetime(2024, 1, 15, 10, 0, 0, tzinfo=UTC)
+        logon_id = "0x4f2a1b"
+        state_manager.register_session(
+            logon_id=logon_id,
+            username=test_user.username,
+            system=test_system.hostname,
+            logon_type=2,
+            source_ip="-",
+            start_time=lock_time - timedelta(minutes=5),
+        )
+        state_manager.plan_session_end(
+            logon_id,
+            SessionEndPlan(canonical_end=lock_time + timedelta(minutes=1), authority="generated"),
+        )
+        activity_gen.generate_workstation_lock(test_user, test_system, lock_time, logon_id)
+        activity_gen.generate_workstation_unlock(
+            test_user, test_system, lock_time + timedelta(seconds=1), logon_id
+        )
+
+        security = mock_emitters["windows_event_security"]
+        assert [call.args[0].event_type for call in security.emit.call_args_list] == [
+            "workstation_locked"
+        ]
+        assert activity_gen._workstation_logon_locked_at(
+            test_system, test_user.username, logon_id, lock_time + timedelta(seconds=1)
+        )
+
     def test_locked_workstation_session_does_not_own_foreground_process_activity(
         self, activity_gen, test_user, test_system, state_manager
     ):

@@ -419,11 +419,15 @@ def test_anomaly_hours_use_the_observed_hosts_timezone(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     from evidenceforge.evaluation import anomaly
-    from evidenceforge.models.scenario import Timezone
+    from evidenceforge.models.scenario import Persona, Timezone
 
     scenario = _scenario(tmp_path, [])
     scenario.environment.timezone = Timezone(default="UTC", systems={"WS01": "Asia/Tokyo"})
-    monkeypatch.setattr(anomaly, "_build_persona_hours", lambda _: {"alice": list(range(9, 18))})
+    monkeypatch.setattr(
+        anomaly,
+        "_build_persona_hours",
+        lambda _: {"alice": Persona(name="day", description="Day staff")},
+    )
     row = ParsedRecord(
         source_format="windows_event_sysmon",
         source_host="ws01.example.org",
