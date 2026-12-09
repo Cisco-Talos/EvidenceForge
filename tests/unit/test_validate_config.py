@@ -2787,7 +2787,7 @@ class TestValidateConfig:
                     random.Random(5),
                     positional_value=123456,
                     system_services=["sshd", "nginx"],
-                    values={"dns_server": "10.10.2.10"},
+                    values={"dns_server": "10.10.2.10", "relay_target": "relay.example.test:6514"},
                 )
                 assert "{" not in rendered
                 assert "}" not in rendered
