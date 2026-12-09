@@ -1,7 +1,7 @@
 schema_version: '1.0'
-current_revision: 651
+current_revision: 652
 history_start_revision: 1
-behavior_surface_sha256: 23a8d980078a646225c615faca3802f8466ff60db2be4d7055aa6289919fa3c6
+behavior_surface_sha256: c90f982a21c7ec84ed775d2e2c8465f1b26b3821c2e88248790fc62f42434259
 changes:
 - revision: 1
   id: initial-generation-behavior-contract
@@ -7455,3 +7455,13 @@ changes:
   formats: []
   summary: Record an explicit no-op when an authored content projection reports it was not
     emitted. Keep unexpected unexecuted intents as generation errors.
+- revision: 652
+  id: keep-workstation-unlock-inside-session
+  impact: localized
+  domains:
+  - workstation-session-lifecycle
+  formats:
+  - ecar
+  - windows_event_security
+  summary: Skip both unlock records when required reauthentication spacing would put the
+    unlock at or after the planned activity deadline. Leave the existing lock state intact.

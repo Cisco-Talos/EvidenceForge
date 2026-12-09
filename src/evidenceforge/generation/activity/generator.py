@@ -31682,7 +31682,6 @@ class ActivityGenerator:
         if lock_time is not None:
             min_reauth_time = lock_time + timedelta(seconds=min_unlock_gap_seconds())
             reauth_not_before = max(reauth_not_before, min_reauth_time)
-            self._last_workstation_lock_time.pop(lock_key, None)
         timing_graph = TemporalConstraintGraph()
         timing_graph.add_node(
             "reauth",
@@ -31694,10 +31693,12 @@ class ActivityGenerator:
         resolved_times = timing_graph.resolve()
         reauth_time = resolved_times["reauth"]
         unlock_time = resolved_times["unlock"]
+        if not _session_active_for_activity(session, unlock_time):
+            return
+        if lock_time is not None:
+            lock_times.pop(lock_key, None)
 
-        session = self.state_manager.get_session(logon_id)
-        if session is not None:
-            session.last_activity_time = unlock_time
+        session.last_activity_time = unlock_time
         # Unlock is a re-authentication: Windows records the Type 7 4624 before
         # the workstation-unlocked audit event for the same terminal session.
         self.generate_logon(
