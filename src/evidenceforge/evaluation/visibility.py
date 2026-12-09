@@ -62,7 +62,13 @@ def _has_web_service(system: System) -> bool:
 class VisibilityModel:
     """Maps systems to expected log formats based on OS and network topology."""
 
-    def __init__(self, scenario: Scenario, enabled_formats: set[str]):
+    def __init__(self, scenario: Scenario, enabled_formats: set[str] | None = None):
+        selections = (
+            enabled_formats
+            if enabled_formats is not None
+            else (item["format"] for item in scenario.output.logs)
+        )
+        enabled_formats = set(DEFAULT_SOURCE_CATALOG.expand(selections))
         self._enabled = enabled_formats
         self._systems = {s.hostname: s for s in scenario.environment.systems}
         self._os_map: dict[str, str] = {}
@@ -285,6 +291,10 @@ class VisibilityModel:
                 groups.append(("ntp", ntp_formats))
 
         return groups
+
+    def resolve_endpoint_ip(self, address: str) -> str:
+        """Return the modeled endpoint address behind a static translation."""
+        return self._network_engine.resolve_endpoint_ip(address)
 
     def get_network_formats(self, src_ip: str, dst_ip: str) -> set[str]:
         """Get network log formats that should observe a connection."""

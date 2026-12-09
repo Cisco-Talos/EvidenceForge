@@ -45,7 +45,12 @@ from datetime import UTC, datetime, timedelta
 from typing import Any, ClassVar
 from urllib.parse import urlsplit
 
-from evidenceforge.evaluation._shared import _condition_matches, _extract_hostname, _normalize_ts
+from evidenceforge.evaluation._shared import (
+    NATIVE_HOST_FIELDS,
+    _condition_matches,
+    _extract_hostname,
+    _normalize_ts,
+)
 from evidenceforge.evaluation.context import EvaluationContext
 from evidenceforge.evaluation.dimensions import (
     DimensionScorer,
@@ -56,6 +61,11 @@ from evidenceforge.evaluation.dimensions import (
 from evidenceforge.evaluation.indexes import HostTimeIndex
 from evidenceforge.evaluation.models import PillarScore, SubScore
 from evidenceforge.evaluation.parsers import ParsedRecord, RecordCorpus
+from evidenceforge.evaluation.pivot_fields import (
+    PROCESS_ACCOUNT_PIVOTS,
+    PivotFields,
+    pivot_namespace,
+)
 from evidenceforge.evaluation.rules import load_rules_file
 from evidenceforge.evaluation.storage import (
     PayloadSearch,
@@ -75,11 +85,13 @@ from evidenceforge.evaluation.storyline import (
     resolve_storyline,
 )
 from evidenceforge.evaluation.visibility import VisibilityModel
+from evidenceforge.events.evidence_projection import candidate_formats, source_event_contracts
 from evidenceforge.events.observation import source_family_for_format
 from evidenceforge.events.observation_manifest import (
     ObservationManifestEvent,
     observation_manifest_matches_scenario,
 )
+from evidenceforge.events.source_catalog import DEFAULT_SOURCE_CATALOG
 from evidenceforge.generation.intent_ledger import AuthoredIntentLedger
 from evidenceforge.models.scenario import Scenario
 from evidenceforge.utils.time import parse_duration
@@ -191,6 +203,8 @@ class CausalityScorer(DimensionScorer):
         storyline = scenario.storyline or []
         resolved: list[ResolvedEvent] = []
 
+        self._visibility = VisibilityModel(scenario)
+
         if storyline:
             resolved = resolve_storyline(storyline, scenario)
             # Anchor spillage / adversarial_payload events to the actual emitted time
@@ -279,7 +293,6 @@ class CausalityScorer(DimensionScorer):
             self._initialize_pivot_identity(scenario)
             host_time_index = {}
 
-        enabled = {log_spec["format"] for log_spec in scenario.output.logs if "format" in log_spec}
         self._canonical_agreement = None
         if context.ground_truth is not None and context.ground_truth.schema_version == 5:
             from evidenceforge.evaluation.pillars.ground_truth import prepare_ground_truth_agreement
@@ -303,7 +316,7 @@ class CausalityScorer(DimensionScorer):
                         )
                     ).values()
                 )
-        vis = VisibilityModel(scenario, enabled)
+        vis = self._visibility
 
         progress("sub_score_start", {"name": "Causal Ordering", "step": 1, "total": 8})
         s1 = self._score_causal_ordering(records, scenario)
@@ -318,7 +331,7 @@ class CausalityScorer(DimensionScorer):
         progress("sub_score_done", {"name": "Indicator Accuracy", "score": s3.score})
 
         progress("sub_score_start", {"name": "Pivot Linkability", "step": 4, "total": 8})
-        s4 = self._score_pivot_linkability(resolved, context)
+        s4 = self._score_pivot_linkability(resolved, context, scenario)
         progress("sub_score_done", {"name": "Pivot Linkability", "score": s4.score})
 
         progress("sub_score_start", {"name": "Temporal Integrity", "step": 5, "total": 8})
@@ -1052,6 +1065,26 @@ class CausalityScorer(DimensionScorer):
         event_type: str,
     ) -> bool:
         f = record.fields
+        if format_name == "web_access" and event_type in {"connection", "beacon", "web_scan"}:
+            detail = event.details
+            dst = detail.get("dst_ip")
+            if (
+                detail.get("action") == "deny"
+                or not dst
+                or not (event_type == "web_scan" or detail.get("service") in {"http", "https"})
+            ):
+                return False
+            server = event.system if dst == event.system_ip else None
+            if getattr(self, "_visibility", None) is not None:
+                server = self._pivot_ip_hosts.get(self._visibility.resolve_endpoint_ip(dst), server)
+            return bool(
+                server
+                and self._host_matches(record.source_host, server)
+                and f.get("client_ip") == (detail.get("source_ip") or event.system_ip)
+                and (not detail.get("method") or f.get("method") == detail["method"])
+                and (not detail.get("uri") or f.get("path") == detail["uri"])
+                and (event_type != "web_scan" or self._web_scan_profile_matches(f, event))
+            )
         if event_type == "logon":
             if format_name == "windows_event_security":
                 return (
@@ -1091,15 +1124,12 @@ class CausalityScorer(DimensionScorer):
                 )
             if format_name == "macos_endpoint_security":
                 return self._macos_native_process_trace_matches(record, event, event_type)
-            if format_name == "windows_event_security":
+            if format_name in {"windows_event_security", "windows_event_sysmon"}:
+                route = PROCESS_ACCOUNT_PIVOTS[format_name]
                 return (
-                    f.get("EventID") == 4688
+                    self._user_matches(route.account(f), event.actor)
                     and self._host_matches(f.get("Computer"), event.system)
                     and self._process_detail_matches(f, event)
-                    and (
-                        self._user_matches(f.get("SubjectUserName"), event.actor)
-                        or self._user_matches(f.get("TargetUserName"), event.actor)
-                    )
                 )
             if format_name in {"bash_history", "zsh_history"}:
                 return (
@@ -1368,7 +1398,7 @@ class CausalityScorer(DimensionScorer):
                     return (
                         f.get("id.resp_h") == expected_dst and f.get("id.resp_p") == expected_port
                     )
-                if format_name in ("proxy_access", "web_access", "zeek_http"):
+                if format_name in ("proxy_access", "zeek_http"):
                     if not self._beacon_source_matches(f, event):
                         return False
                     return self._beacon_dst_matches(f, expected_dst) or self._beacon_dst_matches(
@@ -1388,13 +1418,6 @@ class CausalityScorer(DimensionScorer):
             expected_dst = event.details.get("dst_ip", "")
             expected_port = event.details.get("dst_port")
             expected_src = event.details.get("source_ip")
-            if format_name == "web_access":
-                source_ok = not expected_src or f.get("client_ip") == expected_src
-                return (
-                    source_ok
-                    and self._host_matches(record.source_host, event.system)
-                    and self._web_scan_profile_matches(f, event)
-                )
             if format_name == "zeek_http":
                 source_ok = not expected_src or f.get("id.orig_h") == expected_src
                 return (
@@ -2104,6 +2127,7 @@ class CausalityScorer(DimensionScorer):
             return True
         record_image = str(
             fields.get("NewProcessName")
+            or fields.get("Image")
             or fields.get("SourceImage")
             or fields.get("image_path")
             or fields.get("process_name")
@@ -3117,6 +3141,7 @@ class CausalityScorer(DimensionScorer):
         self,
         resolved: list[ResolvedEvent],
         context: EvaluationContext,
+        scenario: Scenario,
     ) -> SubScore:
         if len(resolved) < 2:
             return SubScore(
@@ -3133,12 +3158,35 @@ class CausalityScorer(DimensionScorer):
             if event.traces or not self._event_observation_exempt(event, context)
         ]
         excluded = len(resolved) - len(expected_visible)
-        expected_by_event = {
-            event.index: self._expected_indicator_values(event) for event in expected_visible
+        authored = {
+            event.storyline_id: self._expected_indicator_values(event) for event in expected_visible
         }
+        fields = context.ground_truth_agreement.get("pivot_fields")
+        if fields is None:
+            fields = self._legacy_pivot_fields(expected_visible, scenario, self._visibility)
+
+        expected_by_event: dict[str, dict[str, set[str]]] = defaultdict(lambda: defaultdict(set))
+        observed: dict[str, set[str]] = defaultdict(set)
+        for (step, host, fmt, field, value), witnessed in fields.items():
+            if step not in authored:
+                continue
+            namespace = pivot_namespace(fmt, field)
+            if namespace is None:
+                continue
+            if namespace == "answer":
+                namespace = "ip" if self._normalize_pivot_ip(value) else "domain"
+            indicators: set[str] = set()
+            if namespace == "user":
+                self._add_expected_actor(indicators, value, host)
+            else:
+                self._add_pivot_value(indicators, namespace, value)
+            for indicator in indicators & authored[step]:
+                expected_by_event[step][indicator].add(f"{fmt}.{field}")
+                if witnessed:
+                    observed[step].add(indicator)
         events_by_indicator: dict[str, list[ResolvedEvent]] = defaultdict(list)
         for event in expected_visible:
-            for indicator in expected_by_event[event.index]:
+            for indicator in expected_by_event[event.storyline_id]:
                 events_by_indicator[indicator].append(event)
         edges: dict[tuple[int, int], set[str]] = defaultdict(set)
         for indicator, events in events_by_indicator.items():
@@ -3153,15 +3201,18 @@ class CausalityScorer(DimensionScorer):
         for (first_index, second_index), indicators in sorted(edges.items()):
             a, b = by_index[first_index], by_index[second_index]
             total_pairs += 1
-            observed_a = self._observed_indicator_values(a)
-            observed_b = self._observed_indicator_values(b)
+            observed_a = observed[a.storyline_id]
+            observed_b = observed[b.storyline_id]
             pair_linkable = bool(indicators & observed_a & observed_b)
             if pair_linkable:
                 linkable += 1
             elif len(failures) < 10:
+                indicator = min(indicators)
+                first_fields = ", ".join(sorted(expected_by_event[a.storyline_id][indicator]))
+                second_fields = ", ".join(sorted(expected_by_event[b.storyline_id][indicator]))
                 failures.append(
-                    f"Events {first_index}→{second_index}: expected pivot not present in both "
-                    f"rendered traces ({a.actor}@{a.system} → {b.actor}@{b.system})"
+                    f"Events {first_index}→{second_index}: missing shared {indicator} "
+                    f"({a.storyline_id} [{first_fields}] → {b.storyline_id} [{second_fields}])"
                 )
         if total_pairs == 0:
             return SubScore(
@@ -3171,8 +3222,8 @@ class CausalityScorer(DimensionScorer):
                 score=None,
                 skipped=True,
                 details=(
-                    f"No expected-visible narrative edges share an expected pivot; "
-                    f"{len(expected_visible)} events are isolated, {excluded} contract-exempt"
+                    f"No shared storyline indicator has an expected native field on both steps; "
+                    f"{len(expected_visible)} isolated events, {excluded} contract-exempt"
                 ),
             )
         score = 100.0 * linkable / total_pairs
@@ -3190,6 +3241,110 @@ class CausalityScorer(DimensionScorer):
             ),
             sample_failures=failures,
         )
+
+    def _legacy_pivot_fields(
+        self, events: list[ResolvedEvent], scenario: Scenario, visibility: VisibilityModel
+    ) -> PivotFields:
+        """Infer only field routes supported by legacy source placement and typed actions."""
+        enabled = set(
+            DEFAULT_SOURCE_CATALOG.expand(item["format"] for item in scenario.output.logs)
+        )
+        fields: PivotFields = {}
+
+        def add(event: ResolvedEvent, host: str, fmt: str, field: str, value: str | None) -> None:
+            if not value:
+                return
+            key = (event.storyline_id, host, fmt, field, value)
+            fields[key] = any(
+                trace.source_format == fmt
+                and (
+                    not trace.source_host or not host or self._host_matches(trace.source_host, host)
+                )
+                and (
+                    self._host_matches(trace.fields.get(field), value)
+                    if field == NATIVE_HOST_FIELDS.get(fmt)
+                    else value in self._iter_pivot_values(trace.fields.get(field))
+                )
+                for trace in event.traces
+            )
+
+        contracts = source_event_contracts()["authored_kinds"]
+        steps = {step.id: step for step in scenario.storyline}
+        for event in events:
+            local = visibility.get_expected_formats(event.system)
+            for spec in steps[event.storyline_id].events:
+                src = getattr(spec, "source_ip", None) or event.system_ip
+                dst = getattr(spec, "dst_ip", None)
+                # A legacy ledger lacks per-occurrence placement. Use the typed local
+                # action and its native host field only when its owner is unambiguous.
+                if spec.type not in self._NETWORK_ONLY_PIVOT_TYPES and spec.type not in {
+                    "email_message",
+                    "email_read",
+                    "smb_activity",
+                    "spillage",
+                    "adversarial_payload",
+                    "raw",
+                }:
+                    for kind in contracts.get(spec.type, ()):
+                        for fmt in candidate_formats(kind, {}) & local & NATIVE_HOST_FIELDS.keys():
+                            add(event, event.system, fmt, NATIVE_HOST_FIELDS[fmt], event.system)
+                            if (
+                                spec.type == "process"
+                                and spec.outcome == "success"
+                                and kind == "process_create"
+                                and fmt in PROCESS_ACCOUNT_PIVOTS
+                            ):
+                                route = PROCESS_ACCOUNT_PIVOTS[fmt]
+                                key = (
+                                    event.storyline_id,
+                                    event.system,
+                                    fmt,
+                                    route.field,
+                                    event.actor,
+                                )
+                                fields[key] = route.witnessed(
+                                    (
+                                        trace.fields
+                                        for trace in event.traces
+                                        if trace.source_format == fmt
+                                        and self._host_matches(
+                                            _extract_hostname(trace), event.system
+                                        )
+                                    ),
+                                    event.actor,
+                                )
+                            if kind in {"logon", "failed_logon", "logoff"}:
+                                if fmt == "windows_event_security":
+                                    add(event, event.system, fmt, "TargetUserName", event.actor)
+                                elif fmt == "ecar":
+                                    add(event, event.system, fmt, "principal", event.actor)
+                if (
+                    spec.type == "dns_query"
+                    and src
+                    and not scenario.environment.network
+                    and "zeek_dns" in enabled
+                ):
+                    # Without a topology the legacy engine collects Zeek on all paths.
+                    add(event, "", "zeek_dns", "id.orig_h", src)
+                    add(event, "", "zeek_dns", "query", spec.query)
+                if src and dst:
+                    for fmt in visibility.get_network_formats(src, dst) & {"zeek_conn"}:
+                        add(event, "", fmt, "id.orig_h", src)
+                        add(event, "", fmt, "id.resp_h", dst)
+                if (
+                    getattr(spec, "action", None) == "deny"
+                    or not dst
+                    or not (
+                        getattr(spec, "service", None) in {"http", "https"}
+                        or spec.type == "web_scan"
+                    )
+                ):
+                    continue
+                destination = self._pivot_ip_hosts.get(visibility.resolve_endpoint_ip(dst))
+                if destination and "web_access" in visibility.get_expected_formats(destination):
+                    add(event, destination, "web_access", "client_ip", src)
+                    add(event, destination, "web_access", "path", getattr(spec, "uri", None))
+        return fields
 
     def _initialize_pivot_identity(self, scenario: Scenario) -> None:
         """Build scenario-owned identity aliases used only by pivot evaluation."""
@@ -3279,6 +3434,9 @@ class CausalityScorer(DimensionScorer):
                 raw = detail.get(key)
                 self._add_pivot_value(values, namespace, raw)
 
+            for request in detail.get("paths") or detail.get("http_sequence") or ():
+                self._add_pivot_value(values, "url", request.get("uri"))
+
             success = detail.get("success")
             if isinstance(success, dict):
                 self._add_pivot_value(values, "user", success.get("account"))
@@ -3305,8 +3463,10 @@ class CausalityScorer(DimensionScorer):
             outbound = not sender or bool(actor_email and sender == actor_email)
             return outbound, outbound
         if event_types == {"email_read"}:
-            actor_observable = not event.traces or any(
-                trace.source_format == "proxy_access" for trace in event.traces
+            actor_observable = (
+                getattr(self, "_canonical_agreement", None) is not None
+                or not event.traces
+                or any(trace.source_format == "proxy_access" for trace in event.traces)
             )
             return actor_observable, True
         if event_types and event_types <= self._NETWORK_ONLY_PIVOT_TYPES:
@@ -3328,46 +3488,10 @@ class CausalityScorer(DimensionScorer):
         for trace in event.traces:
             if trace.source_format in {"macos_endpoint_security", "macos_unified_log"}:
                 self._add_pivot_value(values, "host", trace.source_host)
-            field_namespaces = {
-                "TargetUserName": "user",
-                "SubjectUserName": "user",
-                "principal": "user",
-                "username": "user",
-                "mailfrom": "user",
-                "sender": "user",
-                "mailbox": "user",
-                "to": "user",
-                "cc": "user",
-                "bcc": "user",
-                "Computer": "host",
-                "hostname": "host",
-                "host": "host",
-                "server_name": "host",
-                "TargetServerName": "host",
-                "TargetInfo": "host",
-                "IpAddress": "ip",
-                "id.orig_h": "ip",
-                "id.resp_h": "ip",
-                "src_ip": "ip",
-                "dst_ip": "ip",
-                "client_ip": "ip",
-                "client_addr": "ip",
-                "assigned_addr": "ip",
-                "mapped_src_ip": "ip",
-                "mapped_dst_ip": "ip",
-                "query": "domain",
-                "url": "url",
-                "uri": "url",
-                "artifact_id": "artifact",
-                "message_id": "artifact",
-                "msg_id": "artifact",
-                "uid": "artifact",
-                "sha256": "file",
-                "image_path": "process",
-                "NewProcessName": "process",
-            }
-            for field_name, namespace in field_namespaces.items():
-                self._add_pivot_value(values, namespace, trace.fields.get(field_name))
+            for field_name, raw in trace.fields.items():
+                namespace = pivot_namespace(trace.source_format, field_name)
+                if namespace and namespace != "answer":
+                    self._add_pivot_value(values, namespace, raw)
             for answer in self._iter_pivot_values(trace.fields.get("answers")):
                 namespace = "ip" if self._normalize_pivot_ip(answer) else "domain"
                 self._add_pivot_value(values, namespace, answer)
@@ -3408,7 +3532,9 @@ class CausalityScorer(DimensionScorer):
                 if user:
                     values.add(f"user:{user}")
                 continue
-            text = str(item).strip().lower()
+            text = str(item).strip()
+            if namespace not in {"url", "artifact"}:
+                text = text.lower()
             if namespace == "domain":
                 text = text.rstrip(".")
             if text:

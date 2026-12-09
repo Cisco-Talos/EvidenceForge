@@ -991,6 +991,7 @@ class TestPivotLinkability:
                 },
             ]
         )
+        scenario.output.logs.append({"format": "zeek_dns"})
         records = {
             "windows_event_security": [
                 _record(

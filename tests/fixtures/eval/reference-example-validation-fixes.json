@@ -11,7 +11,7 @@
     "windows_event_security": 3,
     "zeek_conn": 3
   },
-  "overall_score": 56.1412651441539,
+  "overall_score": 56.771517244994236,
   "pillars": [
     {
       "number": 1,
@@ -219,7 +219,7 @@
       "number": 3,
       "name": "Causality",
       "weight": 0.25,
-      "score": 11.764705882352942,
+      "score": 14.285714285714286,
       "sub_scores": [
         {
           "name": "Causal Ordering",
@@ -285,27 +285,16 @@
           "name": "Pivot Linkability",
           "key": "pivot_linkability",
           "weight": 0.15,
-          "score": 0.0,
+          "score": null,
           "raw_score": null,
           "adjusted": false,
-          "details": "0/24 inferred expected-visible narrative edges retain a shared rendered pivot; 0 isolated events, 0 contract-exempt",
+          "details": "No shared storyline indicator has an expected native field on both steps; 22 isolated events, 0 contract-exempt",
           "sample_findings": [],
           "unavailable_check_count": 0,
           "sample_unavailable_findings": [],
-          "sample_failures": [
-            "Events 0\u21921: expected pivot not present in both rendered traces (attacker@MUSIC-SRV-01 \u2192 attacker@MUSIC-SRV-01)",
-            "Events 1\u21922: expected pivot not present in both rendered traces (attacker@MUSIC-SRV-01 \u2192 attacker@MUSIC-SRV-01)",
-            "Events 2\u21923: expected pivot not present in both rendered traces (attacker@MUSIC-SRV-01 \u2192 attacker@MUSIC-SRV-01)",
-            "Events 3\u21924: expected pivot not present in both rendered traces (attacker@MUSIC-SRV-01 \u2192 attacker@MUSIC-SRV-01)",
-            "Events 4\u21925: expected pivot not present in both rendered traces (attacker@MUSIC-SRV-01 \u2192 attacker@MUSIC-SRV-01)",
-            "Events 5\u21926: expected pivot not present in both rendered traces (attacker@MUSIC-SRV-01 \u2192 attacker@MUSIC-SRV-01)",
-            "Events 5\u219210: expected pivot not present in both rendered traces (attacker@MUSIC-SRV-01 \u2192 attacker@MUSIC-SRV-01)",
-            "Events 6\u21927: expected pivot not present in both rendered traces (attacker@MUSIC-SRV-01 \u2192 attacker@MUSIC-SRV-01)",
-            "Events 7\u21928: expected pivot not present in both rendered traces (attacker@MUSIC-SRV-01 \u2192 attacker@MUSIC-SRV-01)",
-            "Events 8\u21929: expected pivot not present in both rendered traces (attacker@MUSIC-SRV-01 \u2192 attacker@MUSIC-SRV-01)"
-          ],
+          "sample_failures": [],
           "failure_summary": {},
-          "skipped": false
+          "skipped": true
         },
         {
           "name": "Temporal Integrity",
@@ -384,7 +373,203 @@
         }
       ],
       "supplementary": {
-        "host_log_profile": {}
+        "host_log_profile": {
+          "backoffice-srv-01": {
+            "expected_formats": [
+              "windows_event_security",
+              "windows_event_sysmon"
+            ],
+            "present_formats": [],
+            "missing_formats": [
+              "windows_event_security",
+              "windows_event_sysmon"
+            ],
+            "conditional_formats": [],
+            "inactive_conditional_formats": [],
+            "deployment_verified": true,
+            "volume_by_format": {}
+          },
+          "dc-01": {
+            "expected_formats": [
+              "windows_event_security",
+              "windows_event_sysmon"
+            ],
+            "present_formats": [],
+            "missing_formats": [
+              "windows_event_security",
+              "windows_event_sysmon"
+            ],
+            "conditional_formats": [],
+            "inactive_conditional_formats": [],
+            "deployment_verified": true,
+            "volume_by_format": {}
+          },
+          "file-srv-01": {
+            "expected_formats": [
+              "windows_event_security",
+              "windows_event_sysmon"
+            ],
+            "present_formats": [],
+            "missing_formats": [
+              "windows_event_security",
+              "windows_event_sysmon"
+            ],
+            "conditional_formats": [],
+            "inactive_conditional_formats": [],
+            "deployment_verified": true,
+            "volume_by_format": {}
+          },
+          "office-ws-01": {
+            "expected_formats": [
+              "windows_event_security",
+              "windows_event_sysmon"
+            ],
+            "present_formats": [],
+            "missing_formats": [
+              "windows_event_security",
+              "windows_event_sysmon"
+            ],
+            "conditional_formats": [],
+            "inactive_conditional_formats": [],
+            "deployment_verified": true,
+            "volume_by_format": {}
+          },
+          "office-ws-02": {
+            "expected_formats": [
+              "windows_event_security",
+              "windows_event_sysmon"
+            ],
+            "present_formats": [],
+            "missing_formats": [
+              "windows_event_security",
+              "windows_event_sysmon"
+            ],
+            "conditional_formats": [],
+            "inactive_conditional_formats": [],
+            "deployment_verified": true,
+            "volume_by_format": {}
+          },
+          "office-ws-03": {
+            "expected_formats": [
+              "windows_event_security",
+              "windows_event_sysmon"
+            ],
+            "present_formats": [],
+            "missing_formats": [
+              "windows_event_security",
+              "windows_event_sysmon"
+            ],
+            "conditional_formats": [],
+            "inactive_conditional_formats": [],
+            "deployment_verified": true,
+            "volume_by_format": {}
+          },
+          "office-ws-04": {
+            "expected_formats": [
+              "windows_event_security",
+              "windows_event_sysmon"
+            ],
+            "present_formats": [],
+            "missing_formats": [
+              "windows_event_security",
+              "windows_event_sysmon"
+            ],
+            "conditional_formats": [],
+            "inactive_conditional_formats": [],
+            "deployment_verified": true,
+            "volume_by_format": {}
+          },
+          "office-ws-05": {
+            "expected_formats": [
+              "windows_event_security",
+              "windows_event_sysmon"
+            ],
+            "present_formats": [],
+            "missing_formats": [
+              "windows_event_security",
+              "windows_event_sysmon"
+            ],
+            "conditional_formats": [],
+            "inactive_conditional_formats": [],
+            "deployment_verified": true,
+            "volume_by_format": {}
+          },
+          "pos-01": {
+            "expected_formats": [
+              "windows_event_security",
+              "windows_event_sysmon"
+            ],
+            "present_formats": [],
+            "missing_formats": [
+              "windows_event_security",
+              "windows_event_sysmon"
+            ],
+            "conditional_formats": [],
+            "inactive_conditional_formats": [],
+            "deployment_verified": true,
+            "volume_by_format": {}
+          },
+          "pos-02": {
+            "expected_formats": [
+              "windows_event_security",
+              "windows_event_sysmon"
+            ],
+            "present_formats": [],
+            "missing_formats": [
+              "windows_event_security",
+              "windows_event_sysmon"
+            ],
+            "conditional_formats": [],
+            "inactive_conditional_formats": [],
+            "deployment_verified": true,
+            "volume_by_format": {}
+          },
+          "pos-03": {
+            "expected_formats": [
+              "windows_event_security",
+              "windows_event_sysmon"
+            ],
+            "present_formats": [],
+            "missing_formats": [
+              "windows_event_security",
+              "windows_event_sysmon"
+            ],
+            "conditional_formats": [],
+            "inactive_conditional_formats": [],
+            "deployment_verified": true,
+            "volume_by_format": {}
+          },
+          "pos-04": {
+            "expected_formats": [
+              "windows_event_security",
+              "windows_event_sysmon"
+            ],
+            "present_formats": [],
+            "missing_formats": [
+              "windows_event_security",
+              "windows_event_sysmon"
+            ],
+            "conditional_formats": [],
+            "inactive_conditional_formats": [],
+            "deployment_verified": true,
+            "volume_by_format": {}
+          },
+          "pos-05": {
+            "expected_formats": [
+              "windows_event_security",
+              "windows_event_sysmon"
+            ],
+            "present_formats": [],
+            "missing_formats": [
+              "windows_event_security",
+              "windows_event_sysmon"
+            ],
+            "conditional_formats": [],
+            "inactive_conditional_formats": [],
+            "deployment_verified": true,
+            "volume_by_format": {}
+          }
+        }
       }
     },
     {
@@ -517,11 +702,10 @@
       "sub_score_keys": [
         "intent_reconciliation",
         "event_presence",
-        "pivot_linkability",
         "temporal_integrity",
         "storyline_trace_coverage"
       ],
-      "details": "5/8 configured measures scored"
+      "details": "4/8 configured measures scored"
     },
     {
       "key": "distribution_realism",
@@ -672,10 +856,10 @@
       "sub_score_key": "pivot_linkability",
       "threshold": 80.0,
       "aspirational": 95.0,
-      "actual": 0.0,
-      "passed": false,
-      "applicable": true,
-      "meets_aspirational": false,
+      "actual": null,
+      "passed": null,
+      "applicable": false,
+      "meets_aspirational": null,
       "level": "hard"
     },
     {
@@ -704,13 +888,12 @@
     }
   ],
   "aspirational_met": 5,
-  "aspirational_total": 16,
+  "aspirational_total": 15,
   "flags": [
     "Value & OS Plausibility: 0/100 (0/9 records pass OS/value plausibility checks)",
     "Anomaly Rate: 0/100 (4/12 eligible observations anomalous (33.3%), target 1-5%; sampled from 12 eligible records; 0 authored observations excluded)",
     "Causal Ordering: 40/100 (2/5 causal pairs correctly ordered)",
     "Event Presence: 0/100 (0/22 expected-visible storyline events have traces in logs)",
-    "Pivot Linkability: 0/100 (0/24 inferred expected-visible narrative edges retain a shared rendered pivot; 0 isolated events, 0 contract-exempt)",
     "Temporal Integrity: 0/100 (0/22 expected-visible events correctly timed and ordered)",
     "Storyline Trace Coverage: 0/100 (0/0 format traces: 22 authored storyline events have no enabled expected source group)",
     "Intent Reconciliation: 0/100 (Canonical ground truth has no authored-intent reconciliation)",
@@ -720,7 +903,6 @@
     "[HARD] causality.causal_ordering: 40.0 < 90.0 threshold",
     "[HARD] causality.event_presence: 0.0 < 85.0 threshold",
     "[HARD] causality.intent_reconciliation: 0.0 < 100.0 threshold",
-    "[HARD] causality.pivot_linkability: 0.0 < 80.0 threshold",
     "[HARD] causality.temporal_integrity: 0.0 < 85.0 threshold",
     "[HARD] causality.storyline_trace_coverage: 0.0 < 80.0 threshold"
   ],
@@ -736,7 +918,203 @@
       "mode": "legacy",
       "limitation": "No complete per-source expectation contract; original four-pillar evaluation retained."
     },
-    "host_log_profile": {}
+    "host_log_profile": {
+      "backoffice-srv-01": {
+        "expected_formats": [
+          "windows_event_security",
+          "windows_event_sysmon"
+        ],
+        "present_formats": [],
+        "missing_formats": [
+          "windows_event_security",
+          "windows_event_sysmon"
+        ],
+        "conditional_formats": [],
+        "inactive_conditional_formats": [],
+        "deployment_verified": true,
+        "volume_by_format": {}
+      },
+      "dc-01": {
+        "expected_formats": [
+          "windows_event_security",
+          "windows_event_sysmon"
+        ],
+        "present_formats": [],
+        "missing_formats": [
+          "windows_event_security",
+          "windows_event_sysmon"
+        ],
+        "conditional_formats": [],
+        "inactive_conditional_formats": [],
+        "deployment_verified": true,
+        "volume_by_format": {}
+      },
+      "file-srv-01": {
+        "expected_formats": [
+          "windows_event_security",
+          "windows_event_sysmon"
+        ],
+        "present_formats": [],
+        "missing_formats": [
+          "windows_event_security",
+          "windows_event_sysmon"
+        ],
+        "conditional_formats": [],
+        "inactive_conditional_formats": [],
+        "deployment_verified": true,
+        "volume_by_format": {}
+      },
+      "office-ws-01": {
+        "expected_formats": [
+          "windows_event_security",
+          "windows_event_sysmon"
+        ],
+        "present_formats": [],
+        "missing_formats": [
+          "windows_event_security",
+          "windows_event_sysmon"
+        ],
+        "conditional_formats": [],
+        "inactive_conditional_formats": [],
+        "deployment_verified": true,
+        "volume_by_format": {}
+      },
+      "office-ws-02": {
+        "expected_formats": [
+          "windows_event_security",
+          "windows_event_sysmon"
+        ],
+        "present_formats": [],
+        "missing_formats": [
+          "windows_event_security",
+          "windows_event_sysmon"
+        ],
+        "conditional_formats": [],
+        "inactive_conditional_formats": [],
+        "deployment_verified": true,
+        "volume_by_format": {}
+      },
+      "office-ws-03": {
+        "expected_formats": [
+          "windows_event_security",
+          "windows_event_sysmon"
+        ],
+        "present_formats": [],
+        "missing_formats": [
+          "windows_event_security",
+          "windows_event_sysmon"
+        ],
+        "conditional_formats": [],
+        "inactive_conditional_formats": [],
+        "deployment_verified": true,
+        "volume_by_format": {}
+      },
+      "office-ws-04": {
+        "expected_formats": [
+          "windows_event_security",
+          "windows_event_sysmon"
+        ],
+        "present_formats": [],
+        "missing_formats": [
+          "windows_event_security",
+          "windows_event_sysmon"
+        ],
+        "conditional_formats": [],
+        "inactive_conditional_formats": [],
+        "deployment_verified": true,
+        "volume_by_format": {}
+      },
+      "office-ws-05": {
+        "expected_formats": [
+          "windows_event_security",
+          "windows_event_sysmon"
+        ],
+        "present_formats": [],
+        "missing_formats": [
+          "windows_event_security",
+          "windows_event_sysmon"
+        ],
+        "conditional_formats": [],
+        "inactive_conditional_formats": [],
+        "deployment_verified": true,
+        "volume_by_format": {}
+      },
+      "pos-01": {
+        "expected_formats": [
+          "windows_event_security",
+          "windows_event_sysmon"
+        ],
+        "present_formats": [],
+        "missing_formats": [
+          "windows_event_security",
+          "windows_event_sysmon"
+        ],
+        "conditional_formats": [],
+        "inactive_conditional_formats": [],
+        "deployment_verified": true,
+        "volume_by_format": {}
+      },
+      "pos-02": {
+        "expected_formats": [
+          "windows_event_security",
+          "windows_event_sysmon"
+        ],
+        "present_formats": [],
+        "missing_formats": [
+          "windows_event_security",
+          "windows_event_sysmon"
+        ],
+        "conditional_formats": [],
+        "inactive_conditional_formats": [],
+        "deployment_verified": true,
+        "volume_by_format": {}
+      },
+      "pos-03": {
+        "expected_formats": [
+          "windows_event_security",
+          "windows_event_sysmon"
+        ],
+        "present_formats": [],
+        "missing_formats": [
+          "windows_event_security",
+          "windows_event_sysmon"
+        ],
+        "conditional_formats": [],
+        "inactive_conditional_formats": [],
+        "deployment_verified": true,
+        "volume_by_format": {}
+      },
+      "pos-04": {
+        "expected_formats": [
+          "windows_event_security",
+          "windows_event_sysmon"
+        ],
+        "present_formats": [],
+        "missing_formats": [
+          "windows_event_security",
+          "windows_event_sysmon"
+        ],
+        "conditional_formats": [],
+        "inactive_conditional_formats": [],
+        "deployment_verified": true,
+        "volume_by_format": {}
+      },
+      "pos-05": {
+        "expected_formats": [
+          "windows_event_security",
+          "windows_event_sysmon"
+        ],
+        "present_formats": [],
+        "missing_formats": [
+          "windows_event_security",
+          "windows_event_sysmon"
+        ],
+        "conditional_formats": [],
+        "inactive_conditional_formats": [],
+        "deployment_verified": true,
+        "volume_by_format": {}
+      }
+    }
   },
   "llm_spot_checks": null
 }

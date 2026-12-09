@@ -1031,3 +1031,75 @@ def test_smb_read_and_portal_upload_under_two_collection_policies(
         }
 
     assert snapshots[0] == snapshots[1] == snapshots[2]
+
+
+@pytest.mark.parametrize("fmt", ["windows_event_security", "windows_event_sysmon", "ecar"])
+def test_process_account_pivot_across_hosts(tmp_path: Path, fmt: str) -> None:
+    from evidenceforge.evaluation.context import EvaluationContext
+    from evidenceforge.evaluation.pillars.causality import CausalityScorer
+
+    exe = r"C:\Windows\System32\whoami.exe"
+    scenario = _scenario(tmp_path, [{"type": "process", "process_name": exe}], formats=[fmt])
+    second = scenario.environment.systems[0].model_copy(
+        update={"hostname": "WS02", "ip": "10.0.10.11", "assigned_user": None}
+    )
+    scenario.environment.systems.append(second)
+    scenario.environment.network.segments[0].systems.append(second.hostname)
+    step = scenario.storyline[0]
+    step2 = step.model_copy(deep=True, update={"id": "second", "time": "+60s", "system": "WS02"})
+    step2.events[0].process_name = r"C:\Windows\System32\hostname.exe"
+    scenario.storyline.append(step2)
+    GenerationEngine(scenario, tmp_path).generate()
+    document, _ = _truth(tmp_path)
+    corpus, _ = EvaluationEngine(tmp_path, scenario)._parse_all_logs()
+    field = {
+        "windows_event_security": "NewProcessName",
+        "windows_event_sysmon": "Image",
+        "ecar": "image_path",
+    }[fmt]
+    # Isolate the two authored launches. Their session-bootstrap events would
+    # otherwise provide additional, legitimate account pivots on both hosts.
+    launches = [
+        record
+        for record in corpus[fmt]
+        if record.fields.get(field) in {exe, step2.events[0].process_name}
+        and (record.fields.get("EventID") in {1, 4688} or record.fields.get("action") == "CREATE")
+    ]
+    assert len(launches) == 2
+
+    def score(
+        replacements: dict | None = None, *, legacy: bool = False
+    ) -> tuple[float | None, str]:
+        records = [
+            record.model_copy(update={"fields": record.fields | replacements})
+            if replacements is not None and record.fields[field] == step2.events[0].process_name
+            else record
+            for record in launches
+        ]
+        context = (
+            None if legacy else EvaluationContext(ground_truth=document, ground_truth_root=tmp_path)
+        )
+        pillar = CausalityScorer().score({fmt: records}, scenario, context)
+        pivot = next(sub for sub in pillar.sub_scores if sub.key == "pivot_linkability")
+        return pivot.score, pivot.details
+
+    for legacy in (False, True):
+        initial, details = score(legacy=legacy)
+        assert initial == 100 and "1/1" in details
+    if fmt == "windows_event_security":
+        assert score({"SubjectUserName": "creator", "TargetUserName": "alice"})[0] == 100
+        assert score({"SubjectUserName": "alice", "TargetUserName": "other"})[0] == 0
+        assert (
+            score(
+                {"SubjectUserName": "alice", "TargetUserName": "-", "TargetUserSid": "S-1-5-21-123"}
+            )[0]
+            == 0
+        )
+        missing = {"SubjectUserName": "-", "TargetUserName": "-"}
+    elif fmt == "windows_event_sysmon":
+        missing = {"User": "-", "ParentUser": "EXAMPLE\\alice"}
+    else:
+        missing = {"principal": "-"}
+    for legacy in (False, True):
+        failed, details = score(missing, legacy=legacy)
+        assert failed == 0 and "0/1" in details

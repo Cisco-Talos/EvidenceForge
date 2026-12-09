@@ -49,8 +49,7 @@ class IngestionStatistics:
         available_formats: set[str] | None = None,
     ) -> None:
         self.source_index = _RecordIndex({}, scenario) if source_index else None
-        enabled = {item["format"] for item in scenario.output.logs if "format" in item}
-        self._visibility = VisibilityModel(scenario, enabled)
+        self._visibility = VisibilityModel(scenario)
         self.plausibility = PlausibilityAccumulator(self._visibility)
         # Retain one count per declared host and discovered format. Arbitrary
         # hostnames in records cannot grow the profile's working state.

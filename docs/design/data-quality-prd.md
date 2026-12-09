@@ -109,7 +109,7 @@ The attack storyline must actually materialize correctly in the data, within sen
 |-----------|-----------------|--------------|
 | **Event Presence** (0.25) | Storyline events that should be visible (within sensor coverage) produced at least one trace | `100 * found / expected_visible` |
 | **Indicator Accuracy** (0.25) | Present storyline events carry the correct indicators (IPs, usernames, hostnames, process names as specified in scenario) | `100 * correct_indicators / total_indicators` |
-| **Pivot Linkability** (0.25) | Inferred narrative edges share a stable typed indicator a hunter can pivot on | `100 * linkable_edges / inferred_edges`; connect consecutive events per host/IP/account/domain/URL/file/hash/artifact indicator, exclude generic values, and report isolated events separately |
+| **Pivot Linkability** (0.25) | Inferred narrative edges share a stable typed indicator a hunter can pivot on | `100 * linkable_edges / inferred_edges`; connect consecutive steps sharing a storyline indicator with an expected native field on both sides. Missing promised evidence fails the edge. Report isolated steps separately and skip the score when no edge qualifies |
 | **Storyline Temporal Integrity** (0.25) | Storyline events appear in correct order at approximately correct times | `100 * correctly_timed / total_storyline_events` (with tolerance) |
 
 **Note**: not all storyline events need to produce traces — realistic gaps are acceptable. Acceptance threshold: Event Presence >= 90%.

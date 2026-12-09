@@ -93,3 +93,44 @@ def test_causality_consumes_ingested_host_counts_with_native_provenance(
     assert build_profile.call_args.kwargs["counts"] == {
         "mac-01": {"macos_endpoint_security": 1, "macos_unified_log": 1}
     }
+
+
+@pytest.mark.parametrize(
+    "selection", [["windows"], ["windows_event_security", "windows_event_sysmon"]]
+)
+def test_windows_profile_attributes_sysmon_to_its_native_computer(selection: list[str]) -> None:
+    from evidenceforge.evaluation.ingestion import IngestionStatistics
+    from evidenceforge.models.scenario import System
+
+    scenario = _scenario()
+    scenario.environment.systems = [
+        System(hostname=host, os="Windows 11", ip=f"10.0.0.{i}", type="workstation")
+        for i, host in enumerate(("FIRST", "SECOND"), start=1)
+    ]
+    scenario.output.logs = [{"format": name} for name in selection]
+    records = {
+        "windows_event_security": [
+            ParsedRecord(source_format="windows_event_security", raw="", fields={"Computer": host})
+            for host in ("FIRST", "SECOND")
+        ],
+        "windows_event_sysmon": [
+            ParsedRecord(
+                source_format="windows_event_sysmon",
+                raw="",
+                fields={"Computer": "first.example.test"},
+            )
+        ],
+    }
+    stats = IngestionStatistics(scenario)
+    for fmt, rows in records.items():
+        for record in rows:
+            stats.consume(fmt, record)
+    vis = VisibilityModel(scenario)
+    profile = causality._build_host_log_profile(records, vis, counts=stats.host_log_profile_counts)
+    assert profile == causality._build_host_log_profile(records, vis)
+    assert profile["first"]["volume_by_format"] == {
+        "windows_event_security": 1,
+        "windows_event_sysmon": 1,
+    }
+    assert profile["first"]["missing_formats"] == []
+    assert profile["second"]["missing_formats"] == ["windows_event_sysmon"]

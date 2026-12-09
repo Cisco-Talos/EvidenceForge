@@ -99,8 +99,7 @@ class PlausibilityScorer(DimensionScorer):
         progress: ProgressCallback = _noop_callback,
     ) -> PillarScore:
         context = context or EvaluationContext()
-        enabled = {log_spec["format"] for log_spec in scenario.output.logs if "format" in log_spec}
-        vis = VisibilityModel(scenario, enabled)
+        vis = VisibilityModel(scenario)
 
         progress("sub_score_start", {"name": "Value & OS Plausibility", "step": 1, "total": 7})
         s1 = self._score_value_plausibility(records, vis)
