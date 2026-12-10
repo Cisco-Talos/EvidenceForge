@@ -38,8 +38,14 @@ def check_email_artifact_attachments(
         message = BytesParser(policy=policy.default).parsebytes(raw)
         if not fields.get("message_id") or message["Message-ID"] != fields["message_id"]:
             return "mismatch"
+        if parent := fields.get("in_reply_to"):
+            if (
+                message.get_all("In-Reply-To") != [parent]
+                or parent not in str(message.get("References", "")).split()
+            ):
+                return "mismatch"
         parts = list(message.iter_attachments())
-        for expected in fields["attachment_digests"]:
+        for expected in fields.get("attachment_digests", []):
             index = expected["part_index"]
             if index >= len(parts):
                 return "mismatch"

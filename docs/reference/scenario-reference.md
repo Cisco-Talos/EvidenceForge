@@ -1258,7 +1258,7 @@ duration, and `conn_state` ranges. Use `traffic_suppression` to down-rank or
 remove matching default baseline traffic for a scoped audience; suppression never
 affects explicit storyline or red-herring events.
 
-### Experimental Windows workflows
+### Experimental baseline workflows
 
 A template defines typed steps. An assignment chooses who runs the template,
 what document they handle, and when they start. The same stock template can
@@ -1299,8 +1299,9 @@ selector is given, eligible internal recipients who share a persona or group
 with the author get a higher selection weight. Author and recipient selectors
 can specify users, groups, and personas.
 
-The pilot requires a modeled Windows user with Excel, Outlook, an
-interactive session, and an internal mail route. It models a CSV save and
+The pilot binds Excel and Outlook from each modeled Windows or macOS user's
+installed applications. The user needs an interactive session and an internal
+mail route. It models a CSV save and
 attachment, including the exact saved file version consumed by Outlook. The
 edit's sampled effort resumes after foreground interruptions while its
 original editor and session survive. Ongoing foreground activity reserves the
@@ -1343,8 +1344,43 @@ in packs, project or named overlays, and scenarios. A template composed from
 supported steps inherits their checks automatically. Add checks for new evidence
 to the shared action or source that owns it, where every producer can use them.
 
-Use [the Windows fixture](../../tests/fixtures/scenarios/windows-workflow.yaml)
-for a runnable example.
+#### Attachment handoff
+
+Use `builtin:review_and_return_attachment` to send a report, have the recipient
+retrieve and revise it, and return it to the original sender. A custom graph
+can use one `receive_document` step immediately after a successful
+`send_document`. At that step ownership moves to the selected recipient.
+The recipient needs its own supported desktop, Excel and Outlook deployments,
+and access to an internal IMAPS mailbox. The reply carries the original
+Message-ID in its thread headers.
+
+The default wait is 5–120 minutes of the recipient's working time after
+delivery. Nights, weekends, lunch, and authored interruptions follow the
+recipient's calendar. The clock pauses during these intervals. A recipient
+who hasn't logged in waits for an interactive session after the delay. This
+does not reserve the recipient's foreground time. Set
+`response_delay_seconds` on an assignment or assignment override to choose
+a different bounded range. A range of `[0, 0]` makes the message eligible at
+the first working opportunity.
+
+```yaml
+baseline_activity:
+  workflows:
+    assignments:
+      coverage_review:
+        template: builtin:review_and_return_attachment
+        authors: {groups: [operations]}
+        recipients: {groups: [reviewers]}
+        filename: "coverage_roster_{work_date}.csv"
+        response_delay_seconds: [600, 1800]
+        required:
+          start_at: "2026-11-02T16:12:00Z"
+          start_by: "2026-11-02T16:44:00Z"
+          milestones: {reply: "2026-11-03T09:50:00Z"}
+```
+
+See the [create-and-email fixture](../../tests/fixtures/scenarios/windows-workflow.yaml)
+and the [overnight handoff fixture](../../tests/fixtures/scenarios/document-handoff-workflow.yaml).
 
 ## Observation Profile
 

@@ -1,5 +1,13 @@
 workflow_catalog:
   definitions:
+    review_and_return_attachment:
+      start: draft
+      steps:
+        draft: {type: edit_document, effort_seconds: [90, 420], on_saved: send}
+        send: {type: send_document, think_seconds: 15, on_delivered: receive}
+        receive: {type: receive_document, on_received: review}
+        review: {type: edit_document, effort_seconds: [120, 600], on_saved: reply}
+        reply: {type: send_document, think_seconds: 20}
     create_and_email_document:
       start: edit
       steps:

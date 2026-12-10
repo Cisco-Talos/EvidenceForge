@@ -1,7 +1,7 @@
 schema_version: '1.0'
-current_revision: 657
+current_revision: 658
 history_start_revision: 1
-behavior_surface_sha256: 9b2e58c58c9051c9c243a3ae4a958199ec8d226a9b9dd23287be4cd1b5258188
+behavior_surface_sha256: d5da41890c75b3cb3226de6452b4638680ca8118beea9a124f7f75708a10224d
 changes:
 - revision: 1
   id: initial-generation-behavior-contract
@@ -7524,3 +7524,16 @@ changes:
   summary: Budget required foreground work jointly, prioritize due work across
     interleaved occurrences, and retain aggregate workflow deferral and abandonment
     reasons across phases and checkpoints.
+- revision: 658
+  id: cross-platform-document-handoff
+  impact: localized
+  domains:
+  - baseline-workflows
+  - email-artifacts
+  - source-evidence
+  formats:
+  - ecar
+  - email_artifacts
+  - zeek_smtp
+  summary: Transfer an exact delivered attachment between Windows and macOS workflow
+    participants, honor the recipient's working time, and tie replies to the original message.

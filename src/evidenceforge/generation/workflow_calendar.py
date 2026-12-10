@@ -95,3 +95,24 @@ def work_interval(
         tomorrow = datetime.combine(local_day + timedelta(days=1), time.min, tzinfo=zone)
         boundaries.append(tomorrow.astimezone(UTC))
     return active and not blocked, min(boundaries)
+
+
+def after_working_delay(
+    scenario: Scenario,
+    user: User,
+    at: datetime,
+    horizon: datetime,
+    commitments: list[tuple[datetime, datetime]],
+    seconds: float,
+) -> datetime:
+    """Wait passively for working time, clipping unfinished waits at the horizon."""
+
+    while at < horizon:
+        available, boundary = work_interval(scenario, user, at, horizon, commitments)
+        if available:
+            span = (boundary - at).total_seconds()
+            if seconds < span:
+                return at + timedelta(seconds=seconds)
+            seconds -= span
+        at = boundary
+    return horizon

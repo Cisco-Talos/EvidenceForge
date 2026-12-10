@@ -326,7 +326,9 @@ class PlausibilityScorer(DimensionScorer):
 
         if bundle_root is not None:
             for artifact in records.get("email_artifacts", []):
-                if artifact.parse_errors or not artifact.fields.get("attachment_digests"):
+                if artifact.parse_errors or not (
+                    artifact.fields.get("attachment_digests") or artifact.fields.get("in_reply_to")
+                ):
                     continue
                 result = check_email_artifact_attachments(bundle_root, artifact)
                 if result == "unavailable":
@@ -338,8 +340,13 @@ class PlausibilityScorer(DimensionScorer):
                 if result == "matched":
                     total_agreeing += 1
                 elif len(failures) < 10:
+                    kind = (
+                        "reply or attachment"
+                        if artifact.fields.get("in_reply_to")
+                        else "attachment"
+                    )
                     failures.append(
-                        f"Email attachment disagrees with manifest row {artifact.line_number}"
+                        f"Email {kind} disagrees with manifest row {artifact.line_number}"
                     )
 
         http_matched, http_agreeing, http_failures = _score_http_file_consistency(records)

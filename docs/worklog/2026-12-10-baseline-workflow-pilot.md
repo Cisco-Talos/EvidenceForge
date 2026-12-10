@@ -142,3 +142,35 @@ before sending. The regression suite also covers normal interleaving, a
 shared deadline with uncertain or insufficient foreground time, one exact
 start across different actors, and an earlier abandoned occurrence surviving
 a later successful sample.
+
+## Cross-platform attachment handoff
+
+The review-and-return graph creates a CSV, submits it to the selected mailbox,
+hands off to the reviewer, retrieves the exact attachment, edits it, and
+replies to the original sender. The reply preserves the original Message-ID in
+its thread headers. The endpoint observes distinct downloaded and revised
+versions. The shared source and MIME checks verify those records, and the
+generic workflow evaluator verifies the declared reply deadline.
+
+The recipient delay starts after SMTP delivery and consumes 5–120 minutes on
+the recipient's work calendar. Assignment authors can specify another range
+with `response_delay_seconds`. The wait persists across off-hours, absent
+interactive sessions, interruptions, and checkpoints. The pilot binds
+installed Excel and Outlook on Windows and modeled macOS 27 arm64, and uses an
+internal IMAPS mailbox for the retrieval step. The working-time override and
+the overnight example are in the scenario reference.
+
+The rollout first tested the original 5–30 minute default with Windows on both
+ends and macOS separately in each role. The broader range exposed unrelated
+mixed-fleet browser attribution attempting to create a runtime executable for
+an unprofiled principal. The browser owner now retains the network occurrence
+without fabricating that endpoint process. The fixture also authors the
+reviewer's interactive session close to the review so a random baseline logoff
+does not decide the portability comparison.
+
+With the final delay, all three platform pairings delivered the initial
+message on Monday afternoon, retrieved it around 09:00 UTC Tuesday, and
+delivered the reply around 09:06. Each also passed shared source agreement and
+detected a changed reply thread header. The overnight checkpoint reproduced
+the uninterrupted portable bundle byte for byte. Eighty-seven targeted unit
+tests passed in addition to the three platform runs and the checkpoint case.

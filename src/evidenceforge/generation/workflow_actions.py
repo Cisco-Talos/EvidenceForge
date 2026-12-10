@@ -1,48 +1,119 @@
-"""Connect the Windows workflow to the existing process, artifact, and mail owners."""
+"""Connect workflow steps to the existing process, artifact, and mail owners."""
 
 from __future__ import annotations
 
 import hashlib
+from dataclasses import dataclass, field
 from datetime import timedelta
 from typing import TYPE_CHECKING
 
 from evidenceforge.events.base import OccurrenceBuilder
 from evidenceforge.events.contexts import AuthContext, FileContext, ProcessContext
+from evidenceforge.generation.actions.network_connection import NetworkConnectionIdentityCapture
+from evidenceforge.generation.workflow_documents import review_workflow_document
 from evidenceforge.models.scenario import EmailAttachmentSpec, EmailMessageEventSpec
+from evidenceforge.models.workflows import ATTACHMENT_ACCESS_SECONDS
+from evidenceforge.utils.time import ensure_utc
 
 if TYPE_CHECKING:
     from datetime import datetime
 
+    from evidenceforge.events.content_identity import LocalArtifactVersionRecord
     from evidenceforge.generation.actions.email import EmailDeliveryResult
     from evidenceforge.generation.activity.generator import ActivityGenerator
-    from evidenceforge.generation.workflow_bindings import WorkflowParticipant
+    from evidenceforge.generation.workflow_bindings import WorkflowActor
     from evidenceforge.models.workflows import WorkflowOccurrence
+
+
+def current_workflow_document(
+    generator: ActivityGenerator,
+    participant: WorkflowActor,
+    occurrence: WorkflowOccurrence,
+) -> LocalArtifactVersionRecord | None:
+    """Resolve the same local version that the current participant owns."""
+    manager = generator._runtime_content_manager
+    if manager is None or not occurrence.artifact_version:
+        return None
+    record = manager.resolve_record(
+        participant.system.hostname,
+        participant.user.username,
+        occurrence.file_path,
+        participant.platform,
+    )
+    if (
+        record is None
+        or record.artifact.artifact_version_id != occurrence.artifact_version
+        or record.content.seed_ref != occurrence.attachment_sha256
+        or hashlib.sha256(occurrence.payload.encode()).hexdigest() != occurrence.attachment_sha256
+    ):
+        return None
+    return record
+
+
+def open_workflow_attachment(
+    generator: ActivityGenerator,
+    participant: WorkflowActor,
+    occurrence: WorkflowOccurrence,
+    at: datetime,
+) -> None:
+    """Record the editor opening the exact downloaded attachment, if available."""
+    record = current_workflow_document(generator, participant, occurrence)
+    if record is not None:
+        generator._emit_email_endpoint_file_event(
+            user=participant.user,
+            system=participant.system,
+            time=at,
+            pid=occurrence.pid,
+            path=occurrence.file_path,
+            action="read",
+            record=record,
+        )
 
 
 def save_workflow_document(
     generator: ActivityGenerator,
-    participant: WorkflowParticipant,
+    participant: WorkflowActor,
     occurrence: WorkflowOccurrence,
     timestamp: datetime,
 ) -> dict[str, str] | None:
     """Commit one editor save after the sampled human work finishes."""
+    if occurrence.original_message_id:
+        if current_workflow_document(generator, participant, occurrence) is None:
+            return None
+        payload = review_workflow_document(occurrence.payload, participant.user.username)
+    else:
+        payload = occurrence.payload or (
+            f"report,date,prepared_by\n{occurrence.assignment},{occurrence.work_date},{participant.user.username}\n"
+        )
+    return _publish_document(generator, participant, occurrence, timestamp, occurrence.pid, payload)
+
+
+def _publish_document(
+    generator: ActivityGenerator,
+    participant: WorkflowActor,
+    occurrence: WorkflowOccurrence,
+    timestamp: datetime,
+    pid: int,
+    payload: str,
+) -> dict[str, str] | None:
+    """Publish one local artifact version with evidence owned by the live process."""
 
     user, system = participant.user, participant.system
-    process = generator.state_manager.get_process_at(system.hostname, occurrence.pid, timestamp)
-    identity = generator.state_manager.get_process_identity_at(
-        system.hostname, occurrence.pid, timestamp
-    )
-    if process is None or identity is None or identity.object_id != occurrence.process_id:
+    process = generator.state_manager.get_process_at(system.hostname, pid, timestamp)
+    if (
+        process is None
+        or process.username != user.username
+        or (occurrence.process_id and process.ecar_object_id != occurrence.process_id)
+    ):
         return None
     manager = generator._runtime_content_manager
     if manager is None:
         return None
-    path = generator._email_sender_attachment_path(user, system, occurrence.filename)
-    payload = occurrence.payload or (
-        f"report,date,prepared_by\n{occurrence.assignment},{occurrence.work_date},{user.username}\n"
+    path = occurrence.file_path or generator._email_sender_attachment_path(
+        user, system, occurrence.filename
     )
     digest = hashlib.sha256(payload.encode()).hexdigest()
-    previous = manager.resolve_record(system.hostname, user.username, path, "windows")
+    previous = manager.resolve_record(system.hostname, user.username, path, participant.platform)
     action = "modify" if previous is not None else "create"
     version = previous.content.version + 1 if previous is not None else 1
     token = manager.prepare_effect_publication(
@@ -50,7 +121,7 @@ def save_workflow_document(
         stable_source_id=f"{occurrence.occurrence_id}:{occurrence.step}",
         hostname=system.hostname,
         principal=user.username,
-        platform="windows",
+        platform=participant.platform,
         architecture=system.architecture,
         native_path=path,
         action=action,
@@ -73,7 +144,7 @@ def save_workflow_document(
         timestamp=timestamp,
         event_type="file_modify" if previous is not None else "file_create",
         src_host=generator._build_host_context(system),
-        auth=AuthContext(username=user.username, logon_id=occurrence.logon_id),
+        auth=AuthContext(username=user.username, logon_id=process.logon_id),
         process=ProcessContext(
             pid=process.pid,
             parent_pid=process.parent_pid,
@@ -106,25 +177,25 @@ def save_workflow_document(
 
 def send_workflow_document(
     generator: ActivityGenerator,
-    participant: WorkflowParticipant,
+    participant: WorkflowActor,
     occurrence: WorkflowOccurrence,
     timestamp: datetime,
     subject: str,
     deliver_before: datetime,
+    *,
+    handoff: bool = False,
 ) -> EmailDeliveryResult | None:
     """Attach only the exact version still accessible through the sender's path."""
 
-    manager = generator._runtime_content_manager
     user, system = participant.user, participant.system
-    if manager is None or not occurrence.artifact_version:
+    record = current_workflow_document(generator, participant, occurrence)
+    if record is None:
         return None
-    record = manager.resolve_record(system.hostname, user.username, occurrence.file_path, "windows")
-    if (
-        record is None
-        or record.artifact.artifact_version_id != occurrence.artifact_version
-        or record.content.seed_ref != occurrence.attachment_sha256
-        or hashlib.sha256(occurrence.payload.encode()).hexdigest() != occurrence.attachment_sha256
-    ):
+    # A handoff or reply must target one actual mailbox, even if an address
+    # also appears in the configured distribution-list vocabulary.
+    if (handoff or occurrence.original_message_id) and generator._expand_email_recipients(
+        [occurrence.recipient]
+    ) != [occurrence.recipient.lower()]:
         return None
     if not generator._plan_email_route(user.email, [occurrence.recipient], system):
         return None
@@ -132,7 +203,7 @@ def send_workflow_document(
         spec=EmailMessageEventSpec(
             to=[occurrence.recipient],
             user_agent="Microsoft Outlook",
-            subject=subject,
+            subject=f"Re: {subject}"[:160] if occurrence.original_message_id else subject,
             body=(
                 f"Attached is the {occurrence.document_title.lower()} for {occurrence.work_date}."
                 if occurrence.document_title
@@ -153,7 +224,91 @@ def send_workflow_document(
         workflow_attachment=record,
         workflow_client_image=participant.mail_client,
         deliver_before=deliver_before,
+        in_reply_to=occurrence.original_message_id,
+        explicit_recipient_access=handoff or bool(occurrence.original_message_id),
     )
     if result.defer_reason or (result.outcome == "delivered" and result.delivered_at is not None):
         return result
     return None
+
+
+@dataclass(frozen=True, slots=True)
+class WorkflowReceiveResult:
+    """The disposition of a modeled attachment retrieval attempt."""
+
+    outcome: str
+    at: datetime
+    updates: dict[str, str] = field(default_factory=dict)
+
+
+def receive_workflow_document(
+    generator: ActivityGenerator,
+    actor: WorkflowActor,
+    occurrence: WorkflowOccurrence,
+    at: datetime,
+    boundary: datetime,
+) -> WorkflowReceiveResult:
+    """Download the delivered revision through the recipient's actual mailbox."""
+
+    user, system = actor.user, actor.system
+    if (
+        not occurrence.original_message_id
+        or occurrence.delivery_at is None
+        or occurrence.delivery_at > at
+        or hashlib.sha256(occurrence.payload.encode()).hexdigest()
+        != occurrence.original_attachment_sha256
+    ):
+        return WorkflowReceiveResult("attachment_unavailable", at)
+    server_name = generator._email_server_for_user_address(user.email.lower())
+    server = generator._email_system_for_server_name(server_name)
+    config = generator._email_servers_by_name()[server_name]
+    if "imaps" not in (server.services or []):
+        return WorkflowReceiveResult("mailbox_unavailable", at)
+    pid, _ = generator._ensure_email_client_process(
+        user=user,
+        system=system,
+        time=at,
+        image=actor.mail_client,
+        command_line=generator._email_access_process_command_line(
+            actor.mail_client,
+            protocol="imaps",
+            server_hostname=generator._email_server_fqdn(server.hostname),
+        ),
+        requires_live_owner=True,
+    )
+    if pid <= 0:
+        retry_at = generator.next_application_process_start(user, system, actor.mail_client, at)
+        if retry_at is not None:
+            return WorkflowReceiveResult("waiting_for_mail_client", retry_at)
+        return WorkflowReceiveResult("mail_client_unavailable", at)
+    process = generator.state_manager.get_process(system.hostname, pid)
+    if process is None:
+        return WorkflowReceiveResult("mail_client_unavailable", at)
+    started = ensure_utc(
+        max(at, (process.executed_at or process.start_time) + timedelta(microseconds=1))
+    )
+    # Complete the access within this pass and the visible session, including TLS closure.
+    if started + timedelta(seconds=ATTACHMENT_ACCESS_SECONDS + 1) >= boundary:
+        return WorkflowReceiveResult("waiting_for_mailbox_window", boundary)
+    capture = NetworkConnectionIdentityCapture()
+    uid = generator.generate_email_access(
+        user=user,
+        system=system,
+        server=server,
+        time=started,
+        platform=config.platform,
+        protocol="imaps",
+        duration=ATTACHMENT_ACCESS_SECONDS,
+        user_agent="Microsoft Outlook",
+        message_ids=(occurrence.original_message_id,),
+        client_pid=pid,
+        capture=capture,
+    )
+    transport = capture.transaction
+    if transport is None or transport.outcome != "success" or transport.closed_at is None:
+        return WorkflowReceiveResult("mailbox_unavailable", started)
+    finished = transport.closed_at
+    updates = _publish_document(generator, actor, occurrence, finished, pid, occurrence.payload)
+    if updates is None:
+        return WorkflowReceiveResult("attachment_unavailable", finished)
+    return WorkflowReceiveResult("received", finished, updates | {"mailbox_uid": uid})

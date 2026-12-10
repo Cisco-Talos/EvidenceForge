@@ -45,3 +45,14 @@ def select_workflow_document(
     for row in rng.sample(profile.rows, count):
         writer.writerow([*map(_literal_csv_cell, row), work_date, _literal_csv_cell(username)])
     return SelectedWorkflowDocument(name, profile.title, buffer.getvalue(), count)
+
+
+def review_workflow_document(payload: str, reviewer: str) -> str:
+    """Preserve the delivered rows and add the reviewer's sign-off."""
+
+    source = csv.reader(io.StringIO(payload, newline=""))
+    buffer = io.StringIO(newline="")
+    writer = csv.writer(buffer, lineterminator="\n")
+    writer.writerow([*next(source), "reviewed_by"])
+    writer.writerows([*row, _literal_csv_cell(reviewer)] for row in source)
+    return buffer.getvalue()

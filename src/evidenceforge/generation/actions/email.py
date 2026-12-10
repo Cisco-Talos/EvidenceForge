@@ -8,7 +8,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 from datetime import datetime
-from typing import Protocol
+from typing import TYPE_CHECKING, Protocol
 
 from evidenceforge.events.content_identity import LocalArtifactVersionRecord
 from evidenceforge.models.scenario import (
@@ -19,6 +19,9 @@ from evidenceforge.models.scenario import (
     User,
 )
 from evidenceforge.utils.rng import _stable_seed
+
+if TYPE_CHECKING:
+    from evidenceforge.generation.actions.network_connection import NetworkConnectionIdentityCapture
 
 SMTP_SCHEDULE_START = (1.05, 1.75)
 SMTP_HOP_GAP = (0.65, 4.8)
@@ -89,6 +92,8 @@ class EmailDeliveryRequest:
     workflow_attachment: LocalArtifactVersionRecord | None = None
     workflow_client_image: str = ""
     deliver_before: datetime | None = None
+    in_reply_to: str = ""
+    explicit_recipient_access: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -122,6 +127,8 @@ class EmailAccessRequest:
     duration: float | None = None
     user_agent: str = ""
     message_ids: tuple[str, ...] = ()
+    client_pid: int | None = None
+    capture: NetworkConnectionIdentityCapture | None = None
 
 
 class EmailDeliveryExecutor(Protocol):

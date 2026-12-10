@@ -41,6 +41,7 @@ from evidenceforge.models.workflows import (
 from evidenceforge.validation import ScenarioValidator
 
 _FIXTURE = Path(__file__).parents[1] / "fixtures" / "scenarios" / "windows-workflow.yaml"
+_HANDOFF = _FIXTURE.with_name("document-handoff-workflow.yaml")
 
 
 def _payload() -> Any:
@@ -591,3 +592,192 @@ def test_windows_workflow_saves_and_attaches_one_exact_revision(tmp_path: Path) 
     assert any(
         item.get("source_format") == "ecar" or item.get("format") == "ecar" for item in findings
     )
+
+
+def test_receive_requires_successful_email_delivery() -> None:
+    with pytest.raises(ValidationError, match="needs a preceding delivery"):
+        WorkflowTemplate.model_validate(
+            {"start": "receive", "steps": {"receive": {"type": "receive_document"}}}
+        )
+
+
+@pytest.mark.parametrize(
+    ("deadline", "delay", "severity"),
+    [
+        ("2026-11-02T23:00:00Z", [0, 0], "error"),
+        ("2026-11-03T07:12:00Z", None, "warning"),
+        ("2026-11-03T07:12:00Z", [0, 0], None),
+    ],
+)
+def test_handoff_deadline_uses_recipient_calendar_and_delay_override(
+    tmp_path: Path, deadline: str, delay: list[int] | None, severity: str | None
+) -> None:
+    raw = yaml.safe_load(_HANDOFF.read_text())
+    assignment = raw["baseline_activity"]["workflows"]["assignments"]["coverage_review"]
+    assignment["required"]["milestones"] = {"receive": deadline}
+    if delay is not None:
+        assignment["response_delay_seconds"] = delay
+    compiled = compile_scenario(_write(tmp_path / "validation.yaml", raw))
+    with effective_config_scope(compiled.effective_config):
+        issues = ScenarioValidator(compiled.scenario).validate()
+    assert [row.severity for row in issues if row.field_path.endswith(".milestones.receive")] == (
+        [severity] if severity is not None else []
+    )
+
+
+@pytest.mark.slow
+@pytest.mark.parametrize("mac_user", [None, "alice", "bob"])
+def test_document_handoff_after_hours(tmp_path: Path, mac_user: str | None) -> None:
+    raw = yaml.safe_load(_HANDOFF.read_text())
+    required = raw["baseline_activity"]["workflows"]["assignments"].pop("coverage_review")
+    if mac_user is not None:
+        host = f"WS-{mac_user.upper()}"
+        system = next(row for row in raw["environment"]["systems"] if row["hostname"] == host)
+        system.update(os="macOS 27", os_build="modeled-macos27-arm64", architecture="arm64")
+        deployment = next(
+            row for row in raw["environment"]["deployment_overrides"] if row["system"] == host
+        )
+        deployment.pop("applications")
+        deployment["user_applications"][0]["applications"].append("macos-terminal")
+        raw["output"]["logs"].append({"format": "macos_endpoint_security"})
+
+    # The organization owns the audience. The named overlay supplies a portable graph.
+    repository = PackRepository(tmp_path)
+    organization = repository.create_skeleton(
+        "organization", "office", "1.0.0", publisher="example", publisher_display_name="Example"
+    )
+    reference = PackReference(source="project", publisher="example", name="office", version="1.0.0")
+    assignment_key = "example/office:coverage_review"
+    raw["composition"] = {"organization": reference.model_dump(exclude_none=True)}
+    raw["baseline_activity"]["workflows"]["assignment_overrides"] = {
+        assignment_key: {"required": required.pop("required")}
+    }
+    _write(
+        organization / "catalogs" / "workflow_catalog.yaml",
+        {
+            "workflow_catalog": {
+                "assignments": {
+                    "coverage_review": required
+                    | {
+                        "template": "office_review",
+                        "cadence": {"local_time": "16:10"},
+                    }
+                }
+            }
+        },
+    )
+    pack = repository.resolve(reference, expected_type="organization")
+    repository.update_lock(pack, repository.proposed_lock(pack))
+    _write(
+        tmp_path / "review" / "activity" / "workflow_catalog.yaml",
+        {
+            "workflow_catalog": {
+                "definitions": {
+                    "example/office:office_review": {
+                        "start": "draft",
+                        "steps": {
+                            "draft": {
+                                "type": "edit_document",
+                                "effort_seconds": [90, 420],
+                                "on_saved": "send",
+                            },
+                            "send": {
+                                "type": "send_document",
+                                "think_seconds": 15,
+                                "on_delivered": "receive",
+                            },
+                            "receive": {"type": "receive_document", "on_received": "review"},
+                            "review": {
+                                "type": "edit_document",
+                                "effort_seconds": [120, 600],
+                                "on_saved": "reply",
+                            },
+                            "reply": {"type": "send_document", "think_seconds": 20},
+                        },
+                    }
+                }
+            }
+        },
+    )
+    context = _write(
+        tmp_path / "context.yaml",
+        {
+            "context_version": "1.0",
+            "project_root": ".",
+            "overlays": [{"name": "review", "path": "review"}],
+        },
+    )
+    compiled = compile_scenario(_write(tmp_path / "handoff.yaml", raw), context=context)
+    output = tmp_path / "bundle"
+    lifecycle = _generate(compiled, output)
+    row = lifecycle.required[assignment_key]
+    assert row.status == "completed", row.model_dump()
+    sent, received, reviewed, replied = (
+        row.milestones[step] for step in ("send", "receive", "review", "reply")
+    )
+    assert sent < datetime(2026, 11, 2, 17, tzinfo=UTC)
+    assert datetime(2026, 11, 3, 7, 5, tzinfo=UTC) <= received < reviewed < replied
+    assert row.delivery_at == sent and row.mailbox_uid
+    assert lifecycle.deferral_reasons[assignment_key]["waiting_for_recipient"] == 1
+
+    messages = {
+        message["Message-ID"]: message
+        for path in (output / "artifacts").rglob("*.eml")
+        if (message := BytesParser(policy=policy.default).parsebytes(path.read_bytes()))
+    }
+    assert len(messages) == 2
+    original, reply = messages[row.original_message_id], messages[row.message_id]
+    assert (
+        original["To"].addresses[0].addr_spec
+        == reply["From"].addresses[0].addr_spec
+        == "bob@example.test"
+    )
+    assert (
+        original["From"].addresses[0].addr_spec
+        == reply["To"].addresses[0].addr_spec
+        == "alice@example.test"
+    )
+    assert reply["In-Reply-To"] == row.original_message_id
+    assert reply["References"] == row.original_message_id
+    initial_bytes = next(original.iter_attachments()).get_payload(decode=True)
+    returned_bytes = next(reply.iter_attachments()).get_payload(decode=True)
+    assert isinstance(initial_bytes, bytes) and isinstance(returned_bytes, bytes)
+    assert hashlib.sha256(initial_bytes).hexdigest() == row.original_attachment_sha256
+    assert hashlib.sha256(returned_bytes).hexdigest() == row.attachment_sha256
+    assert b"reviewed_by" in returned_bytes and initial_bytes != returned_bytes
+
+    local = [
+        record
+        for path in (output / "data").rglob("ecar.json")
+        for line in path.read_text().splitlines()
+        if row.filename in line
+        and (record := json.loads(line))["properties"].get("file_path") == row.file_path
+    ]
+    assert [record["action"] for record in local] == ["CREATE", "READ", "WRITE", "READ"]
+    downloaded, opened, saved, attached = local
+    assert downloaded["objectID"] == opened["objectID"]
+    assert saved["objectID"] == attached["objectID"] != opened["objectID"]
+    assert "outlook" in downloaded["properties"]["image_path"].lower()
+    assert "excel" in opened["properties"]["image_path"].lower()
+    assert "excel" in saved["properties"]["image_path"].lower()
+    assert "outlook" in attached["properties"]["image_path"].lower()
+    assert (row.file_path.startswith("/Users/bob/")) == (mac_user == "bob")
+    report = _evaluate(compiled, output)
+    assert report.supplementary["workflow_completion"]["failed_requirements"] == 0
+    assert report.supplementary["ground_truth_agreement"]["incorrect"] == 0
+    assert report.acceptance_passed
+
+    artifact = next(
+        record
+        for record in get_parser("email_artifacts").parse_file(output / "ARTIFACTS_MANIFEST.json")
+        if record.fields["message_id"] == row.message_id
+    )
+    assert check_email_artifact_attachments(output, artifact) == "matched"
+    mime = output / row.eml_path
+    mime.write_bytes(
+        mime.read_bytes().replace(
+            f"In-Reply-To: {row.original_message_id}".encode(),
+            b"In-Reply-To: <unrelated@example.test>",
+        )
+    )
+    assert check_email_artifact_attachments(output, artifact) == "mismatch"

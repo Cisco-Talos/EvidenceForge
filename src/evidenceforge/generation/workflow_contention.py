@@ -9,7 +9,7 @@ from heapq import heappop, heappush
 from typing import TYPE_CHECKING
 
 from evidenceforge.generation.workflow_calendar import FOREGROUND_TICK, work_interval
-from evidenceforge.models.workflows import EditDocumentStep
+from evidenceforge.models.workflows import EditDocumentStep, ReceiveDocumentStep
 from evidenceforge.utils.time import ensure_utc
 
 if TYPE_CHECKING:
@@ -36,6 +36,8 @@ def foreground_requirements(
     end: datetime,
     required: WorkflowRequirement,
     template: WorkflowTemplate,
+    *,
+    after_handoff: bool = False,
 ) -> list[ForegroundRequirement]:
     """Extract bounds on actor effort. Mail transport occupies the route."""
 
@@ -43,8 +45,14 @@ def foreground_requirements(
     start_deadline = min(end, ensure_utc(required.start_by) + FOREGROUND_TICK)
     bounds: dict[str, tuple[timedelta, timedelta]] = {}
 
-    def visit(node: str, low: timedelta, high: timedelta) -> None:
+    def visit(node: str, low: timedelta, high: timedelta, reviewing: bool = False) -> None:
         step = template.steps[node]
+        if isinstance(step, ReceiveDocumentStep):
+            if after_handoff:
+                for next_step in (step.on_received, step.on_unavailable):
+                    if next_step is not None:
+                        visit(next_step, timedelta(), timedelta(), reviewing=True)
+            return
         if isinstance(step, EditDocumentStep):
             minimum, maximum = step.effort_seconds
             success = step.on_saved
@@ -53,24 +61,27 @@ def foreground_requirements(
             success = step.on_delivered
         low_end = low + timedelta(seconds=minimum)
         high_end = high + timedelta(seconds=maximum)
-        old_low, old_high = bounds.get(node, (low_end, high_end))
-        bounds[node] = min(low_end, old_low), max(high_end, old_high)
+        if reviewing == after_handoff:
+            old_low, old_high = bounds.get(node, (low_end, high_end))
+            bounds[node] = min(low_end, old_low), max(high_end, old_high)
         if success is not None:
-            visit(success, low_end, high_end)
+            visit(success, low_end, high_end, reviewing)
         if step.on_unavailable is not None:
-            visit(step.on_unavailable, low, high_end)
+            visit(step.on_unavailable, low, high_end, reviewing)
 
     visit(template.start, timedelta(), timedelta())
-    demands = [
-        ForegroundRequirement(
-            key,
-            f"{path}.required.start_by",
-            start,
-            start_deadline,
-            FOREGROUND_TICK,
-            FOREGROUND_TICK,
+    demands: list[ForegroundRequirement] = []
+    if not after_handoff:
+        demands.append(
+            ForegroundRequirement(
+                key,
+                f"{path}.required.start_by",
+                start,
+                start_deadline,
+                FOREGROUND_TICK,
+                FOREGROUND_TICK,
+            )
         )
-    ]
     for step, bound in required.milestones.items():
         if step not in bounds:
             continue

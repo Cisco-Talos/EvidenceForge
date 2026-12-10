@@ -75,6 +75,7 @@ class EmailArtifact(BaseModel):
     artifact_export_status: str = ""
     artifact_export_reason: str = ""
     attachment_digests: list[EmailAttachmentDigest] = Field(default_factory=list)
+    in_reply_to: str = ""
 
 
 def validate_email_artifact(record: ParsedRecord) -> list[Finding]:

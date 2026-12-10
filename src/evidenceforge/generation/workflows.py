@@ -1,4 +1,4 @@
-"""Bounded work scheduling for the Windows create-and-email experiment."""
+"""Bounded work scheduling for experimental baseline workflows."""
 
 from __future__ import annotations
 
@@ -8,20 +8,29 @@ from typing import TYPE_CHECKING
 from zoneinfo import ZoneInfo
 
 from evidenceforge.generation.actions.email import internal_mailbox_ips
-from evidenceforge.generation.workflow_actions import save_workflow_document, send_workflow_document
+from evidenceforge.generation.workflow_actions import (
+    open_workflow_attachment,
+    receive_workflow_document,
+    save_workflow_document,
+    send_workflow_document,
+)
 from evidenceforge.generation.workflow_bindings import (
+    WorkflowActor,
     WorkflowParticipant,
     workflow_participants,
 )
 from evidenceforge.generation.workflow_calendar import (
     FOREGROUND_TICK,
+    after_working_delay,
     authored_commitments,
     work_interval,
     workflow_pass_start,
 )
 from evidenceforge.generation.workflow_documents import select_workflow_document
 from evidenceforge.models.workflows import (
+    DEFAULT_RESPONSE_DELAY_SECONDS,
     EditDocumentStep,
+    ReceiveDocumentStep,
     SendDocumentStep,
     WorkflowAssignment,
     WorkflowLifecycle,
@@ -43,6 +52,8 @@ _DEFERRAL_REASONS = frozenset(
         "waiting_for_delivery_window",
         "waiting_for_editor",
         "waiting_for_mail_client",
+        "waiting_for_mailbox_window",
+        "waiting_for_recipient",
         "waiting_for_required_work",
         "waiting_for_session",
     }
@@ -160,7 +171,7 @@ def _session_id(generator: ActivityGenerator, occurrence: WorkflowOccurrence, at
 
 def _edit_session(
     generator: ActivityGenerator,
-    participant: WorkflowParticipant,
+    participant: WorkflowActor,
     occurrence: WorkflowOccurrence,
     logon_id: str,
     at: datetime,
@@ -186,7 +197,7 @@ def _edit_session(
         and process.logon_id == logon_id
         and process.username == user.username
         and process.start_time is not None
-        and process.start_time <= at
+        and (process.executed_at or process.start_time) <= at
         and not generator._foreground_process_expired_for_attribution(system, process, at)
     ]
     editor = max(candidates, key=lambda process: process.start_time, default=None)
@@ -198,24 +209,33 @@ def _edit_session(
             return occurrence.model_copy(
                 update={"ready_at": ready_at, "reason": "waiting_for_editor"}
             )
+        command = f'"{participant.editor}"'
+        if participant.platform == "windows":
+            command += " /e"
         pid = generator.generate_process(
             user,
             system,
             at,
             logon_id,
             participant.editor,
-            f'"{participant.editor}" /e',
+            command,
             suppress_command_file_effect=True,
         )
         process = manager.get_process(system.hostname, pid)
-        if process is not None and process.start_time > at and process.logon_id == logon_id:
-            return occurrence.model_copy(
-                update={"ready_at": process.start_time, "reason": "waiting_for_editor"}
-            )
+        if process is not None and process.logon_id == logon_id:
+            ready_at = process.executed_at or process.start_time
+            if ready_at > at:
+                return occurrence.model_copy(
+                    update={"ready_at": ready_at, "reason": "waiting_for_editor"}
+                )
     else:
         pid = editor.pid
     identity = manager.get_process_identity_at(system.hostname, pid, at)
-    if identity is None:
+    if (
+        identity is None
+        or identity.principal != user.username
+        or identity.image.casefold() != participant.editor.casefold()
+    ):
         return None
     return occurrence.model_copy(
         update={"pid": pid, "process_id": identity.object_id, "logon_id": logon_id}
@@ -226,7 +246,7 @@ def _advance_step(
     engine: GenerationEngine,
     generator: ActivityGenerator,
     plan: WorkflowPlan,
-    participant: WorkflowParticipant,
+    participant: WorkflowActor,
     occurrence: WorkflowOccurrence,
     at: datetime,
     until: datetime,
@@ -312,7 +332,33 @@ def _advance_step(
             ), at
         if opened.ready_at > at:
             return opened, at
+        if occurrence.original_message_id and not occurrence.process_id:
+            open_workflow_attachment(generator, participant, opened, at)
         occurrence = opened
+
+    if isinstance(step, ReceiveDocumentStep):
+        result = receive_workflow_document(
+            generator, participant, occurrence, at, min(until, next_busy, session_end)
+        )
+        if result.outcome in {"waiting_for_mailbox_window", "waiting_for_mail_client"}:
+            return occurrence.model_copy(
+                update={"ready_at": result.at, "reason": result.outcome}
+            ), at
+        received = result.outcome == "received"
+        next_step = step.on_received if received else step.on_unavailable
+        ready_at = result.at + _NEXT_TICK
+        return occurrence.model_copy(
+            update={
+                **result.updates,
+                "milestones": occurrence.milestones | {occurrence.step: result.at}
+                if received
+                else occurrence.milestones,
+                "status": "pending" if next_step else ("completed" if received else "abandoned"),
+                "step": next_step or occurrence.step,
+                "ready_at": ready_at,
+                "reason": result.outcome,
+            }
+        ), ready_at
 
     if occurrence.started_at is None:
         occurrence = occurrence.model_copy(update={"started_at": at})
@@ -344,6 +390,7 @@ def _advance_step(
         ), boundary
 
     milestone_at = finish
+    handoff_ready: datetime | None = None
     updates: dict[str, object] = {}
     if isinstance(step, EditDocumentStep):
         document = save_workflow_document(generator, participant, occurrence, finish)
@@ -360,6 +407,7 @@ def _advance_step(
             finish,
             assignment.subject.replace("{document_title}", occurrence.document_title),
             min(pass_end, session_end),
+            handoff=isinstance(template.steps.get(step.on_delivered or ""), ReceiveDocumentStep),
         )
         retry_at = delivery.retry_at if delivery is not None else None
         if delivery is not None and delivery.defer_reason == "delivery_window":
@@ -385,6 +433,34 @@ def _advance_step(
             next_step = step.on_delivered
             milestone_at = delivery.delivered_at
             updates.update(message_id=delivery.message_id, eml_path=delivery.artifact_path)
+            if isinstance(template.steps.get(next_step or ""), ReceiveDocumentStep):
+                assert isinstance(participant, WorkflowParticipant)
+                reviewer = next(
+                    person
+                    for person in participant.reviewers
+                    if person.user.email == occurrence.recipient
+                )
+                delay = assignment.response_delay_seconds or DEFAULT_RESPONSE_DELAY_SECONDS
+                handoff_ready = after_working_delay(
+                    engine.scenario,
+                    reviewer.user,
+                    milestone_at + _NEXT_TICK,
+                    engine.end_time,
+                    authored_commitments(plan, reviewer.user.username),
+                    _random(
+                        engine.scenario.generation_seed, f"{occurrence.occurrence_id}:reply"
+                    ).uniform(*delay),
+                )
+                updates.update(
+                    username=reviewer.user.username,
+                    hostname=reviewer.system.hostname,
+                    recipient=participant.user.email,
+                    original_message_id=delivery.message_id,
+                    original_attachment_sha256=occurrence.attachment_sha256,
+                    delivery_at=milestone_at,
+                    artifact_version="",
+                    file_path="",
+                )
         elif delivery is not None and delivery.defer_reason == "mail_client_unavailable":
             outcome = delivery.defer_reason
 
@@ -392,10 +468,10 @@ def _advance_step(
     if success:
         updates["milestones"] = occurrence.milestones | {occurrence.step: milestone_at}
     updates.update(
-        ready_at=milestone_at + _NEXT_TICK,
+        ready_at=handoff_ready or milestone_at + _NEXT_TICK,
         remaining_seconds=None,
         active_seconds=occurrence.active_seconds + effort,
-        reason=outcome,
+        reason="waiting_for_recipient" if handoff_ready else outcome,
         pid=0,
         process_id="",
         logon_id="",
@@ -460,12 +536,21 @@ def generate_workflow_hour(
     registry = generator.dispatcher.deployment_registry
     if registry is None:
         return set()
-    by_assignment: dict[tuple[str, str], WorkflowParticipant] = {}
+    by_assignment: dict[tuple[str, str], WorkflowActor] = {}
     mailboxes = internal_mailbox_ips(engine.scenario.environment)
+    handoffs = any(template.hands_off() for template in plan.definitions.values())
     for key, assignment in sorted(plan.assignments.items()):
-        participants = workflow_participants(engine.scenario, assignment, registry, mailboxes)
+        participants = workflow_participants(
+            engine.scenario,
+            assignment,
+            registry,
+            mailboxes,
+            handoff=plan.definitions[assignment.template].hands_off(),
+        )
         for participant in participants:
             by_assignment[key, participant.user.username] = participant
+            for reviewer in participant.reviewers:
+                by_assignment.setdefault((key, reviewer.user.username), reviewer)
         if assignment.required is not None:
             if key in required or key in active or not participants:
                 continue
@@ -500,81 +585,90 @@ def generate_workflow_hour(
     by_actor: dict[str, set[str]] = {}
     for key, occurrence in active.items():
         by_actor.setdefault(occurrence.username, set()).add(key)
-    for username, ids in sorted(by_actor.items()):
-        now = hour
-        background_work = tuple(foreground.get(username, ())) if foreground else ()
-        while ids and now < end:
+    available_from: dict[str, datetime] = {}
+    while by_actor:
+        choices: list[tuple[datetime, str, list[WorkflowOccurrence]]] = []
+        for username, ids in by_actor.items():
+            now = available_from.get(username, hour)
             candidates = [active[key] for key in ids if active[key].ready_at < end]
-            if not candidates:
-                break
-            now = ensure_utc(max(now, min(row.ready_at for row in candidates)))
-            ready = [row for row in candidates if row.ready_at <= now]
-            row = min(ready, key=lambda item: _foreground_priority(plan, item, engine.end_time))
-            participant = by_assignment.get((row.assignment, username))
-            priority = _foreground_priority(plan, row, engine.end_time)
-            boundary = min(
-                (
-                    item.ready_at
-                    for item in candidates
-                    if item.ready_at > now
-                    and item.start_by is not None
-                    and _foreground_priority(plan, item, engine.end_time) < priority
-                ),
-                default=end,
+            if now < end and candidates:
+                due = max(now, min(row.ready_at for row in candidates))
+                choices.append((due, username, candidates))
+        if not choices:
+            break
+        now, username, candidates = min(
+            choices, key=lambda choice: (choice[0] if handoffs else hour, choice[1])
+        )
+        now = ensure_utc(now)
+        ids = by_actor[username]
+        background_work = tuple(foreground.get(username, ())) if foreground else ()
+        ready = [row for row in candidates if row.ready_at <= now]
+        row = min(ready, key=lambda item: _foreground_priority(plan, item, engine.end_time))
+        participant = by_assignment.get((row.assignment, username))
+        priority = _foreground_priority(plan, row, engine.end_time)
+        boundary = min(
+            (
+                item.ready_at
+                for item in candidates
+                if item.ready_at > now
+                and item.start_by is not None
+                and _foreground_priority(plan, item, engine.end_time) < priority
+            ),
+            default=end,
+        )
+        if (
+            row.start_by is not None
+            and row.started_at is None
+            and any(
+                item is not row
+                and item.start_by is not None
+                and item.started_at is None
+                and item.ready_at <= now
+                and now <= item.start_by
+                for item in ready
             )
-            if (
-                row.start_by is not None
-                and row.started_at is None
-                and any(
-                    item is not row
-                    and item.start_by is not None
-                    and item.started_at is None
-                    and item.ready_at <= now
-                    and now <= item.start_by
-                    for item in ready
-                )
+        ):
+            # Admit one exclusive scheduling tick, then reconsider the other starts.
+            boundary = min(boundary, now + FOREGROUND_TICK)
+        if participant is None:
+            next_row = row.model_copy(
+                update={"status": "abandoned", "reason": "binding_unavailable"}
+            )
+        else:
+            next_row, now = _advance_step(
+                engine, generator, plan, participant, row, now, boundary, background_work
+            )
+        available_from[username] = now
+        if boundary < end and next_row.ready_at == boundary and next_row.reason == "pending_effort":
+            next_row = next_row.model_copy(
+                update={"reason": "waiting_for_required_work", "pauses": next_row.pauses + 1}
+            )
+        if next_row.foreground_pauses > row.foreground_pauses:
+            _increment(counts, row.assignment, "foreground_pauses")
+        if row.started_at is None and next_row.started_at is not None:
+            _increment(counts, row.assignment, "started")
+        if row.message_id != next_row.message_id:
+            used_mail.add(username)
+        if row.start_by is not None:
+            required[row.assignment] = next_row
+        if next_row.status == "pending":
+            if next_row.reason in _DEFERRAL_REASONS and (
+                next_row.reason != row.reason
+                or next_row.step != row.step
+                or next_row.active_seconds > row.active_seconds
             ):
-                # Admit one exclusive scheduling tick, then reconsider the other starts.
-                boundary = min(boundary, now + FOREGROUND_TICK)
-            if participant is None:
-                next_row = row.model_copy(
-                    update={"status": "abandoned", "reason": "binding_unavailable"}
-                )
-            else:
-                next_row, now = _advance_step(
-                    engine, generator, plan, participant, row, now, boundary, background_work
-                )
-            if (
-                boundary < end
-                and next_row.ready_at == boundary
-                and next_row.reason == "pending_effort"
-            ):
-                next_row = next_row.model_copy(
-                    update={"reason": "waiting_for_required_work", "pauses": next_row.pauses + 1}
-                )
-            if next_row.foreground_pauses > row.foreground_pauses:
-                _increment(counts, row.assignment, "foreground_pauses")
-            if row.started_at is None and next_row.started_at is not None:
-                _increment(counts, row.assignment, "started")
-            if row.message_id != next_row.message_id:
-                used_mail.add(username)
-            if row.start_by is not None:
-                required[row.assignment] = next_row
-            if next_row.status == "pending":
-                if next_row.reason in _DEFERRAL_REASONS and (
-                    next_row.reason != row.reason
-                    or next_row.step != row.step
-                    or next_row.active_seconds > row.active_seconds
-                ):
-                    _increment(lifecycle.deferral_reasons, row.assignment, next_row.reason)
-                active[row.occurrence_id] = next_row
-            else:
-                _increment(counts, row.assignment, next_row.status)
-                if next_row.status == "abandoned":
-                    _increment(lifecycle.abandonment_reasons, row.assignment, next_row.reason)
-                samples[row.assignment] = next_row
-                active.pop(row.occurrence_id)
+                _increment(lifecycle.deferral_reasons, row.assignment, next_row.reason)
+            active[row.occurrence_id] = next_row
+            if next_row.username != username:
                 ids.remove(row.occurrence_id)
+                by_actor.setdefault(next_row.username, set()).add(row.occurrence_id)
+        else:
+            _increment(counts, row.assignment, next_row.status)
+            if next_row.status == "abandoned":
+                _increment(lifecycle.abandonment_reasons, row.assignment, next_row.reason)
+            samples[row.assignment] = next_row
+            active.pop(row.occurrence_id)
+            ids.remove(row.occurrence_id)
 
     engine._workflow_state = lifecycle.model_dump(mode="json")
     return used_mail

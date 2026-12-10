@@ -8454,6 +8454,43 @@ class TestActivityGenerator:
         assert len(owners) == 1
         assert owners[0].start_time < timestamp
 
+    def test_inferred_browser_does_not_claim_executable_for_unprofiled_principal(
+        self,
+        activity_gen: ActivityGenerator,
+        test_user: User,
+        test_system: System,
+        state_manager: StateManager,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        at = datetime(2026, 11, 3, 9, tzinfo=UTC)
+        state_manager.create_session(
+            username=test_user.username,
+            system=test_system.hostname,
+            logon_type=2,
+            source_ip="-",
+            start_time=at - timedelta(minutes=1),
+            session_kind="interactive",
+        )
+        deployment = Mock()
+        deployment.user_profile_for.return_value = None
+        deployment.resolve_binary.return_value = None
+        monkeypatch.setattr(activity_gen.dispatcher, "deployment_registry", deployment)
+        monkeypatch.setattr(
+            activity_gen, "_runtime_content_manager", Mock(infer_process_artifacts=True)
+        )
+        browser_launch = Mock(side_effect=AssertionError("No admissible browser owner"))
+        monkeypatch.setattr(activity_gen, "generate_process", browser_launch)
+        assert activity_gen._ensure_browser_http_client_process(
+            source_system=test_system,
+            time=at,
+            http=HttpContext(host="www.example.test", user_agent="Mozilla/5.0 Firefox/128.0"),
+            dst_port=443,
+        ) == (-1, None)
+        deployment.user_profile_for.assert_called_once_with(
+            test_system.hostname, test_user.username, "windows"
+        )
+        browser_launch.assert_not_called()
+
     def test_outlook_catalog_singleton_reuses_recycle_launch(
         self, activity_gen, test_user, test_system, state_manager
     ):

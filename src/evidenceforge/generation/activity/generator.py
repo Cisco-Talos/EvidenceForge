@@ -97,7 +97,10 @@ from evidenceforge.events.authentication import (
 )
 from evidenceforge.events.base import OccurrenceBuilder
 from evidenceforge.events.command_derivation import CommandDerivation
-from evidenceforge.events.content_identity import LocalArtifactVersionRecord
+from evidenceforge.events.content_identity import (
+    LocalArtifactVersionRecord,
+    UnresolvedBinaryIdentity,
+)
 from evidenceforge.events.contexts import (
     AuthContext,
     DnsContext,
@@ -11092,6 +11095,25 @@ class ActivityGenerator:
             )
             return proc.pid, proc.image
 
+        deployment = self.dispatcher.deployment_registry
+        runtime = self._runtime_content_manager
+        if (
+            runtime is not None
+            and runtime.infer_process_artifacts
+            and deployment is not None
+            and deployment.user_profile_for(source_system.hostname, user.username, "windows")
+            is None
+            and isinstance(
+                self.dispatcher.resolve_process_binary_identity(
+                    source_system.hostname, user.username, image, "windows"
+                ),
+                UnresolvedBinaryIdentity,
+            )
+        ):
+            # An inferred socket owner cannot publish a browser executable for
+            # an interactive principal without an exact deployment profile.
+            return -1, None
+
         if not self._browser_target_allows_top_level_launch(http.host, http.uri):
             return -1, None
         if not self._claim_top_level_browser_launch_target(
@@ -21234,6 +21256,8 @@ class ActivityGenerator:
         workflow_attachment: LocalArtifactVersionRecord | None = None,
         workflow_client_image: str = "",
         deliver_before: datetime | None = None,
+        in_reply_to: str = "",
+        explicit_recipient_access: bool = False,
     ) -> EmailDeliveryResult:
         """Generate SMTP delivery evidence for one modeled email message."""
         request = EmailDeliveryRequest(
@@ -21246,6 +21270,8 @@ class ActivityGenerator:
             workflow_attachment=workflow_attachment,
             workflow_client_image=workflow_client_image,
             deliver_before=deliver_before,
+            in_reply_to=in_reply_to,
+            explicit_recipient_access=explicit_recipient_access,
         )
         return EmailDeliveryActionBundle(executor=self, request=request).execute()
 
@@ -21300,6 +21326,8 @@ class ActivityGenerator:
         duration: float | None = None,
         user_agent: str = "",
         message_ids: tuple[str, ...] = (),
+        client_pid: int | None = None,
+        capture: NetworkConnectionIdentityCapture | None = None,
     ) -> str:
         """Generate an opaque TLS mailbox access session."""
         request = EmailAccessRequest(
@@ -21312,6 +21340,8 @@ class ActivityGenerator:
             duration=duration,
             user_agent=user_agent,
             message_ids=message_ids,
+            client_pid=client_pid,
+            capture=capture,
         )
         return EmailAccessActionBundle(executor=self, request=request).execute()
 
@@ -21328,24 +21358,27 @@ class ActivityGenerator:
         port = 443 if protocol == "owa" else 993
         service = "ssl"
         hostname = self._email_server_fqdn(request.server.hostname)
-        process_image = self._email_access_process_image(
-            request.system,
-            protocol,
-            request.user_agent,
-            rng,
-            username=request.user.username,
-        )
-        process_pid, resolved_process_image = self._ensure_email_client_process(
-            user=request.user,
-            system=request.system,
-            time=request.time,
-            image=process_image,
-            command_line=self._email_access_process_command_line(
-                process_image,
-                protocol=protocol,
-                server_hostname=hostname,
-            ),
-        )
+        if request.client_pid is None:
+            process_image = self._email_access_process_image(
+                request.system, protocol, request.user_agent, rng, username=request.user.username
+            )
+            process_pid, resolved_process_image = self._ensure_email_client_process(
+                user=request.user,
+                system=request.system,
+                time=request.time,
+                image=process_image,
+                command_line=self._email_access_process_command_line(
+                    process_image, protocol=protocol, server_hostname=hostname
+                ),
+            )
+        else:
+            process = self.state_manager.get_process_at(
+                request.system.hostname, request.client_pid, request.time
+            )
+            if process is None or process.username != request.user.username:
+                return ""
+            process_pid = process.pid
+            resolved_process_image = process_image = process.image
         duration = request.duration or rng.uniform(12.0, 180.0)
         orig_bytes = rng.randint(1200, 9000)
         resp_bytes = rng.randint(15_000, 450_000)
@@ -21355,7 +21388,9 @@ class ActivityGenerator:
             port=port,
         )
         needs_dovecot = protocol == "imaps" and self._is_linux_mail_server(request.server)
-        capture = NetworkConnectionIdentityCapture() if needs_dovecot else None
+        capture = request.capture
+        if capture is None and needs_dovecot:
+            capture = NetworkConnectionIdentityCapture()
         uid = self.generate_connection(
             src_ip=request.system.ip,
             dst_ip=request.server.ip,
@@ -21376,7 +21411,7 @@ class ActivityGenerator:
             responding_pid=responding_pid,
             identity_capture=capture,
         )
-        if capture is not None:
+        if needs_dovecot and capture is not None:
             transport = capture.transaction
             if transport is None or (uid and transport.zeek_uid != uid):
                 raise StateError("IMAPS transport did not publish its exact canonical identity")
@@ -21625,14 +21660,14 @@ class ActivityGenerator:
         image_key = image.casefold() if windows else image
         return min(
             (
-                proc.start_time
+                ready
                 for proc in self.state_manager.get_processes_on_system(system.hostname)
                 if proc.logon_id == session.logon_id
                 and proc.username == user.username
                 and (proc.image.casefold() if windows else proc.image) == image_key
                 and proc.start_time is not None
-                and proc.start_time > time
-                and (end_plan is None or proc.start_time < end_plan.canonical_end)
+                and (ready := proc.executed_at or proc.start_time) > time
+                and (end_plan is None or ready < end_plan.canonical_end)
             ),
             default=None,
         )
@@ -21693,6 +21728,7 @@ class ActivityGenerator:
             for proc in session_processes
             if proc.start_time is not None
             and proc.start_time <= time
+            and (not requires_live_owner or (proc.executed_at or proc.start_time) <= time)
             and not self._foreground_process_expired_for_attribution(system, proc, time)
         ]
         if running_candidates:
@@ -22389,10 +22425,13 @@ class ActivityGenerator:
                 )
             process = self.state_manager.get_process(client.hostname, pid) if pid > 0 else None
             if process is not None and process.start_time is not None:
+                process_ready = process.start_time
+                if request.workflow_attachment is not None and process.executed_at is not None:
+                    process_ready = process.executed_at + timedelta(microseconds=1)
                 ready_at = self._clamp_after_visible_process_create(
                     client,
                     pid,
-                    max(hop_times[0], ensure_utc(process.start_time)),
+                    max(hop_times[0], ensure_utc(process_ready)),
                     "source.windows_wfp_connection",
                 )
                 shift = ready_at - hop_times[0]
@@ -22420,6 +22459,11 @@ class ActivityGenerator:
             transfer_sizes=transfer_sizes,
             hop_times=hop_times,
         )
+        custom_headers = dict(corpus_entry.headers or {}) if corpus_entry is not None else {}
+        if request.in_reply_to:
+            custom_headers.update(
+                {"In-Reply-To": request.in_reply_to, "References": request.in_reply_to}
+            )
         email_ctx = EmailContext(
             message_id=message_id,
             artifact_id=artifact_id,
@@ -22434,7 +22478,7 @@ class ActivityGenerator:
             user_agent=user_agent,
             body=body,
             body_size=len(body.encode("utf-8")),
-            custom_headers=dict(corpus_entry.headers or {}) if corpus_entry is not None else {},
+            custom_headers=custom_headers,
             attachments=attachments,
             verdict=spec.verdict,
             mail_action=spec.mail_action,
@@ -22450,6 +22494,7 @@ class ActivityGenerator:
         smtp_uids: list[str] = []
         route_summary: list[dict[str, str]] = []
         sender_client_pid = -1
+        canonical_delivery_at: datetime | None = None
 
         self._emit_email_route_dns(route, request.time)
 
@@ -22570,6 +22615,11 @@ class ActivityGenerator:
                 time=hop_time,
                 port=587 if hop["submission"] else 25,
             )
+            capture = (
+                NetworkConnectionIdentityCapture()
+                if request.workflow_attachment is not None
+                else None
+            )
             uid = self.generate_connection(
                 src_ip=src_system.ip,
                 dst_ip=dst_system.ip,
@@ -22597,7 +22647,24 @@ class ActivityGenerator:
                 file_transfers=mime_file_transfers,
                 suppress_application_side_effects=True,
                 responding_pid=responding_pid,
+                identity_capture=capture,
             )
+            if capture is not None:
+                transport = capture.transaction
+                if (
+                    transport is None
+                    or transport.outcome != "success"
+                    or transport.closed_at is None
+                ):
+                    return EmailDeliveryResult(
+                        artifact_id,
+                        message_id,
+                        sender,
+                        expanded_recipients,
+                        subject,
+                        "transport_unavailable",
+                    )
+                canonical_delivery_at = transport.closed_at
             visible_uid = self._visible_network_uid_for_format(
                 uid,
                 src_ip=src_system.ip,
@@ -22655,14 +22722,12 @@ class ActivityGenerator:
         self._record_email_artifact_manifest(email_ctx, artifact_path)
         if request.workflow_attachment is not None and submission_owner is not None:
             self._emit_email_endpoint_file_event(
-                email_ctx=email_ctx,
                 user=request.actor,
                 system=request.system,
                 time=hop_times[0] - timedelta(microseconds=1),
                 pid=sender_client_pid,
                 path=request.workflow_attachment.artifact.native_path,
                 action="read",
-                sequence="workflow-attachment",
                 record=request.workflow_attachment,
             )
         else:
@@ -22673,15 +22738,13 @@ class ActivityGenerator:
                 time=hop_times[0] if submission_owner is not None else request.time,
                 pid=sender_client_pid,
             )
-        self._maybe_generate_email_recipient_reads(
-            email_ctx=email_ctx,
-            delivery_time=(
-                hop_times[-1] + timedelta(seconds=float(transfer_sizes[-1]["duration"]))
-                if submission_owner is not None
-                else request.time
-            ),
-            rng=rng,
-        )
+        if not request.explicit_recipient_access:
+            self._maybe_generate_email_recipient_reads(
+                email_ctx=email_ctx,
+                delivery_time=canonical_delivery_at
+                or (delivery_close() if submission_owner is not None else request.time),
+                rng=rng,
+            )
         return EmailDeliveryResult(
             artifact_id=artifact_id,
             message_id=message_id,
@@ -22692,7 +22755,9 @@ class ActivityGenerator:
             artifact_path=artifact_path,
             smtp_uids=smtp_uids,
             route=route_summary,
-            delivered_at=delivery_close() if delivery_succeeded else None,
+            delivered_at=(canonical_delivery_at or delivery_close())
+            if delivery_succeeded
+            else None,
         )
 
     def _email_server_fqdn(self, hostname: str) -> str:
@@ -25275,14 +25340,12 @@ class ActivityGenerator:
             if file_time >= time:
                 file_time = time - timedelta(milliseconds=max(100, 300 - index * 50))
             self._emit_email_endpoint_file_event(
-                email_ctx=email_ctx,
                 user=user,
                 system=system,
                 time=file_time,
                 pid=pid,
                 path=self._email_sender_attachment_path(user, system, filename),
                 action="read",
-                sequence=f"sender:{index}",
             )
 
     def _emit_recipient_email_endpoint_artifacts(
@@ -25329,20 +25392,17 @@ class ActivityGenerator:
             return
         cache_time = time + timedelta(seconds=rng.uniform(1.5, 9.0))
         self._emit_email_endpoint_file_event(
-            email_ctx=email_ctx,
             user=user,
             system=system,
             time=cache_time,
             pid=pid,
             path=self._email_message_cache_path(user, system, email_ctx, process_image),
             action="create",
-            sequence="message-cache",
         )
         for index, attachment in enumerate(email_ctx.attachments[:4]):
             filename = self._safe_email_attachment_filename(attachment)
             attachment_time = cache_time + timedelta(milliseconds=650 + index * 420)
             self._emit_email_endpoint_file_event(
-                email_ctx=email_ctx,
                 user=user,
                 system=system,
                 time=attachment_time,
@@ -25355,23 +25415,20 @@ class ActivityGenerator:
                     email_ctx.artifact_id,
                 ),
                 action="create",
-                sequence=f"recipient:{index}",
             )
 
     def _emit_email_endpoint_file_event(
         self,
         *,
-        email_ctx: EmailContext,
         user: "User",
         system: "System",
         time: datetime,
         pid: int,
         path: str,
         action: str,
-        sequence: str,
         record: LocalArtifactVersionRecord | None = None,
     ) -> None:
-        """Emit one canonical endpoint file event associated with an email message."""
+        """Emit a canonical endpoint file event owned by a mail or editor process."""
         proc = (
             self.state_manager.get_process_at(system.hostname, pid, time)
             if record is not None
@@ -25865,6 +25922,11 @@ class ActivityGenerator:
                 "artifact_export_status": export_status,
                 "artifact_export_reason": export_reason,
                 **({"attachment_digests": attachment_digests} if attachment_digests else {}),
+                **(
+                    {"in_reply_to": email_ctx.custom_headers["In-Reply-To"]}
+                    if eml_path and email_ctx.custom_headers.get("In-Reply-To")
+                    else {}
+                ),
             }
         )
 

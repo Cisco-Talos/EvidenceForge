@@ -10,8 +10,11 @@ from typing import TYPE_CHECKING
 from evidenceforge.generation.actions.email import (
     internal_mailbox_ips,
     internal_smtp_delivery_bounds,
+    mailbox_server_for_address,
 )
+from evidenceforge.generation.activity.helpers import _get_os_category
 from evidenceforge.generation.workflow_calendar import (
+    after_working_delay,
     authored_commitments,
     work_interval,
     workflow_pass_start,
@@ -22,7 +25,10 @@ from evidenceforge.generation.workflow_contention import (
     foreground_requirements,
 )
 from evidenceforge.models.workflows import (
+    ATTACHMENT_ACCESS_SECONDS,
+    DEFAULT_RESPONSE_DELAY_SECONDS,
     EditDocumentStep,
+    ReceiveDocumentStep,
     SendDocumentStep,
     WorkflowAssignment,
     WorkflowAudience,
@@ -37,14 +43,22 @@ if TYPE_CHECKING:
 
 
 @dataclass(frozen=True, slots=True)
-class WorkflowParticipant:
-    """One qualified Windows participant and its exact installed applications."""
+class WorkflowActor:
+    """A user, workstation, and exact installed applications."""
 
     user: User
     system: System
     editor: str
     mail_client: str
+    platform: str
+
+
+@dataclass(frozen=True, slots=True)
+class WorkflowParticipant(WorkflowActor):
+    """An initiating actor and the available recipients."""
+
     recipients: tuple[User, ...]
+    reviewers: tuple[WorkflowActor, ...]
 
 
 def workflow_audience(scenario: Scenario, audience: WorkflowAudience) -> list[User]:
@@ -65,8 +79,10 @@ def workflow_participants(
     assignment: WorkflowAssignment,
     registry: DeploymentContentRegistry,
     mailboxes: dict[str, str],
+    *,
+    handoff: bool = False,
 ) -> list[WorkflowParticipant]:
-    """Resolve actual installed Windows applications for the pilot operations."""
+    """Resolve installed applications for participating desktop users."""
 
     recipients = tuple(
         user
@@ -81,30 +97,65 @@ def workflow_participants(
         for system in reversed(scenario.environment.systems)
         if system.assigned_user
     }
-    result: list[WorkflowParticipant] = []
-    for user in workflow_audience(scenario, assignment.authors):
+
+    def resolve(user: User) -> WorkflowActor | None:
         system = hosts.get(user.primary_system or "") or assigned.get(user.username)
-        if (
-            system is None
-            or user.email.lower() not in mailboxes
-            or len(recipients) == 1
-            and recipients[0].username == user.username
-        ):
-            continue
-        profile = registry.user_profile_for(system.hostname, user.username, "windows")
+        if system is None or user.email.lower() not in mailboxes:
+            return None
+        platform = _get_os_category(system.os)
+        if platform not in {"windows", "macos"}:
+            return None
+        profile = registry.user_profile_for(system.hostname, user.username, platform)
         if profile is None:
-            continue
+            return None
         editor = registry.user_application_assignment_for_application(profile.profile_id, "excel")
         outlook = registry.user_application_assignment_for_application(
             profile.profile_id, "outlook"
         )
         if editor is None or outlook is None:
-            continue
+            return None
         editor_image = registry.application_executable_for_assignment(editor)
         outlook_image = registry.application_executable_for_assignment(outlook)
         if editor_image and outlook_image:
+            return WorkflowActor(user, system, editor_image, outlook_image, platform)
+        return None
+
+    email = scenario.environment.email
+    imap_servers = (
+        {
+            server.name
+            for server in email.mail_servers
+            if server.system in hosts and "imaps" in (hosts[server.system].services or [])
+        }
+        if handoff and email is not None
+        else set()
+    )
+    reviewers = tuple(
+        actor
+        for user in recipients
+        if imap_servers
+        and mailbox_server_for_address(scenario.environment, user.email.lower()) in imap_servers
+        and (actor := resolve(user))
+    )
+    result: list[WorkflowParticipant] = []
+    for user in workflow_audience(scenario, assignment.authors):
+        actor = resolve(user)
+        if actor is None:
+            continue
+        eligible_reviewers = tuple(row for row in reviewers if row.user.username != user.username)
+        audience = tuple(row.user for row in eligible_reviewers) if handoff else recipients
+        audience = tuple(recipient for recipient in audience if recipient.username != user.username)
+        if audience:
             result.append(
-                WorkflowParticipant(user, system, editor_image, outlook_image, recipients)
+                WorkflowParticipant(
+                    user,
+                    actor.system,
+                    actor.editor,
+                    actor.mail_client,
+                    actor.platform,
+                    audience,
+                    eligible_reviewers,
+                )
             )
     return result
 
@@ -149,33 +200,47 @@ def _milestone_times(
     transport: float,
     *,
     pessimistic: bool,
+    reviewer: User | None = None,
+    response_delay: float = 0.0,
+    reviewer_commitments: list[tuple[datetime, datetime]] | None = None,
 ) -> dict[str, datetime]:
     """Estimate successful outcomes over the bounded DAG."""
 
     completions: dict[str, datetime] = {}
 
-    def visit(key: str, at: datetime) -> None:
+    def visit(
+        key: str, at: datetime, actor: User, calendar: list[tuple[datetime, datetime]]
+    ) -> None:
         step = template.steps[key]
         if isinstance(step, EditDocumentStep):
             effort = step.effort_seconds[pessimistic]
-            finish = _estimate_step_finish(scenario, author, at, horizon, commitments, effort)
+            finish = _estimate_step_finish(scenario, actor, at, horizon, calendar, effort)
             success = step.on_saved
-        else:
-            assert isinstance(step, SendDocumentStep)
+        elif isinstance(step, SendDocumentStep):
             finish = _estimate_step_finish(
-                scenario, author, at, horizon, commitments, step.think_seconds, transport
+                scenario, actor, at, horizon, calendar, step.think_seconds, transport
             )
             success = step.on_delivered
+        else:
+            assert reviewer is not None
+            actor = reviewer
+            calendar = reviewer_commitments or []
+            ready = after_working_delay(scenario, actor, at, horizon, calendar, response_delay)
+            finish = _estimate_step_finish(
+                scenario, actor, ready, horizon, calendar, ATTACHMENT_ACCESS_SECONDS
+            )
+            success = step.on_received
         if pessimistic:
             completions[key] = max(completions.get(key, finish), finish)
         else:
             completions[key] = min(completions.get(key, finish), finish)
         if success is not None:
-            visit(success, min(horizon, finish + timedelta(microseconds=1)))
+            visit(success, min(horizon, finish + timedelta(microseconds=1)), actor, calendar)
         if step.on_unavailable is not None:
-            visit(step.on_unavailable, finish if pessimistic else at)
+            unavailable = finish if pessimistic or isinstance(step, ReceiveDocumentStep) else at
+            visit(step.on_unavailable, unavailable, actor, calendar)
 
-    visit(template.start, start)
+    visit(template.start, start, author, commitments)
     return completions
 
 
@@ -195,13 +260,21 @@ def workflow_validation_findings(
     for key, assignment in plan.assignments.items():
         path = f"baseline_activity.workflows.assignments.{key}"
         required = assignment.required
-        candidates = workflow_participants(scenario, assignment, registry, mailboxes)
+        template = plan.definitions[assignment.template]
+        candidates = workflow_participants(
+            scenario, assignment, registry, mailboxes, handoff=template.hands_off()
+        )
         if not candidates:
             findings.append(
                 (
                     "error" if required else "info",
                     path,
-                    "No eligible Windows author with Excel, Outlook, and an internal mail route.",
+                    (
+                        "No eligible sender and reviewer with Excel, Outlook, and an internal "
+                        "route to an IMAPS mailbox."
+                        if template.hands_off()
+                        else "No eligible author with Excel, Outlook, and an internal mail route."
+                    ),
                 )
             )
         if required is None or not candidates:
@@ -225,49 +298,69 @@ def workflow_validation_findings(
                 )
             )
         elif earliest >= final_pass:
+            platform_name = "Windows" if candidates[0].platform == "windows" else "macOS"
             findings.append(
                 (
                     "warning",
                     f"{path}.required.start_by",
                     "The terminal pass can only reuse an existing interactive session. "
-                    "This required start depends on an earlier Windows logon.",
+                    f"This required start depends on an earlier {platform_name} logon.",
                 )
             )
-        template = plan.definitions[assignment.template]
         actors[author.username] = author
         foreground[author.username].extend(
             foreground_requirements(key, path, earliest, end, required, template)
         )
         if not required.milestones:
             continue
-        routes = [
-            internal_smtp_delivery_bounds(mailboxes[author.email.lower()], mailbox_ip)
-            for mailbox_ip in {
-                mailboxes[recipient.email.lower()]
-                for recipient in candidates[0].recipients
-                if recipient.username != author.username
-            }
-        ]
-        lower = _milestone_times(
-            scenario,
-            template,
-            author,
-            earliest,
-            end,
-            commitments,
-            min(a for a, _ in routes),
-            pessimistic=False,
-        )
-        upper = _milestone_times(
-            scenario,
-            template,
-            author,
-            max(earliest, ensure_utc(required.start_by)),
-            end,
-            commitments,
-            max(b for _, b in routes),
-            pessimistic=True,
-        )
+        reviewers = {row.user.email.lower(): row.user for row in candidates[0].reviewers}
+        bounds: list[dict[str, datetime]] = []
+        delay = assignment.response_delay_seconds or DEFAULT_RESPONSE_DELAY_SECONDS
+        for pessimistic in (False, True):
+            by_step: dict[str, datetime] = {}
+            for recipient in candidates[0].recipients:
+                address = recipient.email.lower()
+                transport = internal_smtp_delivery_bounds(
+                    mailboxes[author.email.lower()], mailboxes[address]
+                )
+                reviewer = reviewers.get(address)
+                estimated = _milestone_times(
+                    scenario,
+                    template,
+                    author,
+                    max(earliest, ensure_utc(required.start_by)) if pessimistic else earliest,
+                    end,
+                    commitments,
+                    transport[pessimistic],
+                    pessimistic=pessimistic,
+                    reviewer=reviewer,
+                    response_delay=delay[pessimistic],
+                    reviewer_commitments=authored_commitments(plan, reviewer.username)
+                    if reviewer is not None
+                    else None,
+                )
+                choose = max if pessimistic else min
+                for step, when in estimated.items():
+                    by_step[step] = choose(by_step.get(step, when), when)
+            bounds.append(by_step)
+        lower, upper = bounds
+        if len(reviewers) == 1:
+            reviewer = next(iter(reviewers.values()))
+            released = min(
+                (
+                    when
+                    for step, when in lower.items()
+                    if isinstance(template.steps[step], ReceiveDocumentStep)
+                ),
+                default=end,
+            )
+            if released < end:
+                actors[reviewer.username] = reviewer
+                foreground[reviewer.username].extend(
+                    foreground_requirements(
+                        key, path, released, end, required, template, after_handoff=True
+                    )
+                )
         for step, deadline in required.milestones.items():
             milestone_path = f"{path}.required.milestones.{step}"
             if step not in lower:
@@ -288,7 +381,7 @@ def workflow_validation_findings(
                     (
                         "warning",
                         milestone_path,
-                        "Required workflow milestone is feasible but longer work or mail delivery may miss its deadline.",
+                        "Required workflow milestone is feasible but longer work, mail delivery, or recipient delay may miss its deadline.",
                     )
                 )
     for username, deadlines in sorted(foreground.items()):

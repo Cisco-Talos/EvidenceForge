@@ -48,23 +48,50 @@ class SendDocumentStep(WorkflowModel):
     on_unavailable: WorkflowId | None = None
 
 
-WorkflowStep = Annotated[EditDocumentStep | SendDocumentStep, Field(discriminator="type")]
+class ReceiveDocumentStep(WorkflowModel):
+    """Switch to the recipient and retrieve the attachment after delivery."""
+
+    type: Literal["receive_document"]
+    on_received: WorkflowId | None = None
+    on_unavailable: WorkflowId | None = None
+
+
+WorkflowStep = Annotated[
+    EditDocumentStep | SendDocumentStep | ReceiveDocumentStep, Field(discriminator="type")
+]
+ResponseDelay = tuple[
+    Annotated[int, Field(ge=0, le=86_400)], Annotated[int, Field(ge=0, le=86_400)]
+]
+DEFAULT_RESPONSE_DELAY_SECONDS: ResponseDelay = (300, 7200)
+ATTACHMENT_ACCESS_SECONDS = 12.0
 
 
 class WorkflowTemplate(WorkflowModel):
-    """A bounded graph of typed steps using one actor and document."""
+    """A bounded graph of typed steps using one document and at most one handoff."""
 
     start: WorkflowId
     steps: dict[WorkflowId, WorkflowStep] = Field(min_length=1, max_length=12)
 
     @model_validator(mode="after")
     def validate_graph(self) -> WorkflowTemplate:
-        def visit(step_id: str, stack: frozenset[str], has_file: bool) -> None:
+        def visit(
+            step_id: str, stack: frozenset[str], has_file: bool, reviewer: bool, delivered: bool
+        ) -> None:
             if step_id in stack:
                 raise ValueError(f"workflow step {step_id!r} forms a cycle")
             step = self.steps.get(step_id)
             if step is None:
                 raise ValueError(f"unknown workflow step {step_id!r}")
+            if isinstance(step, ReceiveDocumentStep):
+                if not delivered or reviewer:
+                    raise ValueError(
+                        f"workflow step {step_id!r} needs a preceding delivery and only one handoff"
+                    )
+                reviewer = True
+                has_file = False
+            if step_id in phases and phases[step_id] != reviewer:
+                raise ValueError(f"workflow step {step_id!r} must belong to one participant")
+            phases[step_id] = reviewer
             if (step_id, has_file) in checked:
                 return
             if isinstance(step, SendDocumentStep) and not has_file:
@@ -73,18 +100,25 @@ class WorkflowTemplate(WorkflowModel):
             visited.add(step_id)
             descendants = stack | {step_id}
             if isinstance(step, EditDocumentStep) and step.on_saved:
-                visit(step.on_saved, descendants, True)
+                visit(step.on_saved, descendants, True, reviewer, False)
             if isinstance(step, SendDocumentStep) and step.on_delivered:
-                visit(step.on_delivered, descendants, has_file)
+                visit(step.on_delivered, descendants, has_file, reviewer, True)
+            if isinstance(step, ReceiveDocumentStep) and step.on_received:
+                visit(step.on_received, descendants, True, reviewer, False)
             if step.on_unavailable:
-                visit(step.on_unavailable, descendants, has_file)
+                visit(step.on_unavailable, descendants, has_file, reviewer, False)
 
         visited: set[str] = set()
         checked: set[tuple[str, bool]] = set()
-        visit(self.start, frozenset(), False)
+        phases: dict[str, bool] = {}
+        visit(self.start, frozenset(), False, False, False)
         if unused := sorted(self.steps.keys() - visited):
             raise ValueError(f"unreachable workflow steps: {', '.join(unused)}")
         return self
+
+    def hands_off(self) -> bool:
+        """Whether a selected recipient must be able to run workflow steps."""
+        return any(isinstance(step, ReceiveDocumentStep) for step in self.steps.values())
 
 
 class WorkflowAudience(WorkflowModel):
@@ -174,9 +208,21 @@ class WorkflowAssignment(WorkflowModel):
     cadence: WorkflowCadence | None = None
     required: WorkflowRequirement | None = None
     participation: float = Field(default=1.0, gt=0, le=1)
+    response_delay_seconds: ResponseDelay | None = Field(
+        default=None,
+        description="Recipient working seconds after delivery",
+        exclude_if=lambda v: v is None,
+    )
     documents: dict[WorkflowId, WorkflowDocumentProfile] = Field(
         default_factory=dict, max_length=12, exclude_if=lambda value: not value
     )
+
+    @field_validator("response_delay_seconds")
+    @classmethod
+    def ordered_delay(cls, value: ResponseDelay | None) -> ResponseDelay | None:
+        if value is not None and value[0] > value[1]:
+            raise ValueError("response_delay_seconds must be an ordered [minimum, maximum] pair")
+        return value
 
     @field_validator("filename")
     @classmethod
@@ -221,6 +267,9 @@ class WorkflowAssignmentPatch(WorkflowModel):
     cadence: WorkflowCadence | None = None
     required: WorkflowRequirement | None = None
     participation: float | None = Field(default=None, gt=0, le=1)
+    response_delay_seconds: ResponseDelay | None = Field(
+        default=None, exclude_if=lambda v: v is None
+    )
     documents: dict[WorkflowId, WorkflowDocumentProfile] | None = Field(
         default=None, max_length=12, exclude_if=lambda value: value is None
     )
@@ -307,6 +356,10 @@ class WorkflowOccurrence(WorkflowModel):
     message_id: str = ""
     eml_path: str = ""
     attachment_sha256: str = ""
+    original_message_id: str = Field(default="", exclude_if=lambda v: not v)
+    original_attachment_sha256: str = Field(default="", exclude_if=lambda v: not v)
+    delivery_at: datetime | None = Field(default=None, exclude_if=lambda v: v is None)
+    mailbox_uid: str = Field(default="", exclude_if=lambda v: not v)
     milestones: dict[str, datetime] = Field(default_factory=dict)
     pauses: int = 0
     reason: str = ""
