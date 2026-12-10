@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections import defaultdict
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import TYPE_CHECKING
@@ -14,6 +15,11 @@ from evidenceforge.generation.workflow_calendar import (
     authored_commitments,
     work_interval,
     workflow_pass_start,
+)
+from evidenceforge.generation.workflow_contention import (
+    ForegroundRequirement,
+    foreground_contention_findings,
+    foreground_requirements,
 )
 from evidenceforge.models.workflows import (
     EditDocumentStep,
@@ -120,10 +126,13 @@ def _estimate_step_finish(
         if transport:
             hour_end = workflow_pass_start(origin, at) + timedelta(hours=1)
             boundary = min(boundary, hour_end)
+        else:
+            hour_end = horizon
         if available:
             worked = min(effort, (boundary - at).total_seconds())
-            candidate = at + timedelta(seconds=worked + transport)
-            if worked == effort and candidate < boundary:
+            finish = at + timedelta(seconds=worked)
+            candidate = finish + timedelta(seconds=transport)
+            if worked == effort and finish < boundary and candidate < min(horizon, hour_end):
                 return candidate
             effort -= worked
         at = boundary
@@ -181,6 +190,8 @@ def workflow_validation_findings(
     findings: list[tuple[str, str, str]] = []
     final_pass = workflow_pass_start(start, end - timedelta(microseconds=1))
     mailboxes = internal_mailbox_ips(scenario.environment)
+    actors: dict[str, User] = {}
+    foreground: dict[str, list[ForegroundRequirement]] = defaultdict(list)
     for key, assignment in plan.assignments.items():
         path = f"baseline_activity.workflows.assignments.{key}"
         required = assignment.required
@@ -222,6 +233,11 @@ def workflow_validation_findings(
                     "This required start depends on an earlier Windows logon.",
                 )
             )
+        template = plan.definitions[assignment.template]
+        actors[author.username] = author
+        foreground[author.username].extend(
+            foreground_requirements(key, path, earliest, end, required, template)
+        )
         if not required.milestones:
             continue
         routes = [
@@ -232,7 +248,6 @@ def workflow_validation_findings(
                 if recipient.username != author.username
             }
         ]
-        template = plan.definitions[assignment.template]
         lower = _milestone_times(
             scenario,
             template,
@@ -276,4 +291,10 @@ def workflow_validation_findings(
                         "Required workflow milestone is feasible but longer work or mail delivery may miss its deadline.",
                     )
                 )
+    for username, deadlines in sorted(foreground.items()):
+        findings.extend(
+            foreground_contention_findings(
+                scenario, actors[username], authored_commitments(plan, username), deadlines
+            )
+        )
     return findings

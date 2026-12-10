@@ -1,7 +1,7 @@
 schema_version: '1.0'
-current_revision: 656
+current_revision: 657
 history_start_revision: 1
-behavior_surface_sha256: 979dc191efe4ee74ae5ff4e5d96b86ad036f8ac58ba0dd1a215cee646898bbea
+behavior_surface_sha256: 9b2e58c58c9051c9c243a3ae4a958199ec8d226a9b9dd23287be4cd1b5258188
 changes:
 - revision: 1
   id: initial-generation-behavior-contract
@@ -7511,3 +7511,16 @@ changes:
   - email_artifacts
   summary: Admit workflow mail using canonical transport timing, record shared source
     expectations for tracked local file versions, and model configurable office documents.
+- revision: 657
+  id: interleaved-required-workflow-scheduling
+  impact: localized
+  domains:
+  - baseline-workflows
+  - workflow-lifecycle
+  formats:
+  - ecar
+  - email_artifacts
+  - zeek_smtp
+  summary: Budget required foreground work jointly, prioritize due work across
+    interleaved occurrences, and retain aggregate workflow deferral and abandonment
+    reasons across phases and checkpoints.

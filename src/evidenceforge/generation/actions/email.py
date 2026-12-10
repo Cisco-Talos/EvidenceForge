@@ -106,6 +106,7 @@ class EmailDeliveryResult:
     route: list[dict[str, str]] = field(default_factory=list)
     delivered_at: datetime | None = None
     defer_reason: str = ""
+    retry_at: datetime | None = None
 
 
 @dataclass(frozen=True, slots=True)

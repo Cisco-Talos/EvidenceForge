@@ -61,6 +61,8 @@ def evaluate_workflow_completion(
         )
     return {
         "counts": counts,
+        "deferral_reasons": lifecycle.deferral_reasons if lifecycle else {},
+        "abandonment_reasons": lifecycle.abandonment_reasons if lifecycle else {},
         "requirements": requirements,
         "failed_requirements": sum(not row["passed"] for row in requirements),
     }

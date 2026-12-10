@@ -33,6 +33,10 @@ function pillarResult(pillar: ScorecardDetail["pillars"][number]): Measure {
   return { name: pillar.name, score: pillar.score, skipped: !measures.length, details: "", rating, rating_detail: detail };
 }
 
+function describeWorkflowCounts(counts: Record<string, number>): string {
+  return Object.entries(counts).map(([key, count]) => `${key.replace(/_/g, " ")} ${count}`).join(" · ");
+}
+
 export function ScorecardPanel({ jobId, api, compact = false }: { jobId: string; api: StudioApi; compact?: boolean }) {
   const [report, setReport] = useState<ScorecardDetail | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -79,6 +83,8 @@ export function ScorecardPanel({ jobId, api, compact = false }: { jobId: string;
   const workflow = report.workflow_completion as {
     failed_requirements: number;
     counts: Record<string, Record<string, number>>;
+    deferral_reasons?: Record<string, Record<string, number>>;
+    abandonment_reasons?: Record<string, Record<string, number>>;
     requirements: { assignment: string; passed: boolean; missed_start: boolean; missing_milestones: string[]; outcome: string }[];
   } | null | undefined;
 
@@ -93,7 +99,18 @@ export function ScorecardPanel({ jobId, api, compact = false }: { jobId: string;
     </details>)}</div>
     {agreement && <GroundTruthDiagnostics key={jobId} agreement={agreement} minimum={report.acceptance_criteria.find((criterion) => criterion.name === "ground_truth.ground_truth_agreement")?.threshold ?? 95} />}
     {workflow && <details className="scorecard-criteria"><summary>Workflow completion <span>{workflow.failed_requirements} unmet</span><ChevronDown size={14} /></summary>
-      <ul>{Object.entries(workflow.counts).map(([assignment, counts]) => <li key={assignment}><strong>{assignment}</strong><small>{Object.entries(counts).map(([key, count]) => `${key.replace(/_/g, " ")} ${count}`).join(" · ")}</small></li>)}</ul>
+      <ul>{Object.entries(workflow.counts).map(([assignment, counts]) => (
+        <li key={assignment}>
+          <strong>{assignment}</strong>
+          <small>{describeWorkflowCounts(counts)}</small>
+          {workflow.deferral_reasons?.[assignment] && (
+            <small>Deferrals · {describeWorkflowCounts(workflow.deferral_reasons[assignment])}</small>
+          )}
+          {workflow.abandonment_reasons?.[assignment] && (
+            <small>Abandonments · {describeWorkflowCounts(workflow.abandonment_reasons[assignment])}</small>
+          )}
+        </li>
+      ))}</ul>
       <ul>{workflow.requirements.filter((row) => !row.passed).map((row) => <li key={row.assignment}><strong>{row.assignment}</strong><small>{[row.missed_start ? "Missed start" : "", ...row.missing_milestones.map((step) => `Missed ${step}`)].filter(Boolean).join(" · ")}</small></li>)}</ul>
     </details>}
     {!compact && <>

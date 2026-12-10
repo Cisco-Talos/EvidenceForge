@@ -316,6 +316,12 @@ class WorkflowLifecycle(WorkflowModel):
     """Bounded lifecycle accounting sealed with generated evidence."""
 
     counts: dict[str, dict[str, int]] = Field(default_factory=dict)
+    deferral_reasons: dict[str, dict[str, int]] = Field(
+        default_factory=dict, exclude_if=lambda value: not value
+    )
+    abandonment_reasons: dict[str, dict[str, int]] = Field(
+        default_factory=dict, exclude_if=lambda value: not value
+    )
     required: dict[str, WorkflowOccurrence] = Field(default_factory=dict)
     samples: dict[str, WorkflowOccurrence] = Field(default_factory=dict)
     active: dict[str, WorkflowOccurrence] = Field(default_factory=dict)

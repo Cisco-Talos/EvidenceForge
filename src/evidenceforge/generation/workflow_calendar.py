@@ -13,6 +13,9 @@ if TYPE_CHECKING:
     from evidenceforge.models.workflows import WorkflowPlan
 
 
+FOREGROUND_TICK = timedelta(microseconds=1)
+
+
 def workflow_pass_start(origin: datetime, at: datetime) -> datetime:
     """Return the collection pass containing this time, anchored to scenario start."""
 

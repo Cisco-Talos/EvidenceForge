@@ -107,3 +107,38 @@ eCAR collection is present. Editor termination and a same-path replacement
 each leave the workflow without a sent message. A run that previously missed
 a deadline due to the hourly send buffer now completes before the boundary.
 The original pilot bundle remains evaluable alongside this revision.
+
+## Shared actor scheduling and multi-day qualification
+
+Required starts and declared milestones now share the bound actor's available
+foreground time. Two exact starts on one actor are invalid. Flexible starts
+can interleave, and a milestone produces a warning if both occurrences fit
+at minimum effort but can miss at longer effort. Once the actor finishes
+preparing an email, SMTP can continue while the actor does other work. CLI
+and Studio evaluation show aggregate reasons by assignment, even when a later
+completion replaces an earlier abandon in the bounded occurrence sample.
+
+The multi-day comparison used seed 42, a 57-hour Monday–Wednesday window,
+six Windows users in each office, explicit Excel and Outlook installations,
+and five baseline messages per user per day. Each office ran with the stock
+profile off and on.
+
+| Office | Mail off | Mail on | Completed by weekday | Authors on multiple days | Same-persona deliveries | Source checks passed |
+| --- | ---: | ---: | --- | ---: | ---: | ---: |
+| Operations | 81 | 84 | 3 / 2 / 1 | 3 | 3 | 48 |
+| People operations | 60 | 65 | 1 / 2 / 3 | 2 | 4 | 47 |
+
+All four bundles passed evaluation. The profile produced twelve delivered
+reports across three document types, from accountants and HR staff. Five
+deferral episodes covered actor availability, session availability, Excel
+startup, and Outlook startup. Every selected report started and completed.
+
+The first pass delivered two of twelve selected reports even though both
+profile-on bundles passed evaluation. The aggregate reasons exposed app
+readiness and stale Outlook reservations. The scheduler now waits for an
+already-planned launch, and the mail client launcher can reopen after the
+previous process exits. The retry retains the saved revision and rechecks it
+before sending. The regression suite also covers normal interleaving, a
+shared deadline with uncertain or insufficient foreground time, one exact
+start across different actors, and an earlier abandoned occurrence surviving
+a later successful sample.

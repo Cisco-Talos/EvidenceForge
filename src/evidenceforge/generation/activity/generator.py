@@ -17640,15 +17640,26 @@ class ActivityGenerator:
         key: tuple[str, str, str, str],
         start: datetime,
         provisional_end: datetime,
+        *,
+        retire_previous: bool = False,
     ) -> bool:
-        """Atomically reserve a singleton interval unless it overlaps an owner."""
+        """Reserve a singleton interval, optionally after verifying the prior owner exited."""
         with self._singleton_application_lock:
             intervals = self._singleton_application_intervals.setdefault(key, [])
             if any(
-                start < existing_end and existing_start < provisional_end
+                start < existing_end
+                and existing_start < provisional_end
+                and (not retire_previous or start <= existing_start)
                 for existing_start, existing_end in intervals
             ):
                 return False
+            if retire_previous:
+                intervals[:] = [
+                    (previous_start, min(previous_end, start))
+                    if previous_start < start
+                    else (previous_start, previous_end)
+                    for previous_start, previous_end in intervals
+                ]
             intervals.append((start, provisional_end))
             return True
 
@@ -21583,6 +21594,49 @@ class ActivityGenerator:
             return f'"{image}" /recycle'
         return image
 
+    def next_application_process_start(
+        self,
+        user: User,
+        system: System,
+        image: str,
+        time: datetime,
+        *,
+        logon_id: str | None = None,
+    ) -> datetime | None:
+        """Find a pending launch for the exact executable and interactive session."""
+        windows = _get_os_category(system.os) == "windows"
+        session = max(
+            (
+                session
+                for session in self.state_manager.get_active_sessions_for_user_at(
+                    user.username, time
+                )
+                if session.system == system.hostname
+                and session.session_kind == "interactive"
+                and (not windows or session.logon_type in _WINDOWS_INTERACTIVE_SESSION_LOGON_TYPES)
+                and (logon_id is None or session.logon_id == logon_id)
+            ),
+            key=lambda session: session.start_time,
+            default=None,
+        )
+        if session is None:
+            return None
+        end_plan = self.state_manager.get_session_end_plan(session.logon_id)
+        image_key = image.casefold() if windows else image
+        return min(
+            (
+                proc.start_time
+                for proc in self.state_manager.get_processes_on_system(system.hostname)
+                if proc.logon_id == session.logon_id
+                and proc.username == user.username
+                and (proc.image.casefold() if windows else proc.image) == image_key
+                and proc.start_time is not None
+                and proc.start_time > time
+                and (end_plan is None or proc.start_time < end_plan.canonical_end)
+            ),
+            default=None,
+        )
+
     def _ensure_email_client_process(
         self,
         *,
@@ -21591,6 +21645,7 @@ class ActivityGenerator:
         time: datetime,
         image: str | None,
         command_line: str,
+        requires_live_owner: bool = False,
     ) -> tuple[int, str | None]:
         """Create or reuse a user mail client process for endpoint flow attribution."""
         if image is None:
@@ -21626,13 +21681,17 @@ class ActivityGenerator:
                 else None
             )
             resident_mail_client = descriptor is not None and descriptor.singleton_per_session
-        running_candidates = [
+        session_processes = [
             proc
             for proc in self.state_manager.get_processes_on_system(system.hostname)
             if proc.username == user.username
             and proc.logon_id == session.logon_id
             and proc.image.lower() == image_lower
-            and proc.start_time is not None
+        ]
+        running_candidates = [
+            proc
+            for proc in session_processes
+            if proc.start_time is not None
             and proc.start_time <= time
             and not self._foreground_process_expired_for_attribution(system, proc, time)
         ]
@@ -21640,6 +21699,22 @@ class ActivityGenerator:
             proc = max(running_candidates, key=lambda candidate: candidate.start_time)
             self.state_manager.update_process_activity_time(system.hostname, proc.pid, time)
             return proc.pid, proc.image
+
+        if requires_live_owner and (
+            session_processes
+            or any(
+                proc.username == user.username
+                and proc.image.lower() == image_lower
+                and proc.end_time is not None
+                and time < proc.end_time
+                for proc in self.state_manager.get_processes_for_session(
+                    session.logon_id, system.hostname, include_retained=True
+                )
+            )
+        ):
+            # A planned launch can be retried at its actual start. A launch which
+            # still owns a lifetime cannot be bypassed by claiming a new one.
+            return -1, None
 
         if resident_mail_client:
             singleton_key = self._singleton_application_key(
@@ -21651,10 +21726,12 @@ class ActivityGenerator:
             provisional_end = (
                 self.state_manager.get_session_end_time(session.logon_id) or self._scenario_end_time
             )
+            claim_start = time if requires_live_owner else ensure_utc(session.start_time)
             if not self.claim_singleton_application_interval(
                 singleton_key,
-                ensure_utc(session.start_time),
+                claim_start,
                 provisional_end,
+                retire_previous=requires_live_owner,
             ):
                 return -1, None
 
@@ -21678,7 +21755,9 @@ class ActivityGenerator:
         min_process_time = session.start_time + timedelta(milliseconds=500)
         if process_time < min_process_time:
             process_time = min_process_time
-        if process_time >= time:
+        if requires_live_owner:
+            process_time = time
+        elif process_time >= time:
             process_time = time - timedelta(milliseconds=100)
         parent_pid = self._process_parents()._select_parent_pid(
             system,
@@ -21699,6 +21778,8 @@ class ActivityGenerator:
             allow_existing_browser_reuse=False,
             allow_browser_launch_spacing=False,
         )
+        if requires_live_owner and resident_mail_client and pid <= 0:
+            self._cancel_singleton_application_interval(singleton_key, claim_start, provisional_end)
         self._process_parents()._record_user_process(system, user, pid, image)
         self.state_manager.update_process_activity_time(system.hostname, pid, time)
         self.state_manager.set_current_time(time)
@@ -21771,6 +21852,7 @@ class ActivityGenerator:
                 time=time,
                 image=image,
                 command_line=command_line,
+                requires_live_owner=bool(workflow_client_image),
             )
         if hop.get("server_to_server"):
             if _get_os_category(src_system.os) == "linux":
@@ -22292,8 +22374,18 @@ class ActivityGenerator:
             )
             pid, _image = submission_owner
             if request.workflow_attachment is not None and pid <= 0:
+                retry_at = self.next_application_process_start(
+                    request.actor, client, request.workflow_client_image, hop_times[0]
+                )
                 return EmailDeliveryResult(
-                    artifact_id, message_id, sender, expanded_recipients, subject, "deferred"
+                    artifact_id,
+                    message_id,
+                    sender,
+                    expanded_recipients,
+                    subject,
+                    "deferred",
+                    defer_reason="mail_client_start" if retry_at else "mail_client_unavailable",
+                    retry_at=retry_at,
                 )
             process = self.state_manager.get_process(client.hostname, pid) if pid > 0 else None
             if process is not None and process.start_time is not None:

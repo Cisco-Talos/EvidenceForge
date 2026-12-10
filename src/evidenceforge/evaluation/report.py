@@ -65,6 +65,17 @@ def format_text_report(report: QualityReport, console: Console, verbose: bool = 
                 f"{label.replace('_', ' ')} {count}" for label, count in sorted(counts.items())
             )
             console.print(f"  {assignment}: {summary}", markup=False)
+            for label, key in (
+                ("Deferrals", "deferral_reasons"),
+                ("Abandonments", "abandonment_reasons"),
+            ):
+                reasons = workflow.get(key, {}).get(assignment, {})
+                if reasons:
+                    detail = ", ".join(
+                        f"{reason.replace('_', ' ')} {count}"
+                        for reason, count in sorted(reasons.items())
+                    )
+                    console.print(f"    {label} · {detail}", markup=False)
         for requirement in workflow["requirements"]:
             if not requirement["passed"]:
                 diagnostics = ["missed start"] if requirement["missed_start"] else []

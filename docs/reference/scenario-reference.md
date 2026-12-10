@@ -1322,6 +1322,18 @@ missed under the allowed effort and mail timing. Runtime mail admission uses
 the canonical SMTP schedule. A required start in the final collection pass
 depends on an earlier interactive logon, which validation calls out.
 
+Required starts and declared milestones on the same actor share a foreground
+calendar. Validation allows interleaving. It rejects contention when even
+minimum effort cannot fit into the available windows, including two exclusive
+starts pinned to the same instant. It warns when longer effort can miss a
+deadline. Mail transport keeps its own timing after submission. At runtime,
+the scheduler yields foreground work to a more urgent required step and
+resumes from the saved remaining effort.
+
+Evaluation reports aggregate deferral episodes and terminal abandonment reasons
+by assignment, alongside bounded occurrence samples. Repeated checks during a
+single wait contribute one episode.
+
 All workflow definitions use the same evaluation rules. The workflow evaluator
 checks recorded starts, declared milestones, and outcomes against the resolved
 assignment. Each step publishes evidence through the shared action contracts,

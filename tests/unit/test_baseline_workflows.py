@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+from copy import deepcopy
 from datetime import UTC, datetime, timedelta
 from email import policy
 from email.parser import BytesParser
@@ -308,6 +309,128 @@ def test_calendar_deadline_warning_and_required_start_availability(tmp_path: Pat
         issues = ScenarioValidator(compiled.scenario).validate()
     assert any(
         issue.severity == "warning" and "earlier Windows logon" in issue.message for issue in issues
+    )
+
+
+def _two_required_reports() -> dict[str, Any]:
+    document = _payload()
+    workflows = document["baseline_activity"]["workflows"]
+    workflows["profile"] = "none"
+    workflows.pop("assignment_overrides")
+    workflows.pop("interruptions")
+    first = workflows["assignments"]["shift_handover"]
+    first["required"]["start_by"] = "2024-01-15T10:54:30Z"
+    first["required"]["milestones"]["edit"] = "2024-01-15T11:35:00Z"
+    second = deepcopy(first)
+    second["filename"] = "separate_report_{work_date}.csv"
+    workflows["assignments"]["other_required_report"] = second
+    return document
+
+
+def test_required_reports_share_a_start_window_and_complete(tmp_path: Path) -> None:
+    compiled = compile_scenario(_write(tmp_path / "scenario.yaml", _two_required_reports()))
+    with effective_config_scope(compiled.effective_config):
+        issues = ScenarioValidator(compiled.scenario).validate()
+    assert not any(".required" in issue.field_path for issue in issues)
+    output = tmp_path / "bundle"
+    lifecycle = _generate(compiled, output)
+    first = lifecycle.required["other_required_report"]
+    second = lifecycle.required["shift_handover"]
+    assert first.started_at is not None and second.started_at is not None
+    assert second.started_at == first.started_at + timedelta(microseconds=1)
+    assert all(row.status == "completed" for row in (first, second))
+    assert len({first.message_id, second.message_id}) == 2
+    assert lifecycle.deferral_reasons[first.assignment]["waiting_for_required_work"] >= 1
+    report = _evaluate(compiled, output)
+    completion = report.supplementary["workflow_completion"]
+    assert report.acceptance_passed and completion["failed_requirements"] == 0
+    assert completion["deferral_reasons"] == lifecycle.deferral_reasons
+
+
+@pytest.mark.parametrize("shared_actor", [True, False])
+def test_exact_start_is_exclusive_per_actor(tmp_path: Path, shared_actor: bool) -> None:
+    raw = _two_required_reports()
+    assignments = raw["baseline_activity"]["workflows"]["assignments"]
+    for assignment in assignments.values():
+        assignment["required"]["start_by"] = assignment["required"]["start_at"]
+    if not shared_actor:
+        second = assignments["other_required_report"]
+        second["authors"] = {"users": ["bob"]}
+        second["recipients"] = {"users": ["alice"]}
+    compiled = compile_scenario(_write(tmp_path / "scenario.yaml", raw))
+    with effective_config_scope(compiled.effective_config):
+        issues = ScenarioValidator(compiled.scenario).validate()
+    findings = [issue for issue in issues if "across required workflows" in issue.message]
+    if shared_actor:
+        assert len(findings) == 1
+        assert findings[0].severity == "error"
+        assert findings[0].field_path.endswith(".required.start_by")
+    else:
+        assert findings == []
+
+
+@pytest.mark.parametrize(
+    ("effort", "severity"), [([10, 20], "warning"), ([20, 25], "error"), ([8, 12], None)]
+)
+def test_shared_deadline_uses_foreground_work_bounds(
+    tmp_path: Path, effort: list[int], severity: str | None
+) -> None:
+    raw = _two_required_reports()
+    workflows = raw["baseline_activity"]["workflows"]
+    workflows["definitions"] = {
+        "quick_edit": {
+            "start": "edit",
+            "steps": {"edit": {"type": "edit_document", "effort_seconds": effort}},
+        }
+    }
+    for assignment in workflows["assignments"].values():
+        assignment["template"] = "quick_edit"
+        assignment["required"]["start_by"] = "2024-01-15T10:54:05Z"
+        assignment["required"]["milestones"]["edit"] = "2024-01-15T10:54:30Z"
+    compiled = compile_scenario(_write(tmp_path / "scenario.yaml", raw))
+    with effective_config_scope(compiled.effective_config):
+        issues = ScenarioValidator(compiled.scenario).validate()
+    findings = [issue for issue in issues if "across required workflows" in issue.message]
+    if severity is None:
+        assert findings == []
+    else:
+        assert len(findings) == 1
+        assert findings[0].severity == severity
+        assert findings[0].field_path.endswith(".required.milestones.edit")
+
+
+def test_later_stock_success_keeps_an_earlier_abandonment_reason(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    raw = _payload()
+    workflows = raw["baseline_activity"]["workflows"]
+    workflows["assignments"] = {}
+    workflows["interruptions"] = []
+    assignment = "builtin:office_documents"
+    workflows["assignment_overrides"][assignment]["authors"] = {"users": ["alice", "bob"]}
+    save = workflow_runtime.save_workflow_document
+
+    def fail_alice_save(
+        generator: ActivityGenerator,
+        participant: WorkflowParticipant,
+        occurrence: WorkflowOccurrence,
+        timestamp: datetime,
+    ) -> dict[str, str] | None:
+        if occurrence.username == "alice":
+            return None
+        return save(generator, participant, occurrence, timestamp)
+
+    monkeypatch.setattr(workflow_runtime, "save_workflow_document", fail_alice_save)
+    compiled = compile_scenario(_write(tmp_path / "scenario.yaml", raw))
+    output = tmp_path / "bundle"
+    lifecycle = _generate(compiled, output)
+    assert lifecycle.samples[assignment].status == "completed"
+    assert lifecycle.counts[assignment]["abandoned"] == 1
+    assert lifecycle.abandonment_reasons == {assignment: {"save_unavailable": 1}}
+    report = _evaluate(compiled, output)
+    assert report.acceptance_passed
+    assert report.supplementary["workflow_completion"]["abandonment_reasons"] == (
+        lifecycle.abandonment_reasons
     )
 
 
