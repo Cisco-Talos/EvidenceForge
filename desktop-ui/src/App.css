@@ -877,7 +877,8 @@ html[data-platform="linux"] select optgroup { color: var(--text-1); background-c
 .settings-footer { display: flex; align-items: center; justify-content: flex-end; gap: 12px; margin-top: 20px; }
 .settings-save-status { color: var(--ok); font-size: var(--text-sm); }
 
-.toast { position: fixed; right: 24px; bottom: 24px; z-index: 50; display: flex; align-items: center; gap: 16px; max-width: 480px; padding: 8px 8px 8px 16px; border: 1px solid var(--border-strong); border-radius: var(--radius-md); color: var(--text-1); background: var(--surface-3); box-shadow: 0 10px 35px var(--shadow-color); }
+.toast { position: fixed; right: 24px; bottom: 24px; z-index: 50; display: flex; align-items: center; gap: 16px; max-width: min(480px, calc(100vw - 48px)); padding: 8px 8px 8px 16px; border: 1px solid var(--border-strong); border-radius: var(--radius-md); color: var(--text-1); background: var(--surface-3); box-shadow: 0 10px 35px var(--shadow-color); }
+.toast > span { min-width: 0; overflow-wrap: anywhere; max-height: 60dvh; overflow-y: auto; }
 .toast-error { border-color: var(--err); background: var(--err-soft); }
 /* Shared Modal (Modal.tsx). Every dialog uses these; size and variant are modifiers. */
 .modal-overlay { position: fixed; inset: 0; z-index: 100; background: var(--scrim); animation: modal-fade .14s ease-out; }
