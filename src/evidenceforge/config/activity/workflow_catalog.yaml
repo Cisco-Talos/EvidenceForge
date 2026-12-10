@@ -1,5 +1,21 @@
+document_fixtures:
+  inert_training_csv:
+    title: Training attachment
+    columns: [Label, Value]
+    rows_per_document: [2, 2]
+    rows:
+      - [Exercise, Attachment handling]
+      - [Contents, Plain CSV training fixture]
+
 workflow_catalog:
   definitions:
+    inert_attachment_open:
+      initial_document: fixture
+      start: send
+      steps:
+        send: {type: send_document, think_seconds: 15, on_delivered: receive}
+        receive: {type: receive_document, on_received: open}
+        open: {type: open_document}
     review_and_return_attachment:
       start: draft
       steps:

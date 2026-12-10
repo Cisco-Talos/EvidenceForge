@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import shlex
@@ -10,6 +11,8 @@ import sys
 import time
 import xml.etree.ElementTree as ET
 from datetime import UTC, datetime, timedelta
+from email import policy
+from email.parser import BytesParser
 from pathlib import Path
 
 import pytest
@@ -1318,3 +1321,108 @@ def test_document_handoff_resumes_while_recipient_is_off_shift(
     row = truth["workflow_lifecycle"]["required"]["coverage_review"]
     assert row["status"] == "completed" and row["original_message_id"] != row["message_id"]
     assert deterministic_bundle_files(expected) == deterministic_bundle_files(output)
+
+
+@pytest.mark.slow
+def test_inert_attachment_follow_on_fires_once_before_and_after_recovery(
+    tmp_path: Path, scenarios_dir: Path
+) -> None:
+    scenario = scenarios_dir / "inert-attachment-story.yaml"
+    environment = _cli_environment()
+    expected = tmp_path / "ordinary"
+    _run_cli(
+        "generate",
+        str(scenario),
+        "--output",
+        str(expected),
+        "--checkpoint-hours",
+        "1",
+        environment=environment,
+    )
+
+    def verify(bundle: Path) -> tuple[datetime, datetime]:
+        truth = json.loads((bundle / "GROUND_TRUTH.json").read_text(encoding="utf-8"))
+        lifecycle = truth["workflow_lifecycle"]
+        occurrence = lifecycle["required"]["attachment_exercise"]
+        report = lifecycle["follow_ons"]["report_attachment"]
+        assert occurrence["status"] == "completed" and report["status"] == "fired"
+        sent, received, opened = (
+            datetime.fromisoformat(occurrence["milestones"][step])
+            for step in ("send", "receive", "open")
+        )
+        fired = datetime.fromisoformat(report["fired_at"])
+        assert sent < datetime(2026, 11, 2, 17, tzinfo=UTC)
+        assert datetime(2026, 11, 3, 8, 55, tzinfo=UTC) <= received < opened
+        assert report["trigger_at"] == occurrence["milestones"]["open"]
+        assert datetime.fromisoformat(report["due_at"]) == opened + timedelta(minutes=75)
+        assert fired >= opened + timedelta(minutes=75)
+        assert report["actor"] == occurrence["username"] == "bob"
+        assert report["system"] == occurrence["hostname"] == "WS-BOB"
+        assert report["artifact_version"] == occurrence["artifact_version"]
+        assert report["source_message_id"] == occurrence["original_message_id"]
+        assert report["attachment_sha256"] == occurrence["original_attachment_sha256"]
+
+        manifest = json.loads((bundle / "ARTIFACTS_MANIFEST.json").read_text(encoding="utf-8"))
+        messages = manifest["email"]["messages"]
+        assert len(messages) == 2
+        assert {row["message_id"] for row in messages} == {
+            report["source_message_id"],
+            report["message_id"],
+        }
+        original = next(row for row in messages if row["message_id"] == report["source_message_id"])
+        attachment_path = bundle / "artifacts" / "email" / original["eml_path"]
+        attachment_mail = BytesParser(policy=policy.default).parsebytes(
+            attachment_path.read_bytes()
+        )
+        (attachment,) = attachment_mail.iter_attachments()
+        payload = attachment.get_payload(decode=True)
+        assert attachment.get_content_type() == "text/csv" and isinstance(payload, bytes)
+        assert b"Plain CSV training fixture" in payload
+        assert hashlib.sha256(payload).hexdigest() == report["attachment_sha256"]
+        message = next(row for row in messages if row["message_id"] == report["message_id"])
+        assert message["sender"] == "bob@example.test"
+        eml = bundle / "artifacts" / "email" / message["eml_path"]
+        mail = BytesParser(policy=policy.default).parsebytes(eml.read_bytes())
+        assert mail["To"].addresses[0].addr_spec == "helpdesk@example.test"
+        assert mail["Date"].datetime >= fired.replace(microsecond=0)
+        endpoint = [
+            record
+            for source in (bundle / "data").rglob("ecar.json")
+            if source.parent.name.startswith("WS-BOB")
+            for line in source.read_text(encoding="utf-8").splitlines()
+            if "training_attachment.csv" in line
+            and (record := json.loads(line))["properties"].get("file_path")
+            == occurrence["file_path"]
+        ]
+        assert [record["action"] for record in endpoint] == ["CREATE", "READ"]
+        assert endpoint[0]["objectID"] == endpoint[1]["objectID"]
+        assert "excel" in endpoint[1]["properties"]["image_path"].lower()
+        return opened, fired
+
+    opened, fired = verify(expected)
+    start = datetime(2026, 11, 2, 16, tzinfo=UTC)
+    before = (opened - start) // timedelta(hours=1) + 1
+    after = (fired - start) // timedelta(hours=1) + 1
+    assert opened < start + timedelta(hours=before) < fired
+    assert fired < start + timedelta(hours=after) < start + timedelta(hours=20)
+
+    for label, hour in (("before-report", before), ("after-report", after)):
+        output = tmp_path / label / "bundle"
+        output.parent.mkdir()
+        _suspend_at_checkpoint(scenario, output, after_hour=hour, environment=environment)
+        _run_cli(
+            "generate",
+            "--output",
+            str(output),
+            "--resume",
+            "--resume-policy",
+            "exact",
+            environment=environment,
+        )
+        assert verify(output) == (opened, fired)
+        assert deterministic_bundle_files(expected) == deterministic_bundle_files(output)
+
+    score = json.loads(_run_cli("eval", str(expected), "--format", "json", environment=environment))
+    assert score["acceptance_passed"]
+    assert score["supplementary"]["workflow_completion"]["failed_follow_ons"] == 0
+    assert score["supplementary"]["ground_truth_agreement"]["incorrect"] == 0

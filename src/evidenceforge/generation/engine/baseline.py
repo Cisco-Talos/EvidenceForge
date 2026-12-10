@@ -4373,12 +4373,16 @@ class BaselineMixin:
         )
 
     def _execute_authored_events_for_hour(
-        self, current_hour: datetime, *, through: datetime | None = None
+        self,
+        current_hour: datetime,
+        *,
+        through: datetime | None = None,
+        include_workflow_follow_ons: bool = True,
     ) -> None:
-        """Execute same-hour storyline and red-herring entries in nominal time order."""
+        """Execute same-hour authored entries in nominal time order."""
 
         hour_key = int(current_hour.timestamp())
-        scheduled: list[tuple[datetime, Literal["storyline", "red_herring"], int]] = []
+        scheduled: list[tuple[datetime, Literal["storyline", "red_herring", "workflow"], int]] = []
         scheduled.extend(
             (event_time, "storyline", event_idx)
             for event_time, event_idx in self._storyline_by_hour.get(hour_key, [])
@@ -4387,11 +4391,26 @@ class BaselineMixin:
             (event_time, "red_herring", event_idx)
             for event_time, event_idx in self._red_herring_by_hour.get(hour_key, [])
         )
-        scheduled.sort(key=lambda item: (item[0], item[1] == "red_herring"))
+        if include_workflow_follow_ons and self.scenario.workflow_follow_ons:
+            from evidenceforge.generation.workflow_follow_ons import due_workflow_follow_ons
+
+            scheduled.extend(
+                (event_time, "workflow", index)
+                for event_time, index in due_workflow_follow_ons(self, current_hour)
+            )
+        scheduled.sort(key=lambda item: (item[0], item[1] != "storyline", item[1] == "workflow"))
 
         for event_time, event_kind, event_idx in scheduled:
             if through is not None and event_time > through:
                 break
+            if event_kind == "workflow":
+                from evidenceforge.generation.workflow_follow_ons import execute_workflow_follow_on
+
+                self.activity_generator.finalize_ssh_session_lifecycles(event_time)
+                execute_workflow_follow_on(
+                    self, event_idx, event_time, self._baseline_pass_end(current_hour)
+                )
+                continue
             if event_kind == "storyline":
                 executed = self._storyline_executed
                 execute = self._execute_single_storyline_event
@@ -4471,7 +4490,11 @@ class BaselineMixin:
             from evidenceforge.generation.workflows import generate_workflow_hour
 
             workflow_senders = generate_workflow_hour(
-                self, current_hour, self._baseline_pass_end(current_hour), workflow_foreground
+                self,
+                current_hour,
+                self._baseline_pass_end(current_hour),
+                workflow_foreground,
+                interleave_authored=emit_storylines,
             )
         with BaselineMixin._baseline_profile_span(self, "baseline.email"):
             self._generate_baseline_email(

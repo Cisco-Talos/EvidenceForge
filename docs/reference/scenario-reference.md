@@ -1382,6 +1382,53 @@ baseline_activity:
 See the [create-and-email fixture](../../tests/fixtures/scenarios/windows-workflow.yaml)
 and the [overnight handoff fixture](../../tests/fixtures/scenarios/document-handoff-workflow.yaml).
 
+#### Inert attachment storyline
+
+An explicit `story_workflows` assignment can use
+`builtin:inert_attachment_open`. The template uses the ordinary attachment send
+and receive steps with a packaged plain CSV fixture. Its `open_document` step
+records the editor reading the same version the recipient downloaded. The
+recipient uses the same work calendar, 5–120 working-minute default, and
+`response_delay_seconds` override as the baseline handoff.
+
+A storyline entry with `after_workflow` waits for a required open milestone.
+`participant: recipient` inherits the user and workstation from the actual
+occurrence. The first supported follow-on is one plain `email_message` to an
+internal mailbox. The delay is positive elapsed time measured from the open.
+The scheduler and checkpoint retain the linked occurrence, original message,
+file version, and report receipt. An unavailable open leaves the report
+blocked and evaluation reports both unmet requirements.
+
+```yaml
+story_workflows:
+  attachment_exercise:
+    template: builtin:inert_attachment_open
+    authors: {users: [alice]}
+    recipients: {users: [bob]}
+    attachment_fixture: builtin:inert_training_csv
+    filename: training_attachment.csv
+    subject: Training attachment
+    response_delay_seconds: [6900, 6900]
+    required:
+      start_at: "2026-11-02T16:12:00Z"
+      start_by: "2026-11-02T16:44:00Z"
+      milestones: {open: "2026-11-03T10:00:00Z"}
+
+storyline:
+  - id: report_attachment
+    after_workflow: {assignment: attachment_exercise, milestone: open, delay: 75m}
+    participant: recipient
+    activity: The recipient reports the opened attachment to the exercise help desk.
+    events:
+      - type: email_message
+        to: [helpdesk@example.test]
+        subject: Training attachment report
+        body: I opened the training attachment and am reporting it for review.
+```
+
+See the [runnable inert attachment fixture](../../tests/fixtures/scenarios/inert-attachment-story.yaml)
+for the internal mail configuration and work schedules.
+
 ## Observation Profile
 
 ```yaml

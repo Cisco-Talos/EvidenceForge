@@ -9,7 +9,7 @@ from heapq import heappop, heappush
 from typing import TYPE_CHECKING
 
 from evidenceforge.generation.workflow_calendar import FOREGROUND_TICK, work_interval
-from evidenceforge.models.workflows import EditDocumentStep, ReceiveDocumentStep
+from evidenceforge.models.workflows import EditDocumentStep, OpenDocumentStep, ReceiveDocumentStep
 from evidenceforge.utils.time import ensure_utc
 
 if TYPE_CHECKING:
@@ -56,6 +56,9 @@ def foreground_requirements(
         if isinstance(step, EditDocumentStep):
             minimum, maximum = step.effort_seconds
             success = step.on_saved
+        elif isinstance(step, OpenDocumentStep):
+            minimum = maximum = FOREGROUND_TICK.total_seconds()
+            success = step.on_opened
         else:
             minimum = maximum = step.think_seconds
             success = step.on_delivered

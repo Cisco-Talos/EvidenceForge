@@ -1742,6 +1742,14 @@ class ScenarioValidator:
         config = current_effective_config()
         plan = getattr(config, "workflow_plan", None)
         if plan is None or not plan.assignments:
+            for index, entry in enumerate(self.scenario.workflow_follow_ons):
+                self.issues.append(
+                    ValidationIssue(
+                        severity="error",
+                        field_path=f"workflow_follow_ons.{index}.after_workflow.assignment",
+                        message=f"Undefined story workflow assignment {entry.after_workflow.assignment!r}.",
+                    )
+                )
             return
         from evidenceforge.generation.deployment_compiler import compile_deployment_registry
         from evidenceforge.generation.workflow_bindings import workflow_validation_findings

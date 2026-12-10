@@ -8,6 +8,7 @@ from evidenceforge.config import get_config_directory
 from evidenceforge.models.exceptions import PackError
 from evidenceforge.models.workflows import (
     WORKFLOW_CONFIG_PATH,
+    StoryWorkflowAssignment,
     WorkflowAssignment,
     WorkflowAssignmentPatch,
     WorkflowCatalogDocument,
@@ -32,14 +33,16 @@ def compile_workflows(
     *,
     industries: list[tuple[str, str, WorkflowConfig]],
     layers: list[tuple[str, str, WorkflowConfig]],
+    stories: dict[str, StoryWorkflowAssignment] | None = None,
 ) -> WorkflowPlan | None:
     """Select one profile, apply exact named overrides, and freeze referenced graphs."""
 
-    if not industries and not layers:
+    if not industries and not layers and not stories:
         return None
-    builtin = WorkflowCatalogDocument.model_validate(
+    builtin_document = WorkflowCatalogDocument.model_validate(
         load_yaml_file(get_config_directory() / WORKFLOW_CONFIG_PATH)
-    ).workflow_catalog
+    )
+    builtin = builtin_document.workflow_catalog
     definitions: dict[str, WorkflowTemplate] = {}
     profiles: dict[str, WorkflowProfile] = {}
     explicit_assignments: dict[str, WorkflowAssignment] = {}
@@ -126,6 +129,14 @@ def compile_workflows(
             else:
                 disabled.add(key)
     active = {key: value for key, value in assignments.items() if key not in disabled}
+    stories = stories or {}
+    if collisions := active.keys() & stories.keys():
+        raise PackError(f"Story and baseline workflow assignments share ids: {sorted(collisions)}")
+    if any(assignment.attachment_fixture is not None for assignment in active.values()):
+        raise PackError(
+            "Packaged attachment fixtures require an explicit story_workflows assignment"
+        )
+    active.update(stories)
     if len(active) > 64 or len(interruptions) > 256:
         raise PackError("Resolved workflows exceed 64 assignments or 256 interruption windows")
     required_definitions: dict[str, WorkflowTemplate] = {}
@@ -135,13 +146,24 @@ def compile_workflows(
             raise PackError(
                 f"Workflow assignment {key!r} references unknown template {assignment.template!r}"
             )
+        if bool(template.initial_document) != bool(assignment.attachment_fixture):
+            raise PackError(
+                f"Workflow assignment {key!r} and its template disagree on a starting fixture"
+            )
         required_definitions[assignment.template] = template
+    fixtures = {
+        assignment.attachment_fixture: builtin_document.document_fixtures[
+            assignment.attachment_fixture.partition(":")[2]
+        ]
+        for assignment in stories.values()
+    }
     return WorkflowPlan(
         profile=selected,
         profile_origin=selected_origin,
         definitions=required_definitions,
         assignments=active,
         interruptions=interruptions,
+        document_fixtures=fixtures,
     )
 
 

@@ -21,6 +21,7 @@ if TYPE_CHECKING:
     from evidenceforge.events.content_identity import LocalArtifactVersionRecord
     from evidenceforge.generation.actions.email import EmailDeliveryResult
     from evidenceforge.generation.activity.generator import ActivityGenerator
+    from evidenceforge.generation.deployment_registry import LocalArtifactPublishToken
     from evidenceforge.generation.workflow_bindings import WorkflowActor
     from evidenceforge.models.workflows import WorkflowOccurrence
 
@@ -55,19 +56,20 @@ def open_workflow_attachment(
     participant: WorkflowActor,
     occurrence: WorkflowOccurrence,
     at: datetime,
-) -> None:
+) -> bool:
     """Record the editor opening the exact downloaded attachment, if available."""
     record = current_workflow_document(generator, participant, occurrence)
-    if record is not None:
-        generator._emit_email_endpoint_file_event(
-            user=participant.user,
-            system=participant.system,
-            time=at,
-            pid=occurrence.pid,
-            path=occurrence.file_path,
-            action="read",
-            record=record,
-        )
+    if record is None:
+        return False
+    return generator._emit_email_endpoint_file_event(
+        user=participant.user,
+        system=participant.system,
+        time=at,
+        pid=occurrence.pid,
+        path=occurrence.file_path,
+        action="read",
+        record=record,
+    )
 
 
 def save_workflow_document(
@@ -88,24 +90,15 @@ def save_workflow_document(
     return _publish_document(generator, participant, occurrence, timestamp, occurrence.pid, payload)
 
 
-def _publish_document(
+def _prepare_document_version(
     generator: ActivityGenerator,
     participant: WorkflowActor,
     occurrence: WorkflowOccurrence,
     timestamp: datetime,
-    pid: int,
     payload: str,
-) -> dict[str, str] | None:
-    """Publish one local artifact version with evidence owned by the live process."""
-
+    image: str,
+) -> LocalArtifactPublishToken | None:
     user, system = participant.user, participant.system
-    process = generator.state_manager.get_process_at(system.hostname, pid, timestamp)
-    if (
-        process is None
-        or process.username != user.username
-        or (occurrence.process_id and process.ecar_object_id != occurrence.process_id)
-    ):
-        return None
     manager = generator._runtime_content_manager
     if manager is None:
         return None
@@ -116,7 +109,7 @@ def _publish_document(
     previous = manager.resolve_record(system.hostname, user.username, path, participant.platform)
     action = "modify" if previous is not None else "create"
     version = previous.content.version + 1 if previous is not None else 1
-    token = manager.prepare_effect_publication(
+    return manager.prepare_effect_publication(
         root_action_id=occurrence.occurrence_id,
         stable_source_id=f"{occurrence.occurrence_id}:{occurrence.step}",
         hostname=system.hostname,
@@ -128,7 +121,7 @@ def _publish_document(
         observed_at=timestamp,
         owner_kind="user",
         deployment_registry=generator.dispatcher.deployment_registry,
-        actor_image=process.image,
+        actor_image=image,
         authored_size_bytes=len(payload.encode()),
         authored_mime_type="text/csv",
         authored_file_object_id=previous.content.file_object_id if previous is not None else "",
@@ -137,12 +130,66 @@ def _publish_document(
         artifact_version=version,
         retention=timedelta(hours=24),
     )
+
+
+def _document_updates(token: LocalArtifactPublishToken, payload: str) -> dict[str, str]:
+    return {
+        "file_path": token.record.artifact.native_path,
+        "artifact_version": token.record.artifact.artifact_version_id,
+        "payload": payload,
+        "attachment_sha256": token.record.content.seed_ref,
+    }
+
+
+def stage_workflow_fixture(
+    generator: ActivityGenerator,
+    participant: WorkflowActor,
+    occurrence: WorkflowOccurrence,
+    timestamp: datetime,
+) -> dict[str, str] | None:
+    """Provision a preexisting simulated fixture without generating a user file creation."""
+    manager = generator._runtime_content_manager
+    if manager is None:
+        return None
+    token = _prepare_document_version(
+        generator, participant, occurrence, timestamp, occurrence.payload, participant.mail_client
+    )
+    if token is None:
+        return None
+    with manager.registry.prepared_publication(token) as commit:
+        commit.commit()
+    return _document_updates(token, occurrence.payload)
+
+
+def _publish_document(
+    generator: ActivityGenerator,
+    participant: WorkflowActor,
+    occurrence: WorkflowOccurrence,
+    timestamp: datetime,
+    pid: int,
+    payload: str,
+) -> dict[str, str] | None:
+    """Publish one local artifact version with evidence owned by the live process."""
+    user, system = participant.user, participant.system
+    process = generator.state_manager.get_process_at(system.hostname, pid, timestamp)
+    manager = generator._runtime_content_manager
+    if (
+        manager is None
+        or process is None
+        or process.username != user.username
+        or (occurrence.process_id and process.ecar_object_id != occurrence.process_id)
+    ):
+        return None
+    token = _prepare_document_version(
+        generator, participant, occurrence, timestamp, payload, process.image
+    )
     if token is None:
         return None
     record = token.record
+    created = record.content.version == 1
     builder = OccurrenceBuilder(
         timestamp=timestamp,
-        event_type="file_modify" if previous is not None else "file_create",
+        event_type="file_create" if created else "file_modify",
         src_host=generator._build_host_context(system),
         auth=AuthContext(username=user.username, logon_id=process.logon_id),
         process=ProcessContext(
@@ -155,8 +202,8 @@ def _publish_document(
             start_time=process.start_time,
         ),
         file=FileContext(
-            path=path,
-            action=action,
+            path=record.artifact.native_path,
+            action="create" if created else "modify",
             pid=process.pid,
             artifact_identity=record.artifact,
             content_identity=record.content,
@@ -167,12 +214,7 @@ def _publish_document(
         prepared = generator.dispatcher.prepare_builder(builder, artifact_publications=(token,))
         commit.commit()
         generator.dispatcher.publish_prepared(prepared)
-    return {
-        "file_path": path,
-        "artifact_version": record.artifact.artifact_version_id,
-        "payload": payload,
-        "attachment_sha256": digest,
-    }
+    return _document_updates(token, payload)
 
 
 def send_workflow_document(

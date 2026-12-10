@@ -28,6 +28,7 @@ from evidenceforge.models.workflows import (
     ATTACHMENT_ACCESS_SECONDS,
     DEFAULT_RESPONSE_DELAY_SECONDS,
     EditDocumentStep,
+    OpenDocumentStep,
     ReceiveDocumentStep,
     SendDocumentStep,
     WorkflowAssignment,
@@ -35,7 +36,7 @@ from evidenceforge.models.workflows import (
     WorkflowPlan,
     WorkflowTemplate,
 )
-from evidenceforge.utils.time import ensure_utc, resolve_time_window
+from evidenceforge.utils.time import ensure_utc, parse_duration, resolve_time_window
 
 if TYPE_CHECKING:
     from evidenceforge.generation.deployment_registry import DeploymentContentRegistry
@@ -221,6 +222,9 @@ def _milestone_times(
                 scenario, actor, at, horizon, calendar, step.think_seconds, transport
             )
             success = step.on_delivered
+        elif isinstance(step, OpenDocumentStep):
+            finish = _estimate_step_finish(scenario, actor, at, horizon, calendar, 0)
+            success = step.on_opened
         else:
             assert reviewer is not None
             actor = reviewer
@@ -257,8 +261,51 @@ def workflow_validation_findings(
     mailboxes = internal_mailbox_ips(scenario.environment)
     actors: dict[str, User] = {}
     foreground: dict[str, list[ForegroundRequirement]] = defaultdict(list)
+    triggers: dict[str, list[tuple[str, str, timedelta]]] = defaultdict(list)
+    for index, entry in enumerate(scenario.workflow_follow_ons):
+        anchor = entry.after_workflow
+        path = f"workflow_follow_ons.{index}"
+        assignment = plan.assignments.get(anchor.assignment)
+        if anchor.assignment not in scenario.story_workflows or assignment is None:
+            findings.append(
+                (
+                    "error",
+                    f"{path}.after_workflow.assignment",
+                    "Follow-on must reference an explicit story workflow assignment.",
+                )
+            )
+            continue
+        template = plan.definitions[assignment.template]
+        if (
+            not isinstance(template.steps.get(anchor.milestone), OpenDocumentStep)
+            or assignment.required is None
+            or anchor.milestone not in assignment.required.milestones
+        ):
+            findings.append(
+                (
+                    "error",
+                    f"{path}.after_workflow.milestone",
+                    "Follow-on must reference a required document-open milestone.",
+                )
+            )
+            continue
+        recipient = entry.events[0].to[0]
+        aliases = (
+            {group.address.lower() for group in scenario.environment.email.distribution_groups}
+            if scenario.environment.email is not None
+            else set()
+        )
+        if recipient not in mailboxes or recipient in aliases:
+            findings.append(
+                ("error", f"{path}.events.0.to", "Follow-on needs one internal recipient mailbox.")
+            )
+        triggers[anchor.assignment].append((path, anchor.milestone, parse_duration(anchor.delay)))
     for key, assignment in plan.assignments.items():
-        path = f"baseline_activity.workflows.assignments.{key}"
+        path = (
+            f"story_workflows.{key}"
+            if key in scenario.story_workflows
+            else f"baseline_activity.workflows.assignments.{key}"
+        )
         required = assignment.required
         template = plan.definitions[assignment.template]
         candidates = workflow_participants(
@@ -344,6 +391,25 @@ def workflow_validation_findings(
                     by_step[step] = choose(by_step.get(step, when), when)
             bounds.append(by_step)
         lower, upper = bounds
+        for follow_path, milestone, delay in triggers[key]:
+            earliest_follow_on = lower.get(milestone, end) + delay
+            latest_follow_on = upper.get(milestone, end) + delay
+            if earliest_follow_on >= end:
+                findings.append(
+                    (
+                        "error",
+                        f"{follow_path}.after_workflow.delay",
+                        "The required follow-on cannot start before the scenario ends.",
+                    )
+                )
+            elif latest_follow_on >= end:
+                findings.append(
+                    (
+                        "warning",
+                        f"{follow_path}.after_workflow.delay",
+                        "A later open can move the required follow-on beyond the scenario window.",
+                    )
+                )
         if len(reviewers) == 1:
             reviewer = next(iter(reviewers.values()))
             released = min(

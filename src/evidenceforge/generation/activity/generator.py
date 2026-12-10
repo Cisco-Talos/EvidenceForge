@@ -22395,6 +22395,7 @@ class ActivityGenerator:
                 defer_reason="delivery_window",
             )
 
+        track_delivery = bool(request.workflow_client_image or request.workflow_attachment)
         if outside_delivery_window():
             return deferred()
         submission_owner: tuple[int, str | None] | None = None
@@ -22409,7 +22410,7 @@ class ActivityGenerator:
                 workflow_client_image=request.workflow_client_image,
             )
             pid, _image = submission_owner
-            if request.workflow_attachment is not None and pid <= 0:
+            if track_delivery and pid <= 0:
                 retry_at = self.next_application_process_start(
                     request.actor, client, request.workflow_client_image, hop_times[0]
                 )
@@ -22426,7 +22427,7 @@ class ActivityGenerator:
             process = self.state_manager.get_process(client.hostname, pid) if pid > 0 else None
             if process is not None and process.start_time is not None:
                 process_ready = process.start_time
-                if request.workflow_attachment is not None and process.executed_at is not None:
+                if track_delivery and process.executed_at is not None:
                     process_ready = process.executed_at + timedelta(microseconds=1)
                 ready_at = self._clamp_after_visible_process_create(
                     client,
@@ -22615,11 +22616,7 @@ class ActivityGenerator:
                 time=hop_time,
                 port=587 if hop["submission"] else 25,
             )
-            capture = (
-                NetworkConnectionIdentityCapture()
-                if request.workflow_attachment is not None
-                else None
-            )
+            capture = NetworkConnectionIdentityCapture() if track_delivery else None
             uid = self.generate_connection(
                 src_ip=src_system.ip,
                 dst_ip=dst_system.ip,
@@ -25427,15 +25424,15 @@ class ActivityGenerator:
         path: str,
         action: str,
         record: LocalArtifactVersionRecord | None = None,
-    ) -> None:
+    ) -> bool:
         """Emit a canonical endpoint file event owned by a mail or editor process."""
         proc = (
             self.state_manager.get_process_at(system.hostname, pid, time)
             if record is not None
             else self.state_manager.get_process(system.hostname, pid)
         )
-        if proc is None:
-            return
+        if proc is None or (record is not None and proc.username != user.username):
+            return False
         self.state_manager.get_process_object_id(system.hostname, pid)
         action_name = action if action in _FILE_ACTION_EVENT_TYPES else "create"
         self.dispatcher.dispatch_builder(
@@ -25473,6 +25470,7 @@ class ActivityGenerator:
                 ),
             )
         )
+        return True
 
     @staticmethod
     def _safe_email_attachment_filename(attachment: dict[str, Any]) -> str:

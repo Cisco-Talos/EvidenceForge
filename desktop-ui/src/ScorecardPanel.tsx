@@ -82,6 +82,8 @@ export function ScorecardPanel({ jobId, api, compact = false }: { jobId: string;
   const agreement = report.ground_truth_agreement as GroundTruthSummary | null | undefined;
   const workflow = report.workflow_completion as {
     failed_requirements: number;
+    failed_follow_ons?: number;
+    follow_ons?: { id: string; passed: boolean; outcome: string }[];
     counts: Record<string, Record<string, number>>;
     deferral_reasons?: Record<string, Record<string, number>>;
     abandonment_reasons?: Record<string, Record<string, number>>;
@@ -98,7 +100,7 @@ export function ScorecardPanel({ jobId, api, compact = false }: { jobId: string;
       {pillar.sub_scores.length ? <ul>{pillar.sub_scores.map((sub, subIndex) => <li key={`${sub.name}-${subIndex}`}><span>{sub.name}{sub.skipped ? " · Skipped" : ""}</span><ScoreResult sub={sub} />{sub.details && <small>{sub.details}</small>}</li>)}</ul> : <p className="muted small">No subscores recorded.</p>}
     </details>)}</div>
     {agreement && <GroundTruthDiagnostics key={jobId} agreement={agreement} minimum={report.acceptance_criteria.find((criterion) => criterion.name === "ground_truth.ground_truth_agreement")?.threshold ?? 95} />}
-    {workflow && <details className="scorecard-criteria"><summary>Workflow completion <span>{workflow.failed_requirements} unmet</span><ChevronDown size={14} /></summary>
+    {workflow && <details className="scorecard-criteria"><summary>Workflow completion <span>{workflow.failed_requirements + (workflow.failed_follow_ons ?? 0)} unmet</span><ChevronDown size={14} /></summary>
       <ul>{Object.entries(workflow.counts).map(([assignment, counts]) => (
         <li key={assignment}>
           <strong>{assignment}</strong>
@@ -112,6 +114,11 @@ export function ScorecardPanel({ jobId, api, compact = false }: { jobId: string;
         </li>
       ))}</ul>
       <ul>{workflow.requirements.filter((row) => !row.passed).map((row) => <li key={row.assignment}><strong>{row.assignment}</strong><small>{[row.missed_start ? "Missed start" : "", ...row.missing_milestones.map((step) => `Missed ${step}`)].filter(Boolean).join(" · ")}</small></li>)}</ul>
+      {workflow.follow_ons && (
+        <ul>{workflow.follow_ons.filter((row) => !row.passed).map((row) => (
+          <li key={row.id}><strong>{row.id}</strong><small>{row.outcome.replace(/_/g, " ")}</small></li>
+        ))}</ul>
+      )}
     </details>}
     {!compact && <>
       {report.acceptance_criteria.length > 0 && <details className="scorecard-criteria" key={`criteria-${jobId}`}><summary>Acceptance checks <span className={failed.length ? "score-fail" : ""}>{failed.length ? `${failed.length} required checks failed` : `${report.acceptance_criteria.length} checks`}</span><ChevronDown size={14} /></summary><ul>{report.acceptance_criteria.map((criterion, index) => <li key={`${criterion.name}-${index}`}><span className={criterion.passed === true ? "score-pass" : criterion.passed === false && criterion.applicable !== false ? "score-fail" : ""}>{criterion.applicable === false ? "N/A" : criterion.passed === true ? "Pass" : criterion.passed === false ? "Fail" : "N/A"}</span><strong>{criterion.name}</strong><small>{criterion.actual == null ? "No score" : criterion.actual.toFixed(0)} / {criterion.threshold.toFixed(0)} threshold · {criterion.level === "hard" ? "Required" : "Target"}</small></li>)}</ul></details>}

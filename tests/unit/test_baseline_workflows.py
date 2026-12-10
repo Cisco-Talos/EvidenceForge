@@ -42,6 +42,7 @@ from evidenceforge.validation import ScenarioValidator
 
 _FIXTURE = Path(__file__).parents[1] / "fixtures" / "scenarios" / "windows-workflow.yaml"
 _HANDOFF = _FIXTURE.with_name("document-handoff-workflow.yaml")
+_INERT_STORY = _FIXTURE.with_name("inert-attachment-story.yaml")
 
 
 def _payload() -> Any:
@@ -781,3 +782,72 @@ def test_document_handoff_after_hours(tmp_path: Path, mac_user: str | None) -> N
         )
     )
     assert check_email_artifact_attachments(output, artifact) == "mismatch"
+
+
+@pytest.mark.parametrize(
+    ("change", "field"),
+    [
+        ("assignment", "after_workflow.assignment"),
+        ("milestone", "after_workflow.milestone"),
+        ("mailbox", "events.0.to"),
+        ("delay", "after_workflow.delay"),
+    ],
+)
+def test_workflow_follow_on_rejects_invalid_dependencies(
+    tmp_path: Path, change: str, field: str
+) -> None:
+    document = yaml.safe_load(_INERT_STORY.read_text())
+    entry = document["storyline"][-1]
+    anchor = entry["after_workflow"]
+    if change == "assignment":
+        anchor["assignment"] = "unknown"
+    elif change == "milestone":
+        anchor["milestone"] = "receive"
+    elif change == "mailbox":
+        entry["events"][0]["to"] = ["outside@example.test"]
+    else:
+        anchor["delay"] = "24h"
+    compiled = compile_scenario(_write(tmp_path / "invalid.yaml", document))
+    with effective_config_scope(compiled.effective_config):
+        issues = ScenarioValidator(compiled.scenario).validate()
+    assert any(
+        issue.field_path == f"workflow_follow_ons.0.{field}" and issue.severity == "error"
+        for issue in issues
+    )
+
+
+@pytest.mark.slow
+def test_unavailable_exact_attachment_blocks_follow_on(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    compiled = compile_scenario(_INERT_STORY)
+    output = tmp_path / "bundle"
+    open_attachment = workflow_runtime.open_workflow_attachment
+
+    def replaced_version(
+        generator: ActivityGenerator,
+        participant: WorkflowParticipant,
+        occurrence: WorkflowOccurrence,
+        at: datetime,
+    ) -> bool:
+        return open_attachment(
+            generator,
+            participant,
+            occurrence.model_copy(update={"artifact_version": "unavailable-version"}),
+            at,
+        )
+
+    monkeypatch.setattr(workflow_runtime, "open_workflow_attachment", replaced_version)
+    lifecycle = _generate(compiled, output)
+    row = lifecycle.required["attachment_exercise"]
+    assert {"send", "receive"} <= row.milestones.keys()
+    assert "open" not in row.milestones
+    assert row.reason == "attachment_unavailable"
+    assert lifecycle.follow_ons == {}
+    artifacts = list(get_parser("email_artifacts").parse_file(output / "ARTIFACTS_MANIFEST.json"))
+    assert [item.fields["message_id"] for item in artifacts] == [row.original_message_id]
+    report = _evaluate(compiled, output)
+    result = report.supplementary["workflow_completion"]
+    assert result["failed_requirements"] == result["failed_follow_ons"] == 1
+    assert result["follow_ons"][0]["outcome"] == "blocked_by_missing_milestone"
+    assert not report.acceptance_passed

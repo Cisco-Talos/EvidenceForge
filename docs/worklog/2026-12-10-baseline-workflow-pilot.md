@@ -174,3 +174,28 @@ delivered the reply around 09:06. Each also passed shared source agreement and
 detected a changed reply thread header. The overnight checkpoint reproduced
 the uninterrupted portable bundle byte for byte. Eighty-seven targeted unit
 tests passed in addition to the three platform runs and the checkpoint case.
+
+## Inert attachment storyline
+
+The first storyline template stages a packaged plain CSV, reuses the standard
+send and receive steps, and records the recipient's open through the same
+tracked editor read as the benign handoff. Scenario authors select the
+template through an explicit `story_workflows` assignment. The background
+profile has no assignment for this template. The recipient working-time
+override uses the existing `response_delay_seconds` field.
+
+The `after_workflow` storyline entry uses the actual committed open milestone.
+Its checkpointed receipt keeps the recipient, workstation, original
+Message-ID, attachment version, and scheduled report. The pilot supports one
+plain internal `email_message` per follow-on. The existing workflow evaluator
+compares the receipt with the occurrence; CLI and Studio show the disposition.
+An unavailable version leaves the open milestone unmet and the report blocked.
+
+The overnight fixture uses a fixed 115-minute working-time override and a
+75-minute report delay. The original message arrives Monday afternoon. The
+model opens the exact received version Tuesday at 08:55:13 UTC and submits
+one report at 10:10:13 UTC. Suspending between the open and the report, or
+after the report, preserves byte-identical portable output on exact recovery.
+The fixture and both mixed Windows–macOS directions pass shared source
+agreement. The negative test substitutes an unavailable revision and verifies
+that only the original email appears in the output.

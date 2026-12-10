@@ -349,6 +349,30 @@ class GroundTruthGenerator:
             content.append(self._canonical_outcome_summary())
         content.append(self._create_timeline(doc))
 
+        if self.scenario.workflow_follow_ons:
+            lifecycle = doc.workflow_lifecycle
+            content.append("\n## Workflow Follow-ons\n")
+            for entry in self.scenario.workflow_follow_ons:
+                receipt = lifecycle.follow_ons.get(entry.id) if lifecycle is not None else None
+                anchor = entry.after_workflow
+                if receipt is None:
+                    content.append(
+                        f"- {entry.id} · awaiting {anchor.assignment}.{anchor.milestone}\n"
+                    )
+                    continue
+                if receipt.fired_at is None:
+                    content.append(
+                        f"- {entry.id} · {receipt.status} after {anchor.assignment}.{anchor.milestone}\n"
+                    )
+                    continue
+                content.append(
+                    f"- {entry.id} · {receipt.fired_at.isoformat()} after "
+                    f"{anchor.assignment}.{anchor.milestone} at {receipt.trigger_at.isoformat()}. "
+                    f"Original message `{receipt.source_message_id}`, "
+                    f"file version `{receipt.artifact_version}`, "
+                    f"report `{receipt.message_id}`.\n"
+                )
+
         if doc.schema_version == 5 and doc.source_expectation_summary is not None:
             summary = doc.source_expectation_summary
             content.append("\n## Source Evidence Expectations\n")

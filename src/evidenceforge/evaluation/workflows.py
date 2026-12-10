@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, Any
 
-from evidenceforge.utils.time import resolve_time_window
+from evidenceforge.utils.time import parse_duration, resolve_time_window
 
 if TYPE_CHECKING:
     from evidenceforge.models.scenario import Scenario
@@ -59,10 +59,64 @@ def evaluate_workflow_completion(
                 "reason": observed.reason if observed is not None else "no_started_occurrence",
             }
         )
+    follow_ons: list[dict[str, Any]] = []
+    for entry in scenario.workflow_follow_ons:
+        anchor = entry.after_workflow
+        occurrence = lifecycle.required.get(anchor.assignment) if lifecycle is not None else None
+        opened_at = occurrence.milestones.get(anchor.milestone) if occurrence is not None else None
+        receipt = lifecycle.follow_ons.get(entry.id) if lifecycle is not None else None
+        passed = False
+        if opened_at is None:
+            outcome = "blocked_by_missing_milestone"
+        elif receipt is None:
+            outcome = "missing_receipt"
+        elif receipt.status == "pending":
+            outcome = "at_cutoff" if receipt.ready_at >= end else "incomplete"
+        elif receipt.status == "failed":
+            outcome = receipt.reason or "failed"
+        else:
+            expected_at = opened_at + parse_duration(anchor.delay)
+            passed = (
+                occurrence is not None
+                and start <= opened_at < end
+                and receipt.assignment == anchor.assignment
+                and receipt.occurrence_id == occurrence.occurrence_id
+                and receipt.milestone == anchor.milestone
+                and receipt.trigger_at == opened_at
+                and receipt.due_at == expected_at
+                and receipt.actor == occurrence.username
+                and receipt.system == occurrence.hostname
+                and receipt.source_message_id == occurrence.original_message_id
+                and bool(
+                    receipt.artifact_version and receipt.attachment_sha256 and receipt.message_id
+                )
+                and receipt.fired_at is not None
+                and receipt.delivered_at is not None
+                and expected_at <= receipt.fired_at <= receipt.delivered_at < end
+            )
+            outcome = "fired" if passed else "receipt_mismatch"
+        follow_ons.append(
+            {
+                "id": entry.id,
+                "assignment": anchor.assignment,
+                "milestone": anchor.milestone,
+                "passed": passed,
+                "outcome": outcome,
+            }
+        )
+
     return {
         "counts": counts,
         "deferral_reasons": lifecycle.deferral_reasons if lifecycle else {},
         "abandonment_reasons": lifecycle.abandonment_reasons if lifecycle else {},
         "requirements": requirements,
         "failed_requirements": sum(not row["passed"] for row in requirements),
+        **(
+            {
+                "follow_ons": follow_ons,
+                "failed_follow_ons": sum(not row["passed"] for row in follow_ons),
+            }
+            if follow_ons
+            else {}
+        ),
     }

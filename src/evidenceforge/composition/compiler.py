@@ -857,7 +857,9 @@ def compile_scenario_graph(
             workflow_layers.append(
                 ("", "scenario", WorkflowConfig.model_validate(authored_baseline["workflows"]))
             )
-        workflow_plan = compile_workflows(industries=industry_workflows, layers=workflow_layers)
+        workflow_plan = compile_workflows(
+            industries=industry_workflows, layers=workflow_layers, stories=scenario.story_workflows
+        )
     except (ValidationError, PackError) as exc:
         raise _ScenarioSchemaValidationError(
             f"invalid workflow configuration: {exc}",

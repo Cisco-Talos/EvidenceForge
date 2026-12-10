@@ -13,6 +13,7 @@ from evidenceforge.generation.workflow_actions import (
     receive_workflow_document,
     save_workflow_document,
     send_workflow_document,
+    stage_workflow_fixture,
 )
 from evidenceforge.generation.workflow_bindings import (
     WorkflowActor,
@@ -27,9 +28,11 @@ from evidenceforge.generation.workflow_calendar import (
     workflow_pass_start,
 )
 from evidenceforge.generation.workflow_documents import select_workflow_document
+from evidenceforge.generation.workflow_follow_ons import schedule_workflow_follow_ons
 from evidenceforge.models.workflows import (
     DEFAULT_RESPONSE_DELAY_SECONDS,
     EditDocumentStep,
+    OpenDocumentStep,
     ReceiveDocumentStep,
     SendDocumentStep,
     WorkflowAssignment,
@@ -94,8 +97,13 @@ def _occurrence(
 ) -> WorkflowOccurrence:
     seed = engine.scenario.generation_seed
     user = participant.user
+    document_assignment = assignment
+    if assignment.attachment_fixture is not None:
+        fixture = plan.document_fixtures[assignment.attachment_fixture]
+        name = assignment.attachment_fixture.partition(":")[2]
+        document_assignment = assignment.model_copy(update={"documents": {name: fixture}})
     document = select_workflow_document(
-        assignment, user.username, work_date, _random(seed, f"{occurrence_id}:document")
+        document_assignment, user.username, work_date, _random(seed, f"{occurrence_id}:document")
     )
     return WorkflowOccurrence(
         occurrence_id=occurrence_id,
@@ -324,14 +332,35 @@ def _advance_step(
                 "reason": "waiting_for_session",
             }
         ), at
-    if isinstance(step, EditDocumentStep):
+    if isinstance(step, (EditDocumentStep, OpenDocumentStep)):
         opened = _edit_session(generator, participant, occurrence, logon_id, at)
+        if opened is not None and opened.ready_at > at:
+            return opened, at
+        if isinstance(step, OpenDocumentStep):
+            succeeded = opened is not None and open_workflow_attachment(
+                generator, participant, opened, at
+            )
+            next_step = step.on_opened if succeeded else step.on_unavailable
+            ready_at = at + _NEXT_TICK
+            return occurrence.model_copy(
+                update={
+                    "milestones": occurrence.milestones | {occurrence.step: at}
+                    if succeeded
+                    else occurrence.milestones,
+                    "status": "pending"
+                    if next_step
+                    else ("completed" if succeeded else "abandoned"),
+                    "step": next_step or occurrence.step,
+                    "ready_at": ready_at,
+                    "reason": "opened"
+                    if succeeded
+                    else ("editor_unavailable" if opened is None else "attachment_unavailable"),
+                }
+            ), ready_at
         if opened is None:
             return occurrence.model_copy(
                 update={"status": "abandoned", "reason": "editor_unavailable"}
             ), at
-        if opened.ready_at > at:
-            return opened, at
         if occurrence.original_message_id and not occurrence.process_id:
             open_workflow_attachment(generator, participant, opened, at)
         occurrence = opened
@@ -400,6 +429,13 @@ def _advance_step(
             updates.update(document)
     else:
         assert isinstance(step, SendDocumentStep)
+        if (
+            assignment.attachment_fixture
+            and not occurrence.artifact_version
+            and not occurrence.original_message_id
+        ):
+            if staged := stage_workflow_fixture(generator, participant, occurrence, finish):
+                occurrence = occurrence.model_copy(update=staged)
         delivery = send_workflow_document(
             generator,
             participant,
@@ -509,6 +545,8 @@ def generate_workflow_hour(
     current_hour: datetime,
     end: datetime,
     foreground: dict[str, list[tuple[datetime, datetime]]] | None = None,
+    *,
+    interleave_authored: bool = False,
 ) -> set[str]:
     """Advance selected workflows and return senders using this hour's mail budget."""
 
@@ -605,6 +643,20 @@ def generate_workflow_hour(
         ready = [row for row in candidates if row.ready_at <= now]
         row = min(ready, key=lambda item: _foreground_priority(plan, item, engine.end_time))
         participant = by_assignment.get((row.assignment, username))
+        authored_times: tuple[datetime, ...] = ()
+        if interleave_authored and row.assignment in engine.scenario.story_workflows:
+            engine._execute_authored_events_for_hour(
+                current_hour, through=now, include_workflow_follow_ons=False
+            )
+            authored_times = tuple(
+                when
+                for when, ordinal in engine._storyline_by_hour.get(
+                    engine._authored_event_hour_key(now), ()
+                )
+                if when > now
+                and engine.scenario.storyline[ordinal].actor == row.username
+                and engine.scenario.storyline[ordinal].system == row.hostname
+            )
         priority = _foreground_priority(plan, row, engine.end_time)
         boundary = min(
             (
@@ -616,6 +668,7 @@ def generate_workflow_hour(
             ),
             default=end,
         )
+        boundary = min((boundary, *authored_times))
         if (
             row.start_by is not None
             and row.started_at is None
@@ -651,6 +704,18 @@ def generate_workflow_hour(
             used_mail.add(username)
         if row.start_by is not None:
             required[row.assignment] = next_row
+        if (
+            participant is not None
+            and isinstance(
+                plan.definitions[plan.assignments[row.assignment].template].steps[row.step],
+                OpenDocumentStep,
+            )
+            and row.step in next_row.milestones
+            and row.step not in row.milestones
+        ):
+            schedule_workflow_follow_ons(
+                engine.scenario, lifecycle, next_row, row.step, participant.mail_client
+            )
         if next_row.status == "pending":
             if next_row.reason in _DEFERRAL_REASONS and (
                 next_row.reason != row.reason

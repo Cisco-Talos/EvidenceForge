@@ -56,8 +56,17 @@ class ReceiveDocumentStep(WorkflowModel):
     on_unavailable: WorkflowId | None = None
 
 
+class OpenDocumentStep(WorkflowModel):
+    """Open the exact downloaded revision in the installed editor."""
+
+    type: Literal["open_document"]
+    on_opened: WorkflowId | None = None
+    on_unavailable: WorkflowId | None = None
+
+
 WorkflowStep = Annotated[
-    EditDocumentStep | SendDocumentStep | ReceiveDocumentStep, Field(discriminator="type")
+    EditDocumentStep | SendDocumentStep | ReceiveDocumentStep | OpenDocumentStep,
+    Field(discriminator="type"),
 ]
 ResponseDelay = tuple[
     Annotated[int, Field(ge=0, le=86_400)], Annotated[int, Field(ge=0, le=86_400)]
@@ -70,6 +79,9 @@ class WorkflowTemplate(WorkflowModel):
     """A bounded graph of typed steps using one document and at most one handoff."""
 
     start: WorkflowId
+    initial_document: Literal["fixture"] | None = Field(
+        default=None, exclude_if=lambda v: v is None
+    )
     steps: dict[WorkflowId, WorkflowStep] = Field(min_length=1, max_length=12)
 
     @model_validator(mode="after")
@@ -96,6 +108,10 @@ class WorkflowTemplate(WorkflowModel):
                 return
             if isinstance(step, SendDocumentStep) and not has_file:
                 raise ValueError(f"workflow step {step_id!r} needs a saved document on every path")
+            if isinstance(step, OpenDocumentStep) and not (reviewer and has_file):
+                raise ValueError(
+                    f"workflow step {step_id!r} needs a received document on every path"
+                )
             checked.add((step_id, has_file))
             visited.add(step_id)
             descendants = stack | {step_id}
@@ -105,13 +121,15 @@ class WorkflowTemplate(WorkflowModel):
                 visit(step.on_delivered, descendants, has_file, reviewer, True)
             if isinstance(step, ReceiveDocumentStep) and step.on_received:
                 visit(step.on_received, descendants, True, reviewer, False)
+            if isinstance(step, OpenDocumentStep) and step.on_opened:
+                visit(step.on_opened, descendants, True, reviewer, False)
             if step.on_unavailable:
                 visit(step.on_unavailable, descendants, has_file, reviewer, False)
 
         visited: set[str] = set()
         checked: set[tuple[str, bool]] = set()
         phases: dict[str, bool] = {}
-        visit(self.start, frozenset(), False, False, False)
+        visit(self.start, frozenset(), self.initial_document == "fixture", False, False)
         if unused := sorted(self.steps.keys() - visited):
             raise ValueError(f"unreachable workflow steps: {', '.join(unused)}")
         return self
@@ -208,6 +226,9 @@ class WorkflowAssignment(WorkflowModel):
     cadence: WorkflowCadence | None = None
     required: WorkflowRequirement | None = None
     participation: float = Field(default=1.0, gt=0, le=1)
+    attachment_fixture: Literal["builtin:inert_training_csv"] | None = Field(
+        default=None, exclude_if=lambda v: v is None
+    )
     response_delay_seconds: ResponseDelay | None = Field(
         default=None,
         description="Recipient working seconds after delivery",
@@ -240,8 +261,10 @@ class WorkflowAssignment(WorkflowModel):
 
     @model_validator(mode="after")
     def one_schedule(self) -> WorkflowAssignment:
+        if self.attachment_fixture is not None and self.documents:
+            raise ValueError("choose either an attachment fixture or authored documents")
         if "{document}" in self.filename or "{document_title}" in self.subject:
-            if not self.documents:
+            if not self.documents and self.attachment_fixture is None:
                 raise ValueError("document filename or subject tokens require documents")
             date = "2026-12-10"
             for name, profile in self.documents.items():
@@ -254,6 +277,13 @@ class WorkflowAssignment(WorkflowModel):
         if (self.cadence is None) == (self.required is None):
             raise ValueError("specify exactly one of cadence or required")
         return self
+
+
+class StoryWorkflowAssignment(WorkflowAssignment):
+    """Explicit singleton storyline occurrence using a packaged data-only attachment."""
+
+    required: WorkflowRequirement
+    attachment_fixture: Literal["builtin:inert_training_csv"]
 
 
 class WorkflowAssignmentPatch(WorkflowModel):
@@ -314,6 +344,9 @@ class WorkflowCatalogDocument(WorkflowModel):
     """Optional catalog file owned by a pack or the installed package."""
 
     workflow_catalog: WorkflowConfig
+    document_fixtures: dict[WorkflowId, WorkflowDocumentProfile] = Field(
+        default_factory=dict, max_length=12
+    )
 
 
 class WorkflowPlan(WorkflowModel):
@@ -324,6 +357,9 @@ class WorkflowPlan(WorkflowModel):
     definitions: dict[str, WorkflowTemplate]
     assignments: dict[str, WorkflowAssignment]
     interruptions: list[WorkflowInterruption] = Field(default_factory=list)
+    document_fixtures: dict[str, WorkflowDocumentProfile] = Field(
+        default_factory=dict, exclude_if=lambda v: not v
+    )
 
 
 class WorkflowOccurrence(WorkflowModel):
@@ -365,6 +401,28 @@ class WorkflowOccurrence(WorkflowModel):
     reason: str = ""
 
 
+class WorkflowFollowOnReceipt(WorkflowModel):
+    """Checkpointed dependency and its eventual canonical follow-on disposition."""
+
+    assignment: WorkflowRef
+    occurrence_id: str
+    milestone: WorkflowId
+    trigger_at: AwareTime
+    due_at: AwareTime
+    ready_at: AwareTime
+    actor: str
+    system: str
+    client_image: str
+    source_message_id: str
+    artifact_version: str
+    attachment_sha256: str
+    status: Literal["pending", "fired", "failed"] = "pending"
+    fired_at: AwareTime | None = None
+    delivered_at: AwareTime | None = None
+    message_id: str = ""
+    reason: str = ""
+
+
 class WorkflowLifecycle(WorkflowModel):
     """Bounded lifecycle accounting sealed with generated evidence."""
 
@@ -378,3 +436,6 @@ class WorkflowLifecycle(WorkflowModel):
     required: dict[str, WorkflowOccurrence] = Field(default_factory=dict)
     samples: dict[str, WorkflowOccurrence] = Field(default_factory=dict)
     active: dict[str, WorkflowOccurrence] = Field(default_factory=dict)
+    follow_ons: dict[str, WorkflowFollowOnReceipt] = Field(
+        default_factory=dict, exclude_if=lambda v: not v
+    )

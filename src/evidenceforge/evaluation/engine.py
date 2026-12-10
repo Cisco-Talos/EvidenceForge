@@ -617,6 +617,22 @@ class EvaluationEngine:
                         level="hard",
                     )
                 )
+            if follow_ons := workflow.get("follow_ons"):
+                failed = workflow["failed_follow_ons"]
+                if failed:
+                    all_hard_pass = False
+                acceptance_criteria.append(
+                    AcceptanceCriterion(
+                        name="workflow.required_follow_ons",
+                        pillar="workflow",
+                        sub_score_key="required_follow_ons",
+                        threshold=100,
+                        actual=100.0 * (len(follow_ons) - failed) / len(follow_ons),
+                        passed=not failed,
+                        applicable=True,
+                        level="hard",
+                    )
+                )
 
         return QualityReport(
             scenario_name=self.scenario.name,

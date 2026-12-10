@@ -83,6 +83,11 @@ def format_text_report(report: QualityReport, console: Console, verbose: bool = 
                 console.print(
                     f"  {requirement['assignment']}: {', '.join(diagnostics)}", markup=False
                 )
+        for follow_on in workflow.get("follow_ons", []):
+            console.print(
+                f"  {follow_on['id']} · {follow_on['outcome'].replace('_', ' ')}",
+                markup=False,
+            )
     agreement = report.supplementary.get("ground_truth_agreement")
     if agreement:
         console.print(
