@@ -214,3 +214,16 @@ a completed benign review-and-return workflow. The required-open variant had
 and reached cutoff waiting for the recipient, with zero reports. Both passed
 the workflow requirements. The blind panel received only the raw logs from
 the required-open variant.
+
+### Experiment acceptance
+
+The four blind reviewers scored the required-open bundle 78 (threat hunter),
+76 (detection engineer), 83 (network forensics), and 82 (host forensics), for a
+mean of 79.75. The highest-weighted realism findings mostly concerned routine
+baseline activity. Three reviewers found the recipient's mailbox-to-file
+handoff, and one traced the same file into Excel. The panel did not establish
+the original message identity or recognize the encrypted service-desk report.
+Instructor ground truth recorded the report firing 12 minutes after the open.
+
+The user accepted this phase of the experiment on December 10, 2026. Future
+benign catalog work can build on the existing pilot contracts.
