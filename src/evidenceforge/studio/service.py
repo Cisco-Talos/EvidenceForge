@@ -742,6 +742,7 @@ class ScorecardDetail(BaseModel):
     flags: list[str]
     ground_truth_agreement: dict[str, Any] | None = None
     ground_truth_coverage: dict[str, Any] | None = None
+    workflow_completion: dict[str, Any] | None = None
 
 
 class JobSummary(BaseModel):
@@ -5234,6 +5235,7 @@ def create_app(
                 else None
             ),
             ground_truth_coverage=report.supplementary.get("ground_truth_coverage"),
+            workflow_completion=report.supplementary.get("workflow_completion"),
         )
 
     def external_bundle(studio: StudioService, bundle_id: str) -> ImportedBundle:

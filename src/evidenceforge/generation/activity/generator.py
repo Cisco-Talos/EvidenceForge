@@ -96,6 +96,7 @@ from evidenceforge.events.authentication import (
 )
 from evidenceforge.events.base import OccurrenceBuilder
 from evidenceforge.events.command_derivation import CommandDerivation
+from evidenceforge.events.content_identity import LocalArtifactVersionRecord
 from evidenceforge.events.contexts import (
     AuthContext,
     DnsContext,
@@ -21210,6 +21211,8 @@ class ActivityGenerator:
         time: datetime,
         activity: str = "",
         storyline_id: str = "",
+        workflow_attachment: LocalArtifactVersionRecord | None = None,
+        workflow_client_image: str = "",
     ) -> EmailDeliveryResult:
         """Generate SMTP delivery evidence for one modeled email message."""
         request = EmailDeliveryRequest(
@@ -21219,6 +21222,8 @@ class ActivityGenerator:
             time=time,
             activity=activity,
             storyline_id=storyline_id,
+            workflow_attachment=workflow_attachment,
+            workflow_client_image=workflow_client_image,
         )
         return EmailDeliveryActionBundle(executor=self, request=request).execute()
 
@@ -21734,13 +21739,14 @@ class ActivityGenerator:
         hop: dict[str, Any],
         time: datetime,
         user_agent: str,
+        workflow_client_image: str = "",
     ) -> tuple[int, str | None]:
         """Return source PID/image ownership for SMTP submission or relay hops."""
         if "external_mail_server" in (src_system.roles or []):
             return -1, None
         if hop.get("submission"):
             self._ensure_email_submission_session(actor=actor, system=src_system, time=time)
-            image = self._email_access_process_image(
+            image = workflow_client_image or self._email_access_process_image(
                 src_system, "smtp", user_agent, _get_rng(), username=actor.username
             )
             command_line = self._email_access_process_command_line(
@@ -22244,8 +22250,13 @@ class ActivityGenerator:
                 hop=route[0],
                 time=hop_times[0],
                 user_agent=user_agent,
+                workflow_client_image=request.workflow_client_image,
             )
             pid, _image = submission_owner
+            if request.workflow_attachment is not None and pid <= 0:
+                return EmailDeliveryResult(
+                    artifact_id, message_id, sender, expanded_recipients, subject, "deferred"
+                )
             process = self.state_manager.get_process(client.hostname, pid) if pid > 0 else None
             if process is not None and process.start_time is not None:
                 ready_at = self._clamp_after_visible_process_create(
@@ -22505,13 +22516,26 @@ class ActivityGenerator:
             artifact_path = self._write_email_artifact(email_ctx)
             email_ctx.artifact_path = artifact_path
         self._record_email_artifact_manifest(email_ctx, artifact_path)
-        self._emit_sender_email_endpoint_artifacts(
-            email_ctx=email_ctx,
-            user=request.actor,
-            system=request.system,
-            time=hop_times[0] if submission_owner is not None else request.time,
-            pid=sender_client_pid,
-        )
+        if request.workflow_attachment is not None and submission_owner is not None:
+            self._emit_email_endpoint_file_event(
+                email_ctx=email_ctx,
+                user=request.actor,
+                system=request.system,
+                time=hop_times[0] - timedelta(microseconds=1),
+                pid=sender_client_pid,
+                path=request.workflow_attachment.artifact.native_path,
+                action="read",
+                sequence="workflow-attachment",
+                record=request.workflow_attachment,
+            )
+        else:
+            self._emit_sender_email_endpoint_artifacts(
+                email_ctx=email_ctx,
+                user=request.actor,
+                system=request.system,
+                time=hop_times[0] if submission_owner is not None else request.time,
+                pid=sender_client_pid,
+            )
         self._maybe_generate_email_recipient_reads(
             email_ctx=email_ctx,
             delivery_time=(
@@ -22531,6 +22555,14 @@ class ActivityGenerator:
             artifact_path=artifact_path,
             smtp_uids=smtp_uids,
             route=route_summary,
+            delivered_at=(
+                max(
+                    hop_time + timedelta(seconds=float(transfer["duration"]))
+                    for hop_time, transfer in zip(hop_times, transfer_sizes, strict=True)
+                )
+                if delivery_succeeded and hop_times
+                else None
+            ),
         )
 
     def _email_server_fqdn(self, hostname: str) -> str:
@@ -25222,9 +25254,14 @@ class ActivityGenerator:
         path: str,
         action: str,
         sequence: str,
+        record: LocalArtifactVersionRecord | None = None,
     ) -> None:
         """Emit one canonical endpoint file event associated with an email message."""
-        proc = self.state_manager.get_process(system.hostname, pid)
+        proc = (
+            self.state_manager.get_process_at(system.hostname, pid, time)
+            if record is not None
+            else self.state_manager.get_process(system.hostname, pid)
+        )
         if proc is None:
             return
         self.state_manager.get_process_object_id(system.hostname, pid)
@@ -25254,7 +25291,13 @@ class ActivityGenerator:
                     ),
                     start_time=proc.start_time,
                 ),
-                file=FileContext(path=path, action=action_name, pid=proc.pid),
+                file=FileContext(
+                    path=path,
+                    action=action_name,
+                    pid=proc.pid,
+                    artifact_identity=record.artifact if record else None,
+                    content_identity=record.content if record else None,
+                ),
             )
         )
 

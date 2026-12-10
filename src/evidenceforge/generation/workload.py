@@ -499,6 +499,23 @@ def estimate_workload(
         len([user for user in scenario.environment.users if user.enabled]),
     )
     baseline_occurrences = generation_hours * baseline_entities * 250
+    from evidenceforge.config.provider import current_effective_config
+
+    workflow_plan = getattr(current_effective_config(), "workflow_plan", None)
+    if workflow_plan is not None:
+        from evidenceforge.generation.workflow_bindings import workflow_audience
+
+        calendar_days = math.ceil(primary_seconds / 86_400) + 1
+        baseline_occurrences += sum(
+            4
+            * len(workflow_plan.definitions[assignment.template].steps)
+            * (
+                1
+                if assignment.required is not None
+                else calendar_days * len(workflow_audience(scenario, assignment.authors))
+            )
+            for assignment in workflow_plan.assignments.values()
+        )
 
     explicit_occurrences = 0
     explicit_canonical_occurrences = 0

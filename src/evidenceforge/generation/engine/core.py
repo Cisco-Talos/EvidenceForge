@@ -265,6 +265,7 @@ class GenerationEngine(EmitterSetupMixin, BaselineMixin, StorylineMixin):
         self.source_timing_planner: SourceTimingPlanner | None = None
         self.start_time: datetime | None = None
         self.end_time: datetime | None = None
+        self._workflow_state: dict[str, object]
         self.malicious_events: list[dict] = []  # Track for GROUND_TRUTH.md
         self.red_herring_events: list[dict] = []  # Track for Red Herrings section
         # Independent pre-planning oracle plus execution-side reconciliation evidence. Rendered
@@ -1226,6 +1227,10 @@ class GenerationEngine(EmitterSetupMixin, BaselineMixin, StorylineMixin):
         )
         if self.dispatcher.local_artifact_registry is None and (
             needs_filesystem
+            or bool(
+                (workflow_plan := self.compiled_scenario.effective_config.workflow_plan)
+                and workflow_plan.assignments
+            )
             or needs_multipart_files
             or any(
                 spec.type == "macos_launch_item"
@@ -2284,6 +2289,16 @@ class GenerationEngine(EmitterSetupMixin, BaselineMixin, StorylineMixin):
         )
 
         document = generator.build_document()
+        if self.compiled_scenario.effective_config.workflow_plan is not None:
+            from evidenceforge.models.workflows import WorkflowLifecycle
+
+            document = document.model_copy(
+                update={
+                    "workflow_lifecycle": WorkflowLifecycle.model_validate(
+                        getattr(self, "_workflow_state", {})
+                    )
+                }
+            )
         generator.write_json(self.ground_truth_dir / GROUND_TRUTH_JSON_FILENAME, document)
         generator.generate(output_path, document)
         from evidenceforge.generation.storage_world import write_storage_manifest

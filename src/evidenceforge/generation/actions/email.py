@@ -10,6 +10,7 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Protocol
 
+from evidenceforge.events.content_identity import LocalArtifactVersionRecord
 from evidenceforge.models.scenario import EmailMessageEventSpec, System, User
 
 
@@ -23,6 +24,8 @@ class EmailDeliveryRequest:
     time: datetime
     activity: str = ""
     storyline_id: str = ""
+    workflow_attachment: LocalArtifactVersionRecord | None = None
+    workflow_client_image: str = ""
 
 
 @dataclass(frozen=True, slots=True)
@@ -38,6 +41,7 @@ class EmailDeliveryResult:
     artifact_path: str = ""
     smtp_uids: list[str] = field(default_factory=list)
     route: list[dict[str, str]] = field(default_factory=list)
+    delivered_at: datetime | None = None
 
 
 @dataclass(frozen=True, slots=True)

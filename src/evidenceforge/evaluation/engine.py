@@ -594,6 +594,37 @@ class EvaluationEngine:
                 "source_summary": {},
             }
 
+        workflow_plan = getattr(self.effective_config, "workflow_plan", None)
+        if workflow_plan is not None:
+            from evidenceforge.evaluation.workflows import (
+                evaluate_workflow_attachments,
+                evaluate_workflow_completion,
+            )
+
+            lifecycle = ground_truth.workflow_lifecycle if ground_truth is not None else None
+            workflow = evaluate_workflow_completion(self.scenario, workflow_plan, lifecycle)
+            if context.ground_truth_root is not None:
+                workflow["attachment_agreement"] = evaluate_workflow_attachments(
+                    context.ground_truth_root, lifecycle
+                )
+            supplementary["workflow_completion"] = workflow
+            if requirements := workflow["requirements"]:
+                failed = workflow["failed_requirements"]
+                if failed:
+                    all_hard_pass = False
+                acceptance_criteria.append(
+                    AcceptanceCriterion(
+                        name="workflow.required_occurrences",
+                        pillar="workflow",
+                        sub_score_key="required_occurrences",
+                        threshold=100,
+                        actual=100.0 * (len(requirements) - failed) / len(requirements),
+                        passed=not failed,
+                        applicable=True,
+                        level="hard",
+                    )
+                )
+
         return QualityReport(
             scenario_name=self.scenario.name,
             generated_at=ground_truth.generated_at if ground_truth is not None else None,

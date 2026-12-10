@@ -776,6 +776,18 @@ def _validate_raw_overlays(result: ValidationResult) -> tuple[list[Path], bool]:
             if file_schema is None:
                 continue  # personas handled in separate pre-check
 
+            if rel_path == "activity/workflow_catalog.yaml":
+                from pydantic import ValidationError
+
+                from evidenceforge.models.workflows import WorkflowCatalogDocument
+
+                try:
+                    WorkflowCatalogDocument.model_validate(data)
+                except ValidationError as exc:
+                    result.issues.append(Issue("ERROR", overlay_label, str(exc)))
+                    overlay_errors = True
+                continue
+
             list_fields = file_schema.get("list_fields", {})
             dict_fields = file_schema.get("dict_fields", set())
 

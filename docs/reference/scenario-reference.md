@@ -1258,6 +1258,61 @@ duration, and `conn_state` ranges. Use `traffic_suppression` to down-rank or
 remove matching default baseline traffic for a scoped audience; suppression never
 affects explicit storyline or red-herring events.
 
+### Experimental Windows workflows
+
+A template defines typed steps. An assignment chooses who runs the template,
+what document they handle, and when they start. The same stock template can
+generate routine background activity and support an authored story milestone.
+
+```yaml
+baseline_activity:
+  workflows:
+    profile: builtin:office_background
+    assignment_overrides:
+      builtin:office_documents:
+        authors: {groups: [operations]}
+        participation: 0.6
+    assignments:
+      shift_handover:
+        template: builtin:create_and_email_document
+        authors: {users: [alice]}
+        recipients: {users: [bob]}
+        filename: "shift_change_{work_date}.csv"
+        subject: Shift handover
+        required:
+          start_at: "2024-01-15T10:54:00Z"
+          start_by: "2024-01-15T10:55:00Z"
+          milestones:
+            edit: "2024-01-15T11:30:00Z"
+    interruptions:
+      - user: alice
+        start: "2024-01-15T10:56:00Z"
+        end: "2024-01-15T11:10:00Z"
+```
+
+The stock profile is opt-in during the experiment. Use `profile: none` to
+clear an inherited profile, and `assignment_overrides.<id>.enabled: false`
+to disable an individual inherited assignment. A profile supplies scheduled
+assignments. Each assignment declares either `cadence` or `required`.
+Cadence supports local time, weekdays, and a seeded spread. When no recipient
+selector is given, eligible internal recipients who share a persona or group
+with the author get a higher selection weight. Author and recipient selectors
+can specify users, groups, and personas.
+
+The pilot requires a modeled Windows user with Excel, Outlook, an
+interactive session, and an internal mail route. It models a CSV save and
+attachment, including the exact saved file version consumed by Outlook. The
+edit's sampled effort resumes after foreground interruptions while its
+original editor and session survive.
+
+A required occurrence must start between `start_at` and `start_by`.
+Only listed milestones have a completion requirement. Use a null deadline
+to require a step before the exclusive scenario end. The validator reports
+provably infeasible milestones. The evaluator reports actual missed starts
+and milestones, cutoff, and agreement for sampled exported attachments.
+Use [the Windows fixture](../../tests/fixtures/scenarios/windows-workflow.yaml)
+for a runnable example.
+
 ## Observation Profile
 
 ```yaml

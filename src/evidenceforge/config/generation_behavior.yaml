@@ -1,7 +1,7 @@
 schema_version: '1.0'
-current_revision: 653
+current_revision: 654
 history_start_revision: 1
-behavior_surface_sha256: a05bc0f19b98ef1fcf4d3ac8acd0e5b7836087cf0d09840801fc1810bb92cbe2
+behavior_surface_sha256: 1b1c681f311f58ff13804a5bf9af1084a421c01d5ed7268c2a7f4ba7cbcd57a6
 changes:
 - revision: 1
   id: initial-generation-behavior-contract
@@ -7476,3 +7476,16 @@ changes:
   - zeek_conn
   summary: Order weighted failed-logon process, transport, and validation profiles by weight
     and name so freezing the same configuration preserves its seeded selections.
+- revision: 654
+  id: opt-in-windows-workflow-pilot
+  impact: localized
+  domains:
+  - baseline-workflows
+  - process-file-mail-correlation
+  formats:
+  - ecar
+  - windows_event_sysmon
+  - zeek_smtp
+  - zeek_files
+  summary: Add opt-in Windows document and mail workflows with interruptible user
+    effort and exact saved attachment versions.

@@ -1,0 +1,80 @@
+scenario_version: "2.0"
+name: windows-workflow
+description: Routine office mail and one required shift report.
+generation_seed: 42
+environment:
+  description: Small internal office
+  domain: example.test
+  users:
+    - username: alice
+      full_name: Alice Morgan
+      email: alice@example.test
+      persona: accountant
+      primary_system: WS-ALICE
+    - username: bob
+      full_name: Bob Palmer
+      email: bob@example.test
+      persona: accountant
+      primary_system: WS-BOB
+  systems:
+    - {hostname: WS-ALICE, ip: 10.18.0.10, os: Windows 11, type: workstation}
+    - {hostname: WS-BOB, ip: 10.18.0.11, os: Windows 11, type: workstation}
+    - hostname: MAIL-01
+      ip: 10.18.0.15
+      os: Windows Server 2022
+      type: server
+      roles: [mail_server]
+      services: [smtp, imaps]
+  email:
+    accepted_domains: [example.test]
+    mail_servers:
+      - {name: office, hostname: mail.example.test, system: MAIL-01, platform: exchange}
+    default_mailbox_servers: [office]
+    artifacts: {mode: all}
+  network:
+    segments:
+      - name: office
+        cidr: 10.18.0.0/24
+        exposure: internal
+        systems: [WS-ALICE, WS-BOB, MAIL-01]
+    sensors:
+      - type: network
+        name: core-zeek
+        monitoring_segments: [office]
+        direction: bidirectional
+        placement: span
+        log_formats: [zeek]
+time_window:
+  start: "2024-01-15T09:00:00Z"
+  duration: 4h
+  warmup: 1h
+baseline_activity:
+  description: Ordinary office work
+  intensity: low
+  variation: medium
+  suspicious_noise: low
+  workflows:
+    profile: builtin:office_background
+    assignment_overrides:
+      builtin:office_documents:
+        authors: {users: [bob]}
+        participation: 1
+        cadence: {local_time: "11:25"}
+    assignments:
+      shift_handover:
+        template: builtin:create_and_email_document
+        authors: {users: [alice]}
+        recipients: {users: [bob]}
+        filename: shift_change_{work_date}.csv
+        subject: Shift handover
+        required:
+          start_at: "2024-01-15T10:54:00Z"
+          start_by: "2024-01-15T10:55:00Z"
+          milestones: {edit: "2024-01-15T11:30:00Z"}
+    interruptions:
+      - user: alice
+        start: "2024-01-15T10:56:00Z"
+        end: "2024-01-15T11:10:00Z"
+output:
+  logs: [{format: ecar}, {format: zeek}]
+  destination: ./output

@@ -55,6 +55,7 @@ from evidenceforge.config.work_schedule import WEEKDAYS, PersonaScheduleFields
 from evidenceforge.models.http import HttpMultipartEntitySpec
 from evidenceforge.models.ids import IdsAlertAttachmentSpec
 from evidenceforge.models.routing import LinkTap, RoutingTopology
+from evidenceforge.models.workflows import WorkflowConfig
 from evidenceforge.naming import SCENARIO_NAME_PATTERN
 from evidenceforge.source_families import (
     FORMAT_FAMILIES,
@@ -847,6 +848,8 @@ class BaselineActivity(BaseModel):
         default_factory=list,
         description="Scoped down-ranking or removal of default baseline traffic.",
     )
+
+    workflows: WorkflowConfig | None = Field(default=None, exclude_if=lambda value: value is None)
 
     @field_validator("traffic_rates")
     @classmethod

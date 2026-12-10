@@ -54,6 +54,29 @@ def format_text_report(report: QualityReport, console: Console, verbose: bool = 
         profile = observation.get("profile", "complete")
         manifest_note = "manifest loaded" if observation.get("manifest_present") else "no manifest"
         console.print(f"Observation profile: {profile} ({manifest_note})")
+    workflow = report.supplementary.get("workflow_completion")
+    if workflow is not None:
+        console.print(
+            f"Workflow completion: {workflow['failed_requirements']} unmet requirements "
+            f"across {len(workflow['requirements'])} required occurrences."
+        )
+        for assignment, counts in sorted(workflow["counts"].items()):
+            summary = ", ".join(
+                f"{label.replace('_', ' ')} {count}" for label, count in sorted(counts.items())
+            )
+            console.print(f"  {assignment}: {summary}", markup=False)
+        for requirement in workflow["requirements"]:
+            if not requirement["passed"]:
+                diagnostics = ["missed start"] if requirement["missed_start"] else []
+                diagnostics.extend(f"missed {step}" for step in requirement["missing_milestones"])
+                console.print(
+                    f"  {requirement['assignment']}: {', '.join(diagnostics)}", markup=False
+                )
+        if attachment := workflow.get("attachment_agreement"):
+            console.print(
+                f"  Exported workflow attachments: {attachment['checked']} checked, "
+                f"{attachment['mismatches']} mismatched."
+            )
     agreement = report.supplementary.get("ground_truth_agreement")
     if agreement:
         console.print(

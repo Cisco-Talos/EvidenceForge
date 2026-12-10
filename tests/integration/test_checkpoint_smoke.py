@@ -1229,3 +1229,42 @@ def test_macos_active_persistence_group_checkpoint(tmp_path: Path, scenarios_dir
         persistence=True,
         persistence_group=True,
     )
+
+
+@pytest.mark.parametrize("after_hour", [3, 4])
+def test_windows_workflow_resumes_exactly_during_edit_and_before_attachment(
+    tmp_path: Path, scenarios_dir: Path, after_hour: int
+) -> None:
+    data = yaml.safe_load((scenarios_dir / "windows-workflow.yaml").read_text(encoding="utf-8"))
+    data["baseline_activity"]["workflows"]["interruptions"].append(
+        {
+            "user": "alice",
+            "start": "2024-01-15T11:13:09Z",
+            "end": "2024-01-15T12:05:00Z",
+        }
+    )
+    scenario = tmp_path / "workflow.yaml"
+    scenario.write_text(yaml.safe_dump(data), encoding="utf-8")
+    output = tmp_path / "recovered"
+    expected = tmp_path / "ordinary"
+    environment = _cli_environment()
+    _run_cli(
+        "generate",
+        str(scenario),
+        "--output",
+        str(expected),
+        "--checkpoint-hours",
+        "1",
+        environment=environment,
+    )
+    _suspend_at_checkpoint(scenario, output, after_hour=after_hour, environment=environment)
+    _run_cli(
+        "generate",
+        "--output",
+        str(output),
+        "--resume",
+        "--resume-policy",
+        "exact",
+        environment=environment,
+    )
+    assert deterministic_bundle_files(expected) == deterministic_bundle_files(output)

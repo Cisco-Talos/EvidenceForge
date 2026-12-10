@@ -76,6 +76,12 @@ export function ScorecardPanel({ jobId, api, compact = false }: { jobId: string;
   const verdict = report.acceptance_passed === true ? "Acceptance passed" : report.acceptance_passed === false ? "Acceptance failed" : "Acceptance indeterminate";
   const verdictClass = report.acceptance_passed === true ? "score-pass" : report.acceptance_passed === false ? "score-fail" : "score-indeterminate";
   const agreement = report.ground_truth_agreement as GroundTruthSummary | null | undefined;
+  const workflow = report.workflow_completion as {
+    failed_requirements: number;
+    attachment_agreement?: { checked: number; mismatches: number };
+    counts: Record<string, Record<string, number>>;
+    requirements: { assignment: string; passed: boolean; missed_start: boolean; missing_milestones: string[]; outcome: string }[];
+  } | null | undefined;
 
   return <Tooltip.Provider><section className={`scorecard-detail ${compact ? "scorecard-compact" : ""}`} aria-label="Saved scorecard">
     <div className="scorecard-detail-heading">{!compact && <div><span className="eyebrow">SAVED EVALUATION</span><h3>{report.scenario_name}</h3><small>Evaluated {new Date(report.evaluated_at).toLocaleString()} · {report.total_records.toLocaleString()} records</small></div>}<div className="scorecard-detail-total"><strong>{score(report.overall_score)}</strong><span className={verdictClass}>{verdict}</span></div></div>
@@ -87,6 +93,11 @@ export function ScorecardPanel({ jobId, api, compact = false }: { jobId: string;
       {pillar.sub_scores.length ? <ul>{pillar.sub_scores.map((sub, subIndex) => <li key={`${sub.name}-${subIndex}`}><span>{sub.name}{sub.skipped ? " · Skipped" : ""}</span><ScoreResult sub={sub} />{sub.details && <small>{sub.details}</small>}</li>)}</ul> : <p className="muted small">No subscores recorded.</p>}
     </details>)}</div>
     {agreement && <GroundTruthDiagnostics key={jobId} agreement={agreement} minimum={report.acceptance_criteria.find((criterion) => criterion.name === "ground_truth.ground_truth_agreement")?.threshold ?? 95} />}
+    {workflow && <details className="scorecard-criteria"><summary>Workflow completion <span>{workflow.failed_requirements} unmet</span><ChevronDown size={14} /></summary>
+      <ul>{Object.entries(workflow.counts).map(([assignment, counts]) => <li key={assignment}><strong>{assignment}</strong><small>{Object.entries(counts).map(([key, count]) => `${key.replace(/_/g, " ")} ${count}`).join(" · ")}</small></li>)}</ul>
+      {workflow.attachment_agreement && <p className="muted small">Exported attachments: {workflow.attachment_agreement.checked} checked, {workflow.attachment_agreement.mismatches} mismatched.</p>}
+      <ul>{workflow.requirements.filter((row) => !row.passed).map((row) => <li key={row.assignment}><strong>{row.assignment}</strong><small>{[row.missed_start ? "Missed start" : "", ...row.missing_milestones.map((step) => `Missed ${step}`)].filter(Boolean).join(" · ")}</small></li>)}</ul>
+    </details>}
     {!compact && <>
       {report.acceptance_criteria.length > 0 && <details className="scorecard-criteria" key={`criteria-${jobId}`}><summary>Acceptance checks <span className={failed.length ? "score-fail" : ""}>{failed.length ? `${failed.length} required checks failed` : `${report.acceptance_criteria.length} checks`}</span><ChevronDown size={14} /></summary><ul>{report.acceptance_criteria.map((criterion, index) => <li key={`${criterion.name}-${index}`}><span className={criterion.passed === true ? "score-pass" : criterion.passed === false && criterion.applicable !== false ? "score-fail" : ""}>{criterion.applicable === false ? "N/A" : criterion.passed === true ? "Pass" : criterion.passed === false ? "Fail" : "N/A"}</span><strong>{criterion.name}</strong><small>{criterion.actual == null ? "No score" : criterion.actual.toFixed(0)} / {criterion.threshold.toFixed(0)} threshold · {criterion.level === "hard" ? "Required" : "Target"}</small></li>)}</ul></details>}
       {report.flags.length > 0 && <details className="scorecard-flags"><summary>Flags <span>{report.flags.length}</span></summary><ul>{report.flags.map((flag, index) => <li key={`${flag}-${index}`}>{flag}</li>)}</ul></details>}

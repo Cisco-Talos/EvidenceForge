@@ -4456,8 +4456,18 @@ class BaselineMixin:
             self._generate_baseline_smb_activity(current_hour)
         with BaselineMixin._baseline_profile_span(self, "baseline.system_traffic"):
             self._generate_system_traffic(current_hour, planned_logoffs=planned_logoffs)
+        workflow_senders: set[str] | None = None
+        compiled = getattr(self, "compiled_scenario", None)
+        if compiled is not None and compiled.effective_config.workflow_plan is not None:
+            from evidenceforge.generation.workflows import generate_workflow_hour
+
+            workflow_senders = generate_workflow_hour(
+                self, current_hour, self._baseline_pass_end(current_hour)
+            )
         with BaselineMixin._baseline_profile_span(self, "baseline.email"):
-            self._generate_baseline_email(current_hour, enabled_users)
+            self._generate_baseline_email(
+                current_hour, enabled_users, workflow_senders=workflow_senders
+            )
         with BaselineMixin._baseline_profile_span(self, "baseline.traffic_affinities"):
             self._generate_traffic_affinities(current_hour, local_dt, planned_logoffs)
         with BaselineMixin._baseline_profile_span(self, "baseline.stale_accounts"):
@@ -5156,7 +5166,13 @@ class BaselineMixin:
             raise ValueError("network sensor planner returned an invalid positive headroom")
         return headroom
 
-    def _generate_baseline_email(self, current_hour: datetime, enabled_users: list) -> None:
+    def _generate_baseline_email(
+        self,
+        current_hour: datetime,
+        enabled_users: list,
+        *,
+        workflow_senders: set[str] | None = None,
+    ) -> None:
         """Generate low-volume deterministic background email when explicitly configured."""
         email_config = self.scenario.environment.email
         if email_config is None or email_config.background_messages_per_user_per_day <= 0:
@@ -5169,6 +5185,8 @@ class BaselineMixin:
         hourly_rate = email_config.background_messages_per_user_per_day / 24.0
         planned_messages: list[tuple[datetime, EmailMessageEventSpec, User, System]] = []
         for user in recipients:
+            if workflow_senders is not None and user.username in workflow_senders:
+                continue
             rng = random.Random(
                 _stable_seed(f"baseline_email:{self.scenario.name}:{user.username}:{current_hour}")
             )

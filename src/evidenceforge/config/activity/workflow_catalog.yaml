@@ -1,0 +1,23 @@
+workflow_catalog:
+  definitions:
+    create_and_email_document:
+      start: edit
+      steps:
+        edit:
+          type: edit_document
+          effort_seconds: [180, 720]
+          on_saved: send
+        send:
+          type: send_document
+          think_seconds: 15
+  profiles:
+    office_background:
+      assignments:
+        office_documents:
+          template: create_and_email_document
+          filename: "office_report_{work_date}.csv"
+          subject: "Office update"
+          participation: 0.45
+          cadence:
+            local_time: "10:00"
+            spread_minutes: 90
