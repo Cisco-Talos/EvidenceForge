@@ -356,8 +356,13 @@ class GroundTruthGenerator:
                 receipt = lifecycle.follow_ons.get(entry.id) if lifecycle is not None else None
                 anchor = entry.after_workflow
                 if receipt is None:
+                    occurrence = lifecycle.required.get(anchor.assignment) if lifecycle else None
+                    if occurrence is not None and anchor.milestone in occurrence.milestones:
+                        status = "missing follow-on receipt"
+                    else:
+                        status = "skipped" if anchor.on_missing == "skip" else "blocked"
                     content.append(
-                        f"- {entry.id} · awaiting {anchor.assignment}.{anchor.milestone}\n"
+                        f"- {entry.id} · {status} after {anchor.assignment}.{anchor.milestone}\n"
                     )
                     continue
                 if receipt.fired_at is None:

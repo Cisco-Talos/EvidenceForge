@@ -67,7 +67,14 @@ def evaluate_workflow_completion(
         receipt = lifecycle.follow_ons.get(entry.id) if lifecycle is not None else None
         passed = False
         if opened_at is None:
-            outcome = "blocked_by_missing_milestone"
+            passed = anchor.on_missing == "skip" and receipt is None
+            outcome = (
+                "receipt_without_milestone"
+                if receipt is not None
+                else "skipped_missing_milestone"
+                if passed
+                else "blocked_by_missing_milestone"
+            )
         elif receipt is None:
             outcome = "missing_receipt"
         elif receipt.status == "pending":

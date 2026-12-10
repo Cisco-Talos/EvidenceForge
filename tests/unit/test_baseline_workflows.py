@@ -851,3 +851,49 @@ def test_unavailable_exact_attachment_blocks_follow_on(
     assert result["failed_requirements"] == result["failed_follow_ons"] == 1
     assert result["follow_ons"][0]["outcome"] == "blocked_by_missing_milestone"
     assert not report.acceptance_passed
+
+
+@pytest.mark.parametrize("opened", [False, True])
+def test_conditional_workflow_follow_on_requires_report_only_after_an_open(
+    tmp_path: Path, opened: bool
+) -> None:
+    document = yaml.safe_load(_INERT_STORY.read_text())
+    document["story_workflows"]["attachment_exercise"]["required"]["milestones"] = {}
+    document["storyline"][-1]["after_workflow"]["on_missing"] = "skip"
+    if not opened:
+        document["time_window"]["duration"] = "15h"
+        document["storyline"] = [
+            item for item in document["storyline"] if item["id"] != "morning-review-login"
+        ]
+    compiled = compile_scenario(_write(tmp_path / "conditional.yaml", document))
+    with effective_config_scope(compiled.effective_config):
+        issues = ScenarioValidator(compiled.scenario).validate()
+    assert not any(issue.severity == "error" for issue in issues)
+
+    plan = compiled.effective_config.workflow_plan
+    assert plan is not None
+    opening = datetime(2026, 11, 3, 8, 55, tzinfo=UTC)
+    occurrence = WorkflowOccurrence(
+        occurrence_id="attachment_exercise",
+        assignment="attachment_exercise",
+        username="bob",
+        hostname="WS-BOB",
+        recipient="alice@example.test",
+        filename="training_attachment.csv",
+        work_date="2026-11-02",
+        ready_at=opening,
+        step="open" if opened else "receive",
+        status="completed" if opened else "pending",
+        started_at=datetime(2026, 11, 2, 16, 12, tzinfo=UTC),
+        milestones={"open": opening} if opened else {},
+    )
+    lifecycle = WorkflowLifecycle(
+        required={occurrence.assignment: occurrence},
+        active={} if opened else {occurrence.occurrence_id: occurrence},
+    )
+    report = evaluate_workflow_completion(compiled.scenario, plan, lifecycle)
+    assert report["failed_requirements"] == 0
+    assert report["failed_follow_ons"] == int(opened)
+    assert report["follow_ons"][0]["outcome"] == (
+        "missing_receipt" if opened else "skipped_missing_milestone"
+    )

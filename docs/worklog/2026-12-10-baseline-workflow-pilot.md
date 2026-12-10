@@ -199,3 +199,18 @@ after the report, preserves byte-identical portable output on exact recovery.
 The fixture and both mixed Windows–macOS directions pass shared source
 agreement. The negative test substitutes an unavailable revision and verifies
 that only the original email appears in the output.
+
+## Conditional follow-ons and office exercise
+
+Set `after_workflow.on_missing: skip` to accept an absent open. The follow-on
+still requires a successful report whenever the open occurs, and the story
+can independently declare the open as required. The existing failure policy
+remains the default.
+
+The office exercise lives in `scenarios/operations-mail-review/` with one shared
+deployment and two collection windows. Both runs include ordinary email and
+a completed benign review-and-return workflow. The required-open variant had
+54 messages and one dependent report. The optional-open variant had 35 messages
+and reached cutoff waiting for the recipient, with zero reports. Both passed
+the workflow requirements. The blind panel received only the raw logs from
+the required-open variant.

@@ -40,7 +40,7 @@ from evidenceforge.utils.time import ensure_utc, parse_duration, resolve_time_wi
 
 if TYPE_CHECKING:
     from evidenceforge.generation.deployment_registry import DeploymentContentRegistry
-    from evidenceforge.models.scenario import Scenario, System, User
+    from evidenceforge.models.scenario import Scenario, System, User, WorkflowMilestoneAnchor
 
 
 @dataclass(frozen=True, slots=True)
@@ -261,7 +261,7 @@ def workflow_validation_findings(
     mailboxes = internal_mailbox_ips(scenario.environment)
     actors: dict[str, User] = {}
     foreground: dict[str, list[ForegroundRequirement]] = defaultdict(list)
-    triggers: dict[str, list[tuple[str, str, timedelta]]] = defaultdict(list)
+    triggers: dict[str, list[tuple[str, WorkflowMilestoneAnchor]]] = defaultdict(list)
     for index, entry in enumerate(scenario.workflow_follow_ons):
         anchor = entry.after_workflow
         path = f"workflow_follow_ons.{index}"
@@ -276,16 +276,23 @@ def workflow_validation_findings(
             )
             continue
         template = plan.definitions[assignment.template]
-        if (
-            not isinstance(template.steps.get(anchor.milestone), OpenDocumentStep)
-            or assignment.required is None
-            or anchor.milestone not in assignment.required.milestones
+        if not isinstance(template.steps.get(anchor.milestone), OpenDocumentStep):
+            findings.append(
+                (
+                    "error",
+                    f"{path}.after_workflow.milestone",
+                    "Follow-on must reference a document-open step.",
+                )
+            )
+            continue
+        if anchor.on_missing == "fail" and (
+            assignment.required is None or anchor.milestone not in assignment.required.milestones
         ):
             findings.append(
                 (
                     "error",
                     f"{path}.after_workflow.milestone",
-                    "Follow-on must reference a required document-open milestone.",
+                    "Declare the open as a required milestone or set on_missing to skip.",
                 )
             )
             continue
@@ -299,7 +306,7 @@ def workflow_validation_findings(
             findings.append(
                 ("error", f"{path}.events.0.to", "Follow-on needs one internal recipient mailbox.")
             )
-        triggers[anchor.assignment].append((path, anchor.milestone, parse_duration(anchor.delay)))
+        triggers[anchor.assignment].append((path, anchor))
     for key, assignment in plan.assignments.items():
         path = (
             f"story_workflows.{key}"
@@ -358,7 +365,7 @@ def workflow_validation_findings(
         foreground[author.username].extend(
             foreground_requirements(key, path, earliest, end, required, template)
         )
-        if not required.milestones:
+        if not required.milestones and key not in triggers:
             continue
         reviewers = {row.user.email.lower(): row.user for row in candidates[0].reviewers}
         bounds: list[dict[str, datetime]] = []
@@ -391,15 +398,20 @@ def workflow_validation_findings(
                     by_step[step] = choose(by_step.get(step, when), when)
             bounds.append(by_step)
         lower, upper = bounds
-        for follow_path, milestone, delay in triggers[key]:
-            earliest_follow_on = lower.get(milestone, end) + delay
-            latest_follow_on = upper.get(milestone, end) + delay
+        for follow_path, anchor in triggers.get(key, []):
+            first_open = lower.get(anchor.milestone, end)
+            conditional = anchor.on_missing == "skip"
+            if conditional and first_open >= end:
+                continue
+            delay = parse_duration(anchor.delay)
+            earliest_follow_on = first_open + delay
+            latest_follow_on = upper.get(anchor.milestone, end) + delay
             if earliest_follow_on >= end:
                 findings.append(
                     (
-                        "error",
+                        "warning" if conditional else "error",
                         f"{follow_path}.after_workflow.delay",
-                        "The required follow-on cannot start before the scenario ends.",
+                        "The follow-on cannot start before the scenario ends if it is triggered.",
                     )
                 )
             elif latest_follow_on >= end:
@@ -407,7 +419,7 @@ def workflow_validation_findings(
                     (
                         "warning",
                         f"{follow_path}.after_workflow.delay",
-                        "A later open can move the required follow-on beyond the scenario window.",
+                        "A later open can move the follow-on beyond the scenario window.",
                     )
                 )
         if len(reviewers) == 1:

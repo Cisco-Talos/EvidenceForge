@@ -1,7 +1,7 @@
 schema_version: '1.0'
-current_revision: 659
+current_revision: 660
 history_start_revision: 1
-behavior_surface_sha256: 499edd1747a0e135fec08fcd8fee07a74439eb1e7124e030c50f8984d93e3468
+behavior_surface_sha256: deab18d5d1ba0aa1cfaff23bf67f7eb438241d1ef38102ff085d78810c39ed38
 changes:
 - revision: 1
   id: initial-generation-behavior-contract
@@ -7551,3 +7551,15 @@ changes:
   - zeek_smtp
   summary: Reuse attachment handoffs for inert story fixtures and persist required
     storyline follow-ons anchored to exact recipient opens.
+- revision: 660
+  id: conditional-workflow-follow-ons
+  impact: localized
+  domains:
+  - baseline-workflows
+  - storyline
+  - source-evidence
+  formats:
+  - ecar
+  - email_artifacts
+  summary: Allow an absent open to skip a conditional report while verifying the
+    report whenever its trigger occurs.

@@ -1391,13 +1391,16 @@ records the editor reading the same version the recipient downloaded. The
 recipient uses the same work calendar, 5–120 working-minute default, and
 `response_delay_seconds` override as the baseline handoff.
 
-A storyline entry with `after_workflow` waits for a required open milestone.
+A storyline entry with `after_workflow` waits for an actual open milestone.
 `participant: recipient` inherits the user and workstation from the actual
 occurrence. The first supported follow-on is one plain `email_message` to an
 internal mailbox. The delay is positive elapsed time measured from the open.
 The scheduler and checkpoint retain the linked occurrence, original message,
-file version, and report receipt. An unavailable open leaves the report
-blocked and evaluation reports both unmet requirements.
+file version, and report receipt. By default, the open must be declared as required and an unavailable open
+leaves both requirements unmet. Use `after_workflow.on_missing: skip` when the
+story allows the open to be absent, and omit the open from the assignment's
+required milestones. The follow-on passes as skipped if the open never occurs.
+An open inside the collection window still requires the report.
 
 ```yaml
 story_workflows:

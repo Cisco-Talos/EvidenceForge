@@ -2449,6 +2449,7 @@ class WorkflowMilestoneAnchor(WorkflowModel):
     assignment: WorkflowRef
     milestone: WorkflowId
     delay: str = Field(max_length=24, pattern=r"^(\d+(ms|[hms]))+$")
+    on_missing: Literal["fail", "skip"] = Field(default="fail", exclude_if=lambda v: v == "fail")
 
     @field_validator("delay")
     @classmethod
