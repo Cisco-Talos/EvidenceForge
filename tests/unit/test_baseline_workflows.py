@@ -19,10 +19,9 @@ from evidenceforge.composition.models import PackReference
 from evidenceforge.composition.packs import PackRepository
 from evidenceforge.composition.workflows import compile_workflows
 from evidenceforge.config.provider import effective_config_scope
-from evidenceforge.evaluation.workflows import (
-    evaluate_workflow_attachments,
-    evaluate_workflow_completion,
-)
+from evidenceforge.evaluation.email_artifact_agreement import check_email_artifact_attachments
+from evidenceforge.evaluation.parsers import get_parser
+from evidenceforge.evaluation.workflows import evaluate_workflow_completion
 from evidenceforge.generation.engine.core import GenerationEngine
 from evidenceforge.models.exceptions import PackError
 from evidenceforge.models.workflows import (
@@ -253,10 +252,16 @@ def test_windows_workflow_saves_and_attaches_one_exact_revision(tmp_path: Path) 
         assert isinstance(attachment, bytes)
         assert hashlib.sha256(attachment).hexdigest() == row.attachment_sha256
     handover = lifecycle.required["shift_handover"]
-    agreement = evaluate_workflow_attachments(output, lifecycle)
-    assert agreement["checked"] == 2
-    assert agreement["mismatches"] == 0
-    (output / handover.eml_path).write_bytes(b"Message-ID: <unrelated@example.test>\r\n\r\n")
-    assert evaluate_workflow_attachments(output, lifecycle)["mismatches"] == 1
+    artifact_records = list(
+        get_parser("email_artifacts").parse_file(output / "ARTIFACTS_MANIFEST.json")
+    )
+    assert len(artifact_records) == 2
+    assert {
+        record.fields["message_id"]: record.fields["attachment_digests"][0]["sha256"]
+        for record in artifact_records
+    } == {row.message_id: row.attachment_sha256 for row in lifecycle.samples.values()}
+    assert all(
+        check_email_artifact_attachments(output, record) == "matched" for record in artifact_records
+    )
     assert handover.pauses == 1
     assert handover.milestones["edit"] > datetime(2024, 1, 15, 11, 10, tzinfo=UTC)

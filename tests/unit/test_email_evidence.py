@@ -9,6 +9,7 @@ from __future__ import annotations
 import ipaddress
 import json
 import re
+from base64 import b64encode
 from datetime import UTC, datetime, timedelta
 from email import policy
 from email.parser import BytesParser
@@ -19,8 +20,10 @@ from pathlib import Path
 import pytest
 
 from evidenceforge.evaluation.context import EvaluationContext
+from evidenceforge.evaluation.email_artifact_agreement import check_email_artifact_attachments
 from evidenceforge.evaluation.parsers import ParsedRecord, discover_log_files, get_parser
 from evidenceforge.evaluation.pillars.causality import CausalityScorer
+from evidenceforge.evaluation.pillars.plausibility import PlausibilityScorer
 from evidenceforge.events.artifacts_manifest import ARTIFACTS_MANIFEST_FILENAME
 from evidenceforge.events.contexts import DnsContext, EmailContext, SmtpContext, SslContext
 from evidenceforge.events.dispatcher import FORMAT_GROUPS, expand_formats
@@ -614,6 +617,41 @@ def test_email_artifact_writer_refuses_symlink_file_and_directory(tmp_path: Path
     with pytest.raises(GenerationError):
         generator._write_email_artifact(context)
     assert not (redirected / "message-2.eml").exists()
+
+
+def test_shared_mail_agreement_checks_literal_attachment_without_workflows(tmp_path: Path) -> None:
+    generator = object.__new__(ActivityGenerator)
+    generator._scenario_environment = _email_scenario().environment
+    generator._artifacts_manifest_path = tmp_path / ARTIFACTS_MANIFEST_FILENAME
+    generator._email_artifact_dir = tmp_path / "artifacts" / "email"
+    generator._email_artifact_dir.mkdir(parents=True)
+    context = EmailContext(
+        message_id="<message@example.test>",
+        artifact_id="message-1",
+        envelope_from="alice@example.test",
+        header_from="alice@example.test",
+        attachments=[
+            {"filename": "sketch.bin", "size": 10},
+            {"filename": "notes.txt", "content_type": "text/plain", "content": "First draft"},
+        ],
+    )
+    artifact = generator._write_email_artifact(context)
+    generator._record_email_artifact_manifest(context, artifact)
+    generator.write_artifacts_manifest()
+    (record,) = get_parser("email_artifacts").parse_file(generator._artifacts_manifest_path)
+    assert not record.parse_errors
+    assert check_email_artifact_attachments(tmp_path, record) == "matched"
+    records = {"email_artifacts": [record]}
+    scorer = PlausibilityScorer()
+    assert scorer._score_field_agreement(records, bundle_root=tmp_path).score == 100
+
+    path = tmp_path / artifact
+    path.write_bytes(
+        path.read_bytes().replace(b64encode(b"First draft"), b64encode(b"Other draft"))
+    )
+    failed = scorer._score_field_agreement(records, bundle_root=tmp_path)
+    assert failed.score == 0
+    assert failed.sample_failures == ["Email attachment disagrees with manifest row 1"]
 
 
 def test_email_artifact_base64_is_emitted_in_bounded_chunks() -> None:

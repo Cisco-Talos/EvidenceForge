@@ -2,10 +2,11 @@
 
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, ValidationError
+from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from evidenceforge.evaluation.native_codecs import NATIVE_CODEC_VALIDATORS
 from evidenceforge.evaluation.parsers import ParsedRecord
+from evidenceforge.events.artifacts_manifest import EmailAttachmentDigest
 from evidenceforge.formats.loader import load_format
 from evidenceforge.formats.rules import Finding
 from evidenceforge.models.exceptions import ConfigurationError, EvaluationError
@@ -73,6 +74,7 @@ class EmailArtifact(BaseModel):
     eml_path: str = ""
     artifact_export_status: str = ""
     artifact_export_reason: str = ""
+    attachment_digests: list[EmailAttachmentDigest] = Field(default_factory=list)
 
 
 def validate_email_artifact(record: ParsedRecord) -> list[Finding]:

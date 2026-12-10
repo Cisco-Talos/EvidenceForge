@@ -72,11 +72,6 @@ def format_text_report(report: QualityReport, console: Console, verbose: bool = 
                 console.print(
                     f"  {requirement['assignment']}: {', '.join(diagnostics)}", markup=False
                 )
-        if attachment := workflow.get("attachment_agreement"):
-            console.print(
-                f"  Exported workflow attachments: {attachment['checked']} checked, "
-                f"{attachment['mismatches']} mismatched."
-            )
     agreement = report.supplementary.get("ground_truth_agreement")
     if agreement:
         console.print(

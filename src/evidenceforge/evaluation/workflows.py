@@ -2,22 +2,13 @@
 
 from __future__ import annotations
 
-import hashlib
-import re
-from email import policy
-from email.errors import MessageError
-from email.parser import BytesParser
 from typing import TYPE_CHECKING, Any
 
-from evidenceforge.models.exceptions import PathSafetyError
-from evidenceforge.utils.paths import open_regular_file_beneath
 from evidenceforge.utils.time import resolve_time_window
 
 if TYPE_CHECKING:
-    from pathlib import Path
-
     from evidenceforge.models.scenario import Scenario
-    from evidenceforge.models.workflows import WorkflowLifecycle, WorkflowOccurrence, WorkflowPlan
+    from evidenceforge.models.workflows import WorkflowLifecycle, WorkflowPlan
 
 
 def evaluate_workflow_completion(
@@ -73,59 +64,3 @@ def evaluate_workflow_completion(
         "requirements": requirements,
         "failed_requirements": sum(not row["passed"] for row in requirements),
     }
-
-
-def evaluate_workflow_attachments(
-    bundle_root: Path, lifecycle: WorkflowLifecycle | None
-) -> dict[str, Any]:
-    """Check sampled materialized mail against the completed workflows' saved revisions."""
-
-    outcomes: list[dict[str, str]] = []
-    if lifecycle:
-        rows = sorted(
-            {
-                row.occurrence_id: row
-                for row in [*lifecycle.samples.values(), *lifecycle.required.values()]
-                if row.message_id
-            }.values(),
-            key=lambda row: row.occurrence_id,
-        )
-        for row in rows:
-            result = _attachment_agreement(bundle_root, row)
-            outcomes.append(
-                {"assignment": row.assignment, "message_id": row.message_id, "result": result}
-            )
-    return {
-        "checked": sum(row["result"] != "not_materialized" for row in outcomes),
-        "mismatches": sum(row["result"] == "mismatch" for row in outcomes),
-        "outcomes": outcomes,
-    }
-
-
-def _attachment_agreement(root: Path, row: WorkflowOccurrence) -> str:
-    if not row.eml_path:
-        return "not_materialized"
-    if not re.fullmatch(r"artifacts/email/email-[0-9a-f]{12}\.eml", row.eml_path):
-        return "mismatch"
-    max_bytes = 256 * 1024
-    try:
-        if not (root / row.eml_path).is_file():
-            return "mismatch"
-        with open_regular_file_beneath(
-            root, row.eml_path, max_bytes=max_bytes, label="workflow email artifact"
-        ) as stream:
-            raw = stream.read(max_bytes + 1)
-        if len(raw) > max_bytes:
-            return "mismatch"
-        message = BytesParser(policy=policy.default).parsebytes(raw)
-        if message["Message-ID"] != row.message_id:
-            return "mismatch"
-        parts = [part for part in message.iter_attachments() if part.get_filename() == row.filename]
-        if len(parts) != 1 or parts[0].get_content_type() != "text/csv":
-            return "mismatch"
-        data = parts[0].get_payload(decode=True)
-        if isinstance(data, bytes) and hashlib.sha256(data).hexdigest() == row.attachment_sha256:
-            return "matched"
-    except (OSError, ValueError, MessageError, PathSafetyError, RecursionError):
-        return "mismatch"
-    return "mismatch"

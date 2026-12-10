@@ -78,7 +78,6 @@ export function ScorecardPanel({ jobId, api, compact = false }: { jobId: string;
   const agreement = report.ground_truth_agreement as GroundTruthSummary | null | undefined;
   const workflow = report.workflow_completion as {
     failed_requirements: number;
-    attachment_agreement?: { checked: number; mismatches: number };
     counts: Record<string, Record<string, number>>;
     requirements: { assignment: string; passed: boolean; missed_start: boolean; missing_milestones: string[]; outcome: string }[];
   } | null | undefined;
@@ -95,7 +94,6 @@ export function ScorecardPanel({ jobId, api, compact = false }: { jobId: string;
     {agreement && <GroundTruthDiagnostics key={jobId} agreement={agreement} minimum={report.acceptance_criteria.find((criterion) => criterion.name === "ground_truth.ground_truth_agreement")?.threshold ?? 95} />}
     {workflow && <details className="scorecard-criteria"><summary>Workflow completion <span>{workflow.failed_requirements} unmet</span><ChevronDown size={14} /></summary>
       <ul>{Object.entries(workflow.counts).map(([assignment, counts]) => <li key={assignment}><strong>{assignment}</strong><small>{Object.entries(counts).map(([key, count]) => `${key.replace(/_/g, " ")} ${count}`).join(" · ")}</small></li>)}</ul>
-      {workflow.attachment_agreement && <p className="muted small">Exported attachments: {workflow.attachment_agreement.checked} checked, {workflow.attachment_agreement.mismatches} mismatched.</p>}
       <ul>{workflow.requirements.filter((row) => !row.passed).map((row) => <li key={row.assignment}><strong>{row.assignment}</strong><small>{[row.missed_start ? "Missed start" : "", ...row.missing_milestones.map((step) => `Missed ${step}`)].filter(Boolean).join(" · ")}</small></li>)}</ul>
     </details>}
     {!compact && <>

@@ -87,6 +87,7 @@ from evidenceforge.config.schemas import MacosTerminalStartupPolicy
 from evidenceforge.config.shell_history_policy import is_noninteractive_bash_user
 from evidenceforge.events.artifacts_manifest import (
     ARTIFACTS_MANIFEST_SCHEMA_VERSION,
+    EmailAttachmentDigest,
 )
 from evidenceforge.events.authentication import (
     WINDOWS_WORKSTATION_LOGON_TYPES,
@@ -25719,6 +25720,23 @@ class ActivityGenerator:
             email_ctx,
             artifact_path,
         )
+        attachment_digests = [
+            EmailAttachmentDigest(
+                part_index=index,
+                filename=self._sanitize_email_header_value(
+                    str(attachment.get("filename") or "attachment.bin")
+                ),
+                media_type=str(attachment.get("content_type") or "application/octet-stream")
+                .partition(";")[0]
+                .strip()
+                .lower(),
+                sha256=hashlib.sha256(
+                    self._email_attachment_payload_bytes(attachment, email_ctx.artifact_id)
+                ).hexdigest(),
+            ).model_dump()
+            for index, attachment in enumerate(email_ctx.attachments)
+            if eml_path and attachment.get("content") is not None
+        ]
         spool.append(
             {
                 "message_id": email_ctx.message_id,
@@ -25731,6 +25749,7 @@ class ActivityGenerator:
                 "eml_path": eml_path,
                 "artifact_export_status": export_status,
                 "artifact_export_reason": export_reason,
+                **({"attachment_digests": attachment_digests} if attachment_digests else {}),
             }
         )
 

@@ -1,7 +1,7 @@
 schema_version: '1.0'
-current_revision: 654
+current_revision: 655
 history_start_revision: 1
-behavior_surface_sha256: 1b1c681f311f58ff13804a5bf9af1084a421c01d5ed7268c2a7f4ba7cbcd57a6
+behavior_surface_sha256: 6d713b204576832a11f55627e968a0fc8a291b00716d924b224f34da1a8e583d
 changes:
 - revision: 1
   id: initial-generation-behavior-contract
@@ -7489,3 +7489,12 @@ changes:
   - zeek_files
   summary: Add opt-in Windows document and mail workflows with interruptible user
     effort and exact saved attachment versions.
+- revision: 655
+  id: shared-email-attachment-digests
+  impact: localized
+  domains:
+  - email-artifacts
+  formats:
+  - email_artifacts
+  summary: Publish shared attachment digests for materialized email with known literal
+    payloads so source agreement can check the MIME artifact independent of its origin.

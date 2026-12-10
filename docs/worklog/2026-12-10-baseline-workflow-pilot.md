@@ -40,3 +40,15 @@ Implement the approved [workflow experiment](https://chatgpt.com/space/page_818d
 - CodeGuard review covered typed YAML and artifact reads. The evaluator checks
   a bounded receipt path beneath the bundle, parses a size-limited regular
   file, and compares the Message-ID, CSV filename, MIME type, and SHA-256.
+
+
+## Evaluator ownership follow-up
+
+- Workflow completion uses authored requirements and the lifecycle only.
+- The shared mail manifest supplies attachment positions, filenames, media
+  types, and expected SHA-256 digests for materialized literal payloads. The
+  existing cross-source agreement score verifies that evidence regardless of
+  the message origin. Older manifests have optional digest coverage.
+- A mail regression changes the MIME bytes under the same message identity
+  without defining any workflow. The Windows fixture also verifies the
+  manifest digest agrees with the saved revision.

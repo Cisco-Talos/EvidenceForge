@@ -1309,7 +1309,8 @@ A required occurrence must start between `start_at` and `start_by`.
 Only listed milestones have a completion requirement. Use a null deadline
 to require a step before the exclusive scenario end. The validator reports
 provably infeasible milestones. The evaluator reports actual missed starts
-and milestones, cutoff, and agreement for sampled exported attachments.
+and milestones, and cutoff. Exported attachments use the shared mail evidence
+agreement check.
 Use [the Windows fixture](../../tests/fixtures/scenarios/windows-workflow.yaml)
 for a runnable example.
 
