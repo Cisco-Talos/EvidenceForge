@@ -53,3 +53,57 @@ Implement the approved [workflow experiment](https://chatgpt.com/space/page_818d
 - A mail regression changes the MIME bytes under the same message identity
   without defining any workflow. The Windows fixture also verifies the
   manifest digest agrees with the saved revision.
+
+## Qualification follow-up
+
+- Scheduling and validation share persona work intervals, authored commitments,
+  mailbox placement, and SMTP timing ranges. Validation rejects provably
+  impossible required timings and warns on deadlines that could slip. The
+  SMTP owner checks the actual planned completion before admitting a delivery.
+- Saved and consumed local artifact versions and their SMTP submissions
+  publish expectations through the ordinary source agreement ledger. Source
+  visibility applies to these expectations. Completion still uses the same
+  resolved requirements and lifecycle for every workflow.
+- The stock profile chooses whole report rows from three document profiles.
+  Document size influences sampled edit effort within the declared range.
+  Ordinary foreground process activity reserves a sampled interval that a
+  workflow yields to. The forecast accounts for the bounded document payload.
+- A comparison with explicit Office installations exposed a registry ownership
+  bug in ordinary cross-host browser bursts. A registry provisioned for
+  workflow documents now tracks known file versions without implicitly
+  claiming unrelated process binaries. Explicit artifact publication and
+  existing process artifact owners retain their original authority.
+
+### Paired Windows comparison
+
+The comparison used operations, professional services, and people-operations
+offices. Each office had eight Windows users, two persona groups, an internal
+mail server, and explicit Excel and Outlook deployments. Seeds 42 and 79 each
+ran nine collection hours with the stock profile off and on. Both sides used
+the same organization, seed, and background mail rate of five messages per
+user per day. All twelve bundles passed deterministic evaluation.
+
+| Office | Seed | Mail with profile off | Mail with profile on | Workflow documents | Shared source checks passed |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Operations | 42 | 23 | 25 | 3 | 23 |
+| Operations | 79 | 15 | 18 | 3 | 21 |
+| Professional services | 42 | 8 | 9 | 1 | 9 |
+| Professional services | 79 | 12 | 13 | 1 | 9 |
+| People operations | 42 | 9 | 10 | 1 | 9 |
+| People operations | 79 | 10 | 13 | 3 | 27 |
+| Total | | 77 | 88 | 12 | 98 |
+
+Thirteen occurrences started and twelve completed. The visible documents
+included four open-request reports, five stock reviews, and three coverage
+notes. Accountants authored eight and HR staff authored four. Eight went to
+a recipient with the same persona. Ordinary foreground work paused workflow
+effort three times. Total records moved from 112,541 to 112,411. The synthetic
+comparison measures added recurring work, foreground contention, and source
+agreement on the pilot configurations.
+
+The fixture also passes with endpoint and MIME export disabled, and the
+source agreement scorer reports a deliberately removed Outlook read when
+eCAR collection is present. Editor termination and a same-path replacement
+each leave the workflow without a sent message. A run that previously missed
+a deadline due to the hourly send buffer now completes before the boundary.
+The original pilot bundle remains evaluable alongside this revision.

@@ -9,7 +9,7 @@ import subprocess
 import sys
 import time
 import xml.etree.ElementTree as ET
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import pytest
@@ -1231,23 +1231,35 @@ def test_macos_active_persistence_group_checkpoint(tmp_path: Path, scenarios_dir
     )
 
 
-@pytest.mark.parametrize("after_hour", [3, 4])
+@pytest.mark.parametrize("phase", ["during_edit", "after_save"])
 def test_windows_workflow_resumes_exactly_during_edit_and_before_attachment(
-    tmp_path: Path, scenarios_dir: Path, after_hour: int
+    tmp_path: Path, scenarios_dir: Path, phase: str
 ) -> None:
     data = yaml.safe_load((scenarios_dir / "windows-workflow.yaml").read_text(encoding="utf-8"))
-    data["baseline_activity"]["workflows"]["interruptions"].append(
-        {
-            "user": "alice",
-            "start": "2024-01-15T11:13:09Z",
-            "end": "2024-01-15T12:05:00Z",
-        }
-    )
     scenario = tmp_path / "workflow.yaml"
+    environment = _cli_environment()
+    if phase == "after_save":
+        workflows = data["baseline_activity"]["workflows"]
+        required = workflows["assignments"]["shift_handover"]["required"]
+        required["start_at"] = "2024-01-15T10:42:00Z"
+        required["start_by"] = "2024-01-15T10:43:00Z"
+        discovery = tmp_path / "uninterrupted"
+        scenario.write_text(yaml.safe_dump(data), encoding="utf-8")
+        _run_cli("generate", str(scenario), "--output", str(discovery), environment=environment)
+        truth = json.loads((discovery / "GROUND_TRUTH.json").read_text(encoding="utf-8"))
+        edited = datetime.fromisoformat(
+            truth["workflow_lifecycle"]["required"]["shift_handover"]["milestones"]["edit"]
+        )
+        data["baseline_activity"]["workflows"]["interruptions"].append(
+            {
+                "user": "alice",
+                "start": (edited + timedelta(microseconds=2)).isoformat(),
+                "end": "2024-01-15T11:10:00Z",
+            }
+        )
     scenario.write_text(yaml.safe_dump(data), encoding="utf-8")
     output = tmp_path / "recovered"
     expected = tmp_path / "ordinary"
-    environment = _cli_environment()
     _run_cli(
         "generate",
         str(scenario),
@@ -1257,7 +1269,7 @@ def test_windows_workflow_resumes_exactly_during_edit_and_before_attachment(
         "1",
         environment=environment,
     )
-    _suspend_at_checkpoint(scenario, output, after_hour=after_hour, environment=environment)
+    _suspend_at_checkpoint(scenario, output, after_hour=3, environment=environment)
     _run_cli(
         "generate",
         "--output",
@@ -1267,4 +1279,9 @@ def test_windows_workflow_resumes_exactly_during_edit_and_before_attachment(
         "exact",
         environment=environment,
     )
+    truth = json.loads((output / "GROUND_TRUTH.json").read_text(encoding="utf-8"))
+    row = truth["workflow_lifecycle"]["required"]["shift_handover"]
+    assert row["status"] == "completed" and row["pauses"] >= 1
+    if phase == "after_save":
+        assert row["milestones"]["edit"] < "2024-01-15T11:00:00Z" < row["milestones"]["send"]
     assert deterministic_bundle_files(expected) == deterministic_bundle_files(output)

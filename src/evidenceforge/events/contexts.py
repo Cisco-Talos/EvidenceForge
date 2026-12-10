@@ -403,6 +403,7 @@ class EmailContext:
     received_headers: list[str] = field(default_factory=list)
     artifact_path: str = ""
     storyline_id: str = ""
+    local_attachment_version: str = ""
 
 
 @dataclass(slots=True)
@@ -440,6 +441,7 @@ class FileContext:
     macos_operation: MacosFileOperationObservation | None = None
     previous_path: str | None = None
     access_mode: FileAccessMode | None = None
+    track_source_evidence: bool = False
 
     @property
     def open_access_mode(self) -> FileAccessMode | None:

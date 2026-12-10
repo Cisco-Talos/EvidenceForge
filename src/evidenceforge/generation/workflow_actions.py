@@ -38,7 +38,7 @@ def save_workflow_document(
     if manager is None:
         return None
     path = generator._email_sender_attachment_path(user, system, occurrence.filename)
-    payload = (
+    payload = occurrence.payload or (
         f"report,date,prepared_by\n{occurrence.assignment},{occurrence.work_date},{user.username}\n"
     )
     digest = hashlib.sha256(payload.encode()).hexdigest()
@@ -89,6 +89,7 @@ def save_workflow_document(
             pid=process.pid,
             artifact_identity=record.artifact,
             content_identity=record.content,
+            track_source_evidence=True,
         ),
     )
     with manager.registry.prepared_publication(token) as commit:
@@ -109,6 +110,7 @@ def send_workflow_document(
     occurrence: WorkflowOccurrence,
     timestamp: datetime,
     subject: str,
+    deliver_before: datetime,
 ) -> EmailDeliveryResult | None:
     """Attach only the exact version still accessible through the sender's path."""
 
@@ -131,7 +133,11 @@ def send_workflow_document(
             to=[occurrence.recipient],
             user_agent="Microsoft Outlook",
             subject=subject,
-            body="The current report is attached.",
+            body=(
+                f"Attached is the {occurrence.document_title.lower()} for {occurrence.work_date}."
+                if occurrence.document_title
+                else "The current report is attached."
+            ),
             attachments=[
                 EmailAttachmentSpec(
                     filename=occurrence.filename,
@@ -146,7 +152,8 @@ def send_workflow_document(
         time=timestamp,
         workflow_attachment=record,
         workflow_client_image=participant.mail_client,
+        deliver_before=deliver_before,
     )
-    if result.outcome != "delivered" or result.delivered_at is None:
-        return None
-    return result
+    if result.defer_reason or (result.outcome == "delivered" and result.delivered_at is not None):
+        return result
+    return None

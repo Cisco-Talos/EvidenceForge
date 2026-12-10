@@ -272,6 +272,14 @@ from evidenceforge.generation.actions import (
     plan_linux_pipeline_stage_times,
 )
 from evidenceforge.generation.actions.base import ActionAnchor
+from evidenceforge.generation.actions.email import (
+    SMTP_EXTERNAL_RELAY_DURATION,
+    SMTP_HOP_GAP,
+    SMTP_INTERNAL_RELAY_DURATION,
+    SMTP_SCHEDULE_START,
+    SMTP_SUBMISSION_DURATION,
+    mailbox_server_for_address,
+)
 from evidenceforge.generation.actions.endpoint_effects import (
     PreparedEndpointEffect,
     PreparedProcessEffectActor,
@@ -21214,6 +21222,7 @@ class ActivityGenerator:
         storyline_id: str = "",
         workflow_attachment: LocalArtifactVersionRecord | None = None,
         workflow_client_image: str = "",
+        deliver_before: datetime | None = None,
     ) -> EmailDeliveryResult:
         """Generate SMTP delivery evidence for one modeled email message."""
         request = EmailDeliveryRequest(
@@ -21225,6 +21234,7 @@ class ActivityGenerator:
             storyline_id=storyline_id,
             workflow_attachment=workflow_attachment,
             workflow_client_image=workflow_client_image,
+            deliver_before=deliver_before,
         )
         return EmailDeliveryActionBundle(executor=self, request=request).execute()
 
@@ -22242,6 +22252,33 @@ class ActivityGenerator:
             time=request.time,
             transfer_sizes=transfer_sizes,
         )
+
+        def delivery_close() -> datetime | None:
+            return (
+                hop_times[-1] + timedelta(seconds=float(transfer_sizes[-1]["duration"]))
+                if hop_times
+                else None
+            )
+
+        def outside_delivery_window() -> bool:
+            close = delivery_close()
+            return request.deliver_before is not None and (
+                close is None or close >= request.deliver_before
+            )
+
+        def deferred() -> EmailDeliveryResult:
+            return EmailDeliveryResult(
+                artifact_id,
+                message_id,
+                sender,
+                expanded_recipients,
+                subject,
+                "deferred",
+                defer_reason="delivery_window",
+            )
+
+        if outside_delivery_window():
+            return deferred()
         submission_owner: tuple[int, str | None] | None = None
         if hop_times and route[0].get("submission"):
             client = route[0]["src_system"]
@@ -22268,6 +22305,8 @@ class ActivityGenerator:
                 )
                 shift = ready_at - hop_times[0]
                 hop_times = [hop_time + shift for hop_time in hop_times]
+                if outside_delivery_window():
+                    return deferred()
                 self._remember_process_connection_hold(
                     system=client,
                     pid=pid,
@@ -22310,6 +22349,11 @@ class ActivityGenerator:
             outcome=spec.outcome,
             received_headers=received_headers,
             storyline_id=request.storyline_id,
+            local_attachment_version=(
+                request.workflow_attachment.artifact.artifact_version_id
+                if request.workflow_attachment is not None
+                else ""
+            ),
         )
         smtp_uids: list[str] = []
         route_summary: list[dict[str, str]] = []
@@ -22556,14 +22600,7 @@ class ActivityGenerator:
             artifact_path=artifact_path,
             smtp_uids=smtp_uids,
             route=route_summary,
-            delivered_at=(
-                max(
-                    hop_time + timedelta(seconds=float(transfer["duration"]))
-                    for hop_time, transfer in zip(hop_times, transfer_sizes, strict=True)
-                )
-                if delivery_succeeded and hop_times
-                else None
-            ),
+            delivered_at=delivery_close() if delivery_succeeded else None,
         )
 
     def _email_server_fqdn(self, hostname: str) -> str:
@@ -23948,7 +23985,7 @@ class ActivityGenerator:
         if not route:
             return []
         schedule_rng = random.Random(_stable_seed(f"email_smtp_hop_schedule:{message_id}"))
-        current = time + timedelta(seconds=schedule_rng.uniform(1.05, 1.75))
+        current = time + timedelta(seconds=schedule_rng.uniform(*SMTP_SCHEDULE_START))
         hop_times: list[datetime] = []
         for index, _hop in enumerate(route):
             hop_times.append(current)
@@ -23958,7 +23995,9 @@ class ActivityGenerator:
                 else schedule_rng.uniform(0.8, 3.5)
             )
             gap_rng = random.Random(_stable_seed(f"email_smtp_hop_gap:{message_id}:{index}"))
-            current = current + timedelta(seconds=max(0.15, duration) + gap_rng.uniform(0.65, 4.8))
+            current = current + timedelta(
+                seconds=max(0.15, duration) + gap_rng.uniform(*SMTP_HOP_GAP)
+            )
         return hop_times
 
     def _smtp_transfer_sizes(
@@ -23996,12 +24035,14 @@ class ActivityGenerator:
                 smtp_tls_overhead = rng.randint(700, 2600)
                 orig_bytes = message_size + control_overhead + smtp_tls_overhead
                 resp_bytes = rng.randint(260, 1300)
-                duration = rng.uniform(0.45, 4.2)
+                duration = rng.uniform(*SMTP_SUBMISSION_DURATION)
             else:
                 relay_overhead = rng.randint(900, 2600) if is_external else rng.randint(650, 1800)
                 orig_bytes = message_size + control_overhead + relay_overhead
                 resp_bytes = rng.randint(420, 2400)
-                duration = rng.uniform(1.2, 8.5 if is_external else 5.5)
+                duration = rng.uniform(
+                    *(SMTP_EXTERNAL_RELAY_DURATION if is_external else SMTP_INTERNAL_RELAY_DURATION)
+                )
             sizes.append(
                 {
                     "message_size": int(message_size),
@@ -24069,26 +24110,7 @@ class ActivityGenerator:
         return None
 
     def _email_server_for_user_address(self, address: str) -> str:
-        email_config = getattr(getattr(self, "_scenario_environment", None), "email", None)
-        if email_config is None:
-            raise ValueError("environment.email is not configured")
-        user = next(
-            (
-                candidate
-                for candidate in self._scenario_environment.users
-                if candidate.email.lower() == address.lower()
-            ),
-            None,
-        )
-        if user is not None:
-            user_groups = set(user.groups or [])
-            for override in email_config.mailbox_overrides:
-                if override.group in user_groups:
-                    return override.server
-        seed = _stable_seed(f"email_mailbox_server:{address}")
-        return email_config.default_mailbox_servers[
-            seed % len(email_config.default_mailbox_servers)
-        ]
+        return mailbox_server_for_address(self._scenario_environment, address)
 
     def _expand_email_recipients(self, recipients: list[str]) -> list[str]:
         email_config = getattr(getattr(self, "_scenario_environment", None), "email", None)
@@ -25298,6 +25320,7 @@ class ActivityGenerator:
                     pid=proc.pid,
                     artifact_identity=record.artifact if record else None,
                     content_identity=record.content if record else None,
+                    track_source_evidence=record is not None,
                 ),
             )
         )

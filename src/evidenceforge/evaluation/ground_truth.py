@@ -124,6 +124,9 @@ def reconcile_canonical_ground_truth(
     occurred: set[str] = set()
     try:
         for row in read_ground_truth_occurrences(root, document.event_stream):
+            if row.section == "baseline":
+                # The shared source agreement scorer owns these expectations.
+                continue
             occurred.add(row.intent_id)
             if row.intent_id not in expected:
                 invalid.update(expected)

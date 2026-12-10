@@ -27,6 +27,7 @@ from pydantic import JsonValue
 from evidenceforge._sqlite_files import connect_sqlite
 from evidenceforge._windows_cleanup import remove_owned_tree
 from evidenceforge.events.ground_truth_occurrence import (
+    BASELINE_EVIDENCE_ID,
     GROUND_TRUTH_EVENTS_FILENAME,
     GroundTruthCoverageGap,
     GroundTruthEventStream,
@@ -220,6 +221,17 @@ def _facts(event: CanonicalOccurrence) -> dict[str, JsonValue]:
                 for field in names
                 if hasattr(context, field)
             }
+    if event.email is not None and event.email.local_attachment_version:
+        email_facts = result["email"]
+        assert isinstance(email_facts, dict)
+        email_facts["local_attachment_version"] = event.email.local_attachment_version
+    if event.file is not None and event.file.track_source_evidence:
+        file_facts = result["file"]
+        assert isinstance(file_facts, dict)
+        if event.file.artifact_identity is not None:
+            file_facts["artifact_version"] = event.file.artifact_identity.artifact_version_id
+        if event.identity_plan is not None:
+            file_facts["object_id"] = event.identity_plan.object_id
     derivation = event.process.command_derivation if event.process is not None else None
     if derivation is not None and isinstance(result.get("process"), dict):
         result["process"]["command_derivation"] = _json_value(derivation.to_facts())
@@ -835,7 +847,8 @@ class GroundTruthLedger:
                 intent_id = owner[0] if owner else None
             if intent_id is None and not independent_mail:
                 previous = self._db.execute(
-                    "SELECT intent FROM occurrences WHERE action=? LIMIT 1", (key.action_id,)
+                    "SELECT intent FROM occurrences WHERE action=? AND intent!=? LIMIT 1",
+                    (key.action_id, BASELINE_EVIDENCE_ID),
                 ).fetchone()
                 intent_id = previous[0] if previous else None
             if intent_id is None and not independent_mail:
@@ -856,6 +869,35 @@ class GroundTruthLedger:
                         "INSERT INTO background_counts VALUES (?,1) ON CONFLICT(kind) "
                         "DO UPDATE SET count=count+1",
                         (str(event.event_type),),
+                    )
+                tracked_file = event.file is not None and event.file.track_source_evidence
+                tracked_mail = bool(
+                    event.smtp is not None
+                    and event.email is not None
+                    and event.email.local_attachment_version
+                )
+                if tracked_file or tracked_mail:
+                    facts = _facts(event)
+                    row = GroundTruthOccurrence(
+                        occurrence_id=event.occurrence_id,
+                        action_id=key.action_id,
+                        intent_id=BASELINE_EVIDENCE_ID,
+                        storyline_id="",
+                        section="baseline",
+                        kind=str(event.event_type),
+                        time=event.timestamp,
+                        facts=facts,
+                        outcome=_outcome(facts),
+                    )
+                    self._db.execute(
+                        "INSERT OR IGNORE INTO occurrences VALUES (?,?,?,?,?)",
+                        (
+                            row.occurrence_id,
+                            row.intent_id,
+                            row.action_id,
+                            row.time.isoformat(),
+                            row.model_dump_json(),
+                        ),
                     )
                 return
             intent = self._intents.get(intent_id)

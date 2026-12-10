@@ -67,6 +67,15 @@ baseline_activity:
         recipients: {users: [bob]}
         filename: shift_change_{work_date}.csv
         subject: Shift handover
+        documents:
+          shift_review:
+            title: Shift handover
+            columns: [Area, Status, Next action]
+            rows_per_document: [2, 3]
+            rows:
+              - [Dispatch, One pickup pending, Confirm the carrier arrival]
+              - [Intake, Cleared, Check for late arrivals after lunch]
+              - [Shared inbox, Two requests waiting, Assign at the handover]
         required:
           start_at: "2024-01-15T10:54:00Z"
           start_by: "2024-01-15T10:55:00Z"

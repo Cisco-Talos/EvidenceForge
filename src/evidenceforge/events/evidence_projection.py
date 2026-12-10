@@ -362,6 +362,8 @@ def native_requirements(
                 "rcptto": smtp.get("rcptto"),
                 "last_reply": smtp.get("last_reply"),
             }
+            if (facts.get("email") or {}).get("local_attachment_version"):
+                required["msg_id"] = smtp.get("msg_id")
         elif format_name == "zeek_ocsp" and facts.get("ocsp"):
             ocsp = facts["ocsp"]
             canonical = str(ocsp["id"])
@@ -609,6 +611,14 @@ def native_requirements(
                 if role != "destination_endpoint"
                 else file.get("server_path")
             }
+            if file.get("artifact_version") and not facts.get("smb"):
+                selector["file_path"] = file["path"]
+                required.update(
+                    objectID=file.get("object_id"),
+                    pid=file.get("pid"),
+                    principal=auth.get("username"),
+                    image_path=process.get("image"),
+                )
             if facts.get("smb") and role == "source_endpoint":
                 phase = file.get("phase")
                 copying = file.get("operation") in {"copy", "move"} and file.get("local_path")

@@ -6,8 +6,18 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import TYPE_CHECKING
 
+from evidenceforge.generation.actions.email import (
+    internal_mailbox_ips,
+    internal_smtp_delivery_bounds,
+)
+from evidenceforge.generation.workflow_calendar import (
+    authored_commitments,
+    work_interval,
+    workflow_pass_start,
+)
 from evidenceforge.models.workflows import (
     EditDocumentStep,
+    SendDocumentStep,
     WorkflowAssignment,
     WorkflowAudience,
     WorkflowPlan,
@@ -28,6 +38,7 @@ class WorkflowParticipant:
     system: System
     editor: str
     mail_client: str
+    recipients: tuple[User, ...]
 
 
 def workflow_audience(scenario: Scenario, audience: WorkflowAudience) -> list[User]:
@@ -43,31 +54,20 @@ def workflow_audience(scenario: Scenario, audience: WorkflowAudience) -> list[Us
     ]
 
 
-def workflow_recipients(
-    scenario: Scenario, assignment: WorkflowAssignment, author: User
-) -> list[User]:
-    """Resolve internal recipients and favor stable work relationships."""
-
-    email = scenario.environment.email
-    if email is None:
-        return []
-    domains = set(email.accepted_domains)
-    return [
-        user
-        for user in workflow_audience(scenario, assignment.recipients)
-        if user.username != author.username and user.email.lower().rpartition("@")[2] in domains
-    ]
-
-
 def workflow_participants(
     scenario: Scenario,
     assignment: WorkflowAssignment,
     registry: DeploymentContentRegistry,
+    mailboxes: dict[str, str],
 ) -> list[WorkflowParticipant]:
     """Resolve actual installed Windows applications for the pilot operations."""
 
-    email = scenario.environment.email
-    if email is None:
+    recipients = tuple(
+        user
+        for user in workflow_audience(scenario, assignment.recipients)
+        if user.email.lower() in mailboxes
+    )
+    if not recipients:
         return []
     hosts = {system.hostname: system for system in scenario.environment.systems}
     assigned = {
@@ -75,15 +75,18 @@ def workflow_participants(
         for system in reversed(scenario.environment.systems)
         if system.assigned_user
     }
-    if not any(server.system in hosts and hosts[server.system].ip for server in email.mail_servers):
-        return []
     result: list[WorkflowParticipant] = []
     for user in workflow_audience(scenario, assignment.authors):
         system = hosts.get(user.primary_system or "") or assigned.get(user.username)
-        if system is None or user.email.lower().rpartition("@")[2] not in email.accepted_domains:
+        if (
+            system is None
+            or user.email.lower() not in mailboxes
+            or len(recipients) == 1
+            and recipients[0].username == user.username
+        ):
             continue
         profile = registry.user_profile_for(system.hostname, user.username, "windows")
-        if profile is None or not workflow_recipients(scenario, assignment, user):
+        if profile is None:
             continue
         editor = registry.user_application_assignment_for_application(profile.profile_id, "excel")
         outlook = registry.user_application_assignment_for_application(
@@ -94,48 +97,77 @@ def workflow_participants(
         editor_image = registry.application_executable_for_assignment(editor)
         outlook_image = registry.application_executable_for_assignment(outlook)
         if editor_image and outlook_image:
-            result.append(WorkflowParticipant(user, system, editor_image, outlook_image))
+            result.append(
+                WorkflowParticipant(user, system, editor_image, outlook_image, recipients)
+            )
     return result
 
 
-def workflow_minimum_duration(template: WorkflowTemplate) -> dict[str, int]:
-    """Compute the optimistic lower bound to each reachable successful step."""
+def _estimate_step_finish(
+    scenario: Scenario,
+    user: User,
+    at: datetime,
+    horizon: datetime,
+    commitments: list[tuple[datetime, datetime]],
+    effort: float,
+    transport: float = 0,
+) -> datetime:
+    """Consume human effort and reserve one contiguous SMTP delivery interval."""
 
-    elapsed: dict[str, int] = {}
+    origin, _ = resolve_time_window(scenario.time_window)
+    while at < horizon:
+        available, boundary = work_interval(scenario, user, at, horizon, commitments)
+        if transport:
+            hour_end = workflow_pass_start(origin, at) + timedelta(hours=1)
+            boundary = min(boundary, hour_end)
+        if available:
+            worked = min(effort, (boundary - at).total_seconds())
+            candidate = at + timedelta(seconds=worked + transport)
+            if worked == effort and candidate < boundary:
+                return candidate
+            effort -= worked
+        at = boundary
+    return horizon
 
-    def visit(key: str, offset: int) -> None:
+
+def _milestone_times(
+    scenario: Scenario,
+    template: WorkflowTemplate,
+    author: User,
+    start: datetime,
+    horizon: datetime,
+    commitments: list[tuple[datetime, datetime]],
+    transport: float,
+    *,
+    pessimistic: bool,
+) -> dict[str, datetime]:
+    """Estimate successful outcomes over the bounded DAG."""
+
+    completions: dict[str, datetime] = {}
+
+    def visit(key: str, at: datetime) -> None:
         step = template.steps[key]
         if isinstance(step, EditDocumentStep):
-            finish = offset + step.effort_seconds[0]
+            effort = step.effort_seconds[pessimistic]
+            finish = _estimate_step_finish(scenario, author, at, horizon, commitments, effort)
             success = step.on_saved
         else:
-            finish = offset + step.think_seconds
+            assert isinstance(step, SendDocumentStep)
+            finish = _estimate_step_finish(
+                scenario, author, at, horizon, commitments, step.think_seconds, transport
+            )
             success = step.on_delivered
-        elapsed[key] = min(elapsed.get(key, finish), finish)
+        if pessimistic:
+            completions[key] = max(completions.get(key, finish), finish)
+        else:
+            completions[key] = min(completions.get(key, finish), finish)
         if success is not None:
-            visit(success, finish)
-        # An unavailable predecessor may take its fallback immediately.
+            visit(success, min(horizon, finish + timedelta(microseconds=1)))
         if step.on_unavailable is not None:
-            visit(step.on_unavailable, offset)
+            visit(step.on_unavailable, finish if pessimistic else at)
 
-    visit(template.start, 0)
-    return elapsed
-
-
-def _work_finishes(
-    start: datetime, seconds: float, interruptions: list[tuple[datetime, datetime]]
-) -> datetime:
-    """Apply known foreground commitments to a lower bound on active work."""
-
-    for beginning, end in sorted(interruptions):
-        if end <= start:
-            continue
-        available = max(0, (beginning - start).total_seconds())
-        if beginning > start and seconds < available:
-            break
-        seconds -= min(seconds, available)
-        start = end
-    return start + timedelta(seconds=seconds)
+    visit(template.start, start)
+    return completions
 
 
 def workflow_validation_findings(
@@ -143,57 +175,105 @@ def workflow_validation_findings(
     plan: WorkflowPlan,
     registry: DeploymentContentRegistry,
 ) -> list[tuple[str, str, str]]:
-    """Check feasibility for required starts and only declared story milestones."""
+    """Check required starts and declared story milestones against the shared model."""
 
     start, end = resolve_time_window(scenario.time_window)
     findings: list[tuple[str, str, str]] = []
+    final_pass = workflow_pass_start(start, end - timedelta(microseconds=1))
+    mailboxes = internal_mailbox_ips(scenario.environment)
     for key, assignment in plan.assignments.items():
         path = f"baseline_activity.workflows.assignments.{key}"
         required = assignment.required
-        candidates = workflow_participants(scenario, assignment, registry)
+        candidates = workflow_participants(scenario, assignment, registry, mailboxes)
         if not candidates:
             findings.append(
                 (
                     "error" if required else "info",
                     path,
-                    "No eligible Windows author with Excel, Outlook, and an internal mail recipient.",
+                    "No eligible Windows author with Excel, Outlook, and an internal mail route.",
                 )
             )
-        if required is None:
+        if required is None or not candidates:
             continue
-        earliest = max(start, ensure_utc(required.start_at))
-        # Required occurrences pick the first exact eligible author.
-        interruptions = [
-            (ensure_utc(item.start), ensure_utc(item.end))
-            for item in plan.interruptions
-            if candidates and item.user == candidates[0].user.username
-        ]
-        earliest = _work_finishes(earliest, 0, interruptions)
+        author = candidates[0].user
+        commitments = authored_commitments(plan, author.username)
+        earliest = _estimate_step_finish(
+            scenario,
+            author,
+            max(start, ensure_utc(required.start_at)),
+            min(end, ensure_utc(required.start_by) + timedelta(microseconds=1)),
+            commitments,
+            0,
+        )
         if earliest >= end or earliest > ensure_utc(required.start_by):
             findings.append(
                 (
                     "error",
                     f"{path}.required.start_by",
-                    "Required start cannot fit in the scenario window.",
+                    "Required start falls outside the author's available work in its start window.",
                 )
             )
-        bounds = workflow_minimum_duration(plan.definitions[assignment.template])
+        elif earliest >= final_pass:
+            findings.append(
+                (
+                    "warning",
+                    f"{path}.required.start_by",
+                    "The terminal pass can only reuse an existing interactive session. "
+                    "This required start depends on an earlier Windows logon.",
+                )
+            )
+        if not required.milestones:
+            continue
+        routes = [
+            internal_smtp_delivery_bounds(mailboxes[author.email.lower()], mailbox_ip)
+            for mailbox_ip in {
+                mailboxes[recipient.email.lower()]
+                for recipient in candidates[0].recipients
+                if recipient.username != author.username
+            }
+        ]
+        template = plan.definitions[assignment.template]
+        lower = _milestone_times(
+            scenario,
+            template,
+            author,
+            earliest,
+            end,
+            commitments,
+            min(a for a, _ in routes),
+            pessimistic=False,
+        )
+        upper = _milestone_times(
+            scenario,
+            template,
+            author,
+            max(earliest, ensure_utc(required.start_by)),
+            end,
+            commitments,
+            max(b for _, b in routes),
+            pessimistic=True,
+        )
         for step, deadline in required.milestones.items():
             milestone_path = f"{path}.required.milestones.{step}"
-            if step not in bounds:
+            if step not in lower:
                 findings.append(
                     ("error", milestone_path, "Required milestone is not a step in this workflow.")
                 )
                 continue
-            first_possible = _work_finishes(earliest, bounds[step], interruptions)
-            if first_possible >= end or (
-                deadline is not None and first_possible > ensure_utc(deadline)
-            ):
+            if lower[step] >= end or (deadline is not None and lower[step] > deadline):
                 findings.append(
                     (
                         "error",
                         milestone_path,
-                        "Required workflow milestone cannot complete by its deadline within the scenario window.",
+                        "Required workflow milestone cannot complete by its deadline within available work and mail time.",
+                    )
+                )
+            elif upper[step] >= end or (deadline is not None and upper[step] > deadline):
+                findings.append(
+                    (
+                        "warning",
+                        milestone_path,
+                        "Required workflow milestone is feasible but longer work or mail delivery may miss its deadline.",
                     )
                 )
     return findings

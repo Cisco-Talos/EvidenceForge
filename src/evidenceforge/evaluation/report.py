@@ -77,7 +77,7 @@ def format_text_report(report: QualityReport, console: Console, verbose: bool = 
         console.print(
             f"Ground truth agreement: {agreement['score']:.2f}% (minimum 95%); {agreement['correct']} correct / "
             f"{agreement['correct'] + agreement['incorrect']} checks, "
-            f"{len(agreement['actions'])} equally weighted actions; "
+            f"{len(agreement['actions'])} equally weighted action groups; "
             f"{agreement['expected_absences']} expected absences, "
             f"{agreement['coverage_gaps']} coverage gaps."
         )

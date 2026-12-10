@@ -7,12 +7,14 @@ from datetime import UTC, datetime, time, timedelta
 from typing import TYPE_CHECKING
 from zoneinfo import ZoneInfo
 
+from evidenceforge.generation.actions.email import internal_mailbox_ips
 from evidenceforge.generation.workflow_actions import save_workflow_document, send_workflow_document
 from evidenceforge.generation.workflow_bindings import (
     WorkflowParticipant,
     workflow_participants,
-    workflow_recipients,
 )
+from evidenceforge.generation.workflow_calendar import authored_commitments, work_interval
+from evidenceforge.generation.workflow_documents import select_workflow_document
 from evidenceforge.models.workflows import (
     EditDocumentStep,
     SendDocumentStep,
@@ -41,13 +43,10 @@ def _increment(counts: dict[str, dict[str, int]], key: str, kind: str) -> None:
     row[kind] = row.get(kind, 0) + 1
 
 
-def _choose_recipient(
-    engine: GenerationEngine,
-    participant: WorkflowParticipant,
-    assignment: WorkflowAssignment,
-    rng: random.Random,
-) -> str:
-    candidates = workflow_recipients(engine.scenario, assignment, participant.user)
+def _choose_recipient(participant: WorkflowParticipant, rng: random.Random) -> str:
+    candidates = [
+        user for user in participant.recipients if user.username != participant.user.username
+    ]
     groups = set(participant.user.groups)
     persona = participant.user.persona
     weights = [
@@ -69,16 +68,23 @@ def _occurrence(
 ) -> WorkflowOccurrence:
     seed = engine.scenario.generation_seed
     user = participant.user
+    document = select_workflow_document(
+        assignment, user.username, work_date, _random(seed, f"{occurrence_id}:document")
+    )
     return WorkflowOccurrence(
         occurrence_id=occurrence_id,
         assignment=key,
         username=user.username,
         hostname=participant.system.hostname,
-        recipient=_choose_recipient(engine, participant, assignment, _random(seed, occurrence_id)),
-        filename=assignment.filename.replace("{work_date}", work_date).replace(
-            "{user}", user.username
-        ),
+        recipient=_choose_recipient(participant, _random(seed, occurrence_id)),
+        filename=assignment.filename.replace("{work_date}", work_date)
+        .replace("{user}", user.username)
+        .replace("{document}", document.name),
         work_date=work_date,
+        document=document.name,
+        document_title=document.title,
+        document_rows=document.row_count,
+        payload=document.payload,
         ready_at=start,
         step=plan.definitions[assignment.template].start,
         start_by=assignment.required.start_by if assignment.required is not None else None,
@@ -135,29 +141,6 @@ def _session_id(generator: ActivityGenerator, occurrence: WorkflowOccurrence, at
     ]
     session = max(candidates, key=lambda candidate: candidate.start_time, default=None)
     return session.logon_id if session is not None else ""
-
-
-def _blocked_spans(
-    engine: GenerationEngine,
-    plan: WorkflowPlan,
-    occurrence: WorkflowOccurrence,
-    at: datetime,
-    logon_id: str,
-) -> list[tuple[datetime, datetime]]:
-    spans = [
-        (ensure_utc(busy.start), ensure_utc(busy.end))
-        for busy in plan.interruptions
-        if busy.user == occurrence.username
-    ]
-    spans.extend(
-        getattr(engine, "_baseline_locked_intervals", {}).get((occurrence.hostname, logon_id), ())
-    )
-    persona = engine._get_user_persona(engine._find_user(occurrence.username))
-    if persona is not None and (lunch := (persona.effective_work_hours or {}).get("lunch")):
-        zone = ZoneInfo(persona.work_timezone or engine.scenario.environment.timezone.default)
-        midnight = datetime.combine(at.astimezone(zone).date(), time.min, tzinfo=zone)
-        spans.append(tuple((midnight + timedelta(hours=value)).astimezone(UTC) for value in lunch))
-    return spans
 
 
 def _edit_session(
@@ -221,6 +204,7 @@ def _advance_step(
     occurrence: WorkflowOccurrence,
     at: datetime,
     until: datetime,
+    background_work: tuple[tuple[datetime, datetime], ...] = (),
 ) -> tuple[WorkflowOccurrence, datetime]:
     assignment = plan.assignments[occurrence.assignment]
     template = plan.definitions[assignment.template]
@@ -257,17 +241,29 @@ def _advance_step(
             ),
             default=until,
         )
+        if (
+            occurrence.started_at is None
+            and occurrence.start_by is not None
+            and next_start > occurrence.start_by
+            and occurrence.start_by < until
+        ):
+            return occurrence.model_copy(
+                update={"status": "abandoned", "reason": "missed_start_no_session"}
+            ), at
         return occurrence.model_copy(
             update={"ready_at": next_start, "reason": "waiting_for_session"}
         ), at
 
-    spans = _blocked_spans(engine, plan, occurrence, at, logon_id)
-    busy_until = max((finish for start, finish in spans if start <= at < finish), default=at)
-    if busy_until > at:
+    commitments = authored_commitments(plan, occurrence.username)
+    commitments.extend(background_work)
+    commitments.extend(
+        getattr(engine, "_baseline_locked_intervals", {}).get((occurrence.hostname, logon_id), ())
+    )
+    available, next_busy = work_interval(engine.scenario, participant.user, at, until, commitments)
+    if not available:
         return occurrence.model_copy(
-            update={"ready_at": busy_until, "reason": "actor_unavailable"}
+            update={"ready_at": next_busy, "reason": "actor_unavailable"}
         ), at
-    next_busy = min((start for start, _ in spans if at < start), default=until)
     session_end_plan = generator.state_manager.get_session_end_plan(logon_id)
     session_end = session_end_plan.canonical_end if session_end_plan is not None else until
     if session_end <= at:
@@ -277,9 +273,7 @@ def _advance_step(
             ), at
         return occurrence.model_copy(
             update={
-                "ready_at": engine._baseline_pass_end(
-                    at.replace(minute=0, second=0, microsecond=0)
-                ),
+                "ready_at": until,
                 "reason": "waiting_for_session",
             }
         ), at
@@ -299,7 +293,9 @@ def _advance_step(
             low, high = step.effort_seconds
             effort = _random(
                 engine.scenario.generation_seed, f"{occurrence.occurrence_id}:{occurrence.step}"
-            ).triangular(low, high, low + (high - low) / 3)
+            ).triangular(
+                low, high, low + (high - low) * min(0.8, 1 / 3 + occurrence.document_rows / 18)
+            )
         else:
             effort = step.think_seconds
     boundary = min(until, next_busy, session_end)
@@ -311,6 +307,9 @@ def _advance_step(
                 "ready_at": boundary,
                 "remaining_seconds": max(0.0, effort - elapsed),
                 "pauses": occurrence.pauses + (boundary == next_busy and next_busy < until),
+                "active_seconds": occurrence.active_seconds + elapsed,
+                "foreground_pauses": occurrence.foreground_pauses
+                + any(start == boundary and start < until for start, _ in background_work),
                 "reason": "pending_effort",
             }
         ), boundary
@@ -325,18 +324,23 @@ def _advance_step(
             updates.update(document)
     else:
         assert isinstance(step, SendDocumentStep)
-        # Give the ordinary SMTP owner room for its bounded submission and relay phases.
-        if finish + timedelta(seconds=45) >= min(until, session_end):
+        delivery = send_workflow_document(
+            generator,
+            participant,
+            occurrence,
+            finish,
+            assignment.subject.replace("{document_title}", occurrence.document_title),
+            boundary,
+        )
+        if delivery is not None and delivery.defer_reason == "delivery_window":
             return occurrence.model_copy(
                 update={
-                    "ready_at": min(until, session_end),
+                    "ready_at": boundary,
                     "remaining_seconds": 0.0,
+                    "active_seconds": occurrence.active_seconds + effort,
                     "reason": "waiting_for_delivery_window",
                 }
             ), finish
-        delivery = send_workflow_document(
-            generator, participant, occurrence, finish, assignment.subject
-        )
         outcome = "delivered" if delivery is not None else "attachment_or_delivery_unavailable"
         next_step = step.on_delivered if delivery is not None else step.on_unavailable
         if delivery is not None:
@@ -350,6 +354,7 @@ def _advance_step(
     updates.update(
         ready_at=milestone_at + _NEXT_TICK,
         remaining_seconds=None,
+        active_seconds=occurrence.active_seconds + effort,
         reason=outcome,
         pid=0,
         process_id="",
@@ -363,7 +368,10 @@ def _advance_step(
 
 
 def generate_workflow_hour(
-    engine: GenerationEngine, current_hour: datetime, end: datetime
+    engine: GenerationEngine,
+    current_hour: datetime,
+    end: datetime,
+    foreground: dict[str, list[tuple[datetime, datetime]]] | None = None,
 ) -> set[str]:
     """Advance selected workflows and return senders using this hour's mail budget."""
 
@@ -392,8 +400,9 @@ def generate_workflow_hour(
     if registry is None:
         return set()
     by_assignment: dict[tuple[str, str], WorkflowParticipant] = {}
+    mailboxes = internal_mailbox_ips(engine.scenario.environment)
     for key, assignment in sorted(plan.assignments.items()):
-        participants = workflow_participants(engine.scenario, assignment, registry)
+        participants = workflow_participants(engine.scenario, assignment, registry, mailboxes)
         for participant in participants:
             by_assignment[key, participant.user.username] = participant
         if assignment.required is not None:
@@ -431,6 +440,7 @@ def generate_workflow_hour(
         by_actor.setdefault(occurrence.username, set()).add(key)
     for username, ids in sorted(by_actor.items()):
         now = hour
+        background_work = tuple(foreground.get(username, ())) if foreground else ()
         while ids and now < end:
             candidates = [active[key] for key in ids if active[key].ready_at < end]
             if not candidates:
@@ -455,8 +465,10 @@ def generate_workflow_hour(
                 )
             else:
                 next_row, now = _advance_step(
-                    engine, generator, plan, participant, row, now, boundary
+                    engine, generator, plan, participant, row, now, boundary, background_work
                 )
+            if next_row.foreground_pauses > row.foreground_pauses:
+                _increment(counts, row.assignment, "foreground_pauses")
             if row.started_at is None and next_row.started_at is not None:
                 _increment(counts, row.assignment, "started")
             if row.message_id != next_row.message_id:

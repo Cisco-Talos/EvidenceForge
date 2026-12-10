@@ -15,8 +15,38 @@ workflow_catalog:
       assignments:
         office_documents:
           template: create_and_email_document
-          filename: "office_report_{work_date}.csv"
-          subject: "Office update"
+          filename: "{document}_{work_date}.csv"
+          subject: "{document_title}"
+          documents:
+            open_requests:
+              title: Open requests
+              columns: [Request, Owner, Status, Follow up]
+              rows_per_document: [2, 4]
+              rows:
+                - [Confirm supplier ETA, Purchasing, Waiting, Check before noon]
+                - [Verify calendar coverage, Office Services, Assigned, Ask team leads]
+                - [Update office directory, Operations, In review, Confirm desk moves]
+                - [Review returned invoices, Finance, Open, Check reference numbers]
+                - [Reconcile access card inventory, Reception, Done, File the count]
+            stock_review:
+              title: Stock review
+              columns: [Item, On hand, Reorder point, Action]
+              rows_per_document: [3, 5]
+              rows:
+                - [Printer paper, "9", "12", Add to weekly order]
+                - [Shipping labels, "28", "15", Hold]
+                - [Spare laptop docks, "3", "4", Ask purchasing for lead time]
+                - [Visitor lanyards, "42", "25", Hold]
+                - [Packing envelopes, "17", "20", Recount after dispatch]
+            coverage_notes:
+              title: Coverage notes
+              columns: [Block, Desk, Status, Follow up]
+              rows_per_document: [2, 4]
+              rows:
+                - [Morning, Front desk, Covered, Route calls to the desk]
+                - [Lunch, Intake, Cover needed, Confirm the relief slot]
+                - [Afternoon, Dispatch, Covered, Share tomorrow's pickup list]
+                - [Close, Shared inbox, Pending, Confirm the on-call owner]
           participation: 0.45
           cadence:
             local_time: "10:00"

@@ -3,7 +3,7 @@ import { CheckCircle2, ChevronDown, CircleMinus, Link2, Search, TriangleAlert, X
 import { Help } from "./Help";
 import { actionLabel, diagnosticCategories, groupDiagnostics, ruleLabel, type GroundTruthSummary } from "./groundTruthFindings";
 
-const scoringHelp = "Each authored action has equal weight. Within an action, each required source projection is one check. Several diagnostic messages can describe the same defective check; they are counted once in that action’s score. The overall agreement score averages the action scores. The minimum and verdict come from the saved evaluation.";
+const scoringHelp = "Each authored action has equal weight. Captured baseline evidence counts as one group with the same weight. Within each group, every required source projection is one check. Several diagnostic messages can describe the same defective check; they are counted once in that action’s score. The overall agreement score averages the action scores. The minimum and verdict come from the saved evaluation.";
 const coverageHelp = "Valid expected absences do not add successes or failures. Coverage gaps describe missing source families. Legitimate actions with zero applicable checks score 100%; missing or invalid contracts cannot qualify as legitimate zero-check actions.";
 
 function countLabel(value: number, unit: string): string {

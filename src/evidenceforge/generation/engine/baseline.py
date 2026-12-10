@@ -4440,12 +4440,22 @@ class BaselineMixin:
                 )
         self.activity_generator.set_proxy_auth_session_deadlines(proxy_auth_deadlines)
 
+        compiled = getattr(self, "compiled_scenario", None)
+        workflow_plan = compiled.effective_config.workflow_plan if compiled is not None else None
+        workflow_foreground: dict[str, list[tuple[datetime, datetime]]] | None = (
+            {} if workflow_plan is not None and workflow_plan.assignments else None
+        )
         with BaselineMixin._baseline_profile_span(self, "baseline.user_activity"):
             self._generate_user_activity_for_hour(
                 current_hour=current_hour,
                 enabled_users=enabled_users,
                 local_dt=local_dt,
                 planned_logoffs=planned_logoffs,
+                **(
+                    {"workflow_foreground": workflow_foreground}
+                    if workflow_foreground is not None
+                    else {}
+                ),
                 interleave_authored=emit_storylines
                 and any(
                     _get_os_category(s.os) == "macos" for s in self.scenario.environment.systems
@@ -4457,12 +4467,11 @@ class BaselineMixin:
         with BaselineMixin._baseline_profile_span(self, "baseline.system_traffic"):
             self._generate_system_traffic(current_hour, planned_logoffs=planned_logoffs)
         workflow_senders: set[str] | None = None
-        compiled = getattr(self, "compiled_scenario", None)
-        if compiled is not None and compiled.effective_config.workflow_plan is not None:
+        if workflow_foreground is not None:
             from evidenceforge.generation.workflows import generate_workflow_hour
 
             workflow_senders = generate_workflow_hour(
-                self, current_hour, self._baseline_pass_end(current_hour)
+                self, current_hour, self._baseline_pass_end(current_hour), workflow_foreground
             )
         with BaselineMixin._baseline_profile_span(self, "baseline.email"):
             self._generate_baseline_email(
@@ -4501,6 +4510,7 @@ class BaselineMixin:
         local_dt: datetime,
         planned_logoffs: dict[tuple[str, str], float],
         interleave_authored: bool = False,
+        workflow_foreground: dict[str, list[tuple[datetime, datetime]]] | None = None,
     ) -> None:
         """Generate the per-user portion of one baseline hour."""
 
@@ -4555,7 +4565,15 @@ class BaselineMixin:
                         scheduled.append((event_time, user))
                     else:
                         self._generate_user_activity(
-                            user, event_time, current_hour, planned_logoffs
+                            user,
+                            event_time,
+                            current_hour,
+                            planned_logoffs,
+                            **(
+                                {"workflow_foreground": workflow_foreground}
+                                if workflow_foreground is not None
+                                else {}
+                            ),
                         )
 
         # A Mac's authored GUI/SSH owner must exist before background activity
@@ -4566,7 +4584,16 @@ class BaselineMixin:
                 continue
             self._execute_authored_events_for_hour(current_hour, through=event_time)
             self._generate_user_activity(
-                user, event_time, current_hour, planned_logoffs, interleave_authored=True
+                user,
+                event_time,
+                current_hour,
+                planned_logoffs,
+                interleave_authored=True,
+                **(
+                    {"workflow_foreground": workflow_foreground}
+                    if workflow_foreground is not None
+                    else {}
+                ),
             )
 
     def _baseline_pass_end(self, current_hour: datetime) -> datetime:
@@ -8736,6 +8763,7 @@ class BaselineMixin:
         planned_logoffs: dict[tuple[str, str], float] | None = None,
         *,
         interleave_authored: bool = False,
+        workflow_foreground: dict[str, list[tuple[datetime, datetime]]] | None = None,
     ) -> None:
         """Generate activity for user at specified time."""
         terminal_pass = current_hour is not None and self._baseline_pass_is_terminal(current_hour)
@@ -8946,6 +8974,22 @@ class BaselineMixin:
                 # work. Drain that frontier before publishing future process
                 # parents that an earlier authored operation could otherwise select.
                 self._execute_authored_events_for_hour(current_hour, through=t)
+            if (
+                workflow_foreground is not None
+                and current_hour is not None
+                and activity_type.startswith("process_")
+            ):
+                dwell = self.activity_generator._sample_profile_activity_gap(
+                    "baseline.workflow_foreground_dwell",
+                    stable_id=f"{system.hostname}:{user.username}:{t.isoformat()}",
+                    host=system.hostname,
+                    source="baseline",
+                    lifecycle_id=activity_type,
+                    ordinal=activity_index,
+                )
+                close = min(t + dwell, self._baseline_pass_end(current_hour))
+                if close > t:
+                    workflow_foreground.setdefault(user.username, []).append((t, close))
             self.state_manager.set_current_time(t)
             self.activity_generator.execute_baseline_activity(
                 user=user,

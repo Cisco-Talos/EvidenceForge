@@ -12,6 +12,7 @@ from pydantic import BaseModel, ConfigDict, Field, JsonValue, model_serializer
 from pydantic.functional_serializers import SerializerFunctionWrapHandler
 
 GROUND_TRUTH_EVENTS_FILENAME = "GROUND_TRUTH_EVENTS.jsonl"
+BASELINE_EVIDENCE_ID = "baseline:canonical-evidence"
 
 
 class GroundTruthRawExpectation(BaseModel):
@@ -183,7 +184,7 @@ class GroundTruthOccurrence(BaseModel):
     action_id: str
     intent_id: str
     storyline_id: str
-    section: Literal["storyline", "red_herring"]
+    section: Literal["storyline", "red_herring", "baseline"]
     kind: str
     time: datetime
     facts: dict[str, JsonValue] = Field(default_factory=dict)

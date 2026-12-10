@@ -1,7 +1,7 @@
 schema_version: '1.0'
-current_revision: 655
+current_revision: 656
 history_start_revision: 1
-behavior_surface_sha256: 6d713b204576832a11f55627e968a0fc8a291b00716d924b224f34da1a8e583d
+behavior_surface_sha256: 979dc191efe4ee74ae5ff4e5d96b86ad036f8ac58ba0dd1a215cee646898bbea
 changes:
 - revision: 1
   id: initial-generation-behavior-contract
@@ -7498,3 +7498,16 @@ changes:
   - email_artifacts
   summary: Publish shared attachment digests for materialized email with known literal
     payloads so source agreement can check the MIME artifact independent of its origin.
+- revision: 656
+  id: qualify-workflow-scheduling-and-evidence
+  impact: localized
+  domains:
+  - baseline-workflows
+  - email-artifacts
+  - source-evidence
+  formats:
+  - ecar
+  - zeek_smtp
+  - email_artifacts
+  summary: Admit workflow mail using canonical transport timing, record shared source
+    expectations for tracked local file versions, and model configurable office documents.

@@ -1303,12 +1303,24 @@ The pilot requires a modeled Windows user with Excel, Outlook, an
 interactive session, and an internal mail route. It models a CSV save and
 attachment, including the exact saved file version consumed by Outlook. The
 edit's sampled effort resumes after foreground interruptions while its
-original editor and session survive.
+original editor and session survive. Ongoing foreground activity reserves the
+actor for a brief, sampled interval. The edit consumes effort around those
+intervals, persona shifts and lunch breaks, locks, and authored commitments.
+
+Assignments can supply a `documents` mapping. Each document profile defines a
+title, CSV columns, a pool of coherent rows, and a `rows_per_document` range.
+The assignment can use `{document}` in a filename and `{document_title}` in
+a subject. EvidenceForge selects the profile and rows deterministically for
+each occurrence. Larger documents shift the sampled editing effort toward
+the high end of the step's declared range.
 
 A required occurrence must start between `start_at` and `start_by`.
 Only listed milestones have a completion requirement. Use a null deadline
 to require a step before the exclusive scenario end. The validator reports
-provably infeasible milestones.
+provably infeasible milestones and warns when a declared deadline could be
+missed under the allowed effort and mail timing. Runtime mail admission uses
+the canonical SMTP schedule. A required start in the final collection pass
+depends on an earlier interactive logon, which validation calls out.
 
 All workflow definitions use the same evaluation rules. The workflow evaluator
 checks recorded starts, declared milestones, and outcomes against the resolved

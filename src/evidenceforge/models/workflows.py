@@ -140,6 +140,29 @@ class WorkflowRequirement(WorkflowModel):
         return self
 
 
+class WorkflowDocumentProfile(WorkflowModel):
+    """A bounded pool of coherent rows for one kind of office document."""
+
+    title: str = Field(min_length=1, max_length=80, pattern=r"^[^\r\n]+$")
+    columns: list[Annotated[str, Field(min_length=1, max_length=60)]] = Field(
+        min_length=1, max_length=8
+    )
+    rows: list[list[Annotated[str, Field(max_length=160)]]] = Field(min_length=1, max_length=48)
+    rows_per_document: tuple[int, int] = (2, 3)
+
+    @model_validator(mode="after")
+    def check_rows(self) -> WorkflowDocumentProfile:
+        names = [column.casefold() for column in self.columns]
+        if len(set(names)) != len(names) or set(names) & {"date", "prepared_by"}:
+            raise ValueError("document columns must be distinct and exclude date and prepared_by")
+        if any(len(row) != len(self.columns) for row in self.rows):
+            raise ValueError("each document row must have a value for every column")
+        low, high = self.rows_per_document
+        if not 1 <= low <= high <= len(self.rows):
+            raise ValueError("rows_per_document must be ordered and fit the available rows")
+        return self
+
+
 class WorkflowAssignment(WorkflowModel):
     """Bind a reusable workflow to an audience, document and cadence."""
 
@@ -151,19 +174,37 @@ class WorkflowAssignment(WorkflowModel):
     cadence: WorkflowCadence | None = None
     required: WorkflowRequirement | None = None
     participation: float = Field(default=1.0, gt=0, le=1)
+    documents: dict[WorkflowId, WorkflowDocumentProfile] = Field(
+        default_factory=dict, max_length=12, exclude_if=lambda value: not value
+    )
 
     @field_validator("filename")
     @classmethod
     def valid_filename(cls, value: str) -> str:
-        rendered = value.replace("{work_date}", "2026-12-10").replace("{user}", "employee")
+        rendered = (
+            value.replace("{work_date}", "2026-12-10")
+            .replace("{user}", "employee")
+            .replace("{document}", "report")
+        )
         if not re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9_. -]{0,119}\.csv", rendered, re.IGNORECASE):
             raise ValueError(
-                "pilot filenames must be CSV names with only {work_date} or {user} tokens"
+                "pilot filenames use CSV names with {work_date}, {user}, or {document} tokens"
             )
         return value
 
     @model_validator(mode="after")
     def one_schedule(self) -> WorkflowAssignment:
+        if "{document}" in self.filename or "{document_title}" in self.subject:
+            if not self.documents:
+                raise ValueError("document filename or subject tokens require documents")
+            date = "2026-12-10"
+            for name, profile in self.documents.items():
+                filename = self.filename.replace("{document}", name).replace("{work_date}", date)
+                subject = self.subject.replace("{document_title}", profile.title)
+                if len(filename) > 124 or len(subject) > 160:
+                    raise ValueError(
+                        "document filename or subject exceeds its limit after substitution"
+                    )
         if (self.cadence is None) == (self.required is None):
             raise ValueError("specify exactly one of cadence or required")
         return self
@@ -180,6 +221,9 @@ class WorkflowAssignmentPatch(WorkflowModel):
     cadence: WorkflowCadence | None = None
     required: WorkflowRequirement | None = None
     participation: float | None = Field(default=None, gt=0, le=1)
+    documents: dict[WorkflowId, WorkflowDocumentProfile] | None = Field(
+        default=None, max_length=12, exclude_if=lambda value: value is None
+    )
     template: WorkflowRef | None = None
 
 
@@ -255,6 +299,11 @@ class WorkflowOccurrence(WorkflowModel):
     file_path: str = ""
     artifact_version: str = ""
     payload: str = ""
+    document: str = ""
+    document_title: str = ""
+    document_rows: int = 0
+    active_seconds: float = 0
+    foreground_pauses: int = 0
     message_id: str = ""
     eml_path: str = ""
     attachment_sha256: str = ""

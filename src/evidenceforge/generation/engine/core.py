@@ -1225,22 +1225,33 @@ class GenerationEngine(EmitterSetupMixin, BaselineMixin, StorylineMixin):
             for field in ("request_multipart", "response_multipart")
             if (entity := getattr(entry, field, None)) is not None
         )
-        if self.dispatcher.local_artifact_registry is None and (
-            needs_filesystem
-            or bool(
-                (workflow_plan := self.compiled_scenario.effective_config.workflow_plan)
-                and workflow_plan.assignments
-            )
+        workflow_plan = self.compiled_scenario.effective_config.workflow_plan
+        needs_workflow_artifacts = bool(workflow_plan and workflow_plan.assignments)
+        needs_process_artifacts = (
+            self.dispatcher.local_artifact_registry is not None
+            or needs_filesystem
             or needs_multipart_files
             or any(
                 spec.type == "macos_launch_item"
                 for step in self.scenario.storyline
                 for spec in step.events
             )
+        )
+        if self.dispatcher.local_artifact_registry is None and (
+            needs_process_artifacts or needs_workflow_artifacts
         ):
             from evidenceforge.generation.deployment_registry import LocalArtifactVersionRegistry
 
             self.dispatcher.bind_local_artifact_registry(LocalArtifactVersionRegistry())
+        runtime_content_manager = None
+        if needs_workflow_artifacts and not needs_process_artifacts:
+            from evidenceforge.generation.runtime_content import RuntimeContentIdentityManager
+
+            registry = self.dispatcher.local_artifact_registry
+            assert registry is not None
+            runtime_content_manager = RuntimeContentIdentityManager(
+                registry, infer_process_artifacts=False
+            )
         self.activity_generator = ActivityGenerator(
             state_manager=self.state_manager,
             emitters=self.emitters,
@@ -1258,6 +1269,7 @@ class GenerationEngine(EmitterSetupMixin, BaselineMixin, StorylineMixin):
             generation_window_start=self.warmup_start_time,
             generation_window_end=self.end_time,
             public_identity_registry=self.public_identity_registry,
+            runtime_content_manager=runtime_content_manager,
         )
         self.activity_generator._network_resolver = self.network_resolver
         self.activity_generator._scenario_environment = self.scenario.environment
