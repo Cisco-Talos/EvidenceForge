@@ -2,6 +2,7 @@
 
 import shutil
 from pathlib import Path
+from typing import Any
 
 import pytest
 from fastapi.testclient import TestClient
@@ -410,3 +411,69 @@ def test_publish_is_immediately_discoverable_from_another_draft_without_refresh(
                 "Manufacturing Test Industry" if command == "list" else "Factory Test Organization"
             )
             assert any(row.get("display_name") == expected for row in records)
+
+
+@pytest.mark.parametrize("persistent", [False, True])
+def test_draft_inspection_waits_once_for_all_upload_links(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, persistent: bool
+) -> None:
+    from evidenceforge.studio import artifact_api, draft_inspection
+
+    workspace = tmp_path / "workspace"
+    original = workspace / "scenarios" / "example" / "scenario.yaml"
+    original.parent.mkdir(parents=True)
+    shutil.copyfile("tests/fixtures/scenarios/minimal.yaml", original)
+    original.with_name("ENVIRONMENT.md").write_text("Example")
+    monkeypatch.setenv("EFORGE_STUDIO_DEFAULT_WORKSPACE", str(workspace))
+    monkeypatch.setattr(Path, "home", lambda: tmp_path / "home")
+    with TestClient(create_app(_paths(tmp_path / "private"), "lifecycle")) as client:
+        items = client.get("/v1/bootstrap", headers=HEADERS).json()["items"]
+        original_id = next(item["id"] for item in items if item["path"] == str(original))
+        created = client.post(
+            f"/v1/items/{original_id}/lifecycle", headers=HEADERS, json={"action": "draft"}
+        )
+        assert created.status_code == 200, created.text
+        draft = Path(created.json()["path"])
+        items = client.get("/v1/items", headers=HEADERS).json()
+        item_id = next(item["id"] for item in items if item["path"] == str(draft))
+        endpoint = f"/v1/items/{item_id}/lifecycle"
+
+        # Links can clear at different times, even in different captured trees.
+        dependency = draft.parent.parent / "dependencies" / "nested" / "data.txt"
+        dependency.parent.mkdir(parents=True)
+        dependency.write_text("Captured dependency")
+        first = tmp_path / "upload-env"
+        second = tmp_path / "upload-dependency"
+        first.hardlink_to(draft.with_name("ENVIRONMENT.md"))
+        second.hardlink_to(dependency)
+        elapsed = 0.0
+        reads = 0
+
+        def inspect(path: Path) -> dict[str, Any]:
+            nonlocal reads
+            reads += 1
+            return inspect_artifact(path)
+
+        async def advance(delay: float) -> None:
+            nonlocal elapsed
+            elapsed += delay
+            if elapsed >= 4:
+                first.unlink(missing_ok=True)
+            if elapsed >= 10 and not persistent:
+                second.unlink(missing_ok=True)
+
+        monkeypatch.setattr(artifact_api, "inspect_artifact", inspect)
+        monkeypatch.setattr(draft_inspection, "monotonic", lambda: elapsed)
+        monkeypatch.setattr(draft_inspection, "sleep", advance)
+        response = client.get(endpoint, headers=HEADERS)
+        if persistent:
+            assert response.status_code == 409
+            assert str(dependency) in response.json()["detail"]
+            assert elapsed == 15 and reads == 1
+            second.unlink()
+            response = client.get(endpoint, headers=HEADERS)
+        else:
+            assert 10 <= elapsed < 15
+        assert response.status_code == 200, response.text
+        assert response.json()["digest"] == inspect_artifact(draft)["digest"]
+        assert reads == 2

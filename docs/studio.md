@@ -684,6 +684,11 @@ New authored content uses Schema 3 drafts. Earlier scenario schemas 1/2 and pack
 readable. Use **Upgrade to latest schema** to prepare a separate upgraded draft, or **New draft**
 to revise an existing release. Published originals are immutable.
 
+When you open a draft in a synced folder, Studio may show **Checking files…** while the sync
+client holds temporary hard links. Studio waits up to 15 seconds across the whole draft,
+then verifies the files again once the links clear. If a file stays linked, the workspace
+shows an error. Select **Retry** after syncing finishes to check the existing draft.
+
 After publication, existing conversations keep their history and become **read-only discussions**
 of the published version. New conversations on that version also allow questions without creating
 a draft. To make changes, select **New draft**, then start a **new conversation** on that draft.

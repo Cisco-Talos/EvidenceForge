@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import Callable
+from functools import partial
 from pathlib import Path
 from typing import Any, Literal
 
@@ -49,6 +50,7 @@ from evidenceforge.studio.display_names import (
     suggest_description,
     suggest_display_name,
 )
+from evidenceforge.studio.draft_inspection import read_draft_files
 from evidenceforge.studio.examples import is_example
 from evidenceforge.studio.release_notes import (
     ReleaseNotesContext,
@@ -154,12 +156,16 @@ def register_artifact_routes(
 
         item = catalog_source(item_id, studio)
         try:
-            return await asyncio.to_thread(
-                inspect_properties,
+            return await read_draft_files(
                 item.path,
-                project_root=item.workspace,
-                candidates=[candidate.path for candidate in studio.store.items(item.workspace)],
-                context=context_path(item.path, item.workspace),
+                item.workspace,
+                partial(
+                    inspect_properties,
+                    item.path,
+                    project_root=item.workspace,
+                    candidates=[candidate.path for candidate in studio.store.items(item.workspace)],
+                    context=context_path(item.path, item.workspace),
+                ),
             )
         except (EvidenceForgeError, OSError, ValueError) as exc:
             raise HTTPException(status_code=409, detail=str(exc)) from exc
@@ -300,7 +306,9 @@ def register_artifact_routes(
     ) -> ArtifactInfo:
         item = catalog_source(item_id, studio)
         try:
-            raw = await asyncio.to_thread(inspect_artifact, item.path)
+            raw = await read_draft_files(
+                item.path, item.workspace, partial(inspect_artifact, item.path)
+            )
             metadata = raw.get("lifecycle")
             versions = []
             suggested_version = None

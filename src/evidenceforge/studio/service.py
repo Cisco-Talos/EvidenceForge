@@ -17,6 +17,7 @@ import time
 import zipfile
 from collections.abc import AsyncIterator, Callable
 from contextlib import asynccontextmanager
+from functools import partial
 from pathlib import Path
 from typing import Any, Literal
 
@@ -130,6 +131,7 @@ from evidenceforge.studio.contexts import (
     export_configuration,
     project_overlay_root,
 )
+from evidenceforge.studio.draft_inspection import read_draft_files
 from evidenceforge.studio.environment import EnvironmentReport, inspect_environment, overlay_files
 from evidenceforge.studio.examples import (
     ExamplesInstallRequest,
@@ -4298,7 +4300,9 @@ def create_app(
         if source is None:
             raise HTTPException(status_code=409, detail="Select a scenario or pack before chatting")
         try:
-            return await asyncio.to_thread(chat_access, source)
+            return await read_draft_files(
+                source, conversation.workspace, partial(chat_access, source)
+            )
         except (CodexUnavailableError, EvidenceForgeError, OSError, ValueError) as error:
             raise HTTPException(status_code=409, detail=str(error)) from error
 

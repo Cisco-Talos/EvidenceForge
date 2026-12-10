@@ -104,6 +104,12 @@ export class StudioApiError extends Error {
   }
 }
 
+// Draft reads can spend up to 15 seconds waiting for upload links before verifying the files.
+function requestTimeout(path: string, method: string): number {
+  const draftRead = /^\/v1\/(?:items\/[^/]+\/(?:lifecycle|properties)|conversations\/[^/]+\/access)(?:\?|$)/;
+  return method === "GET" && draftRead.test(path) ? 30000 : 15000;
+}
+
 export class StudioApi {
   readonly url: string;
   readonly token: string;
@@ -131,7 +137,7 @@ export class StudioApi {
     return this.request("/v1/jobs/bundle-sizes");
   }
 
-  async request<T>(path: string, method = "GET", body?: unknown, timeoutMs = 15000): Promise<T> {
+  async request<T>(path: string, method = "GET", body?: unknown, timeoutMs = requestTimeout(path, method)): Promise<T> {
     const controller = new AbortController();
     let timedOut = false;
     const timeout = setTimeout(() => { timedOut = true; controller.abort(); }, timeoutMs);

@@ -8,6 +8,7 @@ import logging
 import os
 import re
 import shutil
+import stat
 import tempfile
 from collections.abc import Iterator
 from contextlib import contextmanager
@@ -43,6 +44,14 @@ ArtifactKind = Literal["scenario", "industry", "organization"]
 
 class ArtifactError(EvidenceForgeError):
     """An authored lifecycle operation failed without changing its original input."""
+
+
+class HardlinkedArtifactMemberError(ArtifactError):
+    """A regular artifact member has another directory entry."""
+
+    def __init__(self, path: Path) -> None:
+        self.path = path
+        super().__init__(f"artifact member must be an unlinked regular file: {path}")
 
 
 class ReleaseReceipt(BaseModel):
@@ -92,6 +101,16 @@ def _safe_path(path: Path) -> Path:
     return path
 
 
+def _member_size(path: Path, logical: Path, *, allow_hardlinks: bool = False) -> int:
+    metadata = path.lstat()
+    if stat.S_ISREG(metadata.st_mode):
+        if allow_hardlinks or metadata.st_nlink == 1:
+            return metadata.st_size
+        if metadata.st_nlink > 1:
+            raise HardlinkedArtifactMemberError(logical)
+    raise ArtifactError(f"artifact member must be an unlinked regular file: {logical}")
+
+
 def snapshot_tree(root: Path, *, allow_hardlinks: bool = False) -> dict[str, bytes]:
     """Capture a bounded regular-file tree without following links.
 
@@ -120,10 +139,8 @@ def snapshot_tree(root: Path, *, allow_hardlinks: bool = False) -> dict[str, byt
         name = path.relative_to(physical).as_posix()
         logical = root / name
         _safe_path(path)
-        if not path.is_file() or not allow_hardlinks and path.stat().st_nlink != 1:
-            raise ArtifactError(f"artifact member must be an unlinked regular file: {logical}")
+        size = _member_size(path, logical, allow_hardlinks=allow_hardlinks)
         safe_relative(name)
-        size = path.stat().st_size
         total += size
         if len(files) >= MAX_FILES or total > MAX_BYTES:
             raise ArtifactError("artifact exceeds portable file-count or byte limits")
@@ -591,8 +608,7 @@ def _capture_sources(
         if companion.name == "GROUND_TRUTH.md":
             continue
         _safe_path(companion)
-        if companion.stat().st_nlink != 1:
-            raise ArtifactError(f"scenario companion must be a regular unlinked file: {companion}")
+        _member_size(companion, companion)
         captured[companion] = companion.read_bytes()
     # Preserve relative includes, even when the authored root sits below its includes.
     base = Path(os.path.commonpath([str(source.parent) for source in captured]))
