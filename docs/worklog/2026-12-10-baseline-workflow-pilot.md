@@ -41,10 +41,11 @@ Implement the approved [workflow experiment](https://chatgpt.com/space/page_818d
   a bounded receipt path beneath the bundle, parses a size-limited regular
   file, and compares the Message-ID, CSV filename, MIME type, and SHA-256.
 
-
 ## Evaluator ownership follow-up
 
-- Workflow completion uses authored requirements and the lifecycle only.
+- Built-in and YAML-authored workflows share one lifecycle evaluator. New
+  templates use the checks supplied by their declared milestones and their
+  steps' existing action and source contracts.
 - The shared mail manifest supplies attachment positions, filenames, media
   types, and expected SHA-256 digests for materialized literal payloads. The
   existing cross-source agreement score verifies that evidence regardless of

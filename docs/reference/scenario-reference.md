@@ -1308,9 +1308,17 @@ original editor and session survive.
 A required occurrence must start between `start_at` and `start_by`.
 Only listed milestones have a completion requirement. Use a null deadline
 to require a step before the exclusive scenario end. The validator reports
-provably infeasible milestones. The evaluator reports actual missed starts
-and milestones, and cutoff. Exported attachments use the shared mail evidence
-agreement check.
+provably infeasible milestones.
+
+All workflow definitions use the same evaluation rules. The workflow evaluator
+checks recorded starts, declared milestones, and outcomes against the resolved
+assignment. Each step publishes evidence through the shared action contracts,
+and the existing source checks evaluate that evidence according to source
+visibility. This applies equally to installed templates and workflows authored
+in packs, project or named overlays, and scenarios. A template composed from
+supported steps inherits their checks automatically. Add checks for new evidence
+to the shared action or source that owns it, where every producer can use them.
+
 Use [the Windows fixture](../../tests/fixtures/scenarios/windows-workflow.yaml)
 for a runnable example.
 
