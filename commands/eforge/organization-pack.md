@@ -163,6 +163,9 @@ executable hooks or arbitrary assets.
 
 ## Validate continuously
 
+For workflow templates, profiles, and organization assignments, read
+`/eforge:references:workflow-authoring`.
+
 After each coherent edit:
 
 ```bash

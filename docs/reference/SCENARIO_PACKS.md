@@ -131,7 +131,7 @@ key across all packs.
 
 Industry and organization packs can add an optional
 `catalogs/workflow_catalog.yaml` with a `workflow_catalog` root during the
-[Windows workflow experiment](scenario-reference.md#experimental-windows-workflows).
+[workflow experiment](scenario-reference.md#experimental-baseline-workflows).
 Industry catalogs can export templates and profiles. Organization catalogs can
 also define concrete assignments. Organization baseline fragments and scenarios
 can add or override assignments in `baseline_activity.workflows`. The project

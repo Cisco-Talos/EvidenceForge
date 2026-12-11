@@ -150,6 +150,10 @@ def compile_workflows(
             raise PackError(
                 f"Workflow assignment {key!r} and its template disagree on a starting fixture"
             )
+        if assignment.shared_file is not None and not template.uses_shared_file():
+            raise PackError(f"Workflow assignment {key!r} binds a share to a non-SMB template")
+        if template.uses_shared_file() and assignment.documents:
+            raise PackError(f"Workflow assignment {key!r} must bind a seeded share file")
         required_definitions[assignment.template] = template
     fixtures = {
         assignment.attachment_fixture: builtin_document.document_fixtures[

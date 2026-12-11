@@ -1,7 +1,7 @@
 schema_version: '1.0'
-current_revision: 660
+current_revision: 661
 history_start_revision: 1
-behavior_surface_sha256: deab18d5d1ba0aa1cfaff23bf67f7eb438241d1ef38102ff085d78810c39ed38
+behavior_surface_sha256: d27af42b6d128d035fd8c44b77249aac14b73cb4bcee3410efcfa8f939a9a033
 changes:
 - revision: 1
   id: initial-generation-behavior-contract
@@ -7563,3 +7563,16 @@ changes:
   - email_artifacts
   summary: Allow an absent open to skip a conditional report while verifying the
     report whenever its trigger occurs.
+- revision: 661
+  id: shared-folder-workflow-handoff
+  impact: localized
+  domains:
+  - baseline-workflows
+  - smb-file-activity
+  - source-evidence
+  formats:
+  - ecar
+  - windows_event_security
+  - zeek_smb_files
+  summary: Schedule an opt-in SMB publish and pickup with a checkpointed revision
+    and the existing share action and evidence contracts.

@@ -11,8 +11,13 @@ from evidenceforge.events.base import OccurrenceBuilder
 from evidenceforge.events.contexts import AuthContext, FileContext, ProcessContext
 from evidenceforge.generation.actions.network_connection import NetworkConnectionIdentityCapture
 from evidenceforge.generation.workflow_documents import review_workflow_document
-from evidenceforge.models.scenario import EmailAttachmentSpec, EmailMessageEventSpec
-from evidenceforge.models.workflows import ATTACHMENT_ACCESS_SECONDS
+from evidenceforge.models.scenario import (
+    EmailAttachmentSpec,
+    EmailMessageEventSpec,
+    SmbActivityEventSpec,
+    SmbShareLocation,
+)
+from evidenceforge.models.workflows import ATTACHMENT_ACCESS_SECONDS, SharedFileRevision
 from evidenceforge.utils.time import ensure_utc
 
 if TYPE_CHECKING:
@@ -22,8 +27,72 @@ if TYPE_CHECKING:
     from evidenceforge.generation.actions.email import EmailDeliveryResult
     from evidenceforge.generation.activity.generator import ActivityGenerator
     from evidenceforge.generation.deployment_registry import LocalArtifactPublishToken
+    from evidenceforge.generation.storage_world import CompiledStorageFile
     from evidenceforge.generation.workflow_bindings import WorkflowActor
     from evidenceforge.models.workflows import WorkflowOccurrence
+
+
+@dataclass(frozen=True, slots=True)
+class SharedFileActionResult:
+    """Result of one prepared workflow SMB action."""
+
+    at: datetime
+    reason: str
+    revision: SharedFileRevision | None = None
+
+
+def act_on_workflow_shared_file(
+    generator: ActivityGenerator,
+    actor: WorkflowActor,
+    seed: CompiledStorageFile,
+    at: datetime,
+    deadline: datetime,
+    logon_id: str,
+    *,
+    publish: bool,
+    expected: SharedFileRevision | None,
+) -> SharedFileActionResult:
+    """Run an existing SMB update or read only while its file and window are valid."""
+    current = generator.state_manager.smb_current_file(seed)
+    if current is None:
+        return SharedFileActionResult(at, "shared_file_unavailable")
+    prepared = generator.prepare_smb_activity(
+        spec=SmbActivityEventSpec(
+            operation="update" if publish else "read",
+            purpose="interactive",
+            target=SmbShareLocation(share=current.share, path=current.path),
+            path_style="unc",
+            client_access="windows_native",
+        ),
+        actor=actor.user,
+        parent_system=actor.system,
+        time=at,
+        client_logon_id=logon_id,
+        activity_source="baseline",
+        files_override=(current,),
+    )
+    selected = prepared.prestates[0]
+    selected_path = (selected.share.casefold(), selected.path.casefold())
+    if selected.deleted or selected_path != (seed.share.casefold(), seed.path.casefold()):
+        return SharedFileActionResult(at, "shared_file_unavailable")
+    if expected is not None and (
+        selected_path != (expected.share.casefold(), expected.path.casefold())
+        or (selected.file_id, selected.version) != (expected.file_id, expected.version)
+    ):
+        return SharedFileActionResult(at, "published_revision_changed")
+    if prepared.closed_at >= deadline:
+        return SharedFileActionResult(deadline, "waiting_for_shared_file_window")
+    result = generator.execute_prepared_smb_activity(prepared)
+    if not result.operations or result.operations[0]["outcome"] != "success":
+        return SharedFileActionResult(result.completed_at, "shared_file_action_unavailable")
+    operation = result.operations[0]
+    revision = SharedFileRevision(
+        share=operation["share"],
+        path=operation["path"],
+        file_id=operation["file_id"],
+        version=operation["content_version"],
+    )
+    return SharedFileActionResult(result.completed_at, "published" if publish else "read", revision)
 
 
 def current_workflow_document(

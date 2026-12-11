@@ -64,8 +64,29 @@ class OpenDocumentStep(WorkflowModel):
     on_unavailable: WorkflowId | None = None
 
 
+class PublishSharedFileStep(WorkflowModel):
+    """Update a configured file on a modeled SMB share."""
+
+    type: Literal["publish_shared_file"]
+    on_published: WorkflowId | None = None
+    on_unavailable: WorkflowId | None = None
+
+
+class ReadSharedFileStep(WorkflowModel):
+    """Hand off to the selected colleague and read the shared file."""
+
+    type: Literal["read_shared_file"]
+    on_read: WorkflowId | None = None
+    on_unavailable: WorkflowId | None = None
+
+
 WorkflowStep = Annotated[
-    EditDocumentStep | SendDocumentStep | ReceiveDocumentStep | OpenDocumentStep,
+    EditDocumentStep
+    | SendDocumentStep
+    | ReceiveDocumentStep
+    | OpenDocumentStep
+    | PublishSharedFileStep
+    | ReadSharedFileStep,
     Field(discriminator="type"),
 ]
 ResponseDelay = tuple[
@@ -86,6 +107,15 @@ class WorkflowTemplate(WorkflowModel):
 
     @model_validator(mode="after")
     def validate_graph(self) -> WorkflowTemplate:
+        if self.uses_shared_file() and (
+            self.initial_document is not None
+            or any(
+                not isinstance(step, (PublishSharedFileStep, ReadSharedFileStep))
+                for step in self.steps.values()
+            )
+        ):
+            raise ValueError("shared-file workflow steps use an SMB file binding")
+
         def visit(
             step_id: str, stack: frozenset[str], has_file: bool, reviewer: bool, delivered: bool
         ) -> None:
@@ -94,13 +124,15 @@ class WorkflowTemplate(WorkflowModel):
             step = self.steps.get(step_id)
             if step is None:
                 raise ValueError(f"unknown workflow step {step_id!r}")
-            if isinstance(step, ReceiveDocumentStep):
+            if isinstance(step, (ReceiveDocumentStep, ReadSharedFileStep)):
                 if not delivered or reviewer:
                     raise ValueError(
                         f"workflow step {step_id!r} needs a preceding delivery and only one handoff"
                     )
                 reviewer = True
                 has_file = False
+            if isinstance(step, PublishSharedFileStep) and reviewer:
+                raise ValueError("a shared-file publication must run before the handoff")
             if step_id in phases and phases[step_id] != reviewer:
                 raise ValueError(f"workflow step {step_id!r} must belong to one participant")
             phases[step_id] = reviewer
@@ -123,6 +155,10 @@ class WorkflowTemplate(WorkflowModel):
                 visit(step.on_received, descendants, True, reviewer, False)
             if isinstance(step, OpenDocumentStep) and step.on_opened:
                 visit(step.on_opened, descendants, True, reviewer, False)
+            if isinstance(step, PublishSharedFileStep) and step.on_published:
+                visit(step.on_published, descendants, False, reviewer, True)
+            if isinstance(step, ReadSharedFileStep) and step.on_read:
+                visit(step.on_read, descendants, False, reviewer, False)
             if step.on_unavailable:
                 visit(step.on_unavailable, descendants, has_file, reviewer, False)
 
@@ -136,7 +172,17 @@ class WorkflowTemplate(WorkflowModel):
 
     def hands_off(self) -> bool:
         """Whether a selected recipient must be able to run workflow steps."""
-        return any(isinstance(step, ReceiveDocumentStep) for step in self.steps.values())
+        return any(
+            isinstance(step, (ReceiveDocumentStep, ReadSharedFileStep))
+            for step in self.steps.values()
+        )
+
+    def uses_shared_file(self) -> bool:
+        """Whether the graph binds to a file on an SMB share."""
+        return any(
+            isinstance(step, (PublishSharedFileStep, ReadSharedFileStep))
+            for step in self.steps.values()
+        )
 
 
 class WorkflowAudience(WorkflowModel):
@@ -215,6 +261,14 @@ class WorkflowDocumentProfile(WorkflowModel):
         return self
 
 
+class WorkflowSharedFile(WorkflowModel):
+    """Bind a seeded file on one modeled share and choose the pickup policy."""
+
+    share: Annotated[str, Field(min_length=3, max_length=256, pattern=r"^[^\s/\\]+\.[^\s/\\]+$")]
+    file_ref: Annotated[str, Field(max_length=128, pattern=r"^[A-Za-z0-9][A-Za-z0-9_-]*$")]
+    revision: Literal["current", "published"] = "current"
+
+
 class WorkflowAssignment(WorkflowModel):
     """Bind a reusable workflow to an audience, document and cadence."""
 
@@ -231,12 +285,13 @@ class WorkflowAssignment(WorkflowModel):
     )
     response_delay_seconds: ResponseDelay | None = Field(
         default=None,
-        description="Recipient working seconds after delivery",
+        description="Recipient working seconds after delivery or publication",
         exclude_if=lambda v: v is None,
     )
     documents: dict[WorkflowId, WorkflowDocumentProfile] = Field(
         default_factory=dict, max_length=12, exclude_if=lambda value: not value
     )
+    shared_file: WorkflowSharedFile | None = Field(default=None, exclude_if=lambda v: v is None)
 
     @field_validator("response_delay_seconds")
     @classmethod
@@ -303,6 +358,7 @@ class WorkflowAssignmentPatch(WorkflowModel):
     documents: dict[WorkflowId, WorkflowDocumentProfile] | None = Field(
         default=None, max_length=12, exclude_if=lambda value: value is None
     )
+    shared_file: WorkflowSharedFile | None = Field(default=None, exclude_if=lambda v: v is None)
     template: WorkflowRef | None = None
 
 
@@ -362,6 +418,15 @@ class WorkflowPlan(WorkflowModel):
     )
 
 
+class SharedFileRevision(WorkflowModel):
+    """Canonical SMB file identity retained between workflow steps."""
+
+    share: str
+    path: str
+    file_id: str
+    version: int = Field(ge=1)
+
+
 class WorkflowOccurrence(WorkflowModel):
     """Bounded checkpoint state and outcome for one selected occurrence."""
 
@@ -396,6 +461,10 @@ class WorkflowOccurrence(WorkflowModel):
     original_attachment_sha256: str = Field(default="", exclude_if=lambda v: not v)
     delivery_at: datetime | None = Field(default=None, exclude_if=lambda v: v is None)
     mailbox_uid: str = Field(default="", exclude_if=lambda v: not v)
+    shared_publication: SharedFileRevision | None = Field(
+        default=None, exclude_if=lambda v: v is None
+    )
+    shared_pickup: SharedFileRevision | None = Field(default=None, exclude_if=lambda v: v is None)
     milestones: dict[str, datetime] = Field(default_factory=dict)
     pauses: int = 0
     reason: str = ""

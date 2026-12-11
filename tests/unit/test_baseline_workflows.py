@@ -43,6 +43,7 @@ from evidenceforge.validation import ScenarioValidator
 _FIXTURE = Path(__file__).parents[1] / "fixtures" / "scenarios" / "windows-workflow.yaml"
 _HANDOFF = _FIXTURE.with_name("document-handoff-workflow.yaml")
 _INERT_STORY = _FIXTURE.with_name("inert-attachment-story.yaml")
+_SHARED_FOLDER = _FIXTURE.with_name("shared-folder-workflow.yaml")
 
 
 def _payload() -> Any:
@@ -241,6 +242,126 @@ def _evaluate(compiled: CompiledScenario, output: Path) -> QualityReport:
     return EvaluationEngine(
         output / "data", compiled.scenario, effective_config=compiled.effective_config
     ).run()
+
+
+@pytest.mark.slow
+@pytest.mark.parametrize("intervening_update", [False, True])
+def test_shared_folder_workflow_revision_policies(tmp_path: Path, intervening_update: bool) -> None:
+    data = yaml.safe_load(_SHARED_FOLDER.read_text(encoding="utf-8"))
+    workflows = data["baseline_activity"]["workflows"]
+    routine = workflows["assignments"].pop("routine_report")
+    routine.pop("template")
+    routine["participation"] = 1
+    workflows["profile"] = "builtin:shared_folder_background"
+    workflows["assignment_overrides"] = {"builtin:shared_reports": routine}
+    if intervening_update:
+        data["storyline"].append(
+            {
+                "id": "refresh-shared-reports",
+                "actor": "alice",
+                "system": "WS-ALICE",
+                "time": "+16h10m",
+                "activity": "Alice adds late information to the reports.",
+                "events": [
+                    {
+                        "type": "smb_activity",
+                        "operation": "update",
+                        "purpose": "interactive",
+                        "target": {"share": "FS-01.reports", "file_ref": ref},
+                    }
+                    for ref in ("daily-report", "shift-handover")
+                ],
+            }
+        )
+    compiled = compile_scenario(_write(tmp_path / "scenario.yaml", data))
+    output = tmp_path / "bundle"
+    lifecycle = _generate(compiled, output)
+    background = lifecycle.samples["builtin:shared_reports"]
+    required = lifecycle.required["shift_handover"]
+    assert background.shared_publication is not None and background.shared_pickup is not None
+    assert background.shared_pickup.version == (
+        background.shared_publication.version + int(intervening_update)
+    )
+    assert background.milestones["pickup"] > datetime(2024, 1, 16, 8, tzinfo=UTC)
+    assert required.shared_publication is not None
+    if intervening_update:
+        assert required.status == "abandoned"
+        assert required.reason == "published_revision_changed"
+        assert required.shared_pickup is None
+        assert "pickup" not in required.milestones
+    else:
+        assert required.shared_pickup == required.shared_publication
+        assert required.milestones["pickup"] > datetime(2024, 1, 16, 8, tzinfo=UTC)
+    records = [
+        row
+        for path in (output / "data").rglob("ecar.json")
+        for line in path.read_text(encoding="utf-8").splitlines()
+        if "shift_change.csv" in line and (row := json.loads(line))["hostname"] == "FS-01"
+    ]
+    assert [row["action"] for row in records] == (
+        ["WRITE", "WRITE"] if intervening_update else ["WRITE", "READ"]
+    )
+    assert records[0]["principal"] == "alice"
+    assert records[1]["principal"] == ("alice" if intervening_update else "bob")
+    assert records[0]["objectID"] == records[1]["objectID"]
+    assert int(records[1]["properties"]["content_version"]) == (
+        int(records[0]["properties"]["content_version"]) + int(intervening_update)
+    )
+    report = _evaluate(compiled, output)
+    assert report.supplementary["workflow_completion"]["failed_requirements"] == int(
+        intervening_update
+    )
+
+
+@pytest.mark.parametrize("missing", ["reader_access", "server_file_evidence", "time_to_pick_up"])
+def test_required_shared_folder_workflow_checks_eligibility(tmp_path: Path, missing: str) -> None:
+    data = yaml.safe_load(_SHARED_FOLDER.read_text(encoding="utf-8"))
+    if missing == "reader_access":
+        data["environment"]["storage"]["servers"][0]["shares"][0]["access"]["read"] = ["alice"]
+        fragment = "No eligible Windows publisher and reader"
+    elif missing == "server_file_evidence":
+        data["output"]["logs"] = [{"format": "windows_event_security"}]
+        fragment = "needs server eCAR file collection"
+    else:
+        required = data["baseline_activity"]["workflows"]["assignments"]["shift_handover"][
+            "required"
+        ]
+        required["milestones"]["pickup"] = "2024-01-16T08:10:00Z"
+        fragment = "cannot complete by its deadline"
+    compiled = compile_scenario(_write(tmp_path / "scenario.yaml", data))
+    with effective_config_scope(compiled.effective_config):
+        issues = ScenarioValidator(compiled.scenario).validate()
+    assert any(
+        issue.severity == "error"
+        and "shift_handover" in issue.field_path
+        and fragment in issue.message
+        for issue in issues
+    )
+
+
+def test_shared_folder_template_can_run_with_another_stock_profile(tmp_path: Path) -> None:
+    data = yaml.safe_load(_SHARED_FOLDER.read_text(encoding="utf-8"))
+    data["baseline_activity"]["workflows"]["profile"] = "builtin:office_background"
+    compiled = compile_scenario(_write(tmp_path / "scenario.yaml", data))
+    plan = compiled.effective_config.workflow_plan
+    assert plan is not None and plan.profile == "builtin:office_background"
+    assert plan.assignments["routine_report"].template == "builtin:publish_and_pick_up_shared_file"
+    assert "builtin:office_documents" in plan.assignments
+
+
+def test_stock_shared_folder_profile_requires_an_eligible_file_binding(tmp_path: Path) -> None:
+    data = yaml.safe_load(_SHARED_FOLDER.read_text(encoding="utf-8"))
+    data["baseline_activity"]["workflows"] = {"profile": "builtin:shared_folder_background"}
+    compiled = compile_scenario(_write(tmp_path / "scenario.yaml", data))
+    with effective_config_scope(compiled.effective_config):
+        issues = ScenarioValidator(compiled.scenario).validate()
+    assert not any(issue.severity == "error" for issue in issues)
+    assert any(
+        issue.severity == "info"
+        and "builtin:shared_reports" in issue.field_path
+        and "configured shared file" in issue.message
+        for issue in issues
+    )
 
 
 def _quick_handover() -> dict[str, Any]:

@@ -1382,6 +1382,38 @@ baseline_activity:
 See the [create-and-email fixture](../../tests/fixtures/scenarios/windows-workflow.yaml)
 and the [overnight handoff fixture](../../tests/fixtures/scenarios/document-handoff-workflow.yaml).
 
+#### Shared-folder handoff
+
+`builtin:publish_and_pick_up_shared_file` updates an existing seeded file on a
+modeled SMB share and hands the read to a colleague. Bind the exact share and
+seed file through `shared_file.share` and `shared_file.file_ref`. The first
+binding uses interactive Windows workstations and a Windows SMB server.
+The publisher needs modify access, and the reader needs read access.
+
+`revision: current` is the default. `revision: published` requires the file ID
+and revision returned by the committed update. A changed or unavailable file
+leaves the pickup milestone unmet. `response_delay_seconds` counts the
+reader's working time after publication. A required exact pickup milestone
+needs server eCAR file collection to expose the file object and revision.
+
+Select the stock routine assignment and bind it to a modeled share:
+
+```yaml
+baseline_activity:
+  workflows:
+    profile: builtin:shared_folder_background
+    assignment_overrides:
+      builtin:shared_reports:
+        authors: {groups: [report_writers]}
+        recipients: {groups: [report_readers]}
+        shared_file: {share: FS-01.reports, file_ref: daily-report}
+```
+
+For a required shift handover, use an explicit assignment with the stock
+template, `revision: published`, and a `pickup` milestone. This also works
+alongside another selected profile. See the
+[shared-folder qualification scenario](../../tests/fixtures/scenarios/shared-folder-workflow.yaml).
+
 #### Inert attachment storyline
 
 An explicit `story_workflows` assignment can use

@@ -135,6 +135,11 @@ EXPECTED_CHATGPT_REFERENCES = {
     | {"references/record-validation.md"}
     | ({"references/evidence-endpoint-macos.md"} if name != "pack" else set())
     | ({"references/artifact-lifecycle.md"} if name != "config" else set())
+    | (
+        {"references/workflow-authoring.md"}
+        if name in {"config", "industry-pack", "organization-pack", "scenario", "validate"}
+        else set()
+    )
     for name, refs in EXPECTED_CHATGPT_REFERENCES.items()
 }
 
@@ -507,6 +512,7 @@ class TestInstallChatGPTSkills:
             "references/project-context.md",
             "references/validation-safety.md",
             "references/validation-storage.md",
+            "references/workflow-authoring.md",
         }
         assert not {
             "references/config-evaluation.md",

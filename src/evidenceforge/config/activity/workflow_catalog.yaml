@@ -9,6 +9,11 @@ document_fixtures:
 
 workflow_catalog:
   definitions:
+    publish_and_pick_up_shared_file:
+      start: publish
+      steps:
+        publish: {type: publish_shared_file, on_published: pickup}
+        pickup: {type: read_shared_file}
     inert_attachment_open:
       initial_document: fixture
       start: send
@@ -35,6 +40,14 @@ workflow_catalog:
           type: send_document
           think_seconds: 15
   profiles:
+    shared_folder_background:
+      assignments:
+        shared_reports:
+          template: publish_and_pick_up_shared_file
+          participation: 0.45
+          cadence:
+            local_time: "14:00"
+            spread_minutes: 60
     office_background:
       assignments:
         office_documents:

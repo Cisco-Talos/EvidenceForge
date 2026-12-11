@@ -7,12 +7,18 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import TYPE_CHECKING
 
+from evidenceforge.events.collection_policy import CollectionCapability
 from evidenceforge.generation.actions.email import (
     internal_mailbox_ips,
     internal_smtp_delivery_bounds,
     mailbox_server_for_address,
 )
 from evidenceforge.generation.activity.helpers import _get_os_category
+from evidenceforge.generation.source_deployment_compiler import (
+    SourceDeploymentCompilationError,
+    compile_scenario_source_deployment,
+)
+from evidenceforge.generation.storage_world import StorageWorldModel
 from evidenceforge.generation.workflow_calendar import (
     after_working_delay,
     authored_commitments,
@@ -29,6 +35,8 @@ from evidenceforge.models.workflows import (
     DEFAULT_RESPONSE_DELAY_SECONDS,
     EditDocumentStep,
     OpenDocumentStep,
+    PublishSharedFileStep,
+    ReadSharedFileStep,
     ReceiveDocumentStep,
     SendDocumentStep,
     WorkflowAssignment,
@@ -40,6 +48,7 @@ from evidenceforge.utils.time import ensure_utc, parse_duration, resolve_time_wi
 
 if TYPE_CHECKING:
     from evidenceforge.generation.deployment_registry import DeploymentContentRegistry
+    from evidenceforge.generation.storage_world import CompiledStorageFile
     from evidenceforge.models.scenario import Scenario, System, User, WorkflowMilestoneAnchor
 
 
@@ -60,6 +69,7 @@ class WorkflowParticipant(WorkflowActor):
 
     recipients: tuple[User, ...]
     reviewers: tuple[WorkflowActor, ...]
+    shared_file: CompiledStorageFile | None = None
 
 
 def workflow_audience(scenario: Scenario, audience: WorkflowAudience) -> list[User]:
@@ -81,10 +91,16 @@ def workflow_participants(
     registry: DeploymentContentRegistry,
     mailboxes: dict[str, str],
     *,
-    handoff: bool = False,
+    template: WorkflowTemplate,
+    storage_world: StorageWorldModel | None = None,
 ) -> list[WorkflowParticipant]:
     """Resolve installed applications for participating desktop users."""
 
+    if template.uses_shared_file():
+        return _shared_file_participants(scenario, assignment, storage_world)
+    if assignment.shared_file is not None:
+        return []
+    handoff = template.hands_off()
     recipients = tuple(
         user
         for user in workflow_audience(scenario, assignment.recipients)
@@ -161,6 +177,97 @@ def workflow_participants(
     return result
 
 
+def _shared_file_participants(
+    scenario: Scenario, assignment: WorkflowAssignment, world: StorageWorldModel | None
+) -> list[WorkflowParticipant]:
+    """Bind a seeded share file and distinct users with the necessary permissions."""
+    binding = assignment.shared_file
+    if world is None or binding is None:
+        return []
+    share = world.shares_by_ref.get(binding.share.casefold())
+    if share is None:
+        return []
+    file = world.seed_files_by_ref.get((share.ref.casefold(), binding.file_ref.casefold()))
+    if file is None:
+        return []
+    hosts = {system.hostname.casefold(): system for system in scenario.environment.systems}
+    server = hosts.get(share.system.casefold())
+    if server is None or _get_os_category(server.os) != "windows":
+        return []
+    assigned = {
+        system.assigned_user: system
+        for system in reversed(scenario.environment.systems)
+        if system.assigned_user
+    }
+
+    def resolve(user: User, *, write: bool) -> WorkflowActor | None:
+        host = hosts.get((user.primary_system or "").casefold()) or assigned.get(user.username)
+        if (
+            host is None
+            or host.hostname == share.system
+            or host.type != "workstation"
+            or _get_os_category(host.os) != "windows"
+        ):
+            return None
+        groups = {group.casefold() for group in user.groups}
+        groups.update(
+            group.name.casefold()
+            for group in scenario.environment.groups or []
+            if user.username in group.members
+        )
+        if share.access.permits(user.username, groups, write=write):
+            return WorkflowActor(user, host, "", "", "windows")
+        return None
+
+    reviewers = tuple(
+        actor
+        for user in workflow_audience(scenario, assignment.recipients)
+        if (actor := resolve(user, write=False)) is not None
+    )
+    result: list[WorkflowParticipant] = []
+    for user in workflow_audience(scenario, assignment.authors):
+        actor = resolve(user, write=True)
+        eligible = tuple(row for row in reviewers if row.user.username != user.username)
+        if actor is not None and eligible:
+            result.append(
+                WorkflowParticipant(
+                    user,
+                    actor.system,
+                    "",
+                    "",
+                    "windows",
+                    tuple(row.user for row in eligible),
+                    eligible,
+                    file,
+                )
+            )
+    return result
+
+
+def _version_source_exists(
+    scenario: Scenario, hostname: str, start: datetime, end: datetime
+) -> bool:
+    """Check that the file server can deliver its version-bearing file observations."""
+    try:
+        deployment = compile_scenario_source_deployment(scenario).deployment
+    except SourceDeploymentCompilationError:
+        return False
+    return any(
+        source.identity.hostname.casefold() == hostname.casefold()
+        and source.policy.enabled
+        and source.policy.missingness_for("ecar") < 1
+        and source.policy.capabilities.covers(
+            CollectionCapability.FILE | CollectionCapability.DESTINATION_ENDPOINT
+        )
+        and any(
+            (window.end is None or start < window.end)
+            and (window.start is None or window.start < end)
+            for window in source.policy.windows
+        )
+        for source in deployment.iter_format("ecar")
+    )
+
+
 def _estimate_step_finish(
     scenario: Scenario,
     user: User,
@@ -225,15 +332,23 @@ def _milestone_times(
         elif isinstance(step, OpenDocumentStep):
             finish = _estimate_step_finish(scenario, actor, at, horizon, calendar, 0)
             success = step.on_opened
+        elif isinstance(step, PublishSharedFileStep):
+            finish = _estimate_step_finish(scenario, actor, at, horizon, calendar, 0)
+            success = step.on_published
         else:
             assert reviewer is not None
             actor = reviewer
             calendar = reviewer_commitments or []
             ready = after_working_delay(scenario, actor, at, horizon, calendar, response_delay)
             finish = _estimate_step_finish(
-                scenario, actor, ready, horizon, calendar, ATTACHMENT_ACCESS_SECONDS
+                scenario,
+                actor,
+                ready,
+                horizon,
+                calendar,
+                ATTACHMENT_ACCESS_SECONDS if isinstance(step, ReceiveDocumentStep) else 0,
             )
-            success = step.on_received
+            success = step.on_received if isinstance(step, ReceiveDocumentStep) else step.on_read
         if pessimistic:
             completions[key] = max(completions.get(key, finish), finish)
         else:
@@ -241,7 +356,11 @@ def _milestone_times(
         if success is not None:
             visit(success, min(horizon, finish + timedelta(microseconds=1)), actor, calendar)
         if step.on_unavailable is not None:
-            unavailable = finish if pessimistic or isinstance(step, ReceiveDocumentStep) else at
+            unavailable = (
+                finish
+                if pessimistic or isinstance(step, (ReceiveDocumentStep, ReadSharedFileStep))
+                else at
+            )
             visit(step.on_unavailable, unavailable, actor, calendar)
 
     visit(template.start, start, author, commitments)
@@ -259,6 +378,13 @@ def workflow_validation_findings(
     findings: list[tuple[str, str, str]] = []
     final_pass = workflow_pass_start(start, end - timedelta(microseconds=1))
     mailboxes = internal_mailbox_ips(scenario.environment)
+    storage_world: StorageWorldModel | None = None
+    if any(template.uses_shared_file() for template in plan.definitions.values()):
+        try:
+            storage_world = StorageWorldModel.compile(scenario)
+        except (KeyError, TypeError, ValueError):
+            # The storage validator reports the invalid topology.
+            pass
     actors: dict[str, User] = {}
     foreground: dict[str, list[ForegroundRequirement]] = defaultdict(list)
     triggers: dict[str, list[tuple[str, WorkflowMilestoneAnchor]]] = defaultdict(list)
@@ -315,8 +441,14 @@ def workflow_validation_findings(
         )
         required = assignment.required
         template = plan.definitions[assignment.template]
+        shared = template.uses_shared_file()
         candidates = workflow_participants(
-            scenario, assignment, registry, mailboxes, handoff=template.hands_off()
+            scenario,
+            assignment,
+            registry,
+            mailboxes,
+            template=template,
+            storage_world=storage_world,
         )
         if not candidates:
             findings.append(
@@ -324,7 +456,12 @@ def workflow_validation_findings(
                     "error" if required else "info",
                     path,
                     (
-                        "No eligible sender and reviewer with Excel, Outlook, and an internal "
+                        "No eligible Windows publisher and reader for the configured shared file. "
+                        "Bind a seeded file and grant each participant the necessary share access."
+                        if shared
+                        else "Shared file bindings require shared-file workflow steps."
+                        if assignment.shared_file is not None
+                        else "No eligible sender and reviewer with Excel, Outlook, and an internal "
                         "route to an IMAPS mailbox."
                         if template.hands_off()
                         else "No eligible author with Excel, Outlook, and an internal mail route."
@@ -333,6 +470,25 @@ def workflow_validation_findings(
             )
         if required is None or not candidates:
             continue
+        if (
+            shared
+            and assignment.shared_file is not None
+            and assignment.shared_file.revision == "published"
+            and any(
+                isinstance(template.steps.get(step), ReadSharedFileStep)
+                for step in required.milestones
+            )
+        ):
+            assert storage_world is not None
+            server = storage_world.share(assignment.shared_file.share).system
+            if not _version_source_exists(scenario, server, start, end):
+                findings.append(
+                    (
+                        "error",
+                        f"{path}.required.milestones",
+                        "An exact shared-file pickup milestone needs server eCAR file collection.",
+                    )
+                )
         author = candidates[0].user
         commitments = authored_commitments(plan, author.username)
         earliest = _estimate_step_finish(
@@ -367,17 +523,21 @@ def workflow_validation_findings(
         )
         if not required.milestones and key not in triggers:
             continue
-        reviewers = {row.user.email.lower(): row.user for row in candidates[0].reviewers}
+        reviewers = {row.user.username: row.user for row in candidates[0].reviewers}
         bounds: list[dict[str, datetime]] = []
         delay = assignment.response_delay_seconds or DEFAULT_RESPONSE_DELAY_SECONDS
         for pessimistic in (False, True):
             by_step: dict[str, datetime] = {}
             for recipient in candidates[0].recipients:
                 address = recipient.email.lower()
-                transport = internal_smtp_delivery_bounds(
-                    mailboxes[author.email.lower()], mailboxes[address]
+                transport = (
+                    (0.0, 0.0)
+                    if shared
+                    else internal_smtp_delivery_bounds(
+                        mailboxes[author.email.lower()], mailboxes[address]
+                    )
                 )
-                reviewer = reviewers.get(address)
+                reviewer = reviewers.get(recipient.username)
                 estimated = _milestone_times(
                     scenario,
                     template,
@@ -428,7 +588,7 @@ def workflow_validation_findings(
                 (
                     when
                     for step, when in lower.items()
-                    if isinstance(template.steps[step], ReceiveDocumentStep)
+                    if isinstance(template.steps[step], (ReceiveDocumentStep, ReadSharedFileStep))
                 ),
                 default=end,
             )
@@ -451,7 +611,7 @@ def workflow_validation_findings(
                     (
                         "error",
                         milestone_path,
-                        "Required workflow milestone cannot complete by its deadline within available work and mail time.",
+                        "Required workflow milestone cannot complete by its deadline within available work and transfer time.",
                     )
                 )
             elif upper[step] >= end or (deadline is not None and upper[step] > deadline):
@@ -459,7 +619,7 @@ def workflow_validation_findings(
                     (
                         "warning",
                         milestone_path,
-                        "Required workflow milestone is feasible but longer work, mail delivery, or recipient delay may miss its deadline.",
+                        "Required workflow milestone is feasible but longer work, transfer, or recipient delay may miss its deadline.",
                     )
                 )
     for username, deadlines in sorted(foreground.items()):

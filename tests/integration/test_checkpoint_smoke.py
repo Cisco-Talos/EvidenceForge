@@ -1291,6 +1291,41 @@ def test_windows_workflow_resumes_exactly_during_edit_and_before_attachment(
 
 
 @pytest.mark.slow
+def test_shared_folder_workflow_resumes_once_between_publish_and_pickup(
+    tmp_path: Path, scenarios_dir: Path
+) -> None:
+    scenario = scenarios_dir / "shared-folder-workflow.yaml"
+    environment = _cli_environment()
+    expected = tmp_path / "ordinary"
+    recovered = tmp_path / "recovered"
+    _run_cli(
+        "generate",
+        str(scenario),
+        "--output",
+        str(expected),
+        "--checkpoint-hours",
+        "1",
+        environment=environment,
+    )
+    _suspend_at_checkpoint(scenario, recovered, after_hour=2, environment=environment)
+    _run_cli(
+        "generate",
+        "--output",
+        str(recovered),
+        "--resume",
+        "--resume-policy",
+        "exact",
+        environment=environment,
+    )
+    truth = json.loads((recovered / "GROUND_TRUTH.json").read_text(encoding="utf-8"))
+    lifecycle = truth["workflow_lifecycle"]
+    row = lifecycle["required"]["shift_handover"]
+    assert row["shared_publication"] == row["shared_pickup"]
+    assert lifecycle["counts"]["shift_handover"]["completed"] == 1
+    assert deterministic_bundle_files(expected) == deterministic_bundle_files(recovered)
+
+
+@pytest.mark.slow
 def test_document_handoff_resumes_while_recipient_is_off_shift(
     tmp_path: Path, scenarios_dir: Path
 ) -> None:

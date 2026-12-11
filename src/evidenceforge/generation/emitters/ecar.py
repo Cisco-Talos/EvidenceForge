@@ -1544,6 +1544,7 @@ class EcarEmitter(HostMultiplexEmitter):
         "parent_image_path",
         "file_path",
         "file_access_mode",
+        "content_version",
         "source_file_path",
         "src_ip",
         "src_port",

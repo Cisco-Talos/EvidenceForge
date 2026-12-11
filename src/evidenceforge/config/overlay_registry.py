@@ -60,7 +60,7 @@ _FAMILIES = (
     _family(
         "activity/workflow_catalog.yaml",
         "deep-mapping",
-        "config-host-activity.md",
+        "workflow-authoring.md",
         "Baseline workflow templates and assignments.",
     ),
     _family(

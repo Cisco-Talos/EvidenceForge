@@ -9,6 +9,7 @@ from zoneinfo import ZoneInfo
 
 from evidenceforge.generation.actions.email import internal_mailbox_ips
 from evidenceforge.generation.workflow_actions import (
+    act_on_workflow_shared_file,
     open_workflow_attachment,
     receive_workflow_document,
     save_workflow_document,
@@ -33,6 +34,8 @@ from evidenceforge.models.workflows import (
     DEFAULT_RESPONSE_DELAY_SECONDS,
     EditDocumentStep,
     OpenDocumentStep,
+    PublishSharedFileStep,
+    ReadSharedFileStep,
     ReceiveDocumentStep,
     SendDocumentStep,
     WorkflowAssignment,
@@ -59,6 +62,7 @@ _DEFERRAL_REASONS = frozenset(
         "waiting_for_recipient",
         "waiting_for_required_work",
         "waiting_for_session",
+        "waiting_for_shared_file_window",
     }
 )
 
@@ -82,7 +86,8 @@ def _choose_recipient(participant: WorkflowParticipant, rng: random.Random) -> s
         4 if groups.intersection(user.groups) or (persona and user.persona == persona) else 1
         for user in candidates
     ]
-    return rng.choices(candidates, weights=weights, k=1)[0].email
+    selected = rng.choices(candidates, weights=weights, k=1)[0]
+    return selected.username if participant.shared_file is not None else selected.email
 
 
 def _occurrence(
@@ -97,6 +102,19 @@ def _occurrence(
 ) -> WorkflowOccurrence:
     seed = engine.scenario.generation_seed
     user = participant.user
+    if participant.shared_file is not None:
+        return WorkflowOccurrence(
+            occurrence_id=occurrence_id,
+            assignment=key,
+            username=user.username,
+            hostname=participant.system.hostname,
+            recipient=_choose_recipient(participant, _random(seed, occurrence_id)),
+            filename=participant.shared_file.path,
+            work_date=work_date,
+            ready_at=start,
+            step=plan.definitions[assignment.template].start,
+            start_by=assignment.required.start_by if assignment.required is not None else None,
+        )
     document_assignment = assignment
     if assignment.attachment_fixture is not None:
         fixture = plan.document_fixtures[assignment.attachment_fixture]
@@ -250,6 +268,76 @@ def _edit_session(
     )
 
 
+def _advance_shared_file_step(
+    engine: GenerationEngine,
+    generator: ActivityGenerator,
+    plan: WorkflowPlan,
+    participant: WorkflowActor,
+    occurrence: WorkflowOccurrence,
+    step: PublishSharedFileStep | ReadSharedFileStep,
+    at: datetime,
+    boundary: datetime,
+    logon_id: str,
+) -> tuple[WorkflowOccurrence, datetime]:
+    assignment = plan.assignments[occurrence.assignment]
+    binding = assignment.shared_file
+    assert binding is not None
+    seed = engine.storage_world.seed_files_by_ref[
+        binding.share.casefold(), binding.file_ref.casefold()
+    ]
+    publish = isinstance(step, PublishSharedFileStep)
+    if not publish and occurrence.shared_publication is None:
+        return occurrence.model_copy(
+            update={"status": "abandoned", "reason": "shared_publication_unavailable"}
+        ), at
+    expected = (
+        occurrence.shared_publication if not publish and binding.revision == "published" else None
+    )
+    result = act_on_workflow_shared_file(
+        generator, participant, seed, at, boundary, logon_id, publish=publish, expected=expected
+    )
+    if result.reason == "waiting_for_shared_file_window":
+        return occurrence.model_copy(update={"ready_at": result.at, "reason": result.reason}), at
+    revision = result.revision
+    success = revision is not None
+    next_step = (step.on_published if publish else step.on_read) if success else step.on_unavailable
+    ready = result.at + _NEXT_TICK
+    updates: dict[str, object] = {
+        "started_at": occurrence.started_at or at,
+        "ready_at": ready,
+        "reason": result.reason,
+        "status": "pending" if next_step else ("completed" if success else "abandoned"),
+        "step": next_step or occurrence.step,
+    }
+    if revision is not None:
+        updates["milestones"] = occurrence.milestones | {occurrence.step: result.at}
+        updates["shared_publication" if publish else "shared_pickup"] = revision
+    template = plan.definitions[assignment.template]
+    if publish and success and isinstance(template.steps.get(next_step or ""), ReadSharedFileStep):
+        assert isinstance(participant, WorkflowParticipant)
+        reader = next(
+            row for row in participant.reviewers if row.user.username == occurrence.recipient
+        )
+        delay = assignment.response_delay_seconds or DEFAULT_RESPONSE_DELAY_SECONDS
+        ready = after_working_delay(
+            engine.scenario,
+            reader.user,
+            ready,
+            engine.end_time,
+            authored_commitments(plan, reader.user.username),
+            _random(engine.scenario.generation_seed, f"{occurrence.occurrence_id}:pickup").uniform(
+                *delay
+            ),
+        )
+        updates.update(
+            username=reader.user.username,
+            hostname=reader.system.hostname,
+            ready_at=ready,
+            reason="waiting_for_recipient",
+        )
+    return occurrence.model_copy(update=updates), result.at + _NEXT_TICK
+
+
 def _advance_step(
     engine: GenerationEngine,
     generator: ActivityGenerator,
@@ -332,6 +420,18 @@ def _advance_step(
                 "reason": "waiting_for_session",
             }
         ), at
+    if isinstance(step, (PublishSharedFileStep, ReadSharedFileStep)):
+        return _advance_shared_file_step(
+            engine,
+            generator,
+            plan,
+            participant,
+            occurrence,
+            step,
+            at,
+            min(until, next_busy, session_end, pass_end),
+            logon_id,
+        )
     if isinstance(step, (EditDocumentStep, OpenDocumentStep)):
         opened = _edit_session(generator, participant, occurrence, logon_id, at)
         if opened is not None and opened.ready_at > at:
@@ -583,7 +683,8 @@ def generate_workflow_hour(
             assignment,
             registry,
             mailboxes,
-            handoff=plan.definitions[assignment.template].hands_off(),
+            template=plan.definitions[assignment.template],
+            storage_world=engine.storage_world,
         )
         for participant in participants:
             by_assignment[key, participant.user.username] = participant
@@ -644,7 +745,10 @@ def generate_workflow_hour(
         row = min(ready, key=lambda item: _foreground_priority(plan, item, engine.end_time))
         participant = by_assignment.get((row.assignment, username))
         authored_times: tuple[datetime, ...] = ()
-        if interleave_authored and row.assignment in engine.scenario.story_workflows:
+        template = plan.definitions[plan.assignments[row.assignment].template]
+        if interleave_authored and (
+            row.assignment in engine.scenario.story_workflows or template.uses_shared_file()
+        ):
             engine._execute_authored_events_for_hour(
                 current_hour, through=now, include_workflow_follow_ons=False
             )
