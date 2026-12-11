@@ -55,7 +55,7 @@ decisions must remain explicit.
 
 ## Load only what the task needs
 
-Never load every scenario reference by default. Read these direct references conditionally:
+Load scenario references only as needed.
 
 - `/eforge:references:scenario-core` — before creating, revising, or repairing authored YAML.
 - `/eforge:references:scenario-pack-consumption` — for the context checkpoint or pack consumption.
