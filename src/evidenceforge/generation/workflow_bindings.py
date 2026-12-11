@@ -5,7 +5,7 @@ from __future__ import annotations
 from collections import defaultdict
 from dataclasses import dataclass
 from datetime import datetime, timedelta
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Literal
 
 from evidenceforge.events.collection_policy import CollectionCapability
 from evidenceforge.generation.actions.email import (
@@ -20,6 +20,7 @@ from evidenceforge.generation.source_deployment_compiler import (
 )
 from evidenceforge.generation.storage_world import StorageWorldModel
 from evidenceforge.generation.workflow_calendar import (
+    FOREGROUND_TICK,
     after_working_delay,
     authored_commitments,
     work_interval,
@@ -47,9 +48,13 @@ from evidenceforge.models.workflows import (
 from evidenceforge.utils.time import ensure_utc, parse_duration, resolve_time_window
 
 if TYPE_CHECKING:
+    from collections.abc import Iterable
+
+    from evidenceforge.events.collection_policy import CollectionWindow
     from evidenceforge.generation.deployment_registry import DeploymentContentRegistry
     from evidenceforge.generation.storage_world import CompiledStorageFile
     from evidenceforge.models.scenario import Scenario, System, User, WorkflowMilestoneAnchor
+    from evidenceforge.models.workflows import WorkflowRequirement
 
 
 @dataclass(frozen=True, slots=True)
@@ -244,28 +249,140 @@ def _shared_file_participants(
     return result
 
 
-def _version_source_exists(
-    scenario: Scenario, hostname: str, start: datetime, end: datetime
-) -> bool:
-    """Check that the file server can deliver its version-bearing file observations."""
+def _version_collection_windows(scenario: Scenario, hostname: str) -> tuple[CollectionWindow, ...]:
+    """Get the effective collection intervals for version-bearing file evidence."""
     try:
         deployment = compile_scenario_source_deployment(scenario).deployment
     except SourceDeploymentCompilationError:
-        return False
-    return any(
-        source.identity.hostname.casefold() == hostname.casefold()
-        and source.policy.enabled
-        and source.policy.missingness_for("ecar") < 1
-        and source.policy.capabilities.covers(
-            CollectionCapability.FILE | CollectionCapability.DESTINATION_ENDPOINT
-        )
-        and any(
-            (window.end is None or start < window.end)
-            and (window.start is None or window.start < end)
-            for window in source.policy.windows
-        )
+        # Source deployment validation also reports malformed collection policies.
+        return ()
+    windows = (
+        window
         for source in deployment.iter_format("ecar")
+        if (
+            source.identity.hostname.casefold() == hostname.casefold()
+            and source.policy.enabled
+            and source.policy.missingness_for("ecar") < 1
+            and source.policy.capabilities.covers(
+                CollectionCapability.FILE | CollectionCapability.DESTINATION_ENDPOINT
+            )
+        )
+        for window in source.policy.windows
     )
+    return tuple(sorted(windows, key=lambda window: (window.start is not None, window.start)))
+
+
+def _work_windows(
+    scenario: Scenario,
+    user: User,
+    plan: WorkflowPlan,
+    start: datetime,
+    end: datetime,
+) -> Iterable[tuple[datetime, datetime]]:
+    """Yield the actor's possible work intervals inside an evidence window."""
+    commitments = authored_commitments(plan, user.username)
+    while start < end:
+        available, boundary = work_interval(scenario, user, start, end, commitments)
+        if available:
+            yield start, boundary
+        start = boundary
+
+
+def _collection_coverage(
+    windows: tuple[CollectionWindow, ...], work: Iterable[tuple[datetime, datetime]]
+) -> Literal["none", "partial", "full"]:
+    """Compare the union of collection intervals to the possible work intervals."""
+    if not windows:
+        return "none"
+    overlaps = False
+    complete = True
+    for start, end in work:
+        covered_until = start
+        for window in windows:
+            window_start = max(start, window.start or start)
+            window_end = min(end, window.end or end)
+            if window_start >= window_end:
+                continue
+            overlaps = True
+            if window_start > covered_until:
+                complete = False
+            covered_until = max(covered_until, window_end)
+            if covered_until == end:
+                break
+        if covered_until < end:
+            complete = False
+    if not overlaps:
+        return "none"
+    return "full" if complete else "partial"
+
+
+def _shared_evidence_findings(
+    scenario: Scenario,
+    plan: WorkflowPlan,
+    path: str,
+    template: WorkflowTemplate,
+    required: WorkflowRequirement,
+    author: User,
+    readers: list[tuple[User, dict[str, datetime]]],
+    lower: dict[str, datetime],
+    windows: tuple[CollectionWindow, ...],
+    start: datetime,
+    end: datetime,
+) -> Iterable[tuple[str, str, str]]:
+    """Check the evidence for publication and for each required exact pickup."""
+    # Allow an SMB action started on time to finish in its collection pass.
+    # Pickup can be deferred by runtime contention up to its required deadline.
+    start_pass_end = workflow_pass_start(
+        start, min(end, ensure_utc(required.start_by))
+    ) + timedelta(hours=1)
+    for pickup, deadline in required.milestones.items():
+        if not isinstance(template.steps.get(pickup), ReadSharedFileStep):
+            continue
+        pickup_end = end
+        if deadline is not None and (deadline := ensure_utc(deadline)) < end:
+            pickup_end = deadline + FOREGROUND_TICK
+        if lower.get(pickup, end) >= pickup_end:
+            continue  # The ordinary milestone check reports an infeasible pickup.
+        publication_work: list[tuple[datetime, datetime]] = []
+        for step, definition in template.steps.items():
+            if (
+                not isinstance(definition, PublishSharedFileStep)
+                or definition.on_published != pickup
+            ):
+                continue
+            publication_end = (
+                min(pickup_end, start_pass_end) if step == template.start else pickup_end
+            )
+            publish_by = required.milestones.get(step)
+            if publish_by is not None and (publish_by := ensure_utc(publish_by)) < publication_end:
+                publication_end = publish_by + FOREGROUND_TICK
+            publication_work.extend(
+                _work_windows(scenario, author, plan, lower.get(step, end), publication_end)
+            )
+        pickup_work = (
+            window
+            for reader, estimates in readers
+            for window in _work_windows(
+                scenario, reader, plan, estimates.get(pickup, end), pickup_end
+            )
+        )
+        milestone_path = f"{path}.required.milestones.{pickup}"
+        for stage, work in (("publication", publication_work), ("pickup", pickup_work)):
+            coverage = _collection_coverage(windows, work)
+            if coverage == "none":
+                yield (
+                    "error",
+                    milestone_path,
+                    f"An exact shared-file pickup milestone needs server eCAR file collection "
+                    f"during its {stage} window. The configured collection cannot observe that step.",
+                )
+            elif coverage == "partial":
+                yield (
+                    "warning",
+                    milestone_path,
+                    f"Server eCAR file collection only partially covers the {stage} window "
+                    "for this exact shared-file pickup milestone.",
+                )
 
 
 def _estimate_step_finish(
@@ -470,25 +587,6 @@ def workflow_validation_findings(
             )
         if required is None or not candidates:
             continue
-        if (
-            shared
-            and assignment.shared_file is not None
-            and assignment.shared_file.revision == "published"
-            and any(
-                isinstance(template.steps.get(step), ReadSharedFileStep)
-                for step in required.milestones
-            )
-        ):
-            assert storage_world is not None
-            server = storage_world.share(assignment.shared_file.share).system
-            if not _version_source_exists(scenario, server, start, end):
-                findings.append(
-                    (
-                        "error",
-                        f"{path}.required.milestones",
-                        "An exact shared-file pickup milestone needs server eCAR file collection.",
-                    )
-                )
         author = candidates[0].user
         commitments = authored_commitments(plan, author.username)
         earliest = _estimate_step_finish(
@@ -524,6 +622,7 @@ def workflow_validation_findings(
         if not required.milestones and key not in triggers:
             continue
         reviewers = {row.user.username: row.user for row in candidates[0].reviewers}
+        reader_estimates: list[tuple[User, dict[str, datetime]]] = []
         bounds: list[dict[str, datetime]] = []
         delay = assignment.response_delay_seconds or DEFAULT_RESPONSE_DELAY_SECONDS
         for pessimistic in (False, True):
@@ -553,11 +652,39 @@ def workflow_validation_findings(
                     if reviewer is not None
                     else None,
                 )
+                if shared and not pessimistic and reviewer is not None:
+                    reader_estimates.append((reviewer, estimated))
                 choose = max if pessimistic else min
                 for step, when in estimated.items():
                     by_step[step] = choose(by_step.get(step, when), when)
             bounds.append(by_step)
         lower, upper = bounds
+        if (
+            shared
+            and assignment.shared_file is not None
+            and assignment.shared_file.revision == "published"
+            and any(
+                isinstance(template.steps.get(step), ReadSharedFileStep)
+                for step in required.milestones
+            )
+        ):
+            assert storage_world is not None
+            server = storage_world.share(assignment.shared_file.share).system
+            findings.extend(
+                _shared_evidence_findings(
+                    scenario,
+                    plan,
+                    path,
+                    template,
+                    required,
+                    author,
+                    reader_estimates,
+                    lower,
+                    _version_collection_windows(scenario, server),
+                    start,
+                    end,
+                )
+            )
         for follow_path, anchor in triggers.get(key, []):
             first_open = lower.get(anchor.milestone, end)
             conditional = anchor.on_missing == "skip"

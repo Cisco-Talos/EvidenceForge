@@ -339,6 +339,65 @@ def test_required_shared_folder_workflow_checks_eligibility(tmp_path: Path, miss
     )
 
 
+@pytest.mark.parametrize(
+    ("publish_collection_end", "pickup_collection_start", "expected"),
+    [
+        ("17:00:00", "08:29:00", {}),
+        ("16:30:00", "08:29:00", {"publication": "error"}),
+        ("17:00:00", "09:10:00", {"pickup": "error"}),
+        ("16:10:00", "09:10:00", {"publication": "error", "pickup": "error"}),
+        ("16:32:00", "08:45:00", {"publication": "warning", "pickup": "warning"}),
+    ],
+)
+def test_exact_shared_folder_pickup_checks_both_collection_windows(
+    tmp_path: Path,
+    publish_collection_end: str,
+    pickup_collection_start: str,
+    expected: dict[str, str],
+) -> None:
+    data = yaml.safe_load(_SHARED_FOLDER.read_text(encoding="utf-8"))
+    data["environment"]["observation_overrides"] = [
+        {
+            "source_instance": "ecar:fs-01",
+            "windows": [
+                {"start": "2024-01-15T16:00:00Z", "end": f"2024-01-15T{publish_collection_end}Z"},
+                {"start": f"2024-01-16T{pickup_collection_start}Z", "end": "2024-01-16T10:00:00Z"},
+            ],
+        }
+    ]
+    compiled = compile_scenario(_write(tmp_path / "scenario.yaml", data))
+    with effective_config_scope(compiled.effective_config):
+        issues = ScenarioValidator(compiled.scenario).validate()
+    assert {
+        stage: issue.severity
+        for issue in issues
+        if issue.field_path.endswith("shift_handover.required.milestones.pickup")
+        and "server ecar" in issue.message.casefold()
+        for stage in ("publication", "pickup")
+        if f"{stage} window" in issue.message
+    } == expected
+
+
+@pytest.mark.parametrize("gap_end", ["08:45:00", "08:46:00"])
+def test_adjacent_collection_windows_cover_exact_pickup(tmp_path: Path, gap_end: str) -> None:
+    data = yaml.safe_load(_SHARED_FOLDER.read_text(encoding="utf-8"))
+    data["environment"]["observation_overrides"] = [
+        {
+            "source_instance": "ecar:fs-01",
+            "windows": [
+                {"start": "2024-01-15T16:00:00Z", "end": "2024-01-15T17:00:00Z"},
+                {"start": "2024-01-16T08:20:00Z", "end": "2024-01-16T08:45:00Z"},
+                {"start": f"2024-01-16T{gap_end}Z", "end": "2024-01-16T10:00:00Z"},
+            ],
+        }
+    ]
+    compiled = compile_scenario(_write(tmp_path / "scenario.yaml", data))
+    with effective_config_scope(compiled.effective_config):
+        issues = ScenarioValidator(compiled.scenario).validate()
+    coverage = [issue.severity for issue in issues if "covers the pickup window" in issue.message]
+    assert coverage == (["warning"] if gap_end == "08:46:00" else [])
+
+
 def test_shared_folder_template_can_run_with_another_stock_profile(tmp_path: Path) -> None:
     data = yaml.safe_load(_SHARED_FOLDER.read_text(encoding="utf-8"))
     data["baseline_activity"]["workflows"]["profile"] = "builtin:office_background"

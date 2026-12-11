@@ -64,6 +64,8 @@ assignment if the scenario selects another profile. To require a particular vers
 set `shared_file.revision: published` and declare the `pickup` milestone with a
 deadline when the story needs one. Enable server eCAR file collection for a required
 exact pickup. The matching file object and version are visible there.
+Validation checks collection during both the publication and pickup windows.
+It reports an error for an uncovered window or a warning for partial coverage.
 
 ## Validate the consuming scenario
 

@@ -34,3 +34,20 @@ with an uninterrupted run.
 
 The focused suite passed 289 tests. Both revision policy runs and the exact recovery test passed
 in the slow tier. The wheel contains the stock template, selectable profile, and shared reference.
+
+## Collection window acceptance
+
+The first acceptance review found that a server eCAR window could end before publication and
+still pass validation. The exact pickup on that run completed in the workflow lifecycle, while
+the learner bundle contained neither version-bearing file operation.
+
+Required exact pickups now check the publication and pickup windows separately. The validator
+uses the actors' work calendars, the earliest pickup from the configured working delay, and
+the successful milestone deadlines. A collection pass bounds how late a first publication can
+finish after an on-time start. It reports an error for a guaranteed collection miss and a
+warning for partial overlap. Adjacent collection intervals can cover a window together.
+
+The original reproduction now fails with two errors. A partial-coverage scenario passes
+validation with two warnings. Full coverage, phase-specific misses, and gaps between collection
+intervals are covered by the regression tests. Workflow completion continues to use the
+generic evaluator.

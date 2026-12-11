@@ -1395,6 +1395,9 @@ and revision returned by the committed update. A changed or unavailable file
 leaves the pickup milestone unmet. `response_delay_seconds` counts the
 reader's working time after publication. A required exact pickup milestone
 needs server eCAR file collection to expose the file object and revision.
+Validation checks the possible publication and pickup windows separately. A
+window with no eligible collection is an error. Collection that covers part
+of either window produces a warning.
 
 Select the stock routine assignment and bind it to a modeled share:
 
