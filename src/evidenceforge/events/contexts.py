@@ -1064,16 +1064,25 @@ class ProxyContext:
     proxy_fqdn: str = ""  # FQDN of proxy system for routing
     proxy_action: str = ""  # forward, tunnel, tunnel-setup, ssl-inspect, deny, auth-required
     transaction: ProxyTransactionPlan | None = None
-    tunnel_id: str = ""
+    # The allocated transport supplies this observation after request identity is fixed.
+    tunnel_id: str = field(default="", compare=False)
 
     def bind_transport(self, network: NetworkTransactionPlan | None, at: datetime) -> ProxyContext:
         """Bind an inspected request to the physical client connection before projection."""
-        if self.method == "CONNECT" or not (
+        if self.method == "CONNECT":
+            return self
+        if not (
             self.url.lower().startswith("https://")
             or network is not None
             and network.dst_port == 443
         ):
-            return self
+            # The request carries a provisional setup outcome for planning. Direct
+            # forwarding never attempted a tunnel, so it has no observed setup status.
+            return (
+                replace(self, tunnel_status_code=None)
+                if self.tunnel_status_code is not None
+                else self
+            )
         identity = network.zeek_uid if network else ""
         if not identity:
             port = network.src_port if network else 0

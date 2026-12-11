@@ -1,7 +1,7 @@
 schema_version: '1.0'
-current_revision: 654
+current_revision: 655
 history_start_revision: 1
-behavior_surface_sha256: 5a39dd8dbb9dc9f0f7d0f6c5359759ef2f874600434e45d942c2adf69781f852
+behavior_surface_sha256: cce6ec5b4bcefced31abac2f80e6ef9cf58c0028793c54c6062fd45fc2854082
 changes:
 - revision: 1
   id: initial-generation-behavior-contract
@@ -7484,3 +7484,12 @@ changes:
   - ground-truth-source-expectations
   formats: []
   summary: Record proxy setup and request identities and timing, and retain network consequences through their transaction or lifecycle rather than a borrowed browser process.
+- revision: 655
+  id: preserve-pre-receipt-proxy-transport-identity
+  impact: localized
+  domains:
+  - network-connection-identity
+  - ground-truth-source-expectations
+  formats:
+  - windows_event_security
+  summary: Bind observed proxy setup metadata after planning to preserve the original network occurrence identity and its source-native Windows observations.

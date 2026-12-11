@@ -16,6 +16,8 @@ from evidenceforge.events.base import OccurrenceBuilder
 from evidenceforge.events.contexts import HttpContext, NetworkTransactionDraft, ProxyContext
 from evidenceforge.events.dispatcher import EventDispatcher
 from evidenceforge.events.lifecycle import ActionLifecycleContext
+from evidenceforge.generation.actions.network_connection import NetworkConnectionRequest
+from evidenceforge.generation.actions.network_identity import _trusted_network_request_stable_id
 from evidenceforge.generation.actions.proxy_phase_planner import ProxyPhasePlanner
 from evidenceforge.generation.actions.proxy_transaction import (
     ProxyTransactionActionBundle,
@@ -29,6 +31,7 @@ from evidenceforge.generation.activity.proxy_phase_profiles import proxy_resolve
 from evidenceforge.generation.state_manager import StateManager
 from evidenceforge.generation.timing import TimingRuntime, TimingScope
 from evidenceforge.models.scenario import System
+from evidenceforge.utils.rng import generation_seed_scope
 from tests.network_factories import network_plan
 
 _BASE_TIME = datetime(2024, 1, 15, 10, 0, tzinfo=UTC)
@@ -381,6 +384,34 @@ def test_proxy_context_separates_body_sizes_from_transfer_totals() -> None:
     assert context.response_body_bytes == 16_384
     assert context.cs_bytes > context.request_body_bytes
     assert context.sc_bytes > context.response_body_bytes
+    assert context.tunnel_status_code == context.status_code
+    assert context.bind_transport(None, _BASE_TIME).tunnel_status_code is None
+
+
+@pytest.mark.parametrize(
+    ("method", "url", "original_id"),
+    [
+        ("GET", "http://example.org/calendar", "78810b19-5e96-428a-b9b5-193fe8bd3901"),
+        ("GET", "https://example.org/calendar", "befdc1a3-89b8-43ee-8dd8-1cf3b01570a1"),
+        ("CONNECT", "example.org:443", "31388e48-6977-40ca-a200-aac4673aaf93"),
+    ],
+)
+def test_proxy_receipt_preserves_physical_transport_identity(
+    method: str, url: str, original_id: str
+) -> None:
+    """The native transport keeps its pre-receipt ID before and after tunnel allocation."""
+    proxy = ProxyContext(
+        client_ip="10.0.1.10", method=method, url=url, host="example.org", tunnel_status_code=200
+    )
+    request = NetworkConnectionRequest(
+        src_ip=proxy.client_ip, dst_ip="10.0.3.10", time=_BASE_TIME, dst_port=3128, proxy=proxy
+    )
+    with generation_seed_scope(42):
+        for candidate in (request, replace(request, proxy=replace(proxy, tunnel_id="PT-observed"))):
+            assert candidate.stable_id == f"network-connection-{original_id}"
+            assert _trusted_network_request_stable_id(candidate, NetworkConnectionRequest) == (
+                candidate.stable_id
+            )
 
 
 def test_output_window_admits_transport_but_suppresses_late_proxy_request() -> None:
