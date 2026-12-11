@@ -329,7 +329,7 @@ test("small environments open at host detail and larger ones at the subnet overv
   expect(opened.zones[0].groupLabels.map(({ text }) => text)).toEqual(["DOMAIN CONTROLLER  1", "SERVER  1", "WORKSTATIONS  6"]);
   const overview = layoutNetworkDiagram(graph, LAYERS, { viewport: { width: 720, height: 320 } });
   expect(overview.detail).toBe("overview");
-  expect(overview.zones.find(({ zone }) => zone.id === "segment:office")!.summary).toEqual([{ category: "workstation", count: 32 }]);
+  expect(overview.zones.find(({ zone }) => zone.id === "segment:office")!.summary).toMatchObject([{ category: "workstation", count: 32 }]);
   const chosen = layoutNetworkDiagram(graph, LAYERS, { viewport: { width: 720, height: 320 }, zoneDetail: { "segment:office": "hosts" } });
   expect(chosen.zones.find(({ zone }) => zone.id === "segment:office")!.hostCards).toHaveLength(32);
 });
@@ -360,7 +360,7 @@ test("public addresses are marked per host, and summarized subnets name those ho
   };
   const scene = layoutNetworkDiagram(servers, LAYERS, { viewport: WIDE, zoneDetail: { "segment:servers": "overview" } });
   const [zone] = scene.zones;
-  expect(zone.summary).toEqual([{ category: "server", count: 9 }]);
+  expect(zone.summary).toMatchObject([{ category: "server", count: 9 }]);
   expect(zone.publicHosts.map(({ hostname }) => hostname)).toEqual(["SRV-3"]);
   const { container } = render(<NetworkDiagram graph={servers} />);
   // Nine hosts fit, so the subnet opens at host detail; only the reachable host is marked.
@@ -1057,4 +1057,105 @@ test.each([
     for (const target of [...zones, ...devices, ...scene.sites.filter(({ collapsed }) => collapsed)]) expect(overlaps(area, target)).toBe(false);
     if (crossSite.has(label.key.split(":").slice(0, 2).join(":"))) for (const site of scene.sites) expect(overlaps(area, site)).toBe(false);
   }
+});
+
+/** Distribution network with a mix of carrier circuits and tunnels declared out of order. */
+function distributionNetwork(): TopologyGraph {
+  const routing: NonNullable<TopologyGraph["routing"]> = {
+    devices: { border: { kind: "firewall" }, distribution: { kind: "router" } },
+    links: {
+      uplink: { internet: true, interfaces: { border: { name: "provider", ip: "203.0.113.2" } } },
+      backbone: { segment: "backbone", interfaces: { distribution: { name: "in", ip: "10.0.0.2" }, border: { name: "out", ip: "10.0.0.1" } } },
+      public: { segment: "public", interfaces: { border: { name: "public", ip: "10.1.0.1" } } },
+      compute: { segment: "compute", interfaces: { distribution: { name: "compute", ip: "10.2.0.1" } } },
+    },
+  };
+  const segments = [segment("backbone", "10.0.0.0/30"), segment("public", "10.1.0.0/24"), segment("compute", "10.2.0.0/24")];
+  for (const n of [10, 2, 7, 4, 5]) {
+    const peer = `depot-${n}`;
+    routing.devices[peer] = { kind: "router" };
+    const circuit = `circuit-${n}`;
+    segments.push(segment(circuit, `10.3.${n}.0/30`));
+    routing.links[circuit] = { kind: n % 2 ? "wan" : "vpn", segment: circuit,
+      interfaces: { [peer]: { name: "carrier", ip: `10.3.${n}.2` }, border: { name: `carrier-${n}`, ip: `10.3.${n}.1` } } };
+    for (const [index, role] of ["staff", "ops"].entries()) {
+      const name = `branch_${role}_${n}`;
+      segments.push(segment(name, `10.${n}.${index + 10}.0/24`));
+      routing.links[name] = { segment: name, interfaces: { [peer]: { name: role, ip: `10.${n}.${index + 10}.1` } } };
+    }
+  }
+  return { segments, routing, hosts: [], devices: [], findings: [] };
+}
+
+test.each([WIDE, { width: 520, height: 900 }])("peer circuits keep distinct tracks and endpoint labels at $width px", (viewport) => {
+  const topology = distributionNetwork();
+  const scene = layoutNetworkDiagram(topology, LAYERS, { viewport, siteChoices: { "router:depot-4": true } });
+  const [hub, ...peers] = scene.sites;
+  expect(peers.map(({ label }) => label)).toEqual(["depot-2", "depot-4", "depot-5", "depot-7", "depot-10"]);
+  expect(new Set(peers.map(({ x }) => x)).size).toBe(1);
+  expect(peers[1].collapsed).toBe(false);
+  if (viewport === WIDE) expect(peers[0].x).toBeGreaterThan(hub.x + hub.width);
+  else expect(peers[0].y).toBeGreaterThan(hub.y + hub.height);
+
+  const border = scene.equipment.find(({ equipment }) => equipment.name === "border")!;
+  const core = scene.equipment.find(({ equipment }) => equipment.name === "distribution")!;
+  const spine = scene.wires.find(({ entities }) => entities.includes("link:backbone"))!;
+  expect(pathPoints(spine.path)).toEqual([[border.x, border.y + 24], [core.x, core.y - 24]]);
+  const ports = new Set<number>();
+  const tracks = new Set<number>();
+  for (const peer of peers) {
+    const circuit = "link:circuit-" + peer.label.split("-")[1];
+    const wire = scene.wires.find(({ key }) => key === circuit)!;
+    const points = pathPoints(wire.path);
+    ports.add(points[0][1]);
+    const vertical = points.find(([x, y], i) => i > 0 && points[i - 1][0] === x && points[i - 1][1] !== y)!;
+    tracks.add(vertical[0]);
+    const [endX, endY] = points[points.length - 1];
+    expect(endY).toBeGreaterThan(peer.y);
+    expect(endY).toBeLessThan(peer.y + peer.height);
+    if (peer.collapsed) expect(endX).toBe(viewport === WIDE ? peer.x : peer.x + peer.width);
+    const label = scene.labels.find(({ key }) => key === circuit + ":name")!;
+    expect(label.y).toBeCloseTo(endY - 7);
+    for (const [i, [x, y]] of points.entries()) {
+      if (!i) continue;
+      const [px, py] = points[i - 1];
+      for (const box of [...scene.zones, ...scene.equipment.map((g) => ({ x: g.x - 24, y: g.y - 24, width: 48, height: 48 }))]) {
+        expect(Math.min(x, px) < box.x + box.width && Math.max(x, px) > box.x &&
+          Math.min(y, py) < box.y + box.height && Math.max(y, py) > box.y).toBe(false);
+      }
+    }
+  }
+  expect(ports.size).toBe(peers.length);
+  expect(tracks.size).toBe(peers.length);
+});
+
+test("a branch-to-branch circuit retains both endpoints when other branches form a peer group", () => {
+  const topology = distributionNetwork();
+  topology.routing!.links.interconnect = { kind: "wan", interfaces: {
+    "depot-7": { name: "west", ip: "10.99.0.1" }, "depot-10": { name: "east", ip: "10.99.0.2" },
+  } };
+  const scene = layoutNetworkDiagram(topology, LAYERS, { viewport: WIDE });
+  const wire = scene.wires.find(({ key }) => key === "link:interconnect")!;
+  expect(wire.entities).toEqual(["router:depot-7", "router:depot-10", "link:interconnect"]);
+  const points = pathPoints(wire.path);
+  const ends = [points[0], points[points.length - 1]];
+  for (const id of wire.entities.slice(0, 2)) {
+    const site = scene.sites.find((s) => s.id === id)!;
+    expect(ends.some(([x, y]) => x >= site.x && x <= site.x + site.width && y >= site.y && y <= site.y + site.height)).toBe(true);
+  }
+});
+
+test("a diverse subnet wraps its category counts and leaves room for OS and published addresses", () => {
+  const roles = ["domain_controller", "database", "web_server", "mail_server", "file_server", "app_server", "log_server", "workstation"];
+  const hosts = roles.map((role, i) => host("H" + i, `10.10.0.${i + 1}`, ["dense"], { roles: [role],
+    public_address: i === 0 ? "203.0.113.1" : undefined }));
+  const scene = layoutNetworkDiagram({ segments: [segment("dense", "10.10.0.0/24")], hosts, devices: [], findings: [] },
+    LAYERS, { viewport: WIDE, zoneDetail: { "segment:dense": "overview" } });
+  const [zone] = scene.zones;
+  expect(zone.summary).toHaveLength(roles.length);
+  expect(new Set(zone.summary.map(({ y }) => y)).size).toBeGreaterThan(1);
+  for (const item of zone.summary) expect(item.x + 19 + textWidth(item.text, 13)).toBeLessThanOrEqual(zone.width - 12);
+  expect(zone.osLines[0].y).toBeGreaterThan(zone.summary.at(-1)!.y + 12);
+  expect(zone.publicY).toBeGreaterThan(zone.osLines.at(-1)!.y);
+  expect(zone.toggleY).toBeGreaterThan(zone.publicY + 20);
 });
