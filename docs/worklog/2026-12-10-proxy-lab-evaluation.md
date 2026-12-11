@@ -1,0 +1,148 @@
+# Studio proxy lab evaluation
+
+The latest drafts of Lab 1.2 Echo Anomaly and Lab 1.3 Quantum Drift each failed the
+95% ground-truth agreement gate. Lab 1.1 Quantum Entanglement supplied a passing comparison.
+All three Studio runs have a captured resolved scenario. The replays use those inputs,
+including their original seeds, output target, warmup, time windows and 24-hour checkpoint cadence.
+
+## Original evidence
+
+| Lab | Studio generation | Studio overall | Studio ground-truth agreement | Original decision |
+| --- | --- | ---: | ---: | --- |
+| 1.1 | `20261208-142212-1618334b` | 99.11237245837768 | 100 | Pass |
+| 1.2 | `20261209-221524-1af23aed` | 89.04530674173415 | 85.22653370867073 | Fail |
+| 1.3 | `20261210-173014-9230e939` | 90.24843579354157 | 86.58303268111553 | Fail |
+
+Independent counts by client, destination, method, path, status and multiplicity accounted for
+all 363 campaign and 192 red-herring HTTP requests in Lab 1.2 and all 44 campaign and eight
+red-herring requests in Lab 1.3. The drafts and Halcyon Trust pack expressed the intended traffic.
+Ground-truth agreement was the only failed gate in either Studio report. Lab 1.2 reported
+463 missing or duplicate observations and two HTTP status disagreements. Lab 1.3 reported
+112 missing or duplicate observations and 17 HTTP status disagreements.
+
+## Root causes and ownership
+
+| Issue | Owner | Correction |
+| --- | --- | --- |
+| Invented plaintext CONNECTs, missing setups across clock seconds, simultaneous or reused tunnels | Generator ground truth and evaluator | Share the physical tunnel identity and phase timestamps. Reconcile one setup per tunnel and one row per visible request, with the precision and fields of the selected target. |
+| Unrelated browsing inherited an authored status through a shared process | Generator ground truth and evaluator | Retain process ownership while giving each independent transaction its own intent and outcome. Reconcile the authored destination, request and status against the corresponding transaction or beacon sequence entry. |
+| Organic anomaly scoring | Evaluator | Sample assessable background records, attribute proxy decisions and users, report per-source counts, and compare with independent controls for the noise setting and source mix. |
+| Diurnal pattern | Evaluator | Attribute interactive sessions, shell commands and browser navigation to modeled users. Count active minutes in local time and expose source, hour and off-shift contributions. |
+| Perfect scores with zero observations | Evaluator | Report diversity, burstiness and rate plausibility as unmeasured when there are too few observations for the check. |
+| Inflated background-to-campaign ratio | Evaluator | Compare distinct bound records within campaign source/format pairs. Count red herrings separately and disclose uncertain historical ownership. |
+| Missing investigative pivots in proxy-only logs | Evaluator | Read client, authenticated principal and destination from bound proxy evidence. Resolve qualified users against the scenario's account namespace. |
+| Tunnel IDs reconstructed with the default seed during evaluation | Evaluator | Reproduce physical observations under the captured scenario seed after reconstructing the authored intents. This applies to historical and current receipts. |
+
+Generation behavior revision 654 records the new receipt semantics. The transaction and
+attribution changes are in `80986c3f`. Historical receipts remain readable. The same input
+validator, authored scenarios and organization pack are used for all three comparisons.
+
+An initial Lab 1.3 replay exposed a generator regression in revision 654. Its proxy and web logs
+matched, but 111 Windows Security XML files differed. A derived tunnel field had changed the
+network request digest before the tunnel was allocated. Plaintext requests also lost their
+provisional status too early. Both changed Windows Filtering Platform thread IDs and timestamp
+offsets. Revision 655 (`69b9e04e`) excludes the derived field from request identity and clears
+the provisional status when it records a plaintext observation. Three fixed-seed requests
+reproduced the original IDs with both the public and planner encoders.
+
+## Calibration and regression coverage
+
+The baseline-only fixture in `tests/fixtures/eval/anomaly-reference-office.yaml` covers four
+office users, an explicit proxy, an intranet and Windows Security auditing. Each reference run
+has one hour of warmup and eight hours of collection. Seeds 11, 29 and 47 establish source
+intervals independently at each of the four suspicious-noise settings. Seed 71 checks the
+intervals on held-out data. The evaluator weights available intervals by the observed source
+mix and reports the raw sample when a reference lacks support. These are synthetic office
+controls. No records from the three acceptance labs enter the reference.
+
+All 16 full control replays reproduced their stored detections and sample sizes. At every noise
+setting the held-out proxy rate, Windows Security rate and combined rate fell within the
+corresponding reference interval. Web-access controls had no organic detections, which leaves
+that source without a numeric reference. The built Python wheel contained the verified counts.
+Commit `0d78725c` contains the evaluator metrics and reference data.
+Commit `80948247` adds the three lowest-scoring users, their local peak hours, off-shift
+minutes and contributing sources to the measure text displayed in the Studio scorecard.
+The full report preserves ten user breakdowns. Lab 1.1's report matched after this change,
+apart from the evaluation timestamp and runtime diagnostics.
+
+The exhaustive calibration fixture is reproducible with
+`uv run pytest -m soak --no-cov tests/integration/test_anomaly_reference.py`.
+Transaction regressions cover plaintext GET/POST, refused setup, phase-specific clocks, same-second
+collisions, reuse across time, repeated requests, unrelated browser traffic, and corrupted
+client, tunnel, cardinality and status evidence.
+
+A separate half-hour office replay used seed 11, one warmup hour and the pre-fix generator
+from `4357326d`. Its six student-facing files matched revision 655 byte for byte (3,845,965
+bytes), including 2,310 Windows Filtering Platform events. Four proxy records covered the
+two plaintext requests and the inspected request with its CONNECT setup. This case also caught
+an evaluator bug concealed by the three Studio labs' common seed of 42. The seed-11 tunnel
+was initially rejected despite matching the log. After the evaluator correction, the original
+and new office bundles each passed all three ground-truth checks. Commit `c442eb1c` covers
+this correction. The automated tests exercise four seed/export combinations and still reject
+missing, duplicated and misattributed evidence.
+The same office input also produced six byte-identical files with the Splunk export
+(4,550,653 bytes) and six with SOF-ELK (2,970,577 bytes). The historical and new receipts
+passed all three ground-truth checks for each export.
+
+For a historical Lab 1.3 receipt, changing the parsed intranet health response from 304 to 500
+in memory added exactly one native factual disagreement. Its original 304 passed the comparison
+with its own occurrence. The mutation left the stored bundle intact.
+
+The 20-record retail regression corpus has one account with five attributable activities,
+zero users with 30 active minutes and no verified campaign record bindings. Its ten eligible
+background observations contain three rare shell commands and one rare Windows process.
+The shell, syslog and Zeek mix has no anomaly reference. These facts remove four unsupported
+scores from the reviewed snapshot. The remaining 11/11 timing checks give timing 100 and the
+original three measured plausibility components give 52.49216915020543. Their weighted overall
+score is 64.21947085897993. Source counts and acceptance criteria are identical to the prior
+snapshot.
+
+## Re-evaluation of original Studio bundles
+
+The corrected evaluator passed the original Lab 1.2 bundle at 81.83674016157482 overall,
+with 1,241/1,241 correct ground-truth checks. It passed the original Lab 1.3 bundle at
+93.28546901136187, with 549/549 correct. Four historical HTTP intents in Lab 1.2 and five
+in Lab 1.3 included transactions to other destinations. The evaluator verified the native
+records, reported the ownership uncertainty, and withheld the two diagnostics that need
+reliable campaign/background labels. These counts describe the old receipts.
+
+Lab 1.1's original bundle passed at 77.63299322234047. Its original Studio evaluation
+awarded 100 for diversity, burstiness and rate plausibility with no eligible user comparison,
+user or rate check. The raw anomaly count stayed at 80 of 5,000. The low-noise web controls
+had zero detections in 20,000 sampled observations across four seeds, so the corrected report
+gives the measured 1.60% without assigning a numeric anomaly score. The remaining plausibility
+measure scored 88.16496611170233. The corrected volume ratio was 5,285 background records
+divided by 560 distinct campaign records, or 9.4375:1, against the existing 200:1 target.
+It excluded 1,476 red-herring records and 467 artifact-catalog records. The prior 1,946:1
+compared rows with authored storyline steps and awarded 100. Correcting volume reduced the
+overall score by 20 points and the plausibility changes account for the balance.
+
+## Test results
+
+- The routine suite passed 21,622 tests on `80948247` and 21,625 with the three transport
+  identity regressions in `69b9e04e`. Both runs skipped 156 tests. Studio helper tests ran
+  with their required local socket and process-inspection access.
+- Revision 655 passed all 84 network identity tests and eight selected slow integration
+  tests for source agreement and explicit proxy storylines. All 16 independent calibration
+  replays passed. Four held-out source-mix checks also passed in the routine suite.
+- All 38 routine source-agreement integration cases passed after the seed correction,
+  including the altered-evidence controls.
+- The reviewed 20-record report matched exactly in memory and with forced spill. Lint,
+  formatting, wheel reference-data verification and the generation behavior manifest check
+  passed.
+
+## Fresh full-size replays
+
+All three replay commands use seed 42 and the default native target from the Studio
+generation manifest. For each published bundle the CLI checks the authoritative manifest,
+and a separate comparison hashes every original and replayed file under `data/` by relative
+path. A separate parser counts the authored HTTP signatures in the student-facing sources.
+
+| Lab | Fresh overall score | Fresh ground-truth checks | Acceptance | Identical native log files | Identical native bytes |
+| --- | ---: | ---: | --- | ---: | ---: |
+| 1.1 | 77.63299322234047 | 2,036/2,036 | Pass | 1/1 | 1,454,728 |
+
+The first full Lab 1.1 replay used revision 654. Its ground truth, artifact catalog,
+collection profiles and resolved input also matched
+their original SHA-256 hashes. The only unmet Lab 1.1 comparison was the requested overall
+score floor of 99.11237245837768. The verified difference was **−21.47937923603721 points**.
