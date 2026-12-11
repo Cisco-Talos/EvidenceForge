@@ -60,6 +60,7 @@ from evidenceforge.models.scenario import (
     System,
 )
 from evidenceforge.output_targets import read_output_target_marker
+from evidenceforge.utils.rng import generation_seed_scope
 
 from ._shared import NATIVE_HOST_FIELDS
 from .dns_answers import dns_answer_values
@@ -1497,7 +1498,21 @@ def evaluate_ground_truth(
     pivot_fields: PivotFields | None = None,
 ) -> tuple[GroundTruthAgreementResult, RecordCorpus]:
     """Verify all three contracts and score each authored action with equal weight."""
+    # Authored identities are fixed before seeded generation. Physical identities
+    # in the resulting observations must be reproduced in the bundle's namespace.
     authored = AuthoredIntentLedger.from_scenario(scenario)
+    with generation_seed_scope(scenario.generation_seed):
+        return _verify_observations(root, document, scenario, records, authored, pivot_fields)
+
+
+def _verify_observations(
+    root: Path,
+    document: GroundTruthDocument,
+    scenario: Scenario,
+    records: RecordCorpus,
+    authored: AuthoredIntentLedger,
+    pivot_fields: PivotFields | None,
+) -> tuple[GroundTruthAgreementResult, RecordCorpus]:
     output_target = read_output_target_marker(root).value
     actions = {
         intent.intent_id: ActionAgreement(intent_id=intent.intent_id, storyline_id=intent.step_id)

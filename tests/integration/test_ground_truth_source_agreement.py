@@ -541,8 +541,12 @@ def test_proxy_denial_reconciles_connect_request_and_prevents_origin(
     assert result.score == 100, result.findings
 
 
-@pytest.mark.parametrize("target", ["default", "splunk", "sof-elk"])
-def test_proxy_transaction_phases_and_native_evidence(tmp_path: Path, target: str) -> None:
+@pytest.mark.parametrize(
+    ("target", "seed"), [("default", 42), ("default", 11), ("splunk", 29), ("sof-elk", 47)]
+)
+def test_proxy_transaction_phases_and_native_evidence(
+    tmp_path: Path, target: str, seed: int
+) -> None:
     from evidenceforge.models.scenario import NetworkSegment, ProxyConfig
 
     http = {**_download(), "dst_port": 80, "hostname": "portal.example.org", "status_code": 200}
@@ -562,6 +566,7 @@ def test_proxy_transaction_phases_and_native_evidence(tmp_path: Path, target: st
     scenario = _scenario(
         tmp_path, [http, {**http, "method": "POST"}, https], formats=["proxy_access"]
     )
+    scenario.generation_seed = seed
     scenario.environment.proxy = ProxyConfig(mode="explicit")
     scenario.environment.systems.append(
         System(
