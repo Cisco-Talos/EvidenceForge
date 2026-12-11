@@ -16,6 +16,7 @@ from evidenceforge.models.workflows import (
     PublishSharedFileStep,
     ReadSharedFileStep,
     ReceiveDocumentStep,
+    RoutineActivityStep,
     WorkspaceLoopStep,
 )
 from evidenceforge.utils.time import ensure_utc
@@ -64,13 +65,16 @@ def foreground_requirements(
                         visit(next_step, timedelta(), timedelta(), reviewing=True)
             return
         if isinstance(step, ReadSharedFileStep):
-            if after_handoff:
+            if after_handoff or (node == template.start and len(template.steps) == 1):
                 bounds[node] = FOREGROUND_TICK, FOREGROUND_TICK
             return
         if isinstance(step, WorkspaceLoopStep):
             minimum = step.iterations[0] * step.effort_seconds[0]
             maximum = step.iterations[1] * step.effort_seconds[1]
             success = None
+        elif isinstance(step, RoutineActivityStep):
+            minimum, maximum = step.effort_seconds
+            success = step.on_completed
         elif isinstance(step, EditDocumentStep):
             minimum, maximum = step.effort_seconds
             success = step.on_saved

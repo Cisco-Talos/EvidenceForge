@@ -220,13 +220,20 @@ def stage_workflow_fixture(
     participant: WorkflowActor,
     occurrence: WorkflowOccurrence,
     timestamp: datetime,
+    *,
+    image: str | None = None,
 ) -> dict[str, str] | None:
     """Provision a preexisting simulated fixture without generating a user file creation."""
     manager = generator._runtime_content_manager
     if manager is None:
         return None
     token = _prepare_document_version(
-        generator, participant, occurrence, timestamp, occurrence.payload, participant.mail_client
+        generator,
+        participant,
+        occurrence,
+        timestamp,
+        occurrence.payload,
+        image or participant.mail_client,
     )
     if token is None:
         return None

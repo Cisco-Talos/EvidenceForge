@@ -125,6 +125,61 @@ class WorkflowWorkspace(WorkflowModel):
     source: str = Field(min_length=3, max_length=80, pattern=r"^[a-zA-Z0-9][a-zA-Z0-9_-]*\.(c|py)$")
 
 
+RoutineAction = Literal[
+    "commitment",
+    "download",
+    "open_file",
+    "submit_form",
+    "sync_repository",
+    "sync_dependencies",
+    "service_health",
+    "remote_diagnostic",
+    "package_refresh",
+]
+
+
+class RoutineActivityStep(WorkflowModel):
+    """Schedule one bounded routine action through an existing evidence owner."""
+
+    type: Literal["routine_activity"]
+    action: RoutineAction
+    effort_seconds: tuple[
+        Annotated[int, Field(ge=1, le=14400)], Annotated[int, Field(ge=1, le=14400)]
+    ] = (15, 60)
+    on_completed: WorkflowId | None = None
+    on_unavailable: WorkflowId | None = None
+
+    @field_validator("effort_seconds")
+    @classmethod
+    def ordered_effort(cls, value: tuple[int, int]) -> tuple[int, int]:
+        if value[0] > value[1]:
+            raise ValueError("routine effort_seconds must use ordered bounds")
+        return value
+
+
+class WorkflowResource(WorkflowModel):
+    """Bind a routine to modeled hosts, request paths, and an inert local filename."""
+
+    system: str | None = Field(default=None, pattern=r"^[a-zA-Z0-9][a-zA-Z0-9.-]{0,127}$")
+    path: str | None = Field(default=None, pattern=r"^/[a-zA-Z0-9/_.-]{1,180}$")
+    dependency_system: str | None = Field(
+        default=None, pattern=r"^[a-zA-Z0-9][a-zA-Z0-9.-]{0,127}$"
+    )
+    dependency_path: str | None = Field(default=None, pattern=r"^/[a-zA-Z0-9/_.-]{1,180}$")
+    workspace: WorkflowId | None = None
+    file: str | None = Field(default=None, pattern=r"^[a-zA-Z0-9][a-zA-Z0-9_-]{0,96}\.csv$")
+    service: str | None = Field(default=None, pattern=r"^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,63}$")
+
+    @model_validator(mode="after")
+    def safe_paths(self) -> WorkflowResource:
+        if any(
+            path and any(part in {"", ".", ".."} for part in path[1:].split("/"))
+            for path in (self.path, self.dependency_path)
+        ):
+            raise ValueError("routine request paths must have ordinary nonempty path segments")
+        return self
+
+
 WorkflowStep = Annotated[
     EditDocumentStep
     | SendDocumentStep
@@ -133,7 +188,8 @@ WorkflowStep = Annotated[
     | PublishSharedFileStep
     | ReadSharedFileStep
     | MailConversationStep
-    | WorkspaceLoopStep,
+    | WorkspaceLoopStep
+    | RoutineActivityStep,
     Field(discriminator="type"),
 ]
 ResponseDelay = tuple[
@@ -160,6 +216,11 @@ class WorkflowTemplate(WorkflowModel):
                     "a conversation or workspace loop must be the only step in its template"
                 )
             return self
+        if self.uses_routine() and (
+            self.initial_document is not None
+            or not all(isinstance(step, RoutineActivityStep) for step in self.steps.values())
+        ):
+            raise ValueError("routine activity steps cannot mix with document, mail, or SMB steps")
         if self.uses_shared_file() and (
             self.initial_document is not None
             or any(
@@ -169,6 +230,8 @@ class WorkflowTemplate(WorkflowModel):
         ):
             raise ValueError("shared-file workflow steps use an SMB file binding")
 
+        node_is_singleton = len(self.steps) == 1
+
         def visit(
             step_id: str, stack: frozenset[str], has_file: bool, reviewer: bool, delivered: bool
         ) -> None:
@@ -177,7 +240,8 @@ class WorkflowTemplate(WorkflowModel):
             step = self.steps.get(step_id)
             if step is None:
                 raise ValueError(f"unknown workflow step {step_id!r}")
-            if isinstance(step, (ReceiveDocumentStep, ReadSharedFileStep)):
+            standalone_read = isinstance(step, ReadSharedFileStep) and node_is_singleton
+            if isinstance(step, (ReceiveDocumentStep, ReadSharedFileStep)) and not standalone_read:
                 if not delivered or reviewer:
                     raise ValueError(
                         f"workflow step {step_id!r} needs a preceding delivery and only one handoff"
@@ -212,6 +276,8 @@ class WorkflowTemplate(WorkflowModel):
                 visit(step.on_published, descendants, False, reviewer, True)
             if isinstance(step, ReadSharedFileStep) and step.on_read:
                 visit(step.on_read, descendants, False, reviewer, False)
+            if isinstance(step, RoutineActivityStep) and step.on_completed:
+                visit(step.on_completed, descendants, has_file, reviewer, False)
             if step.on_unavailable:
                 visit(step.on_unavailable, descendants, has_file, reviewer, False)
 
@@ -226,14 +292,20 @@ class WorkflowTemplate(WorkflowModel):
     def hands_off(self) -> bool:
         """Whether a selected recipient must be able to run workflow steps."""
         return any(
-            isinstance(step, (ReceiveDocumentStep, ReadSharedFileStep, MailConversationStep))
-            for step in self.steps.values()
+            isinstance(step, (ReceiveDocumentStep, MailConversationStep))
+            or (isinstance(step, ReadSharedFileStep) and key != self.start)
+            for key, step in self.steps.items()
         )
 
     def uses_plain_mail(self) -> bool:
         """Whether the template binds mail clients without a document editor."""
 
         return any(isinstance(step, MailConversationStep) for step in self.steps.values())
+
+    def uses_routine(self) -> bool:
+        """Whether the template uses the routine activity bindings."""
+
+        return any(isinstance(step, RoutineActivityStep) for step in self.steps.values())
 
     def uses_workspace(self) -> bool:
         """Whether the workflow owns one participant's local project."""
@@ -360,6 +432,8 @@ class WorkflowAssignment(WorkflowModel):
 
     workspace: WorkflowWorkspace | None = Field(default=None, exclude_if=lambda v: v is None)
 
+    resource: WorkflowResource | None = Field(default=None, exclude_if=lambda v: v is None)
+
     @field_validator("response_delay_seconds")
     @classmethod
     def ordered_delay(cls, value: ResponseDelay | None) -> ResponseDelay | None:
@@ -428,6 +502,7 @@ class WorkflowAssignmentPatch(WorkflowModel):
     shared_file: WorkflowSharedFile | None = Field(default=None, exclude_if=lambda v: v is None)
     reply_count: int | None = Field(default=None, ge=1, le=5, exclude_if=lambda v: v is None)
     workspace: WorkflowWorkspace | None = Field(default=None, exclude_if=lambda v: v is None)
+    resource: WorkflowResource | None = Field(default=None, exclude_if=lambda v: v is None)
     template: WorkflowRef | None = None
 
 

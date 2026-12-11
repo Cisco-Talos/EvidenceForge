@@ -34,6 +34,7 @@ from evidenceforge.generation.workflow_calendar import (
 )
 from evidenceforge.generation.workflow_documents import select_workflow_document
 from evidenceforge.generation.workflow_follow_ons import schedule_workflow_follow_ons
+from evidenceforge.generation.workflow_routines import execute_routine
 from evidenceforge.models.workflows import (
     DEFAULT_RESPONSE_DELAY_SECONDS,
     EditDocumentStep,
@@ -42,6 +43,7 @@ from evidenceforge.models.workflows import (
     PublishSharedFileStep,
     ReadSharedFileStep,
     ReceiveDocumentStep,
+    RoutineActivityStep,
     SendDocumentStep,
     WorkflowAssignment,
     WorkflowLifecycle,
@@ -71,6 +73,7 @@ _DEFERRAL_REASONS = frozenset(
         "waiting_for_session",
         "waiting_for_shared_file_window",
         "waiting_for_workspace_command_window",
+        "waiting_for_routine_window",
     }
 )
 
@@ -88,6 +91,8 @@ def _choose_recipient(participant: WorkflowParticipant, rng: random.Random) -> s
     candidates = [
         user for user in participant.recipients if user.username != participant.user.username
     ]
+    if not candidates:
+        return ""
     groups = set(participant.user.groups)
     persona = participant.user.persona
     weights = [
@@ -144,7 +149,7 @@ def _occurrence(
             file_path=source.as_posix(),
             workspace_progress=WorkspaceProgress(rounds=rounds),
         )
-    if template.uses_plain_mail():
+    if template.uses_plain_mail() or template.uses_routine():
         return WorkflowOccurrence(
             occurrence_id=occurrence_id,
             assignment=key,
@@ -332,7 +337,8 @@ def _advance_shared_file_step(
         binding.share.casefold(), binding.file_ref.casefold()
     ]
     publish = isinstance(step, PublishSharedFileStep)
-    if not publish and occurrence.shared_publication is None:
+    template = plan.definitions[assignment.template]
+    if not publish and template.hands_off() and occurrence.shared_publication is None:
         return occurrence.model_copy(
             update={"status": "abandoned", "reason": "shared_publication_unavailable"}
         ), at
@@ -358,7 +364,6 @@ def _advance_shared_file_step(
     if revision is not None:
         updates["milestones"] = occurrence.milestones | {occurrence.step: result.at}
         updates["shared_publication" if publish else "shared_pickup"] = revision
-    template = plan.definitions[assignment.template]
     if publish and success and isinstance(template.steps.get(next_step or ""), ReadSharedFileStep):
         assert isinstance(participant, WorkflowParticipant)
         reader = next(
@@ -382,6 +387,88 @@ def _advance_shared_file_step(
             reason="waiting_for_recipient",
         )
     return occurrence.model_copy(update=updates), result.at + _NEXT_TICK
+
+
+def _advance_routine(
+    engine: GenerationEngine,
+    generator: ActivityGenerator,
+    plan: WorkflowPlan,
+    actor: WorkflowParticipant,
+    row: WorkflowOccurrence,
+    step: RoutineActivityStep,
+    at: datetime,
+    boundary: datetime,
+    logon_id: str,
+) -> tuple[WorkflowOccurrence, datetime]:
+    """Spend foreground effort and admit one existing action inside its window."""
+
+    if step.action == "commitment":
+        available, boundary = work_interval(
+            engine.scenario, actor.user, at, boundary, authored_commitments(plan, row.username)
+        )
+        if not available:
+            return row.model_copy(update={"ready_at": boundary, "reason": "actor_unavailable"}), at
+    if row.started_at is None:
+        row = row.model_copy(update={"started_at": at})
+    rng = _random(engine.scenario.generation_seed, f"{row.occurrence_id}:{row.step}")
+    effort = row.remaining_seconds
+    if effort is None:
+        low, high = step.effort_seconds
+        effort = rng.triangular(low, high, low + (high - low) / 3)
+    finish = at + timedelta(seconds=effort)
+    if finish >= boundary:
+        elapsed = (boundary - at).total_seconds()
+        return row.model_copy(
+            update={
+                "ready_at": boundary,
+                "remaining_seconds": max(0.0, effort - elapsed),
+                "reason": "pending_effort",
+                "active_seconds": row.active_seconds + elapsed,
+            }
+        ), boundary
+    action_margin = 55 if step.action == "remote_diagnostic" else 8
+    if step.action != "commitment" and finish + timedelta(seconds=action_margin) >= boundary:
+        return row.model_copy(
+            update={
+                "ready_at": boundary,
+                "remaining_seconds": 0.0,
+                "reason": "waiting_for_routine_window",
+                "active_seconds": row.active_seconds + effort,
+            }
+        ), finish
+    result = execute_routine(
+        generator,
+        actor,
+        step.action,
+        plan.assignments[row.assignment].resource,
+        row,
+        finish,
+        boundary - timedelta(seconds=3),
+        logon_id,
+        rng,
+        prepared_file=not any(
+            isinstance(node, RoutineActivityStep) and node.action == "download"
+            for node in plan.definitions[plan.assignments[row.assignment].template].steps.values()
+        ),
+    )
+    next_step = step.on_completed if result.succeeded else step.on_unavailable
+    ready = result.at + _NEXT_TICK
+    return row.model_copy(
+        update={
+            **result.updates,
+            "milestones": row.milestones | {row.step: result.at}
+            if result.succeeded
+            else row.milestones,
+            "ready_at": ready,
+            "remaining_seconds": None,
+            "step": next_step or row.step,
+            "status": "pending"
+            if next_step
+            else ("completed" if result.succeeded else "abandoned"),
+            "reason": step.action if result.succeeded else "routine_action_unavailable",
+            "active_seconds": row.active_seconds + effort,
+        }
+    ), ready
 
 
 def _advance_workspace(
@@ -626,6 +713,11 @@ def _advance_step(
         and at > occurrence.start_by
     ):
         return occurrence.model_copy(update={"status": "abandoned", "reason": "missed_start"}), at
+    if isinstance(step, RoutineActivityStep) and step.action == "commitment":
+        assert isinstance(participant, WorkflowParticipant)
+        return _advance_routine(
+            engine, generator, plan, participant, occurrence, step, at, until, ""
+        )
     logon_id = _session_id(generator, occurrence, at)
     if occurrence.process_id and (
         logon_id != occurrence.logon_id
@@ -689,6 +781,19 @@ def _advance_step(
                 "reason": "waiting_for_session",
             }
         ), at
+    if isinstance(step, RoutineActivityStep):
+        assert isinstance(participant, WorkflowParticipant)
+        return _advance_routine(
+            engine,
+            generator,
+            plan,
+            participant,
+            occurrence,
+            step,
+            at,
+            min(until, next_busy, session_end, pass_end),
+            logon_id,
+        )
     if isinstance(step, WorkspaceLoopStep):
         assert isinstance(participant, WorkflowParticipant)
         workspace_boundary = min(until, next_busy, session_end, pass_end)
@@ -922,9 +1027,15 @@ def _advance_step(
     return occurrence.model_copy(update=updates), finish + _NEXT_TICK
 
 
+def _is_commitment(plan: WorkflowPlan, occurrence: WorkflowOccurrence) -> bool:
+    template = plan.definitions[plan.assignments[occurrence.assignment].template]
+    step = template.steps[occurrence.step]
+    return isinstance(step, RoutineActivityStep) and step.action == "commitment"
+
+
 def _foreground_priority(
     plan: WorkflowPlan, occurrence: WorkflowOccurrence, horizon: datetime
-) -> tuple[bool, datetime, bool, datetime, str]:
+) -> tuple[bool, bool, datetime, bool, datetime, str]:
     required = plan.assignments[occurrence.assignment].required
     starting = occurrence.started_at is None
     deadline = horizon
@@ -940,7 +1051,14 @@ def _foreground_priority(
                 ),
                 default=horizon,
             )
-    return (required is None, deadline, not starting, occurrence.ready_at, occurrence.occurrence_id)
+    return (
+        not _is_commitment(plan, occurrence),
+        required is None,
+        deadline,
+        not starting,
+        occurrence.ready_at,
+        occurrence.occurrence_id,
+    )
 
 
 def generate_workflow_hour(
@@ -1056,6 +1174,7 @@ def generate_workflow_hour(
             row.assignment in engine.scenario.story_workflows
             or template.uses_shared_file()
             or template.uses_workspace()
+            or template.uses_routine()
         ):
             engine._execute_authored_events_for_hour(
                 current_hour, through=now, include_workflow_follow_ons=False
@@ -1075,7 +1194,7 @@ def generate_workflow_hour(
                 item.ready_at
                 for item in candidates
                 if item.ready_at > now
-                and item.start_by is not None
+                and (item.start_by is not None or _is_commitment(plan, item))
                 and _foreground_priority(plan, item, engine.end_time) < priority
             ),
             default=end,

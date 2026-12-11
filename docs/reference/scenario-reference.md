@@ -1261,7 +1261,7 @@ affects explicit storyline or red-herring events.
 ### Experimental baseline workflows
 
 A template defines typed steps. An assignment chooses who runs the template,
-what document they handle, and when they start. The same stock template can
+which modeled resources they use, and when they start. The same stock template can
 generate routine background activity and support an authored story milestone.
 
 ```yaml
@@ -1307,6 +1307,21 @@ edit's sampled effort resumes after foreground interruptions while its
 original editor and session survive. Ongoing foreground activity reserves the
 actor for a brief, sampled interval. The edit consumes effort around those
 intervals, persona shifts and lunch breaks, locks, and authored commitments.
+
+Plain reply and conversation templates bind Outlook and an internal IMAPS
+mailbox for both participants. Use `reply_count` to override the number of
+replies and `response_delay_seconds` to override the per-turn working-time
+delay. `exchange` completes when the last reply is delivered. Email artifacts
+carry the message and thread headers.
+
+Local development templates bind a Linux participant with installed tools and
+a `workspace` mapping containing the project `name` and `source` filename.
+They bound the number of edit and test rounds and carry unfinished effort
+through checkpoints. Routine file, web, and service templates use a
+`resource` mapping to bind modeled artifacts or internal hosts. A foreground
+commitment contributes timing only. It may occupy a work window without a
+learner-visible milestone. See the [workflow authoring reference](../../commands/eforge/references/workflow-authoring.md) for the stock IDs and
+their required bindings.
 
 Assignments can supply a `documents` mapping. Each document profile defines a
 title, CSV columns, a pool of coherent rows, and a `rows_per_document` range.

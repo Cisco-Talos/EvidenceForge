@@ -16,6 +16,15 @@ Select one profile explicitly when industry packs disagree. Use an assignment ov
 changes to an inherited assignment. A scenario can add explicit assignments alongside the
 selected profile.
 
+## Contents
+
+- [Reuse the attachment review template](#reuse-the-attachment-review-template)
+- [Select a plain email reply or conversation](#select-a-plain-email-reply-or-conversation)
+- [Bind a local workspace loop](#bind-a-local-workspace-loop)
+- [Select the stock shared-folder assignment](#select-the-stock-shared-folder-assignment)
+- [Bind routine stock activities](#bind-routine-stock-activities)
+- [Validate the consuming scenario](#validate-the-consuming-scenario)
+
 ## Reuse the attachment review template
 
 ```yaml
@@ -97,6 +106,38 @@ deadline when the story needs one. Enable server eCAR file collection for a requ
 exact pickup. The matching file object and version are visible there.
 Validation checks collection during both the publication and pickup windows.
 It reports an error for an uncovered window or a warning for partial coverage.
+
+## Bind routine stock activities
+
+| Template | Required binding | Learner evidence |
+| --- | --- | --- |
+| `builtin:update_shared_file` | Seeded SMB share file, eligible Windows actor with write access | Server file update |
+| `builtin:read_shared_file` | Seeded SMB share file, eligible Windows actor with read access | Server file read |
+| `builtin:open_emailed_attachment` | Eligible Outlook and Excel participants with internal delivery and retrieval | Email artifact and endpoint file open |
+| `builtin:open_prepared_file` | `resource.file` with a safe CSV name and an eligible editor | Endpoint file read |
+| `builtin:download_and_open_document` | `resource.system`, `resource.path` ending with `resource.file`, eligible network client and editor | HTTP file response, local file create and read |
+| `builtin:submit_web_form` | Internal web server and modeled form path | HTTP POST and response |
+| `builtin:sync_local_workspace` | Linux workstation with Git and an eligible HTTP client, plus repo path, workspace name, and dependency server and path | Process and repository/dependency requests |
+| `builtin:check_service_health` | Internal web server and modeled health path | HTTP response |
+| `builtin:check_service_remotely` | A modeled Linux SSH recipient and named service on that host | SSH session and remote diagnostic process |
+| `builtin:linux_maintenance_and_health` | Linux workstation with a modeled maintenance endpoint and health endpoint | Package command, repository request, and health response |
+| `builtin:foreground_commitment` | Workstation actor and a schedule | Time reserved from other foreground workflows |
+
+A routine web target is a modeled system with the `web_server` role. These
+workflows use synthetic HTTP requests. Inspectable request and response evidence
+requires appropriate collection. For a separate package or dependency endpoint,
+supply `resource.dependency_system` and `resource.dependency_path`. A diagnostic
+process shows that a check ran. A health response can support a specific
+health outcome when collected.
+
+Use one of the stock templates as an explicit assignment or choose
+`builtin:coordination_background` for selectable foreground commitments.
+Commitments can delay other workflows. The validator rejects a required
+learner-visible milestone on a commitment because it represents a scheduling effect.
+
+The catalog qualification fixture provides three example assignments for each
+built-in persona. Adapt the actor, file or endpoint, timing, and collection to
+the consuming scenario.
 
 ## Validate the consuming scenario
 

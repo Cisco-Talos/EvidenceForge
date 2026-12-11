@@ -166,6 +166,18 @@ def compile_workflows(
             )
         if template.uses_workspace() and assignment.documents:
             raise PackError(f"Workflow assignment {key!r} cannot bind office document profiles")
+        if (
+            assignment.shared_file is not None
+            and assignment.shared_file.revision == "published"
+            and not template.hands_off()
+        ):
+            raise PackError(f"Workflow assignment {key!r} has no publication to hand off")
+        if assignment.resource is not None and not template.uses_routine():
+            raise PackError(
+                f"Workflow assignment {key!r} binds a resource to an unrelated template"
+            )
+        if template.uses_routine() and assignment.documents:
+            raise PackError(f"Workflow assignment {key!r} cannot bind office document profiles")
         required_definitions[assignment.template] = template
     fixtures = {
         assignment.attachment_fixture: builtin_document.document_fixtures[

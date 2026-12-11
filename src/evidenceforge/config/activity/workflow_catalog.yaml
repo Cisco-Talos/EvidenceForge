@@ -9,6 +9,56 @@ document_fixtures:
 
 workflow_catalog:
   definitions:
+    foreground_commitment:
+      start: unavailable
+      steps:
+        unavailable: {type: routine_activity, action: commitment, effort_seconds: [900, 2700]}
+    open_prepared_file:
+      start: inspect
+      steps:
+        inspect: {type: routine_activity, action: open_file, effort_seconds: [20, 100]}
+    download_and_open_document:
+      start: download
+      steps:
+        download: {type: routine_activity, action: download, on_completed: inspect}
+        inspect: {type: routine_activity, action: open_file, effort_seconds: [20, 100]}
+    submit_web_form:
+      start: submit
+      steps:
+        submit: {type: routine_activity, action: submit_form, effort_seconds: [45, 240]}
+    sync_local_workspace:
+      start: repository
+      steps:
+        repository: {type: routine_activity, action: sync_repository, on_completed: dependencies}
+        dependencies: {type: routine_activity, action: sync_dependencies}
+    check_service_health:
+      start: check
+      steps:
+        check: {type: routine_activity, action: service_health}
+    check_service_remotely:
+      start: diagnose
+      steps:
+        diagnose: {type: routine_activity, action: remote_diagnostic}
+    linux_maintenance_and_health:
+      start: refresh
+      steps:
+        refresh: {type: routine_activity, action: package_refresh, on_completed: check}
+        check: {type: routine_activity, action: service_health}
+    update_shared_file:
+      start: update
+      steps:
+        update: {type: publish_shared_file}
+    read_shared_file:
+      start: read
+      steps:
+        read: {type: read_shared_file}
+    open_emailed_attachment:
+      start: prepare
+      steps:
+        prepare: {type: edit_document, effort_seconds: [90, 300], on_saved: send}
+        send: {type: send_document, on_delivered: receive}
+        receive: {type: receive_document, on_received: open}
+        open: {type: open_document}
     edit_build_and_test:
       start: local_work
       steps:
@@ -65,6 +115,13 @@ workflow_catalog:
           type: send_document
           think_seconds: 15
   profiles:
+    coordination_background:
+      assignments:
+        appointments:
+          template: foreground_commitment
+          authors: {personas: [executive, hr, intern, marketing, project_manager, sales]}
+          participation: 0.3
+          cadence: {local_time: "13:15", spread_minutes: 110}
     developer_background:
       assignments:
         local_build:

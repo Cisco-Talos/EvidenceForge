@@ -1,0 +1,280 @@
+"""Dispatch stock routine workflows through canonical endpoint and transport owners."""
+
+from __future__ import annotations
+
+import hashlib
+import random
+from dataclasses import dataclass, field
+from datetime import timedelta
+from pathlib import PurePosixPath
+from shlex import quote
+from typing import TYPE_CHECKING
+
+from evidenceforge.events.contexts import HttpContext
+from evidenceforge.generation.actions.network_connection import NetworkConnectionIdentityCapture
+from evidenceforge.generation.workflow_actions import (
+    _publish_document,
+    current_workflow_document,
+    open_workflow_attachment,
+    stage_workflow_fixture,
+)
+from evidenceforge.utils.time import ensure_utc
+
+if TYPE_CHECKING:
+    from datetime import datetime
+
+    from evidenceforge.generation.activity.generator import ActivityGenerator
+    from evidenceforge.generation.workflow_bindings import WorkflowParticipant
+    from evidenceforge.models.scenario import System
+    from evidenceforge.models.workflows import RoutineAction, WorkflowOccurrence, WorkflowResource
+
+
+@dataclass(frozen=True, slots=True)
+class RoutineResult:
+    """Disposition and committed evidence context for one routine action."""
+
+    at: datetime
+    succeeded: bool
+    updates: dict[str, str] = field(default_factory=dict)
+
+
+def _routine_tool(
+    generator: ActivityGenerator,
+    actor: WorkflowParticipant,
+    image: str,
+    command: str,
+    at: datetime,
+    deadline: datetime,
+    logon_id: str,
+) -> tuple[int, datetime]:
+    pid = generator.generate_process(
+        actor.user,
+        actor.system,
+        at,
+        logon_id,
+        image,
+        command,
+        source_visible_by=deadline,
+        suppress_command_file_effect=True,
+    )
+    process = generator.state_manager.get_process(actor.system.hostname, pid) if pid else None
+    if process is None:
+        return 0, at
+    return pid, max(at, ensure_utc(process.executed_at or process.start_time)) + timedelta(
+        microseconds=1
+    )
+
+
+def _open_file(
+    generator: ActivityGenerator,
+    actor: WorkflowParticipant,
+    resource: WorkflowResource,
+    row: WorkflowOccurrence,
+    at: datetime,
+    deadline: datetime,
+    logon_id: str,
+    *,
+    prepared: bool,
+) -> RoutineResult:
+    assert resource.file is not None
+    filename = resource.file
+    path = row.file_path or generator._email_sender_attachment_path(
+        actor.user, actor.system, filename
+    )
+    row = row.model_copy(update={"filename": filename, "file_path": path})
+    if not row.artifact_version and prepared:
+        payload = "Item,Status\nReference copy,Available\n"
+        row = row.model_copy(update={"payload": payload})
+        if staged := stage_workflow_fixture(generator, actor, row, at, image=actor.editor):
+            row = row.model_copy(update=staged)
+    if current_workflow_document(generator, actor, row) is None:
+        return RoutineResult(at, False)
+    pid, ready = _routine_tool(
+        generator, actor, actor.editor, f'"{actor.editor}" "{path}"', at, deadline, logon_id
+    )
+    if not pid:
+        return RoutineResult(at, False)
+    row = row.model_copy(update={"pid": pid})
+    return RoutineResult(ready, open_workflow_attachment(generator, actor, row, ready))
+
+
+def _remote_diagnostic(
+    generator: ActivityGenerator,
+    actor: WorkflowParticipant,
+    resource: WorkflowResource,
+    at: datetime,
+    rng: random.Random,
+) -> RoutineResult:
+    target = actor.target
+    assert target is not None and resource.service is not None
+    _, session_id = generator._execute_ssh_session_bundle(
+        actor.user,
+        target,
+        at,
+        actor.system.ip,
+        source_system=actor.system,
+        duration=rng.uniform(24, 41),
+        emit_session_close=True,
+        defer_session_close=True,
+    )
+    session = generator.state_manager.get_session(session_id) if session_id else None
+    if session is None:
+        return RoutineResult(at, False)
+    ready = max(
+        ensure_utc(session.start_time),
+        ensure_utc(session.source_ready_time or session.start_time),
+    ) + timedelta(seconds=3)
+    close = session.network_close_time
+    if close is None or close <= ready + timedelta(seconds=5):
+        return RoutineResult(ready, False)
+    image = "/usr/bin/systemctl"
+    pid = generator.generate_process(
+        actor.user,
+        target,
+        ready,
+        session_id,
+        image,
+        f"systemctl status {resource.service} --no-pager",
+        parent_pid=session.session_shell_pid or 4,
+        source_visible_by=close - timedelta(seconds=3),
+    )
+    process = generator.state_manager.get_process(target.hostname, pid) if pid else None
+    if process is None:
+        return RoutineResult(ready, False)
+    finish = generator._generate_bounded_foreground_process_termination(
+        user=actor.user,
+        system=target,
+        start_time=process.executed_at or process.start_time,
+        pid=pid,
+        process_name=image,
+        logon_id=session_id,
+        lifetime=(1, 3),
+        rng=rng,
+    )
+    return RoutineResult(finish, True)
+
+
+def _http_request(
+    generator: ActivityGenerator,
+    actor: WorkflowParticipant,
+    target: System,
+    path: str,
+    at: datetime,
+    pid: int,
+    rng: random.Random,
+    *,
+    post: bool = False,
+    download: str = "",
+) -> RoutineResult:
+    """Return the committed response time and leave native rendering to the HTTP owner."""
+    capture = NetworkConnectionIdentityCapture()
+    generator.generate_connection(
+        actor.system.ip,
+        target.ip,
+        at,
+        dst_port=80,
+        service="http",
+        duration=rng.uniform(0.5, 2.2),
+        source_system=actor.system,
+        pid=pid,
+        hostname=target.hostname,
+        preserve_dst_ip=True,
+        preserve_http_outcome=True,
+        http=HttpContext(
+            method="POST" if post else "GET",
+            host=target.hostname,
+            uri=path,
+            status_code=200,
+            request_body_len=len("action=confirm&source=workspace") if post else 0,
+            request_content_type="application/x-www-form-urlencoded" if post else "",
+            response_body_len=len(download.encode()) if download else 0,
+            response_content_identity=hashlib.sha256(download.encode()).hexdigest()
+            if download
+            else "",
+            resp_mime_types=("text/csv",) if download else (),
+        ),
+        identity_capture=capture,
+    )
+    transaction = capture.transaction
+    if transaction is None or transaction.outcome != "success" or transaction.closed_at is None:
+        return RoutineResult(at, False)
+    return RoutineResult(transaction.closed_at, True)
+
+
+def execute_routine(
+    generator: ActivityGenerator,
+    actor: WorkflowParticipant,
+    action: RoutineAction,
+    resource: WorkflowResource | None,
+    row: WorkflowOccurrence,
+    at: datetime,
+    deadline: datetime,
+    logon_id: str,
+    rng: random.Random,
+    *,
+    prepared_file: bool,
+) -> RoutineResult:
+    """Execute one bounded routine step from an eligible participant binding."""
+    if action == "commitment":
+        return RoutineResult(at, True)
+    assert resource is not None
+    if action == "open_file":
+        return _open_file(
+            generator, actor, resource, row, at, deadline, logon_id, prepared=prepared_file
+        )
+    if action == "remote_diagnostic":
+        return _remote_diagnostic(generator, actor, resource, at, rng)
+
+    target = actor.target
+    path = resource.path
+    image = actor.network_image
+    if action == "sync_dependencies":
+        target, path = actor.dependency_host, resource.dependency_path
+    elif action == "package_refresh":
+        target, path = actor.dependency_host or target, resource.dependency_path or path
+        image = "/usr/bin/apt-get"
+    elif action == "sync_repository":
+        image = actor.build_image
+    assert target is not None and path is not None
+    locator = f"http://{target.hostname}{path}"
+    if action == "sync_repository":
+        assert resource.workspace is not None
+        workspace = PurePosixPath("/home", actor.user.username, "projects", resource.workspace)
+        command = f"{quote(image)} -C {quote(workspace.as_posix())} fetch origin"
+    elif action == "package_refresh":
+        command = "apt-get update"
+    elif "curl" in image:
+        data = " --data 'action=confirm&source=workspace'" if action == "submit_form" else ""
+        command = f"{quote(image)}{data} {quote(locator)}"
+    else:
+        # Browser submission itself is owned by the modeled HTTP request.
+        command = f'"{image}" "{locator}"'
+    pid, ready = _routine_tool(generator, actor, image, command, at, deadline, logon_id)
+    if not pid:
+        return RoutineResult(at, False)
+
+    payload = "Item,Status\nReference copy,Available\n" if action == "download" else ""
+    response = _http_request(
+        generator,
+        actor,
+        target,
+        path,
+        ready,
+        pid,
+        rng,
+        post=action == "submit_form",
+        download=payload,
+    )
+    if not response.succeeded or not payload:
+        return response
+    assert resource.file is not None
+    local = row.model_copy(
+        update={
+            "filename": resource.file,
+            "file_path": generator._email_sender_attachment_path(
+                actor.user, actor.system, resource.file
+            ),
+        }
+    )
+    updates = _publish_document(generator, actor, local, response.at, pid, payload)
+    return RoutineResult(response.at, bool(updates), updates or {})

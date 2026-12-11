@@ -1528,3 +1528,83 @@ def test_workspace_workflow_recovers_during_interrupted_edit(
     row = truth["workflow_lifecycle"]["required"]["inventory_build"]
     assert row["status"] == "completed" and row["pauses"] >= 1
     assert deterministic_bundle_files(expected) == deterministic_bundle_files(recovered)
+
+
+@pytest.mark.slow
+def test_routine_download_recovers_before_opening_the_same_file(
+    tmp_path: Path, scenarios_dir: Path
+) -> None:
+    raw = yaml.safe_load((scenarios_dir / "stock-role-workflows.yaml").read_text())
+    raw["time_window"]["duration"] = "2h"
+    environment = raw["environment"]
+    environment["users"] = [row for row in environment["users"] if row["username"] == "imani"]
+    environment["systems"] = [
+        row for row in environment["systems"] if row["hostname"] in {"WS-IMANI", "PORTAL"}
+    ]
+    environment["deployment_overrides"] = [
+        row for row in environment["deployment_overrides"] if row["system"] == "WS-IMANI"
+    ]
+    environment["network"]["segments"][0]["systems"] = ["WS-IMANI", "PORTAL"]
+    environment.pop("storage")
+    environment.pop("email")
+    raw["storyline"] = [row for row in raw["storyline"] if row["actor"] == "imani"]
+    assignments = raw["baseline_activity"]["workflows"]["profiles"]["catalog_qualification"][
+        "assignments"
+    ]
+    download = assignments["business_report"]
+    download["template"] = "patient_document_review"
+    download["required"] = {
+        "start_at": "2026-11-02T10:58:00Z",
+        "start_by": "2026-11-02T10:58:40Z",
+        "milestones": {"inspect": "2026-11-02T11:30:00Z"},
+    }
+    raw["baseline_activity"]["workflows"] = {
+        "definitions": {
+            "patient_document_review": {
+                "start": "download",
+                "steps": {
+                    "download": {
+                        "type": "routine_activity",
+                        "action": "download",
+                        "effort_seconds": [8, 8],
+                        "on_completed": "inspect",
+                    },
+                    "inspect": {
+                        "type": "routine_activity",
+                        "action": "open_file",
+                        "effort_seconds": [180, 180],
+                    },
+                },
+            },
+        },
+        "assignments": {"business_report": download},
+    }
+    scenario = tmp_path / "scenario.yaml"
+    scenario.write_text(yaml.safe_dump(raw), encoding="utf-8")
+    cli_environment = _cli_environment()
+    uninterrupted, recovered = tmp_path / "ordinary", tmp_path / "recovered"
+    _run_cli(
+        "generate",
+        str(scenario),
+        "--output",
+        str(uninterrupted),
+        "--checkpoint-hours",
+        "1",
+        environment=cli_environment,
+    )
+    _suspend_at_checkpoint(scenario, recovered, after_hour=1, environment=cli_environment)
+    _run_cli(
+        "generate",
+        "--output",
+        str(recovered),
+        "--resume",
+        "--resume-policy",
+        "exact",
+        environment=cli_environment,
+    )
+    truth = json.loads((recovered / "GROUND_TRUTH.json").read_text())
+    result = truth["workflow_lifecycle"]["required"]["business_report"]
+    assert result["status"] == "completed"
+    assert result["milestones"]["download"] < "2026-11-02T11:00"
+    assert result["milestones"]["inspect"] > "2026-11-02T11:00"
+    assert deterministic_bundle_files(uninterrupted) == deterministic_bundle_files(recovered)

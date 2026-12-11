@@ -40,6 +40,7 @@ from evidenceforge.models.workflows import (
     PublishSharedFileStep,
     ReadSharedFileStep,
     ReceiveDocumentStep,
+    RoutineActivityStep,
     SendDocumentStep,
     WorkflowAssignment,
     WorkflowAudience,
@@ -56,7 +57,7 @@ if TYPE_CHECKING:
     from evidenceforge.generation.deployment_registry import DeploymentContentRegistry
     from evidenceforge.generation.storage_world import CompiledStorageFile
     from evidenceforge.models.scenario import Scenario, System, User, WorkflowMilestoneAnchor
-    from evidenceforge.models.workflows import WorkflowRequirement
+    from evidenceforge.models.workflows import RoutineAction, WorkflowRequirement, WorkflowResource
 
 
 @dataclass(frozen=True, slots=True)
@@ -79,6 +80,9 @@ class WorkflowParticipant(WorkflowActor):
     shared_file: CompiledStorageFile | None = None
     build_image: str = ""
     test_image: str = ""
+    network_image: str = ""
+    target: System | None = None
+    dependency_host: System | None = None
 
 
 def workflow_audience(scenario: Scenario, audience: WorkflowAudience) -> list[User]:
@@ -106,7 +110,9 @@ def workflow_participants(
     """Resolve installed applications for participating desktop users."""
 
     if template.uses_shared_file():
-        return _shared_file_participants(scenario, assignment, storage_world)
+        return _shared_file_participants(scenario, assignment, storage_world, template)
+    if template.uses_routine():
+        return _routine_participants(scenario, assignment, registry, template)
     if template.uses_workspace():
         return _workspace_participants(scenario, assignment, registry, template)
     if assignment.shared_file is not None:
@@ -202,6 +208,137 @@ def workflow_participants(
     return result
 
 
+def _routine_participants(
+    scenario: Scenario,
+    assignment: WorkflowAssignment,
+    registry: DeploymentContentRegistry,
+    template: WorkflowTemplate,
+) -> list[WorkflowParticipant]:
+    """Resolve only installed applications and explicitly modeled local resources."""
+
+    actions = {
+        step.action for step in template.steps.values() if isinstance(step, RoutineActivityStep)
+    }
+    resource = assignment.resource
+    if actions != {"commitment"} and resource is None:
+        return []
+    targets = {host.hostname.casefold(): host for host in scenario.environment.systems}
+    target = targets.get(resource.system.casefold()) if resource and resource.system else None
+    dependency = (
+        targets.get(resource.dependency_system.casefold())
+        if resource and resource.dependency_system
+        else None
+    )
+    if not _routine_resource_eligible(actions, resource, target, dependency):
+        return []
+    assigned = {host.assigned_user: host for host in reversed(scenario.environment.systems)}
+    candidates: list[WorkflowParticipant] = []
+    for user in workflow_audience(scenario, assignment.authors):
+        host = targets.get((user.primary_system or "").casefold()) or assigned.get(user.username)
+        if host is None or host.type != "workstation":
+            continue
+        if target is not None and host.hostname == target.hostname:
+            continue
+        platform = _get_os_category(host.os)
+        if platform not in {"windows", "macos", "linux"}:
+            continue
+        shell_actions = {
+            "package_refresh",
+            "sync_repository",
+            "sync_dependencies",
+        }
+        if actions & shell_actions and platform != "linux":
+            continue
+        profile = registry.user_profile_for(host.hostname, user.username, platform)
+
+        def installed(*applications: str, profile=profile) -> str:
+            if profile is not None:
+                for app in applications:
+                    item = registry.user_application_assignment_for_application(
+                        profile.profile_id, app
+                    )
+                    if item is not None and (
+                        image := registry.application_executable_for_assignment(item)
+                    ):
+                        return image
+            return ""
+
+        editor = installed("excel", "vim", "nano") if "open_file" in actions else ""
+        needs_browser = bool(
+            actions & {"download", "submit_form", "service_health", "sync_dependencies"}
+        )
+        network = installed("curl", "firefox", "chrome", "edge") if needs_browser else ""
+        git = installed("git") if "sync_repository" in actions else ""
+        if (
+            ("open_file" in actions and not editor)
+            or (needs_browser and not network)
+            or ("sync_repository" in actions and not git)
+        ):
+            continue
+        candidates.append(
+            WorkflowParticipant(
+                user,
+                host,
+                editor,
+                "",
+                platform,
+                (),
+                (),
+                build_image=git,
+                network_image=network,
+                target=target,
+                dependency_host=dependency,
+            )
+        )
+    return candidates
+
+
+def _routine_resource_eligible(
+    actions: set[RoutineAction],
+    resource: WorkflowResource | None,
+    target: System | None,
+    dependency: System | None,
+) -> bool:
+    if actions == {"commitment"}:
+        return resource is None
+    assert resource is not None
+    http_actions = {
+        "download",
+        "submit_form",
+        "service_health",
+        "sync_repository",
+        "package_refresh",
+    }
+    if actions & http_actions:
+        if target is None or "web_server" not in (target.roles or []) or not resource.path:
+            return False
+    if "download" in actions and (
+        not resource.file
+        or resource.path is None
+        or not resource.path.endswith(f"/{resource.file}")
+    ):
+        return False
+    if "open_file" in actions and not resource.file:
+        return False
+    if "sync_repository" in actions and not resource.workspace:
+        return False
+    separate_package_repo = "package_refresh" in actions and (
+        resource.dependency_system is not None or resource.dependency_path is not None
+    )
+    if ("sync_dependencies" in actions or separate_package_repo) and (
+        dependency is None
+        or "web_server" not in (dependency.roles or [])
+        or not resource.dependency_path
+    ):
+        return False
+    return "remote_diagnostic" not in actions or (
+        target is not None
+        and _get_os_category(target.os) == "linux"
+        and "ssh" in (target.services or [])
+        and resource.service in (target.services or [])
+    )
+
+
 def _workspace_participants(
     scenario: Scenario,
     assignment: WorkflowAssignment,
@@ -255,7 +392,10 @@ def _workspace_participants(
 
 
 def _shared_file_participants(
-    scenario: Scenario, assignment: WorkflowAssignment, world: StorageWorldModel | None
+    scenario: Scenario,
+    assignment: WorkflowAssignment,
+    world: StorageWorldModel | None,
+    template: WorkflowTemplate,
 ) -> list[WorkflowParticipant]:
     """Bind a seeded share file and distinct users with the necessary permissions."""
     binding = assignment.shared_file
@@ -296,16 +436,23 @@ def _shared_file_participants(
             return WorkflowActor(user, host, "", "", "windows")
         return None
 
-    reviewers = tuple(
-        actor
-        for user in workflow_audience(scenario, assignment.recipients)
-        if (actor := resolve(user, write=False)) is not None
+    needs_reader = template.hands_off()
+    reviewers = (
+        tuple(
+            actor
+            for user in workflow_audience(scenario, assignment.recipients)
+            if (actor := resolve(user, write=False)) is not None
+        )
+        if needs_reader
+        else ()
     )
     result: list[WorkflowParticipant] = []
     for user in workflow_audience(scenario, assignment.authors):
-        actor = resolve(user, write=True)
+        actor = resolve(
+            user, write=isinstance(template.steps[template.start], PublishSharedFileStep)
+        )
         eligible = tuple(row for row in reviewers if row.user.username != user.username)
-        if actor is not None and eligible:
+        if actor is not None and (eligible or not needs_reader):
             result.append(
                 WorkflowParticipant(
                     user,
@@ -583,6 +730,14 @@ def _milestone_times(
         elif isinstance(step, OpenDocumentStep):
             finish = _estimate_step_finish(scenario, actor, at, horizon, calendar, 0)
             success = step.on_opened
+        elif isinstance(step, RoutineActivityStep):
+            finish = _estimate_step_finish(
+                scenario, actor, at, horizon, calendar, step.effort_seconds[pessimistic]
+            )
+            success = step.on_completed
+        elif isinstance(step, ReadSharedFileStep) and reviewer is None:
+            finish = _estimate_step_finish(scenario, actor, at, horizon, calendar, 0)
+            success = step.on_read
         elif isinstance(step, PublishSharedFileStep):
             finish = _estimate_step_finish(scenario, actor, at, horizon, calendar, 0)
             success = step.on_published
@@ -709,6 +864,8 @@ def workflow_validation_findings(
                     (
                         "No eligible Windows publisher and reader for the configured shared file. "
                         "Bind a seeded file and grant each participant the necessary share access."
+                        if shared and template.hands_off()
+                        else "Bind a seeded share file and an eligible Windows user with access."
                         if shared
                         else "Shared file bindings require shared-file workflow steps."
                         if assignment.shared_file is not None
@@ -716,6 +873,8 @@ def workflow_validation_findings(
                         if template.uses_plain_mail()
                         else "Bind a local workspace and an eligible Linux workstation with its editor and tools."
                         if template.uses_workspace()
+                        else "Bind an eligible workstation, applications, and the action's modeled resource."
+                        if template.uses_routine()
                         else "No eligible sender and reviewer with Excel, Outlook, and an internal "
                         "route to an IMAPS mailbox."
                         if template.hands_off()
@@ -866,6 +1025,16 @@ def workflow_validation_findings(
                     )
                 )
         for step, deadline in required.milestones.items():
+            definition = template.steps.get(step)
+            if isinstance(definition, RoutineActivityStep) and definition.action == "commitment":
+                findings.append(
+                    (
+                        "error",
+                        f"{path}.required.milestones.{step}",
+                        "A scheduling commitment cannot establish a learner-visible meeting milestone.",
+                    )
+                )
+                continue
             milestone_path = f"{path}.required.milestones.{step}"
             if step not in lower:
                 findings.append(

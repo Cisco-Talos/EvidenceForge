@@ -1180,3 +1180,121 @@ def test_workspace_workflows_record_one_edit_and_test_per_round(tmp_path: Path) 
     assert (
         _evaluate(compiled, output).supplementary["workflow_completion"]["failed_requirements"] == 0
     )
+
+
+@pytest.mark.slow
+def test_all_stock_role_workflows_complete_with_existing_evidence(tmp_path: Path) -> None:
+    from collections import Counter
+
+    compiled = compile_scenario(_FIXTURE.with_name("stock-role-workflows.yaml"))
+    plan = compiled.effective_config.workflow_plan
+    assert plan is not None
+    personas = {user.username: user.persona for user in compiled.scenario.environment.users}
+    coverage = Counter(
+        personas[
+            (assignment.recipients if key == "emailed_briefing" else assignment.authors).users[0]
+        ]
+        for key, assignment in plan.assignments.items()
+    )
+    assert len(coverage) == 15 and set(coverage.values()) == {3}
+
+    output = tmp_path / "bundle"
+    lifecycle = _generate(compiled, output)
+    assert lifecycle.required.keys() == plan.assignments.keys()
+    assert all(row.status == "completed" for row in lifecycle.required.values())
+    report = _evaluate(compiled, output)
+    assert report.supplementary["workflow_completion"]["failed_requirements"] == 0
+    assert report.acceptance_passed, report.flags
+
+    http = [
+        json.loads(line)
+        for path in (output / "data").rglob("http.json")
+        for line in path.read_text().splitlines()
+    ]
+    requests = {(row.get("method"), row.get("uri"), row.get("status_code")) for row in http}
+    assert {
+        ("GET", "/library/business_report.csv", 200),
+        ("POST", "/forms/onboarding", 200),
+        ("POST", "/forms/visitor", 200),
+        ("GET", "/repos/repository_sync.git/info/refs", 200),
+        ("GET", "/dependencies/repository_sync/index.json", 200),
+        ("GET", "/operations/health", 200),
+        ("GET", "/apt/dists/noble/InRelease", 200),
+    } <= requests
+    files = [
+        row
+        for path in (output / "data").rglob("ecar.json")
+        for line in path.read_text().splitlines()
+        if (row := json.loads(line))["object"] in {"FILE", "PROCESS"}
+    ]
+    business = [
+        row
+        for row in files
+        if row["properties"].get("file_path", "").endswith("business_report.csv")
+    ]
+    assert [row["action"] for row in business] == ["CREATE", "READ"]
+    assert business[0]["objectID"] == business[1]["objectID"]
+    assert any(
+        row["hostname"] == "PORTAL"
+        and row["principal"] == "marin"
+        and "systemctl status nginx" in row["properties"].get("command_line", "")
+        for row in files
+    )
+    assert any(
+        row["hostname"] == "FS-01"
+        and row["action"] == "READ"
+        and row["properties"].get("file_path", "").endswith("legal_review_index.csv")
+        for row in files
+    )
+    assert any(
+        row["hostname"] == "FS-01"
+        and row["action"] == "WRITE"
+        and row["properties"].get("file_path", "").endswith("expense_tracker.csv")
+        for row in files
+    )
+
+
+@pytest.mark.slow
+@pytest.mark.parametrize("blocked_at_start", [False, True])
+def test_stock_commitment_interrupts_an_active_workspace(
+    tmp_path: Path, blocked_at_start: bool
+) -> None:
+    raw = yaml.safe_load(_FIXTURE.with_name("workspace-workflow.yaml").read_text())
+    workflows = raw["baseline_activity"]["workflows"]
+    if not blocked_at_start:
+        workflows.pop("interruptions")
+    workflows["assignments"]["scheduled_meeting"] = {
+        "template": "builtin:foreground_commitment",
+        "authors": {"users": ["devon"]},
+        "required": {
+            "start_at": "2026-11-02T09:21:00Z",
+            "start_by": "2026-11-02T10:10:00Z" if blocked_at_start else "2026-11-02T09:21:00Z",
+        },
+    }
+    compiled = compile_scenario(_write(tmp_path / "scenario.yaml", raw))
+    lifecycle = _generate(compiled, tmp_path / "bundle")
+    meeting = lifecycle.required["scheduled_meeting"]
+    build = lifecycle.required["inventory_build"]
+    hour, minute = (10, 5) if blocked_at_start else (9, 21)
+    assert meeting.started_at == datetime(2026, 11, 2, hour, minute, tzinfo=UTC)
+    assert build.started_at is not None and build.started_at < meeting.started_at
+    assert build.pauses >= 1
+    assert build.milestones["local_work"] > meeting.milestones["unavailable"]
+
+
+def test_routine_resources_and_story_commitments_validate(tmp_path: Path) -> None:
+    raw = yaml.safe_load(_FIXTURE.with_name("stock-role-workflows.yaml").read_text())
+    workflows = raw["baseline_activity"]["workflows"]
+    profile = workflows["profiles"]["catalog_qualification"]["assignments"]
+    profile["onboarding_form"]["resource"]["system"] = "ABSENT"
+    profile["board_meeting"]["required"]["milestones"] = {"unavailable": "2026-11-02T11:10:00Z"}
+    compiled = compile_scenario(_write(tmp_path / "scenario.yaml", raw))
+    with effective_config_scope(compiled.effective_config):
+        findings = ScenarioValidator(compiled.scenario).validate()
+    errors = [item for item in findings if item.severity == "error"]
+    assert any(item.field_path.endswith(".onboarding_form") for item in errors)
+    assert any(
+        item.field_path.endswith(".board_meeting.required.milestones.unavailable")
+        and "learner-visible" in item.message
+        for item in errors
+    )

@@ -232,7 +232,7 @@ applications:
           - "firefox --new-tab {internal_url}"
           - "firefox -P default"
     categories: [user_app, browser]
-    personas: [developer, analyst, sysadmin, security_analyst, hr, accountant, intern, help_desk, default]
+    personas: [developer, analyst, sysadmin, security_analyst, hr, accountant, intern, help_desk, legal_counsel, marketing, receptionist, sales, default]
     system_types: [workstation]
 
   - id: outlook
@@ -385,7 +385,7 @@ applications:
           - path: 'C:\Windows\System32\ws2_32.dll'
             release_policy: host_build
     categories: [user_app, office]
-    personas: [developer, analyst, sysadmin, security_analyst, executive, hr, accountant, intern, help_desk, default]
+    personas: [developer, analyst, sysadmin, security_analyst, executive, hr, accountant, intern, help_desk, legal_counsel, receptionist, default]
     system_types: [workstation]
 
   - id: word
@@ -609,7 +609,7 @@ applications:
           - path: 'C:\Windows\System32\gdi32.dll'
             release_policy: host_build
     categories: [user_app, office]
-    personas: [analyst, executive, hr, accountant, intern, help_desk, default]
+    personas: [analyst, executive, hr, accountant, intern, help_desk, legal_counsel, marketing, sales, security_analyst, default]
     system_types: [workstation]
 
   - id: edge
