@@ -1,7 +1,7 @@
 schema_version: '1.0'
-current_revision: 668
+current_revision: 669
 history_start_revision: 1
-behavior_surface_sha256: 80678c0d7d305648de2f2d3773346cde93b93456e740e712e421f52397c2e7a6
+behavior_surface_sha256: 493999c8267277c05f11a3910dd2deb8fc5a2c53998e2026768eed32c523ef61
 changes:
 - revision: 1
   id: initial-generation-behavior-contract
@@ -7654,3 +7654,16 @@ changes:
   - zeek
   summary: Preserve established mail request identities when no workflow-owned
     attachment version is present.
+- revision: 669
+  id: workflow-timing-runtime-sampling
+  impact: localized
+  domains:
+  - baseline-workflows
+  - activity-timing
+  formats:
+  - ecar
+  - email_artifacts
+  - web_access
+  - zeek
+  summary: Sample workflow starts, effort, handoffs, and action durations through
+    the shared deterministic timing runtime while retaining seeded schedules.

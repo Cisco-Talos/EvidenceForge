@@ -38,6 +38,7 @@ from evidenceforge.generation.workflow_calendar import (
 from evidenceforge.generation.workflow_documents import select_workflow_document
 from evidenceforge.generation.workflow_follow_ons import schedule_workflow_follow_ons
 from evidenceforge.generation.workflow_routines import execute_routine
+from evidenceforge.generation.workflow_timing import sample_workflow_seconds
 from evidenceforge.models.workflows import (
     DEFAULT_RESPONSE_DELAY_SECONDS,
     EditDocumentStep,
@@ -222,7 +223,15 @@ def _stock_starts(
         occurrence_id = f"{key}:{participant.user.username}:{date_key}"
         rng = _random(engine.scenario.generation_seed, occurrence_id)
         when = datetime.combine(day, start_hour, tzinfo=zone).astimezone(UTC)
-        when += timedelta(seconds=rng.uniform(0, cadence.spread_minutes * 60))
+        when += timedelta(
+            seconds=sample_workflow_seconds(
+                engine.timing_runtime,
+                "cadence_start",
+                rng,
+                0,
+                cadence.spread_minutes * 60,
+            )
+        )
         if (
             hour <= when < end
             and rng.random() < assignment.participation
@@ -384,8 +393,11 @@ def _advance_shared_file_step(
             ready,
             engine.end_time,
             authored_commitments(plan, reader.user.username),
-            _random(engine.scenario.generation_seed, f"{occurrence.occurrence_id}:pickup").uniform(
-                *delay
+            sample_workflow_seconds(
+                engine.timing_runtime,
+                "shared_file_pickup",
+                _random(engine.scenario.generation_seed, f"{occurrence.occurrence_id}:pickup"),
+                *delay,
             ),
         )
         updates.update(
@@ -422,7 +434,14 @@ def _advance_routine(
     effort = row.remaining_seconds
     if effort is None:
         low, high = step.effort_seconds
-        effort = rng.triangular(low, high, low + (high - low) / 3)
+        effort = sample_workflow_seconds(
+            engine.timing_runtime,
+            "routine_effort",
+            rng,
+            low,
+            high,
+            mode=low + (high - low) / 3,
+        )
     finish = at + timedelta(seconds=effort)
     if finish >= boundary:
         elapsed = (boundary - at).total_seconds()
@@ -514,7 +533,14 @@ def _advance_workspace(
         effort = row.remaining_seconds
         if effort is None:
             low, high = step.effort_seconds
-            effort = rng.triangular(low, high, low + (high - low) / 3)
+            effort = sample_workflow_seconds(
+                engine.timing_runtime,
+                "workspace_edit_effort",
+                rng,
+                low,
+                high,
+                mode=low + (high - low) / 3,
+            )
         finish = at + timedelta(seconds=effort)
         if finish >= boundary:
             elapsed = (boundary - at).total_seconds()
@@ -708,9 +734,14 @@ def _advance_mail_conversation(
                 delivered + _NEXT_TICK,
                 engine.end_time,
                 authored_commitments(plan, peer.user.username),
-                _random(
-                    engine.scenario.generation_seed, f"{row.occurrence_id}:turn:{len(thread)}"
-                ).uniform(*delay),
+                sample_workflow_seconds(
+                    engine.timing_runtime,
+                    "mail_conversation_reply",
+                    _random(
+                        engine.scenario.generation_seed, f"{row.occurrence_id}:turn:{len(thread)}"
+                    ),
+                    *delay,
+                ),
             )
             updates.update(
                 username=peer.user.username,
@@ -934,10 +965,15 @@ def _advance_step(
     if effort is None:
         if isinstance(step, EditDocumentStep):
             low, high = step.effort_seconds
-            effort = _random(
-                engine.scenario.generation_seed, f"{occurrence.occurrence_id}:{occurrence.step}"
-            ).triangular(
-                low, high, low + (high - low) * min(0.8, 1 / 3 + occurrence.document_rows / 18)
+            effort = sample_workflow_seconds(
+                engine.timing_runtime,
+                "document_edit_effort",
+                _random(
+                    engine.scenario.generation_seed, f"{occurrence.occurrence_id}:{occurrence.step}"
+                ),
+                low,
+                high,
+                mode=low + (high - low) * min(0.8, 1 / 3 + occurrence.document_rows / 18),
             )
         else:
             effort = step.think_seconds
@@ -1016,9 +1052,14 @@ def _advance_step(
                     milestone_at + _NEXT_TICK,
                     engine.end_time,
                     authored_commitments(plan, reviewer.user.username),
-                    _random(
-                        engine.scenario.generation_seed, f"{occurrence.occurrence_id}:reply"
-                    ).uniform(*delay),
+                    sample_workflow_seconds(
+                        engine.timing_runtime,
+                        "document_reply",
+                        _random(
+                            engine.scenario.generation_seed, f"{occurrence.occurrence_id}:reply"
+                        ),
+                        *delay,
+                    ),
                 )
                 updates.update(
                     username=reviewer.user.username,

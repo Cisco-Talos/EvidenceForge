@@ -19,6 +19,7 @@ from evidenceforge.generation.workflow_actions import (
     stage_workflow_fixture,
     workflow_workspace_path,
 )
+from evidenceforge.generation.workflow_timing import sample_workflow_seconds
 from evidenceforge.utils.time import ensure_utc
 
 if TYPE_CHECKING:
@@ -117,7 +118,9 @@ def _remote_diagnostic(
         at,
         actor.system.ip,
         source_system=actor.system,
-        duration=rng.uniform(24, 41),
+        duration=sample_workflow_seconds(
+            generator.timing_runtime, "ssh_diagnostic_duration", rng, 24, 41
+        ),
         emit_session_close=True,
         defer_session_close=True,
     )
@@ -178,7 +181,9 @@ def _http_request(
         at,
         dst_port=80,
         service="http",
-        duration=rng.uniform(0.5, 2.2),
+        duration=sample_workflow_seconds(
+            generator.timing_runtime, "http_request_duration", rng, 0.5, 2.2
+        ),
         source_system=actor.system,
         pid=pid,
         hostname=target.hostname,

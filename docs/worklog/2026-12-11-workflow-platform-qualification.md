@@ -74,3 +74,10 @@ suite. Config overlays now use the common validation exception handler, and mail
 network requests preserve their established IDs when an attachment version is
 absent. The ordering fixture isolates the authored event queue, and the typed
 config census and skill reference account for the workflow catalog.
+
+The broader slow suite caught two workflow integration issues. Continuous
+workflow draws now use the shared timing sampler with the existing scoped
+streams, preserving seeded schedules and later draws. The eCAR parser decodes
+string wire properties into numeric content versions so frozen scenario schemas
+validate new SMB records. The bundled Cedar example passed after this change,
+including empty ground-truth reconciliation failures.

@@ -111,11 +111,11 @@ fields:
     description: "Canonical durable file identity when available"
 
   - name: content_version
-    type: string
+    type: integer
     required: false
-    description: Canonical nonnegative file content version encoded as an eCAR property
+    description: Canonical nonnegative file content version when available
     constraints:
-      pattern: "^[0-9]+$"
+      min_value: 0
   - name: src_ip
     type: ip_address
     required: false
