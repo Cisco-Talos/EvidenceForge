@@ -45,6 +45,7 @@ CHATGPT_SKILL_NAMES = (
 
 _CHATGPT_REFERENCES_BY_SKILL = {
     "config": (
+        "references/evaluation-policy.md",
         "references/evidence-endpoint-macos.md",
         "references/record-validation.md",
         "references/project-context.md",
@@ -58,6 +59,7 @@ _CHATGPT_REFERENCES_BY_SKILL = {
         "references/config-validation.md",
     ),
     "evaluate": (
+        "references/evaluation-policy.md",
         "references/evidence-endpoint-macos.md",
         "references/artifact-lifecycle.md",
         "references/record-validation.md",
@@ -80,6 +82,7 @@ _CHATGPT_REFERENCES_BY_SKILL = {
         "references/generation-bundle-targets.md",
     ),
     "industry-pack": (
+        "references/evaluation-policy.md",
         "references/evidence-endpoint-macos.md",
         "references/artifact-lifecycle.md",
         "references/record-validation.md",
@@ -93,6 +96,7 @@ _CHATGPT_REFERENCES_BY_SKILL = {
         "references/scenario-smb.md",
     ),
     "organization-pack": (
+        "references/evaluation-policy.md",
         "references/evidence-endpoint-macos.md",
         "references/artifact-lifecycle.md",
         "references/record-validation.md",
@@ -107,6 +111,7 @@ _CHATGPT_REFERENCES_BY_SKILL = {
         "references/scenario-smb.md",
     ),
     "pack": (
+        "references/evaluation-policy.md",
         "references/artifact-lifecycle.md",
         "references/project-context.md",
         "references/pack-reference.md",
@@ -119,6 +124,7 @@ _CHATGPT_REFERENCES_BY_SKILL = {
         "references/record-validation.md",
     ),
     "scenario": (
+        "references/evaluation-policy.md",
         "references/evidence-endpoint-macos.md",
         "references/artifact-lifecycle.md",
         "references/record-validation.md",
@@ -145,6 +151,7 @@ _CHATGPT_REFERENCES_BY_SKILL = {
         "references/scenario-storyline.md",
     ),
     "validate": (
+        "references/evaluation-policy.md",
         "references/evidence-endpoint-macos.md",
         "references/artifact-lifecycle.md",
         "references/record-validation.md",

@@ -61,7 +61,7 @@ missing, respecting a user's refusal. See the artifact lifecycle reference for t
 - Industry peer collisions fail. Ordering never silently resolves incompatible exports.
 - Pack data must be effective at runtime. Do not add generation-looking fields that merely survive
   validation or provenance serialization.
-- Pack content cannot change output, evaluation, safety, OOB authorization, credentials, resource
+- Pack content cannot change output, evaluator rules, safety, OOB authorization, credentials, resource
   policy, or engine runtime policy.
 
 ## Repositories and project roots
@@ -836,7 +836,7 @@ Never put these fields in an organization pack:
 - `time_window` or generation seed
 - `output`, target, or exercise-specific collection windows/missingness
 - literal credentials or OOB authorization
-- safety, evaluation, resource, or runtime policy
+- safety, record-validation rules, resource, or runtime policy
 
 Do not set `environment.email.corpus` in a pack. Pack-owned corpus path provenance is not part of
 the current public contract. Keep the corpus and its declaring path in the consumer scenario.
@@ -1287,3 +1287,5 @@ a manually repaired resolved document as a substitute for a valid authored consu
 - For project/path packs, inspect semantic YAML changes and revalidate.
 - Non-semantic README/license/provenance changes do not change the digest.
 - Never alter a digest index or resolved artifact merely to make a mismatch disappear.
+
+For authored `evaluation.checks`, use `eforge schema evaluation --json`. The evaluator owns record rules, matching and sample eligibility.

@@ -6,7 +6,7 @@ pre-streaming evaluator's complete JSON report with only `evaluated_at` omitted.
 
 Historical reports remain available for comparison. The memory and forced-spill tests compare
 with the reviewed `reference-example-validation-fixes.json`, omitting the evaluation timestamp
-and resource diagnostics. Change its expected fields only for independently reviewed behavior.
+and resource diagnostics. The installed evaluator version is asserted separately. The policy-aware oracle retains every original pillar and sub-score value and captures field-level decisions and native measurements. Change its expected fields only for independently reviewed behavior.
 The [evaluation guide](../../../docs/evaluation.md#verification) links the worklogs documenting
 those changes and the larger retained-bundle comparisons.
 

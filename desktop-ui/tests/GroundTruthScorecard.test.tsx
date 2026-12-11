@@ -8,7 +8,7 @@ import type { StudioApi } from "../src/api";
 
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
 
-const report = { scenario_name: "Source agreement", evaluated_at: "2026-11-10T13:00:00Z", overall_score: 99, acceptance_passed: true, total_records: 100, pillars: [{ name: "Ground Truth Agreement", score: 99.29, sub_scores: [] }], flags: [], acceptance_criteria: [], source_counts: {} };
+const report = { scenario_name: "Source agreement", evaluated_at: "2026-11-10T13:00:00Z", overall_score: 99, acceptance_passed: true, total_records: 100, pillars: [{ name: "Ground Truth Agreement", score: 99.29, sub_scores: [] }], flags: [], acceptance_criteria: [{ name: "ground_truth.ground_truth_agreement", threshold: 95, level: "hard", passed: true, actual: 99.29 }], source_counts: {} };
 const findings = [
   { check_id: "timing-check", intent_id: "action-1", storyline_id: "discovery", occurrence_id: "process-exec", source_instance: "ecar:mac-02", format: "ecar", rule: "missing_process_timing_provenance", details: { expected: "timing proof" } },
   { check_id: "timing-check", intent_id: "action-1", storyline_id: "discovery", occurrence_id: "process-exec", source_instance: "ecar:mac-02", format: "ecar", rule: "unjustified_source_time", details: { expected: "bounded delay" } },
@@ -150,4 +150,21 @@ test("legacy scorecard states missing agreement coverage", async () => {
   render(<ScorecardPanel jobId="legacy" api={api} />);
   expect(await screen.findByText(/Legacy ground-truth coverage: source expectations are unavailable/)).toBeVisible();
   expect(screen.queryByText("Ground truth")).not.toBeInTheDocument();
+});
+
+test("a saved pass distinguishes advisory misses, off checks and unknown historical targets", async () => {
+  const settings = { role: "advisory", minimum: 70, aspirational: 85, reference: { full_credit_ratio: 200 }, origins: { role: "organization", minimum: "scenario", aspirational: "engine default", "reference.full_credit_ratio": "engine default" } };
+  show(agreement, { policy_mode: "comparison", policy_fingerprint: "policy-hash", evaluator_version: "3.1.0", acceptance_criteria: [],
+    pillars: [{ name: "Timing", score: 0, sub_scores: [
+      { name: "Volume", score: 0, skipped: false, details: "", rating: "below_target", settings, measurement: { campaign_requests: 560 } },
+      { name: "Burstiness", score: null, skipped: true, details: "", rating: "unrated", settings: { ...settings, role: "off", reference: {} } }
+    ] }] });
+  await screen.findByText("COMPARISON EVALUATION");
+  expect(screen.getByText("Acceptance passed")).toBeVisible();
+  await userEvent.click(screen.getByText("Timing"));
+  expect(screen.getByText("Volume · Below target")).toBeVisible();
+  expect(screen.getByText("Burstiness · Off")).toBeVisible();
+  expect(screen.getByText("campaign requests · 560")).toBeVisible();
+  expect(screen.getByText("full credit ratio 200 (engine default)", { selector: "small" })).toBeVisible();
+  expect(screen.getByText("99.29% · Historical minimum unavailable")).toBeInTheDocument();
 });

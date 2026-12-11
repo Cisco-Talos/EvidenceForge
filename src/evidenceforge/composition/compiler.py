@@ -816,6 +816,30 @@ def compile_scenario_graph(
             graph,
             input_kind=authored_kind,
         ) from exc
+    field_origins = _portable_field_origins(graph)
+    evaluation_origins: dict[str, str] = {}
+    if scenario.evaluation is not None or any(pack.manifest.evaluation for pack in selected):
+        from evidenceforge.evaluation.policy import compose_settings, resolve_policy
+
+        policy_layers = [
+            (pack.selected().location, pack.manifest.type == "industry", pack.manifest.evaluation)
+            for pack in selected
+            if pack.manifest.evaluation is not None
+        ]
+        if scenario.evaluation is not None:
+            policy_layers.append(("scenario", False, scenario.evaluation))
+        try:
+            policy_source = compose_settings(policy_layers, field_origins)
+            resolve_policy(policy_source, scenario.baseline_activity.intensity)
+        except ValueError as exc:
+            raise _ScenarioSchemaValidationError(
+                f"invalid evaluation settings: {exc}",
+                graph,
+                input_kind=authored_kind,
+                path_prefix="evaluation.checks",
+            ) from exc
+        scenario = scenario.model_copy(update={"evaluation": policy_source.settings})
+        evaluation_origins = policy_source.origins
     if generation_seed is not None:
         scenario = scenario.model_copy(update={"generation_seed": generation_seed})
     scenario, embedded_yaml_assets = _embed_scenario_assets(scenario, graph)
@@ -871,7 +895,8 @@ def compile_scenario_graph(
         "selected_pack_count": len(selected),
         "source_count": len(graph.sources),
         "source_count_scope": "scenario-source-graph",
-        "field_origins": _portable_field_origins(graph),
+        "field_origins": field_origins,
+        **({"evaluation_origins": evaluation_origins} if evaluation_origins else {}),
         "organization_model_origins": organization_model_origins,
         "catalog_origins": catalog_origins,
         "catalog_field_origins": catalog_field_origins,

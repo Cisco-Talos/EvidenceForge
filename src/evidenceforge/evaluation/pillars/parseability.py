@@ -237,6 +237,8 @@ class RecordValidationAccumulator:
                 weight=0.55 if schema else 0.45,
                 score=100.0 * self.passing[category] / total if total else 0.0,
                 details=f"{self.passing[category]}/{total} records pass {category} validation",
+                measurement={"passing_records": self.passing[category], "records": total},
+                missing_evidence=not total,
                 sample_failures=self.failures[category],
                 failure_summary=self.counts[category],
                 sample_findings=self.findings[category],

@@ -30,7 +30,7 @@ test("runs directly list bundles and their scores in stable original submission 
   const { container, request, props, rerender } = setup([second, evaluation, run, { ...run, id: "unfinished", status: "running", submitted_at: 400 }], vi.fn(async () => detail), null, [imported]);
   expect([...container.querySelectorAll(".scenario-runs > .job-row")].map((entry) => entry.id)).toEqual(["workspace-run-unfinished", "workspace-run-second", "bundle-import", "workspace-run-first"]);
   expect(row("second").querySelector("summary")).toHaveTextContent("2.0 MB");
-  expect(within(row("second")).getByText("92/100 · Failed · 1,000 records")).toBeVisible();
+  expect(within(row("second")).getByText("Failed · 92/100 · 1,000 records")).toBeVisible();
   expect(within(row("second")).getByLabelText(/Evaluation: Failed acceptance/)).toHaveClass("state-error");
   expect(request).not.toHaveBeenCalled();
   await open("unfinished");
@@ -67,7 +67,7 @@ test("only the latest saved evaluation is shown and older links resolve to the s
   await screen.findByRole("region", { name: "Saved scorecard" });
   expect(request).toHaveBeenCalledWith("/v1/jobs/latest-score/scorecard");
   expect(request).not.toHaveBeenCalledWith("/v1/jobs/older-score/scorecard");
-  expect(row("second").querySelector("summary")).toHaveTextContent("92/100 · Failed");
+  expect(row("second").querySelector("summary")).toHaveTextContent("Failed · 92/100");
   expect(screen.queryByText(/Earlier evaluations/)).toBeNull();
 });
 

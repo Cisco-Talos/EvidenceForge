@@ -2504,7 +2504,14 @@ def resolve_cmd(
         "selected_packs": [pack.model_dump(mode="json") for pack in compiled.selected_packs],
     }
     if explain_composition:
-        payload["composition"] = compiled.provenance
+        from evidenceforge.evaluation.policy import PolicySource, resolve_policy
+
+        payload["composition"] = {
+            **compiled.provenance,
+            "evaluation": resolve_policy(
+                PolicySource.from_compiled(compiled), compiled.scenario.baseline_activity.intensity
+            ).model_dump(mode="json"),
+        }
     if include_effective_scenario:
         payload["effective_scenario"] = compiled.scenario.model_dump(mode="json")
     if include_declaration_sources:
@@ -2519,7 +2526,7 @@ def resolve_cmd(
         assert output is not None
         console.print(f"[green]✓[/green] Wrote authoritative scenario: {output}")
         if explain_composition:
-            console.print_json(json.dumps(compiled.provenance, sort_keys=True))
+            console.print_json(json.dumps(payload["composition"], sort_keys=True))
 
 
 @app.command()
@@ -2890,6 +2897,18 @@ def eval_cmd(
             help="Directory for private temporary evaluation spill storage (default: OS temporary directory).",
         ),
     ] = None,
+    report_file: Path | None = typer.Option(
+        None,
+        "--report-file",
+        help="Save new JSON report outside the bundle. Comparisons default to a unique file in the current directory. Use '-' for stdout only.",
+    ),
+    policy_from: Path | None = typer.Option(
+        None,
+        "--policy-from",
+        exists=True,
+        dir_okay=False,
+        help="Run a comparison using only the named scenario’s evaluation settings.",
+    ),
     allow_scenario_mismatch: bool = typer.Option(
         False,
         "--allow-scenario-mismatch",
@@ -2951,6 +2970,8 @@ def eval_cmd(
         status_console.print(
             "[yellow]--allow-large-evaluation is deprecated; full evaluation now spills automatically.[/yellow]"
         )
+    from evidenceforge.evaluation.policy import PolicySource
+
     evaluation_output_dir = output_dir
     try:
         if (output_dir / GENERATION_MANIFEST_FILENAME).is_file():
@@ -2962,6 +2983,24 @@ def eval_cmd(
             bundle_root = output_dir.parent
         else:
             bundle_root = None
+
+        destination = report_file
+        evidence_root = (bundle_root or output_dir).resolve()
+        if policy_from is not None and destination is None:
+            from uuid import uuid4
+
+            parent = Path.cwd()
+            if parent.is_relative_to(evidence_root):
+                parent = evidence_root.parent
+            destination = parent / f"{evidence_root.name}-comparison-{uuid4().hex}.json"
+        if destination == Path("-"):
+            destination = None
+        if destination is not None:
+            destination = destination.expanduser().absolute()
+            if destination.resolve().is_relative_to(evidence_root):
+                raise ValueError("Choose a report path outside the evidence bundle")
+            if destination.exists() or destination.is_symlink():
+                raise ValueError(f"Report path already exists: {destination}. Choose a new file.")
 
         if bundle_root is not None:
             from evidenceforge.evaluation.bundle import verify_evaluation_bundle
@@ -2977,6 +3016,7 @@ def eval_cmd(
                 raise SchemaValidationError(
                     "generation manifest compiled digest does not match resolved scenario"
                 )
+            evidence_compiled = bundle_compiled
             scenario = bundle_compiled.scenario
             effective_config = bundle_compiled.effective_config
             if output_dir == bundle_root and (bundle_root / "data").is_dir():
@@ -3010,9 +3050,13 @@ def eval_cmd(
                     "legacy bundle has no authoritative artifacts; pass --scenario"
                 )
             legacy_compiled = compile_scenario(scenario_file)
+            evidence_compiled = legacy_compiled
             scenario = legacy_compiled.scenario
             effective_config = legacy_compiled.effective_config
             status_console.print(f"[green]✓[/green] Loaded legacy scenario: {scenario.name}")
+        policy_source = PolicySource.from_compiled(
+            compile_scenario(policy_from) if policy_from else evidence_compiled
+        )
     except ScenarioIncludeError as e:
         status_console.print(
             "[bold red]Error:[/bold red] Scenario include validation failed",
@@ -3145,11 +3189,24 @@ def eval_cmd(
                 progress_callback=eval_progress,
                 allow_large_evaluation=allow_large_evaluation,
                 effective_config=effective_config,
+                policy_source=policy_source,
+                policy_comparison=policy_from is not None,
+                evidence_digest=manifest["evidence_digest"] if bundle_root else None,
                 memory_budget_bytes=memory_budget_mib * 1024 * 1024,
                 scratch_dir=scratch_dir,
             )
             report = engine.run()
 
+        if destination is not None:
+            from evidenceforge.utils.paths import write_exclusive_child_bytes
+
+            write_exclusive_child_bytes(
+                destination.parent,
+                destination.name,
+                (format_json_report(report) + "\n").encode("utf-8"),
+                label="evaluation report",
+            )
+            status_console.print(f"Saved evaluation report to {destination}", markup=False)
         # Output report
         if output_format == "json":
             print(format_json_report(report))

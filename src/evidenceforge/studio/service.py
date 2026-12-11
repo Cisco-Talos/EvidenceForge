@@ -75,7 +75,7 @@ from evidenceforge.desktop.progress import GenerationProgress
 from evidenceforge.desktop.skill_setup import skill_targets
 from evidenceforge.desktop.state import EvaluationJob, GenerationJob
 from evidenceforge.evaluation.models import AcceptanceCriterion, QualityReport, SubScore
-from evidenceforge.evaluation.thresholds import EvalThresholds, load_thresholds
+from evidenceforge.models.evaluation_policy import EffectiveCheck, RecordedPolicy
 from evidenceforge.models.exceptions import (
     ConfigurationError,
     EvidenceForgeError,
@@ -383,6 +383,7 @@ class EvaluationRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     generation_id: str
+    policy_scenario_id: str | None = None
 
 
 class ClearJobHistoryRequest(BaseModel):
@@ -643,63 +644,51 @@ class ScorecardSubscore(BaseModel):
     score: float | None
     details: str
     skipped: bool
-    rating: Literal["passed", "failed", "marginal", "unrated"] = "unrated"
+    rating: Literal["passed", "failed", "below_target", "marginal", "unrated"] = "unrated"
     rating_detail: str = ""
+    settings: EffectiveCheck | None = None
+    measurement: dict[str, Any] = Field(default_factory=dict)
+    applied_reference: dict[str, Any] = Field(default_factory=dict)
+    missing_evidence: bool = False
 
 
 def _scorecard_subscore(
-    sub: SubScore, criteria: list[AcceptanceCriterion], thresholds: EvalThresholds
+    sub: SubScore, criteria: list[AcceptanceCriterion], policy: RecordedPolicy | None
 ) -> ScorecardSubscore:
-    """Compare saved verdicts first, then current reference targets for diagnostic measures."""
-    projected = ScorecardSubscore(
-        name=sub.name, score=sub.score, details=sub.details, skipped=sub.skipped
-    )
+    """Project only settings and decisions saved in this report."""
     criterion = next((check for check in criteria if check.sub_score_key == sub.key), None)
-    if sub.skipped or (criterion and criterion.applicable is False):
-        projected.rating_detail = "Skipped; excluded from acceptance."
-        return projected
-    if criterion:
-        minimum = criterion.threshold
-        aspirational = criterion.aspirational
-        source = (
-            "Saved required check." if criterion.level == "hard" else "Saved diagnostic target."
-        )
-        if criterion.passed is False:
-            projected.rating = "failed"
-        elif criterion.passed is True:
-            projected.rating = (
-                "marginal"
-                if criterion.meets_aspirational is False
-                or (aspirational is not None and sub.score is not None and sub.score < aspirational)
-                else "passed"
-            )
-        else:
-            projected.rating_detail = "The saved check has no verdict."
-            return projected
+    setting = (
+        next((value for key, value in policy.checks.items() if key.endswith("." + sub.key)), None)
+        if policy
+        else None
+    )
+    projected = ScorecardSubscore(
+        name=sub.name,
+        score=sub.score,
+        details=sub.details,
+        skipped=sub.skipped,
+        settings=setting,
+        measurement=sub.measurement,
+        applied_reference=sub.applied_reference,
+        missing_evidence=sub.missing_evidence,
+    )
+    if sub.disabled:
+        projected.rating_detail = "Off" + (f" ({setting.origins['role']})" if setting else "")
+    elif criterion is None:
+        projected.rating_detail = "Historical threshold and verdict unavailable."
+    elif criterion.applicable is False:
+        projected.rating_detail = "Inapplicable to this evidence."
     else:
-        reference = next(
-            (
-                pillar.sub_scores[sub.key]
-                for pillar in thresholds.pillars.values()
-                if sub.key in pillar.sub_scores
-            ),
-            None,
-        )
-        if reference is None or sub.score is None:
-            projected.rating_detail = "No recorded verdict or applicable reference threshold."
-            return projected
-        minimum = reference.minimum
-        aspirational = reference.aspirational
-        source = "Current reference thresholds; this comparison does not change saved acceptance."
-        projected.rating = (
-            "failed"
-            if sub.score < minimum
-            else "marginal"
-            if sub.score < aspirational
-            else "passed"
-        )
-    target = f" Aspirational target {aspirational:g}." if aspirational is not None else ""
-    projected.rating_detail = f"Minimum {minimum:g}.{target} {source}"
+        if criterion.passed is False:
+            projected.rating = "failed" if criterion.level == "hard" else "below_target"
+        elif criterion.passed is True:
+            projected.rating = "marginal" if criterion.meets_aspirational is False else "passed"
+        role = "required" if criterion.level == "hard" else "advisory"
+        projected.rating_detail = f"Saved {role} check. Minimum {criterion.threshold:g}."
+        if criterion.aspirational is not None:
+            projected.rating_detail += f" Aspirational target {criterion.aspirational:g}."
+        if sub.missing_evidence:
+            projected.rating_detail += " Missing evidence."
     return projected
 
 
@@ -723,6 +712,7 @@ class ScorecardCriterion(BaseModel):
     actual: float | None
     passed: bool | None
     level: Literal["hard", "target"]
+    decision: str | None = None
     applicable: bool | None = None
 
 
@@ -735,6 +725,9 @@ class ScorecardDetail(BaseModel):
     evaluated_at: str
     overall_score: float | None
     acceptance_passed: bool | None
+    policy_mode: Literal["captured", "comparison"] | None = None
+    policy_fingerprint: str | None = None
+    evaluator_version: str | None = None
     total_records: int
     source_counts: dict[str, int]
     pillars: list[ScorecardPillar]
@@ -756,6 +749,7 @@ class JobSummary(BaseModel):
     scenario: Path | None = None
     scenario_source: CapturedScenario | None = None
     generation_id: str | None = None
+    is_comparison: bool = False
     output_root: Path
     progress: GenerationProgress | None = None
     started_at: float | None = None
@@ -5179,8 +5173,11 @@ def create_app(
     def scorecard(job_id: str, studio: StudioService = Depends(authorized)) -> ScorecardDetail:
         """Read one saved evaluation without putting the full report in every snapshot."""
         _, report = saved_scorecard(job_id, studio)
-        thresholds = load_thresholds()
+        policy = report.evaluation_policy
         return ScorecardDetail(
+            policy_mode=policy.mode if policy else None,
+            policy_fingerprint=policy.fingerprint if policy else None,
+            evaluator_version=policy.evaluator_version if policy else None,
             scenario_name=report.scenario_name,
             evaluated_at=report.evaluated_at.isoformat(),
             overall_score=report.overall_score,
@@ -5192,7 +5189,7 @@ def create_app(
                     name=pillar.name,
                     score=pillar.score,
                     sub_scores=[
-                        _scorecard_subscore(sub, report.acceptance_criteria, thresholds)
+                        _scorecard_subscore(sub, report.acceptance_criteria, policy)
                         for sub in pillar.sub_scores
                     ],
                 )
@@ -5205,6 +5202,7 @@ def create_app(
                     actual=criterion.actual,
                     passed=criterion.passed,
                     level=criterion.level,
+                    decision=criterion.decision,
                     applicable=criterion.applicable,
                 )
                 for criterion in report.acceptance_criteria
@@ -5729,8 +5727,28 @@ def create_app(
                 or generation.status != "completed"
             ):
                 raise HTTPException(status_code=400, detail="Choose a completed generation")
+            policy_from = None
+            if request.policy_scenario_id is not None:
+                item = studio.store.item(request.policy_scenario_id)
+                if (
+                    item is None
+                    or item.kind != "scenario"
+                    or item.workspace != studio.settings.workspace
+                ):
+                    raise HTTPException(
+                        status_code=400, detail="Choose a policy scenario in this workspace"
+                    )
+                policy_from = item.path
             try:
-                job = queue_studio_evaluation(studio.jobs, generation, studio.settings)
+                job = await asyncio.to_thread(
+                    queue_studio_evaluation,
+                    studio.jobs,
+                    generation,
+                    studio.settings,
+                    policy_from=policy_from,
+                )
+            except (EvidenceForgeError, OSError) as error:
+                raise HTTPException(status_code=400, detail=str(error)) from error
             except ValueError as error:
                 raise HTTPException(status_code=409, detail=str(error)) from error
             summary = job_summary(json.loads(job.model_dump_json()))

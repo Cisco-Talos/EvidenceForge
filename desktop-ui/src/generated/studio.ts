@@ -3366,6 +3366,33 @@ export interface components {
             display_name: string;
         };
         /**
+         * EffectiveCheck
+         * @description Resolved settings, with an origin for each inherited field.
+         */
+        EffectiveCheck: {
+            /**
+             * Role
+             * @enum {string}
+             */
+            role: "required" | "advisory" | "off";
+            /** Minimum */
+            minimum: number;
+            /** Aspirational */
+            aspirational: number;
+            /** Reference */
+            reference: {
+                [key: string]: number;
+            };
+            /** Origins */
+            origins: {
+                [key: string]: string;
+            };
+            /** Reference Units */
+            reference_units?: {
+                [key: string]: string;
+            };
+        };
+        /**
          * EnvironmentReport
          * @description Effective scenario and source declarations reported by eforge resolve.
          */
@@ -3444,6 +3471,8 @@ export interface components {
         EvaluationRequest: {
             /** Generation Id */
             generation_id: string;
+            /** Policy Scenario Id */
+            policy_scenario_id?: string | null;
         };
         /** @enum {string} */
         EvidenceDepth: "protocol" | "connection" | "alert" | "firewall" | "other";
@@ -3774,6 +3803,11 @@ export interface components {
             scenario_source?: components["schemas"]["CapturedScenario"] | null;
             /** Generation Id */
             generation_id?: string | null;
+            /**
+             * Is Comparison
+             * @default false
+             */
+            is_comparison: boolean;
             /**
              * Output Root
              * Format: path
@@ -5122,6 +5156,8 @@ export interface components {
              * @enum {string}
              */
             level: "hard" | "target";
+            /** Decision */
+            decision?: string | null;
             /** Applicable */
             applicable?: boolean | null;
         };
@@ -5138,6 +5174,12 @@ export interface components {
             overall_score: number | null;
             /** Acceptance Passed */
             acceptance_passed: boolean | null;
+            /** Policy Mode */
+            policy_mode?: ("captured" | "comparison") | null;
+            /** Policy Fingerprint */
+            policy_fingerprint?: string | null;
+            /** Evaluator Version */
+            evaluator_version?: string | null;
             /** Total Records */
             total_records: number;
             /** Source Counts */
@@ -5189,12 +5231,26 @@ export interface components {
              * @default unrated
              * @enum {string}
              */
-            rating: "passed" | "failed" | "marginal" | "unrated";
+            rating: "passed" | "failed" | "below_target" | "marginal" | "unrated";
             /**
              * Rating Detail
              * @default
              */
             rating_detail: string;
+            settings?: components["schemas"]["EffectiveCheck"] | null;
+            /** Measurement */
+            measurement?: {
+                [key: string]: unknown;
+            };
+            /** Applied Reference */
+            applied_reference?: {
+                [key: string]: unknown;
+            };
+            /**
+             * Missing Evidence
+             * @default false
+             */
+            missing_evidence: boolean;
         };
         /**
          * SearchMatch

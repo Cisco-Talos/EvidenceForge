@@ -11,6 +11,7 @@ from typing import Any, get_args
 from pydantic import BaseModel, TypeAdapter
 
 from evidenceforge.models import scenario as scenario_models
+from evidenceforge.models.evaluation_policy import EvaluationSettings
 from evidenceforge.schema import LifecycleMetadata, ParentReference
 from evidenceforge.schema.descriptions import PackEnvelope, ScenarioEnvelope
 
@@ -25,6 +26,10 @@ class SchemaContract:
 
 
 _MODEL_SELECTORS: dict[str, tuple[type[BaseModel], Any]] = {
+    "evaluation": (
+        EvaluationSettings,
+        {"checks": {"timing.volume_adequacy": {"reference": {"full_credit_ratio": 10}}}},
+    ),
     "pack.envelope": (
         PackEnvelope,
         {
@@ -353,7 +358,13 @@ def schema_contract_payload(contract: SchemaContract) -> dict[str, Any]:
         name: _field_summary(field_schema, required=name in required)
         for name, field_schema in properties.items()
     }
+    extra = {}
+    if contract.selector == "evaluation":
+        from evidenceforge.evaluation.policy import policy_catalog
+
+        extra["checks"] = policy_catalog()
     return {
+        **extra,
         "schema_version": "1.0",
         "selector": contract.selector,
         "fields": fields,

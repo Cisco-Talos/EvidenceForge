@@ -16,6 +16,16 @@ one change without loading this entire document. `eforge info` reports installat
 project-dependent inventories. Use `eforge schema <selector> --json` for an exact focused
 installed-version contract and executable minimal example.
 
+## Evaluation requirements
+
+The optional top-level `evaluation.checks` maps installed check IDs to sparse settings.
+Authors can supply `role` (required, advisory or off), `minimum` and `aspirational`
+(0–100), and supported numeric `reference` parameters in native units. Pack defaults
+inherit field by field. Use `eforge schema evaluation --json` for the inventory and
+`eforge resolve <scenario> --explain-composition --json` for effective values and
+origins. See the [worked evaluation examples](../evaluation.md#scenario-specific-acceptance).
+
+
 ## Native macOS process completeness
 
 `macos_process_coverage: complete` requires every modeled Mac start and successful image

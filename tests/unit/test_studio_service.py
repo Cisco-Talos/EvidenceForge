@@ -22,7 +22,6 @@ from evidenceforge.desktop.job_store import ControlIntent
 from evidenceforge.desktop.jobs import _eforge_command, resume_generation
 from evidenceforge.desktop.state import AppSettings, EvaluationJob, GenerationJob
 from evidenceforge.evaluation.models import AcceptanceCriterion, QualityReport, SubScore
-from evidenceforge.evaluation.thresholds import load_thresholds
 from evidenceforge.studio.codex import (
     CodexClient,
     CodexDisconnectedError,
@@ -3149,7 +3148,7 @@ def test_subscore_icons_use_saved_thresholds_and_preserve_missing_or_skipped_res
         applicable=not skipped,
         meets_aspirational=aspirational_met,
     )
-    projection = _scorecard_subscore(sub, [criterion], load_thresholds())
+    projection = _scorecard_subscore(sub, [criterion], None)
     assert projection.rating == expected
     if expected != "unrated":
         assert "Minimum 70" in projection.rating_detail
@@ -3157,24 +3156,12 @@ def test_subscore_icons_use_saved_thresholds_and_preserve_missing_or_skipped_res
         assert "Saved required check" in projection.rating_detail
 
 
-@pytest.mark.parametrize(
-    ("key", "value", "expected"),
-    [
-        ("distribution_fit", 90, "passed"),
-        ("distribution_fit", 75, "marginal"),
-        ("anomaly_rate", 44, "failed"),
-        ("new_measure", 92, "unrated"),
-    ],
-)
-def test_diagnostic_colors_identify_current_reference_thresholds(
-    key: str, value: float, expected: str
-) -> None:
-    sub = SubScore(name="Diagnostic", key=key, weight=1, score=value)
-    projection = _scorecard_subscore(sub, [], load_thresholds())
-    assert projection.rating == expected
-    if expected != "unrated":
-        assert "Current reference thresholds" in projection.rating_detail
-        assert "does not change saved acceptance" in projection.rating_detail
+@pytest.mark.parametrize("key", ["distribution_fit", "anomaly_rate", "new_measure"])
+def test_historical_diagnostic_without_saved_threshold_stays_unrated(key: str) -> None:
+    sub = SubScore(name="Diagnostic", key=key, weight=1, score=44)
+    projection = _scorecard_subscore(sub, [], None)
+    assert projection.rating == "unrated"
+    assert "Historical threshold" in projection.rating_detail
 
 
 def test_source_yaml_view_is_authorized_exact_file_and_workspace_scoped(

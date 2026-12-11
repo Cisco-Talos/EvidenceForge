@@ -227,7 +227,12 @@ def _start_evaluation(job: EvaluationJob) -> None:
 def _finish_evaluation(job: EvaluationJob, store: JobStore) -> None:
     try:
         report = QualityReport.model_validate_json(job.result_file.read_text(encoding="utf-8"))
-        destination = store.directory / "evaluations" / f"{job.generation_id}.json"
+        if job.is_comparison != bool(
+            report.evaluation_policy and report.evaluation_policy.mode == "comparison"
+        ):
+            raise ValueError("Evaluation policy mode disagrees with the queued job")
+        filename = f"{job.generation_id}-{job.id}" if job.is_comparison else job.generation_id
+        destination = store.directory / "evaluations" / f"{filename}.json"
         destination.parent.mkdir(parents=True, exist_ok=True)
         temporary = destination.with_suffix(".json.tmp")
         temporary.write_text(report.model_dump_json(indent=2), encoding="utf-8")

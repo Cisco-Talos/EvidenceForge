@@ -111,7 +111,7 @@ export function scenarioStates(item: CatalogItem, snapshot: StudioSnapshot): Ope
   const latestGeneration = latest(generations);
   const inputs = latestGeneration && generationInputs(latestGeneration, item, snapshot);
   if (latestGeneration && inputs?.state === "unverified") {
-    const evaluation = latest(snapshot.jobs.filter((job) => job.kind === "evaluation" && job.generation_id === latestGeneration.id));
+    const evaluation = latest(snapshot.jobs.filter((job) => job.kind === "evaluation" && !job.is_comparison && job.generation_id === latestGeneration.id));
     const unverifiedState = (label: string, job: StudioJob | undefined): OperationState => {
       const result = jobState(label, job, false);
       return { ...result, state: result.state === "success" ? "warning" : result.state,
@@ -123,7 +123,7 @@ export function scenarioStates(item: CatalogItem, snapshot: StudioSnapshot): Ope
   const generation = latest(currentGenerations);
   const currentIds = new Set(currentGenerations.map((job) => job.id));
   const allIds = new Set(generations.map((job) => job.id));
-  const evaluations = snapshot.jobs.filter((job) => job.kind === "evaluation" && !!job.generation_id && allIds.has(job.generation_id));
+  const evaluations = snapshot.jobs.filter((job) => job.kind === "evaluation" && !job.is_comparison && !!job.generation_id && allIds.has(job.generation_id));
   const currentEvaluations = evaluations.filter((job) => !!job.generation_id && currentIds.has(job.generation_id));
   const evaluation = latest(currentEvaluations.filter((job) => job.generation_id === generation?.id));
   // Runs of another release are not stale: this revision simply has not been generated yet.

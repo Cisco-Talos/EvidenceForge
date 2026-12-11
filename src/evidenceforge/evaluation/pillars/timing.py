@@ -67,13 +67,14 @@ from evidenceforge.evaluation.storage import (
     record_identity,
 )
 from evidenceforge.evaluation.storyline import resolve_storyline
+from evidenceforge.models.evaluation_policy import VOLUME_TARGETS
 from evidenceforge.models.scenario import Scenario
 from evidenceforge.utils.time import get_system_timezone, resolve_time_window, shift_weekday
 from evidenceforge.validation.schema import BUILTIN_ACCOUNTS
 
 logger = logging.getLogger(__name__)
 
-_VOLUME_TARGETS = {"low": 200, "medium": 2000, "high": 5000}
+
 _SYSTEM_REGULARITY_SOURCE_RANK = {
     "windows_event_sysmon": 3,
     "windows_event_security": 2,
@@ -104,6 +105,7 @@ _RATE_PLAUSIBILITY_WINDOWS_EVENT_IDS = frozenset(
 
 
 class TimingScorer(DimensionScorer):
+    group = "timing"
     number = 4
     name = "Timing"
     weight = 0.20
@@ -118,30 +120,66 @@ class TimingScorer(DimensionScorer):
         principals = ScenarioPrincipals.from_scenario(scenario)
         user_events, sources = _group_by_user(records, principals)
 
-        progress("sub_score_start", {"name": "Attack Chain Timing", "step": 1, "total": 6})
-        s1 = self._score_attack_chain_timing(scenario)
-        progress("sub_score_done", {"name": "Attack Chain Timing", "score": s1.score})
+        s1 = self.measure(
+            "attack_chain_timing",
+            "Attack Chain Timing",
+            1,
+            6,
+            progress,
+            self._score_attack_chain_timing,
+            scenario,
+        )
 
-        progress("sub_score_start", {"name": "Human Burstiness", "step": 2, "total": 6})
-        s2 = self._score_burstiness(user_events)
-        progress("sub_score_done", {"name": "Human Burstiness", "score": s2.score})
+        s2 = self.measure(
+            "burstiness", "Human Burstiness", 2, 6, progress, self._score_burstiness, user_events
+        )
 
-        progress("sub_score_start", {"name": "System Process Regularity", "step": 3, "total": 6})
-        s3 = self._score_system_regularity(records)
-        progress("sub_score_done", {"name": "System Process Regularity", "score": s3.score})
+        s3 = self.measure(
+            "system_regularity",
+            "System Process Regularity",
+            3,
+            6,
+            progress,
+            self._score_system_regularity,
+            records,
+        )
 
-        progress("sub_score_start", {"name": "Diurnal Pattern", "step": 4, "total": 6})
         diurnal_details: dict = {}
-        s4 = self._score_diurnal_pattern(user_events, scenario, sources, diurnal_details)
-        progress("sub_score_done", {"name": "Diurnal Pattern", "score": s4.score})
+        s4 = self.measure(
+            "diurnal_pattern",
+            "Diurnal Pattern",
+            4,
+            6,
+            progress,
+            self._score_diurnal_pattern,
+            user_events,
+            scenario,
+            sources,
+            diurnal_details,
+        )
 
-        progress("sub_score_start", {"name": "Volume Adequacy", "step": 5, "total": 6})
-        s5 = self._score_volume_adequacy(records, scenario, context)
-        progress("sub_score_done", {"name": "Volume Adequacy", "score": s5.score})
+        s5 = self.measure(
+            "volume_adequacy",
+            "Volume Adequacy",
+            5,
+            6,
+            progress,
+            self._score_volume_adequacy,
+            records,
+            scenario,
+            context,
+        )
 
-        progress("sub_score_start", {"name": "Rate Plausibility", "step": 6, "total": 6})
-        s6 = self._score_rate_plausibility(records, principals)
-        progress("sub_score_done", {"name": "Rate Plausibility", "score": s6.score})
+        s6 = self.measure(
+            "rate_plausibility",
+            "Rate Plausibility",
+            6,
+            6,
+            progress,
+            self._score_rate_plausibility,
+            records,
+            principals,
+        )
 
         sub_scores = [s1, s2, s3, s4, s5, s6]
         dim_score = aggregate_sub_scores(sub_scores)
@@ -192,6 +230,7 @@ class TimingScorer(DimensionScorer):
             weight=0.15,
             score=100.0 * (checks - len(failures)) / checks if checks else None,
             skipped=checks == 0,
+            measurement={"correct": checks - len(failures), "typed_relationships": checks},
             details=(
                 f"{checks - len(failures)}/{checks} typed causal timing relationships agree; "
                 "unrelated adjacent steps impose no implicit deadline"
@@ -204,6 +243,9 @@ class TimingScorer(DimensionScorer):
     def _score_burstiness(self, user_events: dict[str, list[datetime]]) -> SubScore:
         system_accounts_lower = {a.lower() for a in BUILTIN_ACCOUNTS}
         cv_scores = bounded_list()
+        cvs = bounded_list()
+        ref = self.references("burstiness")
+        low, high = ref["minimum_cv"], ref["maximum_cv"]
 
         for username, timestamps in user_events.items():
             if username in system_accounts_lower:
@@ -229,14 +271,15 @@ class TimingScorer(DimensionScorer):
                 continue
             cv = statistics.stdev(gaps) / mean_gap
 
-            if 1.0 <= cv <= 3.0:
+            cvs.append(cv)
+            if low <= cv <= high:
                 cv_scores.append(100.0)
-            elif cv < 0.5:
+            elif cv <= low / 2:
                 cv_scores.append(0.0)
-            elif cv < 1.0:
-                cv_scores.append(100.0 * (cv - 0.5) / 0.5)
+            elif cv < low:
+                cv_scores.append(100.0 * (cv - low / 2) / (low / 2))
             else:
-                cv_scores.append(max(0.0, 100.0 * (1.0 - (cv - 3.0) / 3.0)))
+                cv_scores.append(max(0.0, 100.0 * (1.0 - (cv - high) / high)))
 
         score = statistics.mean(cv_scores) if cv_scores else None
         return SubScore(
@@ -245,7 +288,9 @@ class TimingScorer(DimensionScorer):
             weight=0.20,
             score=score,
             skipped=score is None,
-            details=f"CV scores for {len(cv_scores)} users (target CV 1.0-3.0)",
+            measurement={"mean_cv": statistics.mean(cvs) if cvs else None, "users": len(cvs)},
+            missing_evidence=not cvs,
+            details=f"CV scores for {len(cv_scores)} users (target CV {low:g}-{high:g})",
         )
 
     # --- Sub-score 3: System Process Regularity ---
@@ -267,6 +312,9 @@ class TimingScorer(DimensionScorer):
                         accumulation.consume(
                             fmt, record, _extract_hostname(record), record.timestamp
                         )
+        ref = self.references("system_regularity")
+        low, high = ref["minimum_cv"], ref["maximum_cv"]
+        knee = low / 3
         cvs: list[float] = []
         scores: list[float] = []
         starts = 0
@@ -287,12 +335,12 @@ class TimingScorer(DimensionScorer):
             cvs.append(cv)
             scores.append(
                 100.0
-                if (key.startswith("cron:") and cv <= 0.15) or 0.15 <= cv <= 1.0
+                if (key.startswith("cron:") and cv <= ref["cron_maximum_cv"]) or low <= cv <= high
                 else 50.0
-                if cv < 0.05
-                else 50 + 50 * (cv - 0.05) / 0.10
-                if cv < 0.15
-                else max(0.0, 100 * (2 - cv))
+                if cv < knee
+                else 50 + 50 * (cv - knee) / (low - knee)
+                if cv < low
+                else max(0.0, 100 * (2 - cv / high))
             )
         return SubScore(
             name="System Process Regularity",
@@ -300,6 +348,12 @@ class TimingScorer(DimensionScorer):
             weight=0.15,
             score=statistics.mean(scores) if scores else None,
             skipped=not scores,
+            missing_evidence=bool(starts) and not scores,
+            measurement={
+                "mean_cv": statistics.mean(cvs) if cvs else None,
+                "streams": len(cvs),
+                "starts": starts,
+            },
             details=(
                 f"{len(cvs)} independently identified service streams, {starts} starts; "
                 f"mean interval CV {statistics.mean(cvs):.3f}"
@@ -344,10 +398,15 @@ class TimingScorer(DimensionScorer):
                 weight=0.20,
                 score=None,
                 skipped=True,
+                measurement={"collection_hours": span_hours},
                 details=f"Collection spans {span_hours:.1f}h",
             )
 
+        ref = self.references("diurnal_pattern")
+        shift_percent = ref["on_shift_percent"]
         exposures = {}
+        counted_minutes = off_minutes = 0
+        insufficient_users = 0
         user_scores = bounded_list()
         diagnostics: list[dict] = []
         for user in users:
@@ -380,11 +439,6 @@ class TimingScorer(DimensionScorer):
                     local_ts = ts.astimezone(zone)
                     observed[local_ts.weekday(), local_ts.hour] += 1
             total = sum(observed.values())
-            if total < 30:
-                if report is not None:
-                    report["below_minimum"] += 1
-                continue
-
             parsed = persona.effective_work_hours or {}
             hours = parsed.get("hours") or range(8, 18)
             work = {
@@ -397,8 +451,13 @@ class TimingScorer(DimensionScorer):
                 if report is not None:
                     report["without_shift_contrast"] += 1
                 continue
-            work_rate = 0.85 / len(work)
-            off_rate = 0.15 / (168 - len(work))
+            if total < 30:
+                insufficient_users += 1
+                if report is not None:
+                    report["below_minimum"] += 1
+                continue
+            work_rate = shift_percent / 100 / len(work)
+            off_rate = (100 - shift_percent) / 100 / (168 - len(work))
             weights = {
                 bucket: seconds * (work_rate if bucket in work else off_rate)
                 for bucket, seconds in exposure.items()
@@ -407,8 +466,10 @@ class TimingScorer(DimensionScorer):
             reference = {bucket: weight / mass for bucket, weight in weights.items()}
             observed_probabilities = {bucket: count / total for bucket, count in observed.items()}
             jsd = _jensen_shannon_2d(observed_probabilities, reference)
-            user_score = max(0.0, 100 * (1 - jsd / 0.4))
+            user_score = max(0.0, 100 * (1 - jsd / ref["zero_credit_divergence"]))
             user_scores.append(user_score)
+            counted_minutes += total
+            off_minutes += sum(count for bucket, count in observed.items() if bucket not in work)
             if report is not None:
                 busiest = sorted(observed, key=lambda bucket: (-observed[bucket], bucket))
                 diagnostics.append(
@@ -458,6 +519,13 @@ class TimingScorer(DimensionScorer):
             weight=0.20,
             score=score,
             skipped=not user_scores,
+            missing_evidence=bool(insufficient_users) and not user_scores,
+            measurement={
+                "eligible_users": len(user_scores),
+                "modeled_users": len(users),
+                "active_minutes": counted_minutes,
+                "off_shift_minutes": off_minutes,
+            },
             details=details,
         )
 
@@ -501,6 +569,7 @@ class TimingScorer(DimensionScorer):
                 weight=0.20,
                 score=None,
                 skipped=True,
+                missing_evidence=bool(scenario.storyline),
                 details="No distinct verified campaign records to compare with background",
             )
 
@@ -518,7 +587,9 @@ class TimingScorer(DimensionScorer):
         noise_count = total_records - signal_count - len(herrings)
         ratio = noise_count / signal_count
 
-        target = _VOLUME_TARGETS.get(scenario.baseline_activity.intensity, 5000)
+        target = self.references("volume_adequacy").get(
+            "full_credit_ratio", VOLUME_TARGETS.get(scenario.baseline_activity.intensity, 5000)
+        )
         half_target = target / 2
 
         if ratio >= target:
@@ -534,8 +605,15 @@ class TimingScorer(DimensionScorer):
             weight=0.20,
             score=None if uncertain else score,
             skipped=uncertain,
+            missing_evidence=uncertain,
+            measurement={
+                "background_records": noise_count,
+                "campaign_records": signal_count,
+                "red_herring_records": len(herrings),
+                "background_per_campaign": ratio,
+            },
             details=(
-                f"{noise_count} background / {signal_count} distinct visible campaign records = {ratio:.2f}:1 (target {target}:1 for {scenario.baseline_activity.intensity}). {len(herrings)} red-herring records excluded across {len(scopes)} campaign source/format pairs."
+                f"{noise_count} background / {signal_count} distinct visible campaign records = {ratio:.2f}:1 (target {target:g}:1 for {scenario.baseline_activity.intensity}). {len(herrings)} red-herring records excluded across {len(scopes)} campaign source/format pairs."
                 + (
                     " Counts follow historical ledger labels. Uncertain HTTP intent ownership prevents a volume score."
                     if uncertain
@@ -550,7 +628,13 @@ class TimingScorer(DimensionScorer):
         self, records: RecordCorpus, principals: ScenarioPrincipals | None = None
     ) -> SubScore:
         user_events = _group_rate_plausibility_user_events(records, principals)
+        ref = self.references("rate_plausibility")
+        window_sec, max_per_window = ref["window_seconds"], ref["max_actions"]
+        max_gbps = ref["max_gbps"]
         total_checks = 0
+        action_count = 0
+        transfer_count = 0
+        peak_gbps = None
         plausible = 0
         failures: list[str] = []
         system_accounts_lower = {a.lower() for a in BUILTIN_ACCOUNTS}
@@ -562,8 +646,6 @@ class TimingScorer(DimensionScorer):
                 continue
 
             sorted_ts = _rate_action_timestamps(bounded_sorted(observations))
-            window_sec = 5.0
-            max_per_window = 20
             window_start = None
             count = 0
             principal = f"'{username}' on {hostname}" if hostname else f"'{username}'"
@@ -572,7 +654,7 @@ class TimingScorer(DimensionScorer):
                 count: int,
                 window_start: datetime,
                 principal: str = principal,
-                max_per_window: int = max_per_window,
+                max_per_window: float = max_per_window,
             ) -> None:
                 nonlocal total_checks, plausible
                 total_checks += 1
@@ -580,13 +662,14 @@ class TimingScorer(DimensionScorer):
                     plausible += 1
                 elif len(failures) < 10:
                     failures.append(
-                        f"User {principal}: {count} events in 5s window at {window_start}"
+                        f"User {principal}: {count} events in {window_sec:g}s window at {window_start}"
                     )
 
             for timestamp in sorted_ts:
+                action_count += 1
                 if window_start is None:
                     window_start = timestamp
-                elif timestamp > window_start + timedelta(seconds=window_sec):
+                elif (timestamp - window_start).total_seconds() > window_sec:
                     finish_window(count, window_start)
                     window_start = timestamp
                     count = 0
@@ -602,7 +685,9 @@ class TimingScorer(DimensionScorer):
                 try:
                     speed_gbps = (float(orig_bytes) * 8) / (float(duration) * 1e9)
                     total_checks += 1
-                    if speed_gbps <= 10.0:
+                    transfer_count += 1
+                    peak_gbps = speed_gbps if peak_gbps is None else max(peak_gbps, speed_gbps)
+                    if speed_gbps <= max_gbps:
                         plausible += 1
                     elif len(failures) < 10:
                         failures.append(
@@ -618,6 +703,12 @@ class TimingScorer(DimensionScorer):
             weight=0.10,
             score=score,
             skipped=score is None,
+            measurement={
+                "actions": action_count,
+                "transfers": transfer_count,
+                "peak_gbps": peak_gbps,
+            },
+            missing_evidence=total_checks == 0,
             details=f"{plausible}/{total_checks} timing checks plausible",
             sample_failures=failures,
         )

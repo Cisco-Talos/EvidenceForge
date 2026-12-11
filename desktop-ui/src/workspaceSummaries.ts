@@ -20,7 +20,7 @@ export function latestJob(jobs: StudioJob[]): StudioJob | undefined {
 
 /** A process failure cannot replace the latest completed, readable quality report. */
 export function latestSavedEvaluation(evaluations: StudioJob[]): StudioJob | undefined {
-  return latestJob(evaluations.filter((job) => job.status === "completed" && job.scorecard && !job.scorecard.error));
+  return latestJob(evaluations.filter((job) => !job.is_comparison && job.status === "completed" && job.scorecard && !job.scorecard.error));
 }
 
 export function jobStatusCounts(jobs: StudioJob[]): string {
@@ -63,7 +63,7 @@ export function scoringSummary(generation: StudioJob | undefined, evaluation: St
   const report = evaluation.scorecard;
   const status = report?.acceptance_passed === true ? "Passed" : report?.acceptance_passed === false ? "Failed" : "Indeterminate";
   const headline = evaluation.status === "completed" && report && !report.error
-    ? `${report.overall_score?.toFixed(0) ?? "N/A"}/100 · ${status}${report.total_records == null ? "" : ` · ${report.total_records.toLocaleString()} records`}`
+    ? `${status} · ${report.overall_score == null ? "N/A" : `${Number(report.overall_score.toFixed(2))}/100`}${report.total_records == null ? "" : ` · ${report.total_records.toLocaleString()} records`}`
     : evaluation.status === "failed" ? "Evaluation failed" : report?.error ? "Score report unavailable" : `Evaluation ${evaluation.status}`;
   const failure = evaluation.status === "failed" ? report?.error || evaluation.status_message : undefined;
   return { headline, detail: `${context} · Evaluation #${evaluation.id.slice(0, 8)}${failure ? ` · ${failure}` : ""}`, inputs };
@@ -74,7 +74,7 @@ export function runsSummary(jobs: StudioJob[], imports: ImportedBundle[], evalua
   const latest = latestJob(jobs);
   if (!latest && imports.length) return bundleSummary(jobs, imports, sizes);
   const generation = generationSummary(latest, item, snapshot, latest ? sizes[latest.id] : null, estimate);
-  const linked = evaluations.filter((job) => job.generation_id === latest?.id);
+  const linked = evaluations.filter((job) => !job.is_comparison && job.generation_id === latest?.id);
   const evaluation = latestJob(linked);
   const saved = latestSavedEvaluation(linked);
   const score = scoringSummary(latest, saved || evaluation, item, snapshot);

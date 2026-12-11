@@ -6,19 +6,21 @@ description: >
 
 # EvidenceForge Scenario Author
 
-Default new work to Schema 3 drafts. Read `/eforge:references:artifact-lifecycle` and use file
-Properties for metadata and exact validation provenance.
+Default new work to Schema 3 drafts. File Properties shows metadata and exact validation
+provenance. Read `/eforge:references:artifact-lifecycle`.
 Preserve Scenario 1.0/2.0 unless the user requests adoption or upgrade.
 
 In an EvidenceForge source checkout, use `uv run eforge`.
-Outside a source checkout, use the installed `eforge` command. Read
-`/eforge:references:project-context` before selecting project context. Run from the intended working
-directory and omit `--project-root` unless the user explicitly selects a different root.
+Outside a source checkout, use the installed `eforge` command.
+Read `/eforge:references:project-context`. Use the working directory unless the user selects
+another `--project-root`.
 
 Offer optional `display_name` at creation or when missing; respect refusal.
 Suggest editable titles on request, preserving `name` (`/eforge:references:artifact-lifecycle`).
 For Mac source capabilities, read `/eforge:references:evidence-endpoint-macos`.
 Do not author internal `process_audit_bind` events or raw ULF; the SSH bundle owns authentication.
+
+Author `evaluation.checks` using `eforge schema evaluation --json` and `/eforge:references:evaluation-policy`.
 
 ## Maintain the trust boundary
 
@@ -55,7 +57,7 @@ decisions must remain explicit.
 
 ## Load only what the task needs
 
-Never load every scenario reference by default. Read these direct references conditionally:
+Read references as needed.
 
 - `/eforge:references:scenario-core` — before creating, revising, or repairing authored YAML.
 - `/eforge:references:scenario-pack-consumption` — for the context checkpoint or pack consumption.

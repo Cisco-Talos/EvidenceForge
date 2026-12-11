@@ -24,6 +24,8 @@
 
 from datetime import UTC, datetime, timedelta
 
+import pytest
+
 from evidenceforge.evaluation.parsers import ParsedRecord
 from evidenceforge.evaluation.pillars.plausibility import (
     PlausibilityScorer,
@@ -34,6 +36,7 @@ from evidenceforge.evaluation.visibility import VisibilityModel
 
 # Alias for tests that use the old NoiseRealismScorer name
 NoiseRealismScorer = PlausibilityScorer
+
 
 T0 = datetime(2024, 1, 15, 10, 0, 0, tzinfo=UTC)
 
@@ -138,6 +141,20 @@ class TestVolumeAdequacy:
         assert result.score == 100
         assert "407 background / 2 distinct visible campaign" in result.details
         assert "1 red-herring" in result.details
+        from evidenceforge.evaluation.policy import PolicySource, resolve_policy
+        from evidenceforge.models.evaluation_policy import EvaluationSettings
+
+        native = result.measurement
+        ratio = native["background_per_campaign"]
+        for target, expected in ((ratio, 100), (ratio / 0.75, 50), (ratio * 2, 0)):
+            policy = EvaluationSettings.model_validate(
+                {"checks": {"timing.volume_adequacy": {"reference": {"full_credit_ratio": target}}}}
+            )
+            scorer.policy = resolve_policy(PolicySource(settings=policy), "low")
+            measured = scorer._score_volume_adequacy(records, scenario, context)
+            assert measured.score == pytest.approx(expected)
+            assert measured.measurement == native
+        scorer.policy = None
         context.ground_truth_agreement["bindings"][campaign.intent_id] = rows[:200]
         result = scorer._score_volume_adequacy(records, scenario, context)
         assert result.score == 0

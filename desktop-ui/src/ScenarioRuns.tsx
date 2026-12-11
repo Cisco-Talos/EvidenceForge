@@ -38,7 +38,7 @@ export function ScenarioRuns({ jobs, imports, sizes, item, snapshot, api, focusJ
   return <JobActionContext.Provider value={sharedContext || { jobs, removedIds: snapshot.removed_job_ids || [] }}><div className="job-list scenario-runs">{orderedBundles(generations, imports).map((entry) => {
     if (entry.kind === "import") return <ImportedBundleRow key={entry.id} bundle={entry.bundle} api={api} onError={onError} onChanged={onChanged} />;
     const generation = entry.job;
-    const linked = evaluations.filter((job) => job.generation_id === generation.id);
+    const linked = evaluations.filter((job) => !job.is_comparison && job.generation_id === generation.id);
     const newest = latestJob(linked);
     const saved = latestSavedEvaluation(linked);
     const inputs = generationInputs(generation, item, snapshot);
@@ -51,6 +51,7 @@ export function ScenarioRuns({ jobs, imports, sizes, item, snapshot, api, focusJ
         {!current && <p className="run-revision-note">{inputs.detail}</p>}
         {newest && newest.id !== saved?.id && <p className="muted small" role="status">{newest.scorecard?.error || newest.status_message || outcome.headline}{saved ? " · Previous saved score remains available until a new report completes." : ""}</p>}
         {saved ? <ScorecardPanel key={saved.id} jobId={saved.id} api={api} /> : !newest && <p className="muted small">{generation.status === "completed" ? "No evaluation yet. Use Evaluate to score this bundle." : "Complete this generation before scoring its data."}</p>}
+        {evaluations.filter((job) => job.is_comparison && job.generation_id === generation.id && job.status === "completed").map((job) => <details key={job.id}><summary>Policy comparison · {new Date((job.created_at || 0) * 1000).toLocaleString()}</summary><ScorecardPanel jobId={job.id} api={api} /></details>)}
       </div>} />;
   })}</div></JobActionContext.Provider>;
 }

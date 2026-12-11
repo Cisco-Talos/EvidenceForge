@@ -1,7 +1,7 @@
 schema_version: '1.0'
-current_revision: 655
+current_revision: 656
 history_start_revision: 1
-behavior_surface_sha256: cce6ec5b4bcefced31abac2f80e6ef9cf58c0028793c54c6062fd45fc2854082
+behavior_surface_sha256: 670570eb73c20edd0613690ad31613696566dee529cfaeefbaf0812447394a88
 changes:
 - revision: 1
   id: initial-generation-behavior-contract
@@ -7493,3 +7493,10 @@ changes:
   formats:
   - windows_event_security
   summary: Bind observed proxy setup metadata after planning to preserve the original network occurrence identity and its source-native Windows observations.
+- revision: 656
+  id: capture-scenario-evaluation-settings
+  impact: none
+  domains:
+  - resolved-scenario
+  formats: []
+  summary: Capture optional evaluation declarations and their field origins in resolved scenario metadata. Log rendering and canonical event generation are unaffected.

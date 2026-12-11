@@ -10,7 +10,7 @@ function countLabel(value: number, unit: string): string {
   return `${value.toLocaleString()} ${unit}${value === 1 ? "" : "s"}`;
 }
 
-export function GroundTruthDiagnostics({ agreement, minimum = 95 }: { agreement: GroundTruthSummary; minimum?: number }) {
+export function GroundTruthDiagnostics({ agreement, minimum, advisory = false }: { agreement: GroundTruthSummary; minimum?: number; advisory?: boolean }) {
   const [search, setSearch] = useState("");
   const groups = groupDiagnostics(agreement.findings);
   const messageTotal = agreement.total_findings ?? agreement.findings.length;
@@ -22,18 +22,18 @@ export function GroundTruthDiagnostics({ agreement, minimum = 95 }: { agreement:
     const text = [category.label, category.description, ...group.findings.map((finding) => ruleLabel(finding.rule)), JSON.stringify(group)].join(" ");
     return !needle || text.toLocaleLowerCase().includes(needle);
   });
-  const tone = agreement.score < minimum ? "failed" : agreement.incorrect || agreement.score < 100 ? "marginal" : "passed";
+  const tone = minimum == null ? "unrated" : agreement.score < minimum ? (advisory ? "marginal" : "failed") : agreement.incorrect || agreement.score < 100 ? "marginal" : "passed";
   const VerdictIcon = tone === "failed" ? XCircle : tone === "marginal" ? TriangleAlert : CheckCircle2;
 
   return <details className="scorecard-sources ground-truth-diagnostics">
     <summary className="ground-truth-heading">
       <strong>Ground truth</strong>
-      <span className={`ground-truth-status subscore-${tone}`}><VerdictIcon size={15} aria-hidden="true" />{agreement.score.toFixed(2)}% · {agreement.score >= minimum ? "Pass" : "Below minimum"}</span>
+      <span className={`ground-truth-status subscore-${tone}`}><VerdictIcon size={15} aria-hidden="true" />{agreement.score.toFixed(2)}% · {minimum == null ? "Historical minimum unavailable" : agreement.score >= minimum ? "Pass" : advisory ? "Below target" : "Below minimum"}</span>
       <span className="ground-truth-totals">{countLabel(agreement.incorrect, "defective check")} · {countLabel(messageTotal, "diagnostic message")}</span>
       <ChevronDown className="ground-truth-chevron" size={14} aria-hidden="true" />
     </summary>
     <div className="ground-truth-body">
-      <div className="ground-truth-explanation"><span>Minimum {minimum}% · {agreement.correct.toLocaleString()} correct / {(agreement.correct + agreement.incorrect).toLocaleString()} checks across {agreement.actions_count.toLocaleString()} equally weighted actions.</span><Help text={scoringHelp} /></div>
+      <div className="ground-truth-explanation"><span>{minimum == null ? "Historical minimum unavailable" : `Minimum ${minimum}%`} · {agreement.correct.toLocaleString()} correct / {(agreement.correct + agreement.incorrect).toLocaleString()} checks across {agreement.actions_count.toLocaleString()} equally weighted actions.</span><Help text={scoringHelp} /></div>
       <div className="ground-truth-explanation muted small"><span>{agreement.expected_absences.toLocaleString()} expected absences · {agreement.coverage_gaps.toLocaleString()} coverage gaps · {agreement.zero_check_actions.toLocaleString()} legitimate zero-check actions.</span><Help text={coverageHelp} /></div>
       {(agreement.verification_limitations || []).length > 0 && <div className="ground-truth-limitations"><TriangleAlert className="subscore-marginal" size={16} aria-hidden="true" /><div><strong>Verification limitations in this bundle</strong>{agreement.verification_limitations?.map((limitation) => <p key={limitation}>{limitation}</p>)}</div></div>}
       {truncated && <p className="ground-truth-truncation" role="note"><TriangleAlert size={15} aria-hidden="true" />Showing {agreement.findings.length} of {messageTotal} diagnostic messages. Additional findings are omitted. Categories and search cover these saved examples; complete totals above remain unchanged.</p>}

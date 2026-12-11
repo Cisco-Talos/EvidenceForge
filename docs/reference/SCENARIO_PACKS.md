@@ -21,6 +21,13 @@ pack field and validation contract is in the
 Packs cannot set safety, OOB authorization, credentials, resource policy, evaluation rules, output
 policy, or engine runtime policy.
 
+An industry or organization manifest can declare `evaluation.checks` with supported score
+targets, roles and native references. Field precedence is engine defaults, peer industries,
+the organization, then the scenario. Conflicting fields from peer industries fail composition
+and name both sources. A role of `"off"` is inheritable and a narrower scope can re-enable it.
+The two parseability checks always require 100. These settings travel with published packs.
+See the [evaluation examples](../evaluation.md#scenario-specific-acceptance).
+
 ## Scenario forms
 
 A monolithic Scenario 2.0 file replaces the legacy top-level `version` field with

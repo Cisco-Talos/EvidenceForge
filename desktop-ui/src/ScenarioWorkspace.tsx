@@ -93,7 +93,7 @@ export function ScenarioWorkspace({ item, snapshot, conversations, selectedConve
   const latestSize = latestCompleted ? sizes[latestCompleted.id] : null;
   const sizeLabel = starter ? "Forecast · Awaiting authoring" : latestSize != null ? `Latest · ${formatBundleSize(latestSize)}` : forecast ? `Forecast · ~${formatBundleSize(forecast.final_output.expected_bytes)}` : prediction?.result.error ? "Forecast · Unavailable" : "Forecast · Calculating…";
   const latestGeneration = latestJob(generations);
-  const latestEvaluation = latestJob(evaluations.filter((job) => job.generation_id === latestGeneration?.id));
+  const latestEvaluation = latestJob(evaluations.filter((job) => !job.is_comparison && job.generation_id === latestGeneration?.id));
   const validation = validationActivity?.status === "failed" ? validationActivity.previousResult : savedValidation;
   const validating = validationActivity?.status === "running";
   const validationFailed = validationActivity?.status === "failed";

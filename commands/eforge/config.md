@@ -91,8 +91,7 @@ Read the package default and existing overlay for the affected family, then read
 | Merge behavior or a cross-family change | `references/config-dependency-graph.md` |
 | Validation or recovery | `references/config-validation.md` |
 
-Format definitions and evaluation rules are engine-owned. Their references are developer-only and
-do not authorize `.eforge/config` edits.
+Format definitions and evaluation rules are engine-owned. Use authored evaluation settings for supported score targets in a scenario or pack manifest. See `/eforge:references:evaluation-policy` and `eforge schema evaluation --json`.
 
 ## 4. Plan the smallest valid change
 

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import json
 import re
 import sqlite3
 from collections.abc import Iterator
@@ -90,8 +91,8 @@ def verify_evaluation_bundle(
 ) -> dict[str, Any]:
     """Verify every authoritative byte without retaining the complete file inventory.
 
-    Returns validated run metadata. The ``files`` mapping is consumed during verification and
-    returned empty; callers needing an exported inventory should use the composition API.
+    Returns validated run metadata and the SHA-256 of its canonical JSON file inventory.
+    The ``files`` mapping is consumed during verification and returned empty.
     """
     manifest_path = output_root / GENERATION_MANIFEST_FILENAME
     resolved = output_root / RESOLVED_SCENARIO_FILENAME
@@ -115,6 +116,13 @@ def verify_evaluation_bundle(
                 raise SchemaValidationError(
                     "generation manifest does not hash the resolved scenario"
                 )
+            inventory_digest = hashlib.sha256(b"{")
+            for index, relative in enumerate(bounded_sorted(expected)):
+                if index:
+                    inventory_digest.update(b",")
+                entry = f'{json.dumps(relative)}:"{expected[relative]}"'
+                inventory_digest.update(entry.encode("ascii"))
+            inventory_digest.update(b"}")
             changed: list[str] = []
             unexpected: list[str] = []
             changed_count = unexpected_count = 0
@@ -180,6 +188,7 @@ def verify_evaluation_bundle(
                     raise SchemaValidationError(
                         "generation manifest and ground truth effect reconciliation disagree"
                     )
+            manifest["evidence_digest"] = inventory_digest.hexdigest()
             return manifest
     except sqlite3.Error as exc:
         raise EvaluationError(

@@ -302,3 +302,46 @@ def test_diurnal_reference_uses_local_shift_start_day(monkeypatch: pytest.Monkey
     assert score.score == 100
     assert probabilities[5, 2] == probabilities[4, 23]
     assert probabilities[5, 2] > probabilities[6, 2]
+
+
+def test_policy_shift_reference_and_divergence_endpoints(monkeypatch: pytest.MonkeyPatch) -> None:
+    from evidenceforge.evaluation.policy import PolicySource, resolve_policy
+    from evidenceforge.models.evaluation_policy import EvaluationSettings
+
+    scenario = _make_scenario(personas=True, work_hours="9am-5pm")
+    scenario.time_window.start = T0.replace(hour=0)
+    scenario.time_window.duration = "168h"
+    start, _ = resolve_time_window(scenario.time_window)
+    work = set(scenario.personas[0].work_hours_parsed["hours"])
+    events = [start + timedelta(minutes=minute) for minute in range(40)]
+    observed = {}
+
+    def divergence(observation: dict, reference: dict) -> float:
+        observed.update(reference)
+        return 0.125
+
+    monkeypatch.setattr("evidenceforge.evaluation.pillars.timing._jensen_shannon_2d", divergence)
+    scorer = TemporalRealismScorer()
+    for percent, tolerance, expected in ((0, 0.125, 0), (50, 0.25, 50), (100, 1, 87.5)):
+        scorer.policy = resolve_policy(
+            PolicySource(
+                settings=EvaluationSettings.model_validate(
+                    {
+                        "checks": {
+                            "timing.diurnal_pattern": {
+                                "reference": {
+                                    "on_shift_percent": percent,
+                                    "zero_credit_divergence": tolerance,
+                                }
+                            }
+                        }
+                    }
+                )
+            ),
+            "low",
+        )
+        actual = scorer._score_diurnal_pattern({"jsmith": events}, scenario)
+        assert actual.score == pytest.approx(expected)
+        assert sum(
+            weight for (day, hour), weight in observed.items() if day < 5 and hour in work
+        ) == pytest.approx(percent / 100)

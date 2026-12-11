@@ -1116,7 +1116,8 @@ html[data-platform="linux"] select optgroup { color: var(--text-1); background-c
 .subscore-icon { display: inline-flex; align-items: center; border-radius: 50%; }
 .subscore-passed { color: var(--ok); }
 .subscore-failed { color: var(--err); }
-.subscore-marginal { color: var(--warn); }
+.subscore-marginal, .subscore-below_target { color: var(--warn); }
+.scorecard-policy, .scorecard-pillar li small { overflow-wrap: anywhere; }
 .subscore-unrated { color: var(--text-2); }
 .subscore-icon:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
 

@@ -1263,6 +1263,9 @@ further per-loop or per-PR details in worklogs or PR descriptions.
   All CLI/skill changes must preserve traditional command-line and native-harness workflows.
   New configuration scopes must be optional, file-based, independently usable without Studio,
   and preserve existing root selection and family-specific merge contracts.
+- [ ] Discuss a Studio authoring view for inherited evaluation settings and per-check edits.
+  Authors can set requirements through chat and inspect the resulting Studio scorecard.
+  See the [evaluation settings worklog](docs/worklog/2026-12-11-scenario-evaluation-policy.md).
 - [x] Package standalone Studio with a private Python runtime, CLI/service, resources and skills.
   Initial field test targets Apple Silicon macOS 26; Developer ID signing/notarization are
   deferred by user decision. Universal macOS delivery is blocked by the locked cryptography

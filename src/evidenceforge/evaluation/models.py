@@ -9,9 +9,10 @@ Pydantic models for quality scores, acceptance criteria, and evaluation reports.
 from datetime import datetime
 from typing import Any, Literal
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, JsonValue
 
 from evidenceforge.formats.rules import Finding
+from evidenceforge.models.evaluation_policy import RecordedPolicy
 
 
 class SubScore(BaseModel):
@@ -21,6 +22,12 @@ class SubScore(BaseModel):
     key: str
     weight: float = Field(ge=0.0, le=1.0)
     score: float | None = Field(None, ge=0.0, le=100.0)
+    measurement: dict[str, JsonValue] = Field(default_factory=dict, exclude_if=lambda v: not v)
+    applied_reference: dict[str, JsonValue] = Field(
+        default_factory=dict, exclude_if=lambda v: not v
+    )
+    missing_evidence: bool = Field(default=False, exclude_if=lambda v: not v)
+    disabled: bool = Field(default=False, exclude_if=lambda v: not v)
     raw_score: float | None = Field(None, ge=0.0, le=100.0)
     """Unadjusted score when profile-aware scoring changes the displayed score."""
     adjusted: bool = False
@@ -51,6 +58,10 @@ class AcceptanceCriterion(BaseModel):
     applicable: bool | None = None
     meets_aspirational: bool | None = None
     level: Literal["hard", "target"]
+    decision: (
+        Literal["passed", "failed", "below_target", "off", "inapplicable", "missing_evidence"]
+        | None
+    ) = Field(default=None, exclude_if=lambda v: v is None)
 
 
 class PillarScore(BaseModel):
@@ -105,6 +116,7 @@ class QualityReport(BaseModel):
     pillars: list[PillarScore] = Field(default_factory=list)
     categories: list[EvaluationCategoryScore] = Field(default_factory=list)
     acceptance_passed: bool | None = None
+    evaluation_policy: RecordedPolicy | None = Field(default=None, exclude_if=lambda v: v is None)
     acceptance_criteria: list[AcceptanceCriterion] = Field(default_factory=list)
     aspirational_met: int | None = None
     """Number of aspirational targets met (out of total gated sub-scores)."""

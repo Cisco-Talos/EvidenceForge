@@ -802,9 +802,9 @@ Runs and jobs are listed newest first by original submission time. Each run's he
 copy button for its bundle path. Expand a run to monitor progress, operate its generation, view
 files, evaluate it, or export its bundle as a ZIP. **View files** opens a folder tree of the
 bundle, with the selected file's folders open; select a folder to expand or collapse it.
-Studio retains the latest valid completed evaluation report for each run. An interrupted or
-unreadable evaluation preserves the previous score; a completed report replaces it even if
-quality checks fail. Resource estimates and process completion are separate from quality scores.
+Studio retains the latest readable evaluation under the run's captured settings. An interrupted
+evaluation preserves the previous score. A completed evaluation under those settings replaces it
+even if required checks fail. Studio keeps policy comparisons in separate history entries.
 
 When generation reports an error, **Activity** shows the failure and message while the worker
 cleans up. **Stop** remains available during cleanup.
@@ -817,6 +817,21 @@ can result from an error or interruption. Studio cannot infer a cause when the p
 left no error message. Validation checks the inputs; it cannot guarantee that the
 installed runtime will finish generation. Preserve partial output and use **Resume**
 when offered, or **Regenerate** for a new run after correcting the reported problem.
+
+### Read the saved scorecard
+
+Read the acceptance verdict first. Expand a pillar to see the measured units and denominator,
+score, role, minimum, aspirational value and where each reference came from. An advisory
+miss shows **Below target**. An off check has zero weight. Missing required evidence fails
+acceptance. A historical report keeps its own verdict. Details absent from that report
+are shown as unavailable.
+
+Author evaluation settings through scenario or pack chat. New runs capture those declarations.
+To compare an existing generation in Studio, the evaluation API accepts its `generation_id`
+and a `policy_scenario_id` from the current workspace. Studio snapshots that policy at queue
+time and saves its scorecard separately under the run. The original result remains the run's
+headline. The [evaluation guide](evaluation.md#compare-two-policies-on-the-same-evidence)
+includes a CLI example and describes the report fingerprints.
 
 ### Large evaluations
 
@@ -1015,8 +1030,9 @@ Product release preparation and installer publication are documented separately 
 
 ### Ground-truth evaluation and visibility
 
-Schema-5 bundles show five equally weighted pillars (20% each), including Ground Truth
-Agreement with a 95% minimum. Ground truth appears below the pillar scores beside the other
+Schema-5 bundles show five equally weighted pillars (20% each). Ground Truth Agreement is
+required at 95% by default. Its saved policy gives the effective role and minimum.
+Ground truth appears below the pillar scores beside the other
 expandable report sections. Its header shows the score to two decimal places, a colored verdict,
 unique defective checks and diagnostic-message counts. Expand it for a brief list of categories,
 each initially collapsed with its colored icon, description, counts and help visible. Expand

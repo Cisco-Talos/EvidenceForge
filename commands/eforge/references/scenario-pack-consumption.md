@@ -147,3 +147,5 @@ environment fields.
 The resolved document is generated and non-editable. It is the correct source for the effective
 environment and briefing, but authored changes must go back to the declaring scenario/include,
 pack, or project-config owner.
+
+For authored `evaluation.checks`, use `eforge schema evaluation --json`. The evaluator owns record rules, matching and sample eligibility.

@@ -34,6 +34,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from time import perf_counter
 
+from evidenceforge import __version__
 from evidenceforge.composition.models import EffectiveConfig
 from evidenceforge.evaluation.context import EvaluationContext
 from evidenceforge.evaluation.dimensions import DimensionScorer, ProgressCallback, _noop_callback
@@ -59,6 +60,7 @@ from evidenceforge.evaluation.pillars import (
 )
 from evidenceforge.evaluation.pillars.ground_truth import GroundTruthAgreementScorer
 from evidenceforge.evaluation.pillars.parseability import RecordValidationAccumulator
+from evidenceforge.evaluation.policy import PolicySource, resolve_policy
 from evidenceforge.evaluation.storage import (
     EvaluationWorkspace,
     bounded_list,
@@ -70,6 +72,11 @@ from evidenceforge.evaluation.storage import (
 from evidenceforge.evaluation.thresholds import EvalThresholds, load_thresholds
 from evidenceforge.events.ground_truth import load_ground_truth_document
 from evidenceforge.events.observation_manifest import load_observation_manifest
+from evidenceforge.models.evaluation_policy import (
+    EffectivePolicy,
+    EvaluationSettings,
+    RecordedPolicy,
+)
 from evidenceforge.models.exceptions import (
     EvaluationError,
     EvidenceForgeError,
@@ -116,6 +123,8 @@ def _find_sub_score_for_key(
 def _build_acceptance_criteria(
     thresholds: EvalThresholds,
     pillars: list[PillarScore],
+    policy: EffectivePolicy | None = None,
+    inapplicable: frozenset[str] = frozenset(),
 ) -> list[AcceptanceCriterion]:
     """Build acceptance criteria from threshold config and actual pillar scores."""
     results: list[AcceptanceCriterion] = []
@@ -123,33 +132,38 @@ def _build_acceptance_criteria(
 
     for pillar_name, pillar_thresh in thresholds.pillars.items():
         for key, ss_thresh in pillar_thresh.sub_scores.items():
-            if not ss_thresh.hard_gate:
+            setting = policy.checks[f"{pillar_name}.{key}"] if policy else None
+            if setting is None and not ss_thresh.hard_gate:
                 continue
-
+            minimum = setting.minimum if setting else ss_thresh.minimum
+            aspirational = setting.aspirational if setting else ss_thresh.aspirational
+            hard = setting.role == "required" if setting else ss_thresh.hard_gate
             crit = AcceptanceCriterion(
                 name=f"{pillar_name}.{key}",
                 pillar=pillar_name,
                 sub_score_key=key,
-                threshold=ss_thresh.minimum,
-                aspirational=ss_thresh.aspirational,
-                level="hard",
+                threshold=minimum,
+                aspirational=aspirational,
+                level="hard" if hard else "target",
             )
 
             sub = _find_sub_score_for_key(key, by_name, by_number)
-            if sub is None:
-                crit.applicable = True
-                crit.passed = False
-            elif sub.skipped:
+            if setting and setting.role == "off":
                 crit.applicable = False
-            elif sub.score is None:
+                crit.decision = "off"
+            elif crit.name in inapplicable or (sub and sub.skipped and not sub.missing_evidence):
+                crit.applicable = False
+                crit.decision = "inapplicable"
+            elif sub is None or sub.missing_evidence or sub.score is None:
                 crit.applicable = True
                 crit.passed = False
+                crit.decision = "missing_evidence"
             else:
                 crit.applicable = True
                 crit.actual = sub.score
-                crit.passed = sub.score >= ss_thresh.minimum
-                if ss_thresh.aspirational is not None:
-                    crit.meets_aspirational = sub.score >= ss_thresh.aspirational
+                crit.passed = sub.score >= minimum
+                crit.meets_aspirational = sub.score >= aspirational
+                crit.decision = "passed" if crit.passed else "failed" if hard else "below_target"
 
             results.append(crit)
 
@@ -293,7 +307,15 @@ class EvaluationEngine:
         effective_config: EffectiveConfig | None = None,
         memory_budget_bytes: int = 256 * 1024 * 1024,
         scratch_dir: Path | None = None,
+        policy_source: PolicySource | None = None,
+        policy_comparison: bool = False,
+        evidence_digest: str | None = None,
     ):
+        self.policy_source = policy_source or PolicySource(
+            settings=scenario.evaluation or EvaluationSettings()
+        )
+        self.policy_comparison = policy_comparison
+        self.evidence_digest = evidence_digest
         self.output_dir = output_dir.resolve()
         self.memory_budget_bytes = memory_budget_bytes
         self.scratch_dir = scratch_dir.expanduser().resolve() if scratch_dir else None
@@ -447,6 +469,9 @@ class EvaluationEngine:
     def _run(self) -> QualityReport:
         """Score using the active captured configuration scope."""
         self._thresholds = load_thresholds()
+        policy = resolve_policy(
+            self.policy_source, self.scenario.baseline_activity.intensity, self._thresholds
+        )
         # Compact authored metadata is loaded once; the detailed occurrence sidecar stays streamed.
         ground_truth = load_ground_truth_document(self.output_dir, self.scenario)
         self._ground_truth_document = ground_truth
@@ -489,25 +514,22 @@ class EvaluationEngine:
         validate_route_inventory()
 
         # 2. Run each available pillar scorer
+        inapplicable: frozenset[str] = frozenset()
         scorers = [copy(scorer) for scorer in DIMENSION_SCORERS]
         if ground_truth is None or ground_truth.schema_version < 5:
             scorers = [
                 scorer for scorer in scorers if not isinstance(scorer, GroundTruthAgreementScorer)
             ]
-            self._thresholds = self._thresholds.model_copy(
-                update={
-                    "pillars": {
-                        key: value
-                        for key, value in self._thresholds.pillars.items()
-                        if key != "ground_truth"
-                    }
-                }
-            )
+            gt_check = self.policy_source.settings.checks.get("ground_truth.ground_truth_agreement")
+            # An explicitly required ground-truth check must also be accounted for on legacy logs.
+            if gt_check is None or gt_check.role is None:
+                inapplicable = frozenset({"ground_truth.ground_truth_agreement"})
         total_pillars = len(scorers)
         self._progress("phase_start", {"phase": "scoring", "total_dimensions": total_pillars})
         pillars: list[PillarScore] = []
         scoring_records = records
         for i, scorer in enumerate(scorers, 1):
+            scorer.policy = policy
             self._progress(
                 "dimension_start",
                 {
@@ -561,11 +583,14 @@ class EvaluationEngine:
         overall = self._compute_overall(pillars)
 
         # 4. Check acceptance criteria from thresholds.yaml
-        acceptance_criteria = _build_acceptance_criteria(self._thresholds, pillars)
+        acceptance_criteria = _build_acceptance_criteria(
+            self._thresholds, pillars, policy, inapplicable
+        )
         all_hard_pass = _acceptance_verdict(acceptance_criteria)
 
         # 5. Count aspirational targets met
-        asp_met, asp_total = _count_aspirational(self._thresholds, pillars)
+        measured = [c for c in acceptance_criteria if c.meets_aspirational is not None]
+        asp_met, asp_total = sum(c.meets_aspirational is True for c in measured), len(measured)
 
         # 6. Build flags
         flags = self._build_flags(pillars, acceptance_criteria)
@@ -604,6 +629,13 @@ class EvaluationEngine:
             pillars=pillars,
             categories=_build_category_scores(pillars),
             acceptance_passed=all_hard_pass,
+            evaluation_policy=RecordedPolicy(
+                **policy.model_dump(),
+                evaluator_version=__version__,
+                mode="comparison" if self.policy_comparison else "captured",
+                source_digest=self.policy_source.source_digest,
+                evidence_digest=self.evidence_digest,
+            ),
             acceptance_criteria=acceptance_criteria,
             aspirational_met=asp_met if asp_total > 0 else None,
             aspirational_total=asp_total if asp_total > 0 else None,
@@ -767,18 +799,10 @@ class EvaluationEngine:
         """Build human-readable flag messages."""
         flags: list[str] = []
 
-        # Flag any sub-score below 50
-        for pillar in pillars:
-            for sub in pillar.sub_scores:
-                if sub.score is not None and sub.score < 50:
-                    flags.append(f"{sub.name}: {sub.score:.0f}/100 ({sub.details})")
-
-        # Flag failed acceptance criteria
         for c in criteria:
             if c.passed is False:
-                actual = f"{c.actual:.1f}" if c.actual is not None else "unmeasured"
-                flags.append(
-                    f"[{c.level.upper()}] {c.name}: {actual} < {c.threshold:.1f} threshold"
-                )
+                label = "REQUIRED" if c.level == "hard" else "ADVISORY"
+                actual = f"{c.actual:g}/100" if c.actual is not None else "missing evidence"
+                flags.append(f"[{label}] {c.name}: {actual} (minimum {c.threshold:g})")
 
         return flags

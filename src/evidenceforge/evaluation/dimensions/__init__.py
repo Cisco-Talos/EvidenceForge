@@ -29,6 +29,7 @@ from typing import Any
 from evidenceforge.evaluation.context import EvaluationContext
 from evidenceforge.evaluation.models import PillarScore, SubScore
 from evidenceforge.evaluation.parsers import ParsedRecord, RecordCorpus
+from evidenceforge.models.evaluation_policy import REFERENCES, EffectivePolicy
 from evidenceforge.models.scenario import Scenario
 
 # Progress callback: (event_type, data) -> None
@@ -66,6 +67,47 @@ class DimensionScorer(ABC):
     number: int = 0
     name: str = ""
     weight: float = 0.0
+
+    policy: EffectivePolicy | None = None
+    group: str = ""
+
+    def references(self, key: str) -> dict[str, float]:
+        """Return this run's scoring parameters, or defaults for direct scorer calls."""
+        check_id = f"{self.group}.{key}"
+        if self.policy is not None:
+            return self.policy.checks[check_id].reference
+        return {
+            k: v.default for k, v in REFERENCES.get(check_id, {}).items() if v.default is not None
+        }
+
+    def disabled(self, key: str) -> bool:
+        return self.policy is not None and self.policy.checks[f"{self.group}.{key}"].role == "off"
+
+    def measure(
+        self,
+        key: str,
+        name: str,
+        step: int,
+        total: int,
+        progress: ProgressCallback,
+        function: Callable[..., SubScore],
+        *args: Any,
+    ) -> SubScore:
+        """Execute one enabled check and record its progress."""
+        progress("sub_score_start", {"name": name, "step": step, "total": total})
+        if self.disabled(key):
+            result = SubScore(
+                name=name,
+                key=key,
+                weight=0,
+                skipped=True,
+                disabled=True,
+                details="Disabled by the effective evaluation settings.",
+            )
+        else:
+            result = function(*args)
+        progress("sub_score_done", {"name": name, "score": result.score})
+        return result
 
     @abstractmethod
     def score(

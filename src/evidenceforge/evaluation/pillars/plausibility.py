@@ -90,6 +90,7 @@ _MAX_FIELD_AGREEMENT_MATCHES = 100_000
 
 
 class PlausibilityScorer(DimensionScorer):
+    group = "plausibility"
     number = 2
     name = "Plausibility"
     weight = 0.20
@@ -104,33 +105,83 @@ class PlausibilityScorer(DimensionScorer):
         context = context or EvaluationContext()
         vis = VisibilityModel(scenario)
 
-        progress("sub_score_start", {"name": "Value & OS Plausibility", "step": 1, "total": 7})
-        s1 = self._score_value_plausibility(records, vis)
-        progress("sub_score_done", {"name": "Value & OS Plausibility", "score": s1.score})
+        s1 = self.measure(
+            "value_plausibility",
+            "Value & OS Plausibility",
+            1,
+            7,
+            progress,
+            self._score_value_plausibility,
+            records,
+            vis,
+        )
 
-        progress("sub_score_start", {"name": "Co-occurrence Rules", "step": 2, "total": 7})
-        s2 = self._score_co_occurrence(records)
-        progress("sub_score_done", {"name": "Co-occurrence Rules", "score": s2.score})
+        s2 = self.measure(
+            "co_occurrence",
+            "Co-occurrence Rules",
+            2,
+            7,
+            progress,
+            self._score_co_occurrence,
+            records,
+        )
 
-        progress("sub_score_start", {"name": "Distribution Fit", "step": 3, "total": 7})
-        s3 = self._score_distribution_fit(records, scenario)
-        progress("sub_score_done", {"name": "Distribution Fit", "score": s3.score})
+        s3 = self.measure(
+            "distribution_fit",
+            "Distribution Fit",
+            3,
+            7,
+            progress,
+            self._score_distribution_fit,
+            records,
+            scenario,
+        )
 
-        progress("sub_score_start", {"name": "Cross-Source Field Agreement", "step": 4, "total": 7})
-        s4 = self._score_field_agreement(records, scenario)
-        progress("sub_score_done", {"name": "Cross-Source Field Agreement", "score": s4.score})
+        s4 = self.measure(
+            "field_agreement",
+            "Cross-Source Field Agreement",
+            4,
+            7,
+            progress,
+            self._score_field_agreement,
+            records,
+            scenario,
+        )
 
-        progress("sub_score_start", {"name": "User Behavioral Diversity", "step": 5, "total": 7})
-        s5 = self._score_user_diversity(records, ScenarioPrincipals.from_scenario(scenario))
-        progress("sub_score_done", {"name": "User Behavioral Diversity", "score": s5.score})
+        s5 = self.measure(
+            "user_diversity",
+            "User Behavioral Diversity",
+            5,
+            7,
+            progress,
+            self._score_user_diversity,
+            records,
+            ScenarioPrincipals.from_scenario(scenario),
+        )
 
-        progress("sub_score_start", {"name": "Anomaly Rate", "step": 6, "total": 7})
-        s6 = self._score_anomaly_rate(records, scenario, context)
-        progress("sub_score_done", {"name": "Anomaly Rate", "score": s6.score})
+        s6 = self.measure(
+            "anomaly_rate",
+            "Anomaly Rate",
+            6,
+            7,
+            progress,
+            self._score_anomaly_rate,
+            records,
+            scenario,
+            context,
+        )
 
-        progress("sub_score_start", {"name": "IDS Correlation Integrity", "step": 7, "total": 7})
-        s7 = self._score_ids_integrity(records, scenario, context)
-        progress("sub_score_done", {"name": "IDS Correlation Integrity", "score": s7.score})
+        s7 = self.measure(
+            "ids_integrity",
+            "IDS Correlation Integrity",
+            7,
+            7,
+            progress,
+            self._score_ids_integrity,
+            records,
+            scenario,
+            context,
+        )
 
         sub_scores = [s1, s2, s3, s4, s5, s6, s7]
         dim_score = aggregate_sub_scores(sub_scores)
@@ -183,6 +234,10 @@ class PlausibilityScorer(DimensionScorer):
         self, records: RecordCorpus, scenario: Scenario | None = None
     ) -> SubScore:
         dist_profiles = load_rules_file("distributions.yaml")
+        reference = self.references("distribution_fit")
+        tolerance_override = reference.get("divergence_tolerance")
+        populations = []
+        tolerances = {}
         divergence_scores: list[float] = []
         details_parts: list[str] = []
         unavailable = 0
@@ -202,7 +257,11 @@ class PlausibilityScorer(DimensionScorer):
             for profile_index, profile in enumerate(profiles):
                 field_name = profile["field"]
                 reference = profile["reference"]
-                tolerance = profile.get("tolerance", 0.25)
+                tolerance = (
+                    tolerance_override
+                    if tolerance_override is not None
+                    else profile.get("tolerance", 0.25)
+                )
 
                 observed_counts = (
                     facts.distributions[(format_name, profile_index)]
@@ -233,6 +292,15 @@ class PlausibilityScorer(DimensionScorer):
                 else:
                     field_score = max(0.0, 100.0 * (1.0 - jsd / (tolerance * 2)))
 
+                populations.append(
+                    {
+                        "source": format_name,
+                        "field": field_name,
+                        "records": total,
+                        "divergence": jsd,
+                    }
+                )
+                tolerances[f"{format_name}.{field_name}.{profile_index}"] = tolerance
                 divergence_scores.append(field_score)
                 details_parts.append(
                     f"{format_name}.{field_name}: {field_score:.0f} (n={total}, JS={jsd:.3f})"
@@ -245,6 +313,9 @@ class PlausibilityScorer(DimensionScorer):
             weight=0.15,
             score=score,
             skipped=not divergence_scores,
+            missing_evidence=not divergence_scores and unavailable > 0,
+            measurement={"populations": populations},
+            applied_reference={"divergence_tolerances": tolerances},
             unavailable_check_count=unavailable,
             details=(
                 "; ".join(details_parts)
@@ -342,6 +413,10 @@ class PlausibilityScorer(DimensionScorer):
                 weight=0.15,
                 score=None,
                 skipped=True,
+                missing_evidence=bool(
+                    diagnostics.get("ambiguous") or diagnostics.get("unmatched_endpoint")
+                ),
+                measurement={"matched_pairs": 0, "unavailable": sum(diagnostics.values())},
                 details="No configured cross-source pivots were jointly observable",
                 unavailable_check_count=sum(diagnostics.values()),
             )
@@ -351,6 +426,7 @@ class PlausibilityScorer(DimensionScorer):
             key="field_agreement",
             weight=0.15,
             score=score,
+            measurement={"agreeing": total_agreeing, "matched_pairs": total_matched},
             details=(
                 f"{total_agreeing}/{total_matched} matched pivot pairs agree; "
                 f"{diagnostics.get('ambiguous', 0)} ambiguous HTTP joins and "
@@ -391,6 +467,8 @@ class PlausibilityScorer(DimensionScorer):
                 weight=0.15,
                 score=None,
                 skipped=True,
+                missing_evidence=principals is None or len(principals.users) >= 2,
+                measurement={"eligible_users": len(users_with_data)},
                 details=f"A pairwise comparison requires two users with at least five attributable activities each. Qualifying user count is {len(users_with_data)}.",
             )
 
@@ -416,18 +494,25 @@ class PlausibilityScorer(DimensionScorer):
 
         avg_sim = sum(similarities) / len(similarities) if similarities else 0.0
 
-        if avg_sim <= 0.5:
+        ref = self.references("user_diversity")
+        low, high = ref["full_credit_similarity"], ref["zero_credit_similarity"]
+        if avg_sim <= low:
             score = 100.0
-        elif avg_sim >= 0.9:
+        elif avg_sim >= high:
             score = 0.0
         else:
-            score = 100.0 * (0.9 - avg_sim) / 0.4
+            score = 100.0 * (high - avg_sim) / (high - low)
 
         return SubScore(
             name="User Behavioral Diversity",
             key="user_diversity",
             weight=0.15,
             score=score,
+            measurement={
+                "average_cosine_similarity": avg_sim,
+                "users": len(user_list),
+                "sampled_pairs": len(similarities),
+            },
             details=f"Avg pairwise similarity: {avg_sim:.2f} across {len(user_list)} users",
         )
 
@@ -464,6 +549,8 @@ class PlausibilityScorer(DimensionScorer):
                 weight=0.10,
                 score=None,
                 skipped=True,
+                missing_evidence=True,
+                measurement={"sampled_records": 0},
                 details="No eligible background observations to check",
             )
 
@@ -475,6 +562,15 @@ class PlausibilityScorer(DimensionScorer):
             if key.startswith("sample:")
         }
         band, reference = anomaly_reference_band(noise, samples)
+        override = self.references("anomaly_rate")
+        if override:
+            low_percent = override.get("minimum_percent", band[0] * 100 if band else None)
+            high_percent = override.get("maximum_percent", band[1] * 100 if band else None)
+            if low_percent is not None and high_percent is not None and low_percent < high_percent:
+                band = low_percent / 100, high_percent / 100
+                reference = "authored expected anomaly band"
+            else:
+                band, reference = None, "authored endpoint has no compatible reference endpoint"
         if diagnostics.get("unclassified_proxy_decision"):
             band, reference = None, "proxy decision metadata unavailable for reference comparison"
         if uncertain:
@@ -505,6 +601,12 @@ class PlausibilityScorer(DimensionScorer):
             weight=0.10,
             score=score,
             skipped=score is None,
+            missing_evidence=score is None,
+            measurement={"anomalies": anomalous, "sampled_records": total, "percent": rate * 100},
+            applied_reference={
+                "reference_percent": [band[0] * 100, band[1] * 100] if band else None,
+                "reference_description": reference,
+            },
             details=(
                 f"{anomalous}/{total} eligible observations anomalous ({rate:.2%}) from {diagnostics.get('eligible', 0)} eligible records. "
                 f"{len(excluded)} authored observations excluded. Noise {noise}, {reference}. "
@@ -528,6 +630,7 @@ class PlausibilityScorer(DimensionScorer):
                     key="ids_integrity",
                     weight=0.0,
                     score=0.0,
+                    missing_evidence=True,
                     details="Authored ids_alerts require GROUND_TRUTH.json ids_evaluation",
                     sample_failures=["Missing or invalid IDS evaluation ground truth"],
                 )
@@ -638,6 +741,7 @@ class PlausibilityScorer(DimensionScorer):
             key="ids_integrity",
             weight=0.0,
             score=score,
+            measurement={"passing": passing, "checks": checks},
             details=f"{passing}/{checks} IDS integrity checks pass",
             sample_failures=failures,
         )
@@ -1644,6 +1748,7 @@ class PlausibilityAccumulator:
             weight=0.25,
             score=100.0 * self.value_passing / self.value_total if self.value_total else None,
             skipped=not self.value_total,
+            measurement={"passing_records": self.value_passing, "records": self.value_total},
             details=f"{self.value_passing}/{self.value_total} records pass OS/value plausibility checks"
             if self.value_total
             else "No records expose a checkable host or OS/value contract",
@@ -1659,6 +1764,10 @@ class PlausibilityAccumulator:
             if self.cooccurrence_total
             else None,
             skipped=not self.cooccurrence_total,
+            measurement={
+                "passing_checks": self.cooccurrence_passing,
+                "checks": self.cooccurrence_total,
+            },
             details=f"{self.cooccurrence_passing}/{self.cooccurrence_total} co-occurrence checks pass"
             if self.cooccurrence_total
             else "No configured co-occurrence rule applies to this dataset",

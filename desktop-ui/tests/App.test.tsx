@@ -304,7 +304,7 @@ test("a saved evaluation scorecard stays visible on the scenario and run", async
     const { container } = await renderExpandedApp();
     const user = userEvent.setup();
     await user.click(screen.getByRole("button", { name: "Open scenario Alpha" }));
-    expect(await screen.findByText(/89\/100 · Passed/)).toBeTruthy();
+    expect(await screen.findByText(/Passed · 89\.4\/100/)).toBeTruthy();
     expect(screen.getByText(/12,345 records/)).toBeTruthy();
     await user.click(screen.getByRole("button", { name: "Generate & Evaluate", exact: true }));
     const row = container.querySelector("#workspace-run-job-1") as HTMLDetailsElement;
@@ -2312,7 +2312,7 @@ test("folded Runs summarizes the latest generation and only its evaluation", asy
     snapshot.jobs = [...snapshot.jobs.slice(0, 2), { ...snapshot.jobs[2], status: "completed" },
       { ...snapshot.jobs[1], id: "new-eval", generation_id: "new-run", created_at: 300, scorecard: { overall_score: 92, acceptance_passed: false, total_records: 2000 } }];
     view.rerender(<App />);
-    expect(runs.querySelector("header")).toHaveTextContent("92/100 · Failed · 2,000 records");
+    expect(runs.querySelector("header")).toHaveTextContent("Failed · 92/100 · 2,000 records");
     expect(runs.querySelector("header .summary-score")).toHaveClass("score-error");
     expect(within(runs).getByLabelText(/Failed acceptance · 92\/100/)).toHaveClass("tone-err");
     expect(within(runs).getByLabelText(/Generation: Generation completed/)).toHaveClass("tone-ok");
@@ -2677,8 +2677,8 @@ test("workspace status marks unverified legacy inputs as a warning and keeps the
     expect(within(scoring).getByLabelText(/Evaluation: Failed acceptance · 96\/100/)).toHaveClass("tone-err");
     expect(generation.querySelector("header")).toHaveTextContent("Inputs unverified");
     expect(generation.querySelector("header .summary-review .summary-inputs")).toHaveTextContent("Inputs unverified");
-    expect(scoring.querySelector("header")).toHaveTextContent("96/100 · Failed");
-    expect(scoring.querySelector("header .summary-score")).toHaveTextContent("Score · 96/100 · Failed");
+    expect(scoring.querySelector("header")).toHaveTextContent("Failed · 96/100");
+    expect(scoring.querySelector("header .summary-score")).toHaveTextContent("Score · Failed · 96/100");
     expect(scoring.querySelector("header .summary-score")).toHaveClass("score-error");
     expect(within(scoring).getByText("Inputs unverified")).toHaveAttribute("title", expect.stringContaining("no dependency fingerprint"));
     expect(within(generation).queryByText("Inputs changed")).toBeNull();
@@ -2690,11 +2690,11 @@ test("workspace status marks unverified legacy inputs as a warning and keeps the
     // After an edit, the pills match the readiness strip: both results are stale for this revision.
     expect(within(generation).getByLabelText(/Generation: Generation was completed for an older scenario revision/)).toHaveClass("tone-warn");
     expect(within(scoring).getByLabelText(/Evaluation: Evaluation was completed for an older scenario revision/)).toHaveClass("tone-warn");
-    expect(scoring.querySelector("header .summary-score")).toHaveTextContent("Score · 96/100 · Failed");
+    expect(scoring.querySelector("header .summary-score")).toHaveTextContent("Score · Failed · 96/100");
     await userEvent.setup().click(within(generation).getByRole("button", { name: "Generate & Evaluate", exact: true }));
     expect(generation.querySelector("header .summary-inputs")).toHaveTextContent("Inputs changed");
     const row = view.container.querySelector("#workspace-run-job-1")!;
-    expect(row.querySelector(".run-score-summary")).toHaveTextContent("96/100 · Failed");
+    expect(row.querySelector(".run-score-summary")).toHaveTextContent("Failed · 96/100");
     expect(row.querySelector(".summary-inputs")).toHaveTextContent("Inputs changed");
   } finally { snapshot.jobs = originalJobs; snapshot.dependencies = originalDependencies; snapshot.items = originalItems; }
 });
