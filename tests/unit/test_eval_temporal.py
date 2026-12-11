@@ -25,7 +25,7 @@
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
-from evidenceforge.evaluation._shared import _extract_username
+from evidenceforge.evaluation._shared import ScenarioPrincipals, _extract_username
 from evidenceforge.evaluation.ingestion import IngestionStatistics
 from evidenceforge.evaluation.parsers import ParsedRecord
 from evidenceforge.evaluation.pillars.causality import CausalityScorer
@@ -211,20 +211,24 @@ class TestHumanBurstiness:
         """Events with varied inter-event gaps should score well."""
         # Create bursts: clusters of events with long gaps between
         timestamps = (
-            [T0 + timedelta(seconds=i * 2) for i in range(8)]  # burst 1
-            + [T0 + timedelta(minutes=20, seconds=i * 3) for i in range(8)]  # burst 2
-            + [T0 + timedelta(hours=1, seconds=i * 2) for i in range(8)]  # burst 3
-            + [T0 + timedelta(hours=2, seconds=i * 1) for i in range(8)]  # burst 4
-            + [T0 + timedelta(hours=3, seconds=i * 4) for i in range(8)]  # burst 5
+            [T0 + timedelta(seconds=i * 20) for i in range(8)]  # burst 1
+            + [T0 + timedelta(minutes=20, seconds=i * 30) for i in range(8)]  # burst 2
+            + [T0 + timedelta(hours=1, seconds=i * 20) for i in range(8)]  # burst 3
+            + [T0 + timedelta(hours=2, seconds=i * 10) for i in range(8)]  # burst 4
+            + [T0 + timedelta(hours=3, seconds=i * 40) for i in range(8)]  # burst 5
         )
         records = {
             "windows_event_security": [
-                _record("windows_event_security", {"TargetUserName": "jsmith"}, ts=t)
+                _record(
+                    "windows_event_security",
+                    {"TargetUserName": "jsmith", "EventID": 4624, "LogonType": 2},
+                    ts=t,
+                )
                 for t in timestamps
             ]
         }
         scorer = TemporalRealismScorer()
-        user_events = _group_by_user(records)
+        user_events, _ = _group_by_user(records, ScenarioPrincipals.from_scenario(_make_scenario()))
         result = scorer._score_burstiness(user_events)
         # CV should be high (bursty) → good score
         assert result.score > 50.0
@@ -234,12 +238,16 @@ class TestHumanBurstiness:
         timestamps = [T0 + timedelta(minutes=i * 5) for i in range(40)]
         records = {
             "windows_event_security": [
-                _record("windows_event_security", {"TargetUserName": "jsmith"}, ts=t)
+                _record(
+                    "windows_event_security",
+                    {"TargetUserName": "jsmith", "EventID": 4624, "LogonType": 2},
+                    ts=t,
+                )
                 for t in timestamps
             ]
         }
         scorer = TemporalRealismScorer()
-        user_events = _group_by_user(records)
+        user_events, _ = _group_by_user(records, ScenarioPrincipals.from_scenario(_make_scenario()))
         result = scorer._score_burstiness(user_events)
         # CV near 0 → low score
         assert result.score < 20.0
@@ -769,7 +777,7 @@ class TestTimingPlausibility:
         }
         scorer = TemporalRealismScorer()
         result = scorer._score_rate_plausibility(records)
-        assert result.score == 100.0
+        assert result.score is None and result.skipped
 
 
 class TestEndToEnd:

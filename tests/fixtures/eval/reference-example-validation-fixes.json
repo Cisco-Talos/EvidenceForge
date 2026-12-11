@@ -11,7 +11,7 @@
     "windows_event_security": 3,
     "zeek_conn": 3
   },
-  "overall_score": 56.771517244994236,
+  "overall_score": 64.21947085897993,
   "pillars": [
     {
       "number": 1,
@@ -95,7 +95,7 @@
       "number": 2,
       "name": "Plausibility",
       "weight": 0.25,
-      "score": 54.70035469426265,
+      "score": 52.49216915020543,
       "sub_scores": [
         {
           "name": "Value & OS Plausibility",
@@ -171,31 +171,31 @@
           "name": "User Behavioral Diversity",
           "key": "user_diversity",
           "weight": 0.15,
-          "score": 100.0,
+          "score": null,
           "raw_score": null,
           "adjusted": false,
-          "details": "Fewer than 2 users with sufficient data \u2014 skipped",
+          "details": "A pairwise comparison requires two users with at least five attributable activities each. Qualifying user count is 1.",
           "sample_findings": [],
           "unavailable_check_count": 0,
           "sample_unavailable_findings": [],
           "sample_failures": [],
           "failure_summary": {},
-          "skipped": false
+          "skipped": true
         },
         {
           "name": "Anomaly Rate",
           "key": "anomaly_rate",
           "weight": 0.1,
-          "score": 0.0,
+          "score": null,
           "raw_score": null,
           "adjusted": false,
-          "details": "4/12 eligible observations anomalous (33.3%), target 1-5%; sampled from 12 eligible records; 0 authored observations excluded",
+          "details": "4/10 eligible observations anomalous (40.00%) from 10 eligible records. 0 authored observations excluded. Noise high, insufficient independent reference for bash_history, syslog, zeek_conn. By source: bash_history 3/3, syslog 0/3, windows_event_security 1/1, zeek_conn 0/3.",
           "sample_findings": [],
           "unavailable_check_count": 0,
           "sample_unavailable_findings": [],
           "sample_failures": [],
           "failure_summary": {},
-          "skipped": false
+          "skipped": true
         },
         {
           "name": "IDS Correlation Integrity",
@@ -576,7 +576,7 @@
       "number": 4,
       "name": "Timing",
       "weight": 0.2,
-      "score": 60.0,
+      "score": 100.0,
       "sub_scores": [
         {
           "name": "Attack Chain Timing",
@@ -597,7 +597,7 @@
           "name": "Human Burstiness",
           "key": "burstiness",
           "weight": 0.2,
-          "score": 100.0,
+          "score": null,
           "raw_score": null,
           "adjusted": false,
           "details": "CV scores for 0 users (target CV 1.0-3.0)",
@@ -606,7 +606,7 @@
           "sample_unavailable_findings": [],
           "sample_failures": [],
           "failure_summary": {},
-          "skipped": false
+          "skipped": true
         },
         {
           "name": "System Process Regularity",
@@ -630,7 +630,7 @@
           "score": null,
           "raw_score": null,
           "adjusted": false,
-          "details": "Scored 0 users (window-adjusted hour\u00d7weekday JSD)",
+          "details": "Scored 0 of 21 modeled users with at least 30 active minutes and observable on- and off-shift hours (window-adjusted hour\u00d7weekday JSD). Interactive starts, shell commands and unreferred browser navigation count once per user-minute.",
           "sample_findings": [],
           "unavailable_check_count": 0,
           "sample_unavailable_findings": [],
@@ -642,16 +642,16 @@
           "name": "Volume Adequacy",
           "key": "volume_adequacy",
           "weight": 0.2,
-          "score": 0.0,
+          "score": null,
           "raw_score": null,
           "adjusted": false,
-          "details": "Noise:signal 0:1 (target 5000:1 for high)",
+          "details": "No distinct verified campaign records to compare with background",
           "sample_findings": [],
           "unavailable_check_count": 0,
           "sample_unavailable_findings": [],
           "sample_failures": [],
           "failure_summary": {},
-          "skipped": false
+          "skipped": true
         },
         {
           "name": "Rate Plausibility",
@@ -669,7 +669,14 @@
           "skipped": false
         }
       ],
-      "supplementary": {}
+      "supplementary": {
+        "diurnal_pattern": {
+          "modeled_users": 21,
+          "below_minimum": 21,
+          "without_shift_contrast": 0,
+          "lowest_scoring_users": []
+        }
+      }
     }
   ],
   "categories": [
@@ -710,15 +717,11 @@
     {
       "key": "distribution_realism",
       "name": "Distribution & Realism Diagnostics",
-      "score": 55.327068653497676,
+      "score": 76.63534326748838,
       "sub_score_keys": [
-        "distribution_fit",
-        "user_diversity",
-        "anomaly_rate",
-        "burstiness",
-        "volume_adequacy"
+        "distribution_fit"
       ],
-      "details": "5/8 configured measures scored"
+      "details": "1/8 configured measures scored"
     },
     {
       "key": "expert_comparison",
@@ -887,17 +890,15 @@
       "level": "hard"
     }
   ],
-  "aspirational_met": 5,
-  "aspirational_total": 15,
+  "aspirational_met": 3,
+  "aspirational_total": 11,
   "flags": [
     "Value & OS Plausibility: 0/100 (0/9 records pass OS/value plausibility checks)",
-    "Anomaly Rate: 0/100 (4/12 eligible observations anomalous (33.3%), target 1-5%; sampled from 12 eligible records; 0 authored observations excluded)",
     "Causal Ordering: 40/100 (2/5 causal pairs correctly ordered)",
     "Event Presence: 0/100 (0/22 expected-visible storyline events have traces in logs)",
     "Temporal Integrity: 0/100 (0/22 expected-visible events correctly timed and ordered)",
     "Storyline Trace Coverage: 0/100 (0/0 format traces: 22 authored storyline events have no enabled expected source group)",
     "Intent Reconciliation: 0/100 (Canonical ground truth has no authored-intent reconciliation)",
-    "Volume Adequacy: 0/100 (Noise:signal 0:1 (target 5000:1 for high))",
     "[HARD] parseability.spec_conformance: 85.0 < 100.0 threshold",
     "[HARD] plausibility.value_plausibility: 0.0 < 95.0 threshold",
     "[HARD] causality.causal_ordering: 40.0 < 90.0 threshold",
@@ -1114,6 +1115,12 @@
         "deployment_verified": true,
         "volume_by_format": {}
       }
+    },
+    "diurnal_pattern": {
+      "modeled_users": 21,
+      "below_minimum": 21,
+      "without_shift_contrast": 0,
+      "lowest_scoring_users": []
     }
   },
   "llm_spot_checks": null

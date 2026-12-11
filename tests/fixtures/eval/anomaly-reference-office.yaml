@@ -1,0 +1,106 @@
+baseline_activity:
+  description: Office activity
+  intensity: medium
+  suspicious_noise: low
+  variation: medium
+description: Benign office-day reference for evaluator calibration
+environment:
+  description: Four office users with an explicit proxy and an intranet
+  domain: example.org
+  network:
+    segments:
+    - cidr: 10.2.0.0/24
+      exposure: internal
+      name: clients
+      systems:
+      - WS01
+      - WS02
+      - WS03
+      - WS04
+    - cidr: 10.2.1.0/24
+      exposure: internal
+      name: services
+      systems:
+      - proxy
+      - intranet
+  proxy:
+    mode: explicit
+  systems:
+  - assigned_user: user1
+    hostname: WS01
+    ip: 10.2.0.10
+    os: Windows 11
+    type: workstation
+  - assigned_user: user2
+    hostname: WS02
+    ip: 10.2.0.11
+    os: Windows 11
+    type: workstation
+  - assigned_user: user3
+    hostname: WS03
+    ip: 10.2.0.12
+    os: Windows 11
+    type: workstation
+  - assigned_user: user4
+    hostname: WS04
+    ip: 10.2.0.13
+    os: Windows 11
+    type: workstation
+  - hostname: proxy
+    ip: 10.2.1.2
+    os: Ubuntu 24.04
+    roles:
+    - forward_proxy
+    services:
+    - forward_proxy
+    type: server
+  - hostname: intranet
+    ip: 10.2.1.3
+    os: Ubuntu 24.04
+    roles:
+    - web_server
+    services:
+    - nginx
+    type: server
+  users:
+  - email: user1@example.org
+    full_name: Reference User 1
+    persona: office
+    primary_system: WS01
+    username: user1
+  - email: user2@example.org
+    full_name: Reference User 2
+    persona: office
+    primary_system: WS02
+    username: user2
+  - email: user3@example.org
+    full_name: Reference User 3
+    persona: office
+    primary_system: WS03
+    username: user3
+  - email: user4@example.org
+    full_name: Reference User 4
+    persona: office
+    primary_system: WS04
+    username: user4
+generation_seed: 11
+name: anomaly-reference
+output:
+  compression: false
+  destination: ./output
+  logs:
+  - format: proxy_access
+  - format: web_access
+  - format: windows_event_security
+personas:
+- description: Office staff
+  name: office
+  typical_activities:
+  - Web browsing
+  work_hours: 9am-5pm
+storyline: []
+time_window:
+  duration: 8h
+  start: '2026-01-13T08:00:00Z'
+  warmup: 1h
+version: '1.0'

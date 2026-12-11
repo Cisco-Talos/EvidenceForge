@@ -388,6 +388,13 @@ unavailable rather than receiving an automatic perfect score. Ground Truth Agree
 scores legitimate zero-check actions at 100%, with scope and counts. Legacy schema-3/4 bundles
 retain four-pillar evaluation and original weighting. See [ground-truth contracts](docs/reference/ground-truth.md).
 
+Volume adequacy compares distinct campaign and background records on the same sources and
+reports red-herring records separately. The diurnal diagnostic uses one active minute per
+modeled user and reports the contributing sources, local hours and off-shift minutes.
+Anomaly rate reports detections by source and proxy outcome. A numeric anomaly score requires
+an independently measured reference for the observed source mix and suspicious-noise setting.
+Historical bundles with ambiguous HTTP ownership report raw counts and the attribution limit.
+
 ```bash
 uv run eforge eval ./output
 ```

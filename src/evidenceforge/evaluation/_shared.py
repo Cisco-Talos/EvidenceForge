@@ -23,12 +23,14 @@
 """Shared helpers used across multiple pillar scorers."""
 
 import math
+from dataclasses import dataclass
 from datetime import UTC, datetime
 from itertools import chain
 from typing import Any
 
 from evidenceforge.evaluation.parsers import ParsedRecord
 from evidenceforge.evaluation.storage import bounded_set
+from evidenceforge.models.scenario import Scenario
 
 # Formats that carry user attribution
 _USER_FIELD_MAP: dict[str, list[str]] = {
@@ -38,6 +40,7 @@ _USER_FIELD_MAP: dict[str, list[str]] = {
     "zsh_history": ["username"],
     "ecar": ["principal"],
     "web_access": ["username"],
+    "proxy_access": ["username"],
     "syslog": [],  # user extracted from message
 }
 
@@ -49,7 +52,38 @@ NATIVE_HOST_FIELDS = {
 }
 
 
-def _extract_username(record: ParsedRecord) -> str | None:
+@dataclass(frozen=True, slots=True)
+class ScenarioPrincipals:
+    """Resolve qualified proxy logins only in the scenario's own account namespace."""
+
+    domains: frozenset[str]
+    users: frozenset[str]
+
+    @classmethod
+    def from_scenario(cls, scenario: Scenario) -> "ScenarioPrincipals":
+        env = scenario.environment
+        domain = env.domain or next(
+            (user.email.partition("@")[2] for user in env.users if "@" in user.email), "corp.local"
+        )
+        return cls(
+            frozenset(
+                (domain.casefold(), (env.netbios_domain or domain.partition(".")[0]).casefold())
+            ),
+            frozenset(user.username.casefold() for user in env.users if user.enabled),
+        )
+
+    def resolve(self, value: str) -> str:
+        domain, separator, account = value.rpartition("\\")
+        if not separator:
+            account, separator, domain = value.partition("@")
+        if separator and domain in self.domains and account in self.users:
+            return account
+        return value
+
+
+def _extract_username(
+    record: ParsedRecord, principals: ScenarioPrincipals | None = None
+) -> str | None:
     """Extract username from a parsed record."""
     fmt = record.source_format
     fields = record.fields
@@ -58,6 +92,8 @@ def _extract_username(record: ParsedRecord) -> str | None:
     for uf in user_fields:
         val = fields.get(uf)
         if val and isinstance(val, str) and val != "-":
+            if fmt == "proxy_access" and principals is not None:
+                return principals.resolve(val.casefold())
             if fmt == "windows_event_sysmon":
                 val = val.rsplit("\\", 1)[-1]
             elif (
@@ -83,6 +119,55 @@ def _extract_username(record: ParsedRecord) -> str | None:
                 if user:
                     return user.lower()
 
+    return None
+
+
+def human_activity_source(record: ParsedRecord) -> str | None:
+    """Identify observable interactive starts, shell commands and browser navigation."""
+    fields = record.fields
+    fmt = record.source_format
+    if fmt in {"web_access", "proxy_access"}:
+        if fields.get("method") not in {"GET", "POST"} or fields.get("status_code") == 407:
+            return None
+        agent = str(fields.get("user_agent") or "").lower()
+        if "mozilla/" not in agent or any(
+            token in agent for token in ("bot", "headless", "crawler")
+        ):
+            return None
+        # Static dependencies and subrequests can produce hundreds of rows per navigation.
+        if fields.get("referrer") or fields.get("referer"):
+            return None
+        target = str(fields.get("url") or fields.get("path") or "")
+        path = target.partition("?")[0].lower()
+        if path.endswith(
+            (".js", ".css", ".png", ".gif", ".jpg", ".svg", ".ico", ".woff", ".woff2")
+        ):
+            return None
+        return fmt
+    if fmt in {"bash_history", "zsh_history"} and fields.get("command"):
+        return fmt
+    if fmt == "windows_event_security" and fields.get("EventID") in {4624, 4801}:
+        if fields.get("EventID") == 4801 or str(fields.get("LogonType")) in {"2", "7", "10", "11"}:
+            return fmt
+    if fmt == "ecar" and fields.get("object") == "USER_SESSION" and fields.get("action") == "LOGIN":
+        if str(fields.get("logon_type") or fields.get("session_type") or "").lower() in {
+            "2",
+            "7",
+            "10",
+            "11",
+            "interactive",
+            "remote_interactive",
+            "ssh",
+            "rdp",
+            "console",
+        }:
+            return fmt
+    if (
+        fmt == "syslog"
+        and fields.get("app_name") == "sshd"
+        and str(fields.get("message", "")).startswith("Accepted ")
+    ):
+        return fmt
     return None
 
 

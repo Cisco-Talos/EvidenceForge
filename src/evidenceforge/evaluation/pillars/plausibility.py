@@ -28,7 +28,7 @@ Sub-scores (weights sum to 1.0):
   distribution_fit    (0.15): Event-type proportions vs reference profiles.
   field_agreement     (0.15): Cross-source field agreement via pivot-key joins.
   user_diversity      (0.15): Different users behave differently.
-  anomaly_rate        (0.10): Realistic 1-5% anomalous-but-benign event rate.
+  anomaly_rate        (0.10): Eligible background anomalies against a measured source/noise reference.
 """
 
 import hashlib
@@ -41,11 +41,14 @@ from heapq import nsmallest
 from typing import Any
 
 from evidenceforge.evaluation._shared import (
+    ScenarioPrincipals,
     _extract_hostname,
     _extract_username,
     _jensen_shannon_divergence,
+    human_activity_source,
 )
 from evidenceforge.evaluation.anomaly import detect_anomalies
+from evidenceforge.evaluation.anomaly_calibration import anomaly_reference_band
 from evidenceforge.evaluation.context import EvaluationContext
 from evidenceforge.evaluation.dimensions import (
     DimensionScorer,
@@ -118,7 +121,7 @@ class PlausibilityScorer(DimensionScorer):
         progress("sub_score_done", {"name": "Cross-Source Field Agreement", "score": s4.score})
 
         progress("sub_score_start", {"name": "User Behavioral Diversity", "step": 5, "total": 7})
-        s5 = self._score_user_diversity(records)
+        s5 = self._score_user_diversity(records, ScenarioPrincipals.from_scenario(scenario))
         progress("sub_score_done", {"name": "User Behavioral Diversity", "score": s5.score})
 
         progress("sub_score_start", {"name": "Anomaly Rate", "step": 6, "total": 7})
@@ -360,14 +363,23 @@ class PlausibilityScorer(DimensionScorer):
 
     # --- Sub-score 5: User Behavioral Diversity ---
 
-    def _score_user_diversity(self, records: RecordCorpus) -> SubScore:
+    def _score_user_diversity(
+        self, records: RecordCorpus, principals: ScenarioPrincipals | None = None
+    ) -> SubScore:
         workspace = current_workspace()
         facts = workspace.shared.get("statistics") if workspace else None
         user_types = facts.user_types if facts else bounded_counter_groups()
         for _fmt, record_list in () if facts else records.items():
             for record in record_list:
-                user = _extract_username(record)
-                if not user:
+                user = _extract_username(record, principals)
+                if not user or (
+                    record.source_format == "proxy_access"
+                    and (
+                        not human_activity_source(record)
+                        or principals
+                        and user not in principals.users
+                    )
+                ):
                     continue
                 user_types[user][_extract_event_type(record)] += 1
 
@@ -377,8 +389,9 @@ class PlausibilityScorer(DimensionScorer):
                 name="User Behavioral Diversity",
                 key="user_diversity",
                 weight=0.15,
-                score=100.0,
-                details="Fewer than 2 users with sufficient data — skipped",
+                score=None,
+                skipped=True,
+                details=f"A pairwise comparison requires two users with at least five attributable activities each. Qualifying user count is {len(users_with_data)}.",
             )
 
         user_list = bounded_sorted(users_with_data)
@@ -427,6 +440,7 @@ class PlausibilityScorer(DimensionScorer):
         context: EvaluationContext | None = None,
     ) -> SubScore:
         excluded = bounded_set()
+        uncertain = False
         if (
             context is not None
             and context.ground_truth is not None
@@ -434,7 +448,8 @@ class PlausibilityScorer(DimensionScorer):
         ):
             from evidenceforge.evaluation.pillars.ground_truth import prepare_ground_truth_agreement
 
-            prepare_ground_truth_agreement(context, records, scenario)
+            agreement = prepare_ground_truth_agreement(context, records, scenario)
+            uncertain = bool(agreement.uncertain_http_intents)
             for rows in context.ground_truth_agreement.get("bindings", {}).values():
                 for record in rows:
                     excluded.add(record_identity(record))
@@ -453,26 +468,47 @@ class PlausibilityScorer(DimensionScorer):
             )
 
         rate = anomalous / total
-        if 0.01 <= rate <= 0.05:
-            score = 100.0
-        elif rate == 0:
-            score = 0.0
-        elif rate < 0.01:
-            score = 100.0 * (rate / 0.01)
-        elif rate <= 0.10:
-            score = max(0.0, 100.0 * (1.0 - (rate - 0.05) / 0.05))
-        else:
-            score = 0.0
+        noise = scenario.baseline_activity.suspicious_noise
+        samples = {
+            key.removeprefix("sample:"): n
+            for key, n in diagnostics.items()
+            if key.startswith("sample:")
+        }
+        band, reference = anomaly_reference_band(noise, samples)
+        if diagnostics.get("unclassified_proxy_decision"):
+            band, reference = None, "proxy decision metadata unavailable for reference comparison"
+        if uncertain:
+            band, reference = None, "historical ledger labels have uncertain HTTP intent ownership"
+        score = None
+        if band:
+            low, high = band
+            if rate < low:
+                score = 100.0 * rate / low
+            elif rate > high:
+                score = max(0.0, 100.0 * (2.0 - rate / high))
+            else:
+                score = 100.0
+            reference += f" {low:.2%}–{high:.2%}"
+        breakdown = ", ".join(
+            f"{key} {diagnostics.get(f'anomalous:{key}', 0)}/{n}"
+            for key, n in sorted(samples.items())
+        )
+        outcomes = ", ".join(
+            f"{key.removeprefix('proxy:')} {n}"
+            for key, n in sorted(diagnostics.items())
+            if key.startswith("proxy:")
+        )
 
         return SubScore(
             name="Anomaly Rate",
             key="anomaly_rate",
             weight=0.10,
             score=score,
+            skipped=score is None,
             details=(
-                f"{anomalous}/{total} eligible observations anomalous ({rate:.1%}), target 1-5%; "
-                f"sampled from {diagnostics.get('eligible', 0)} eligible records; "
-                f"{len(excluded)} authored observations excluded"
+                f"{anomalous}/{total} eligible observations anomalous ({rate:.2%}) from {diagnostics.get('eligible', 0)} eligible records. "
+                f"{len(excluded)} authored observations excluded. Noise {noise}, {reference}. "
+                f"By source: {breakdown}." + (f" Proxy outcomes: {outcomes}." if outcomes else "")
             ),
         )
 
@@ -503,7 +539,6 @@ class PlausibilityScorer(DimensionScorer):
                 skipped=True,
                 details="Legacy dataset has no IDS evaluation summary; check skipped",
             )
-
         checks = 0
         passing = 0
         failures: list[str] = []
@@ -841,9 +876,12 @@ def _extract_event_type(record: ParsedRecord) -> str:
         return f"bash_{cmd.split()[0]}" if cmd else "bash_empty"
     if fmt == "syslog":
         return f"syslog_{f.get('app_name', 'unknown')}"
-    if fmt == "web_access":
+    if fmt in {"web_access", "proxy_access"}:
         method = f.get("method", "GET")
         code = f.get("status_code", 0)
+        if fmt == "proxy_access":
+            # Destination is an observable behavioral choice for authenticated navigation.
+            return f"proxy_{method}_{f.get('host', 'unknown')}"
         return f"web_{method}_{code // 100}xx"
     if fmt == "zeek_conn":
         svc = f.get("service", f.get("proto", "unknown"))

@@ -64,7 +64,17 @@ suppression is checked against exact sensor/signature counts and the ordered ale
 Typed process references supply causal timing constraints; unrelated adjacent storyline steps
 do not imply a deadline. Service cadence requires enough starts of the same identified task,
 and distribution references apply only to their declared host populations. Organic anomaly
-rates use eligible background observations and exclude matched authored injections.
+rates use eligible background observations and exclude matched authored injections. Proxy
+diagnostics distinguish policy and gateway failures, origin errors, and authentication challenges.
+The numeric comparison weights independent source-specific office controls for the scenario's
+suspicious-noise setting. Where a source lacks sufficient reference data, the report gives the
+observed counts and explains the missing comparison.
+
+Volume adequacy compares distinct campaign records with background records on the same source
+instances and formats, with red-herring counts reported separately. Historical HTTP receipts
+with unresolved ownership limit that comparison. Diurnal diagnostics use one active minute per
+modeled user, local work schedules and interactive evidence. The report includes the contributing
+sources and busiest local hours for the lowest-scoring users.
 
 ## Verification
 
@@ -75,6 +85,8 @@ scenario. That historical report is retained. The reviewed replacement,
 applicability, anomaly-population and unmeasured-timing corrections described in the
 [example validation worklog](worklog/2026-11-16-example-validation-fixes.md).
 The [pivot and host inventory changes](worklog/2026-12-08-studio-validation-runtime.md#process-account-pivots-and-host-inventory) update that report for source-qualified links and grouped Windows collection.
+The [Studio lab evaluation](worklog/2026-12-10-proxy-lab-evaluation.md) records changes to human
+activity, calibrated anomaly rates and comparable campaign-record counts.
 Tests compare both memory and forced-spill paths against the replacement report, excluding
 only `evaluated_at` and resource diagnostics.
 

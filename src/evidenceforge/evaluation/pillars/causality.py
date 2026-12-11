@@ -47,6 +47,7 @@ from urllib.parse import urlsplit
 
 from evidenceforge.evaluation._shared import (
     NATIVE_HOST_FIELDS,
+    ScenarioPrincipals,
     _condition_matches,
     _extract_hostname,
     _normalize_ts,
@@ -3161,6 +3162,8 @@ class CausalityScorer(DimensionScorer):
         authored = {
             event.storyline_id: self._expected_indicator_values(event) for event in expected_visible
         }
+        steps = {event.storyline_id: event for event in expected_visible}
+        principals = ScenarioPrincipals.from_scenario(scenario)
         fields = context.ground_truth_agreement.get("pivot_fields")
         if fields is None:
             fields = self._legacy_pivot_fields(expected_visible, scenario, self._visibility)
@@ -3177,6 +3180,14 @@ class CausalityScorer(DimensionScorer):
                 namespace = "ip" if self._normalize_pivot_ip(value) else "domain"
             indicators: set[str] = set()
             if namespace == "user":
+                if fmt == "proxy_access" and field == "username":
+                    # An authenticated proxy request makes its authored actor
+                    # observable even when all other collection is network-only.
+                    event = steps[step]
+                    value = principals.resolve(value.casefold())
+                    if value not in principals.users:
+                        continue
+                    self._add_expected_actor(authored[step], event.actor, event.system)
                 self._add_expected_actor(indicators, value, host)
             else:
                 self._add_pivot_value(indicators, namespace, value)

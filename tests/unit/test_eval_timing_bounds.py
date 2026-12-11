@@ -210,6 +210,52 @@ class TestDiurnalPattern:
         assert result.skipped is True
         assert result.score is None
 
+    def test_diurnal_diagnostics_count_human_minutes_in_client_local_time(self) -> None:
+        from evidenceforge.models.scenario import Timezone
+
+        scenario = _make_scenario()
+        scenario.time_window.duration = "24h"
+        scenario.environment.timezone = Timezone(
+            default="UTC", systems={"WS-*": "America/Los_Angeles"}
+        )
+        navigation = {
+            "username": "jsmith",
+            "method": "GET",
+            "url": "https://portal.example/home",
+            "status_code": 200,
+            "user_agent": "Mozilla/5.0",
+            "client_ip": "10.0.10.50",
+        }
+        proxy = [
+            _rec("proxy_access", navigation, T0 + timedelta(minutes=minute, seconds=second))
+            for minute in range(15)
+            for second in (0, 7)
+        ]
+        login = [
+            _rec(
+                "windows_event_security",
+                {"EventID": 4624, "LogonType": 2, "TargetUserName": "jsmith"},
+                T0 + timedelta(hours=7, minutes=minute),
+            )
+            for minute in range(20)
+        ]
+        audit = _rec("windows_event_security", {"EventID": 4634, "TargetUserName": "jsmith"}, T0)
+        records = {"proxy_access": proxy, "windows_event_security": [*login, audit]}
+        result = TemporalRealismScorer().score(records, scenario)
+        report = result.supplementary["diurnal_pattern"]
+        assert report["modeled_users"] == 1 and report["below_minimum"] == 0
+        (actor,) = report["lowest_scoring_users"]
+        assert (actor["user"], actor["timezone"]) == ("jsmith", "America/Los_Angeles")
+        assert (actor["active_minutes"], actor["off_shift_minutes"]) == (35, 15)
+        assert actor["source_observations"] == {"proxy_access": 30, "windows_event_security": 20}
+        assert actor["busiest_local_hours"] == [
+            {"weekday": "Mon", "hour": 9, "active_minutes": 20, "on_shift": True},
+            {"weekday": "Mon", "hour": 2, "active_minutes": 15, "on_shift": False},
+        ]
+        from evidenceforge.evaluation.anomaly import detect_anomalies
+
+        assert detect_anomalies({"proxy_access": proxy}, scenario) == (30, 30)
+
     @pytest.mark.parametrize("has_personas", [True, False])
     def test_missing_population_is_unmeasured(self, has_personas: bool) -> None:
         scenario = _make_scenario(personas=has_personas)
@@ -247,7 +293,7 @@ def test_diurnal_reference_uses_local_shift_start_day(monkeypatch: pytest.Monkey
         return 0.0
 
     monkeypatch.setattr("evidenceforge.evaluation.pillars.timing._jensen_shannon_2d", capture)
-    events = [start + timedelta(hours=5, seconds=index) for index in range(40)]
+    events = [start + timedelta(hours=5, minutes=index) for index in range(40)]
     score = TemporalRealismScorer()._score_diurnal_pattern({"jsmith": events}, scenario)
     assert score.score == 100
     assert probabilities[5, 2] == probabilities[4, 23]

@@ -5,7 +5,12 @@ from __future__ import annotations
 from collections import defaultdict
 from datetime import UTC
 
-from evidenceforge.evaluation._shared import _extract_hostname, _extract_username
+from evidenceforge.evaluation._shared import (
+    ScenarioPrincipals,
+    _extract_hostname,
+    _extract_username,
+    human_activity_source,
+)
 from evidenceforge.evaluation.anomaly import _extract_process_key
 from evidenceforge.evaluation.ground_truth_agreement import _RecordIndex
 from evidenceforge.evaluation.parsers import ParsedRecord
@@ -24,6 +29,7 @@ from evidenceforge.evaluation.pillars.timing import (
     _is_rate_plausibility_user_event,
     _rate_observation,
     _rate_plausibility_principal,
+    _volume_scope,
 )
 from evidenceforge.evaluation.rules import load_rules_file
 from evidenceforge.evaluation.storage import (
@@ -73,6 +79,9 @@ class IngestionStatistics:
                     (index, side)
                 )
         self.users = bounded_groups(ordered=True)
+        self.human_sources = bounded_counter_groups()
+        self.principals = ScenarioPrincipals.from_scenario(scenario)
+        self.scope_counts = bounded_counter()
         self.rate_users = bounded_groups(ordered=True)
         self.system_regularity = SystemRegularityAccumulator()
         self.user_types = bounded_counter_groups()
@@ -87,6 +96,7 @@ class IngestionStatistics:
     def consume(self, format_name: str, record: ParsedRecord) -> None:
         """Consume only schema-valid records, preserving downstream exclusion semantics."""
         hostname = _extract_hostname(record)
+        self.scope_counts[_volume_scope(record)] += 1
         profile_host = _host_log_profile_hostname(
             format_name, hostname, record.source_instance, self._visibility
         )
@@ -109,8 +119,11 @@ class IngestionStatistics:
                     bucket = self.pair_b[index][key]
                     if len(bucket) < _MAX_PIVOT_BUCKET_RECORDS:
                         bucket.append(record)
-        user = _extract_username(record)
-        if user:
+        user = _extract_username(record, self.principals)
+        human_source = human_activity_source(record) if user else None
+        if user and (
+            format_name != "proxy_access" or human_source and user in self.principals.users
+        ):
             self.user_types[user][_extract_event_type(record)] += 1
         process = _extract_process_key(record, format_name)
         if process:
@@ -137,8 +150,12 @@ class IngestionStatistics:
             return
         timestamp = timestamp if timestamp.tzinfo else timestamp.replace(tzinfo=UTC)
         if user:
-            append_group(self.users, user, timestamp, sort=timestamp)
-            if _is_rate_plausibility_user_event(record):
+            if human_source and user in self.principals.users:
+                append_group(self.users, user, timestamp, sort=timestamp)
+                self.human_sources[user][human_source] += 1
+            if _is_rate_plausibility_user_event(record) and (
+                format_name != "proxy_access" or user in self.principals.users
+            ):
                 append_group(
                     self.rate_users,
                     _rate_plausibility_principal(record, user),
