@@ -166,6 +166,8 @@ def _prepare_document_version(
     timestamp: datetime,
     payload: str,
     image: str,
+    *,
+    mime_type: str = "text/csv",
 ) -> LocalArtifactPublishToken | None:
     user, system = participant.user, participant.system
     manager = generator._runtime_content_manager
@@ -175,12 +177,15 @@ def _prepare_document_version(
         user, system, occurrence.filename
     )
     digest = hashlib.sha256(payload.encode()).hexdigest()
+    stage = occurrence.step
+    if occurrence.workspace_progress is not None:
+        stage = f"{stage}:{occurrence.workspace_progress.round}"
     previous = manager.resolve_record(system.hostname, user.username, path, participant.platform)
     action = "modify" if previous is not None else "create"
     version = previous.content.version + 1 if previous is not None else 1
     return manager.prepare_effect_publication(
         root_action_id=occurrence.occurrence_id,
-        stable_source_id=f"{occurrence.occurrence_id}:{occurrence.step}",
+        stable_source_id=f"{occurrence.occurrence_id}:{stage}",
         hostname=system.hostname,
         principal=user.username,
         platform=participant.platform,
@@ -192,7 +197,7 @@ def _prepare_document_version(
         deployment_registry=generator.dispatcher.deployment_registry,
         actor_image=image,
         authored_size_bytes=len(payload.encode()),
-        authored_mime_type="text/csv",
+        authored_mime_type=mime_type,
         authored_file_object_id=previous.content.file_object_id if previous is not None else "",
         authored_content_seed_ref=digest,
         content_version=version,
@@ -237,6 +242,8 @@ def _publish_document(
     timestamp: datetime,
     pid: int,
     payload: str,
+    *,
+    mime_type: str = "text/csv",
 ) -> dict[str, str] | None:
     """Publish one local artifact version with evidence owned by the live process."""
     user, system = participant.user, participant.system
@@ -250,7 +257,7 @@ def _publish_document(
     ):
         return None
     token = _prepare_document_version(
-        generator, participant, occurrence, timestamp, payload, process.image
+        generator, participant, occurrence, timestamp, payload, process.image, mime_type=mime_type
     )
     if token is None:
         return None
@@ -284,6 +291,31 @@ def _publish_document(
         commit.commit()
         generator.dispatcher.publish_prepared(prepared)
     return _document_updates(token, payload)
+
+
+def save_workflow_source(
+    generator: ActivityGenerator,
+    actor: WorkflowActor,
+    row: WorkflowOccurrence,
+    at: datetime,
+) -> dict[str, str] | None:
+    """Publish the next synthetic source revision through the live editor."""
+
+    assert row.workspace_progress is not None
+    revision = row.workspace_progress.round
+    if row.file_path.endswith(".py"):
+        mime = "text/x-python"
+        payload = (
+            f"def summarize(values):\n    return sum(values[:{revision + 2}])\n\n"
+            f"def test_summary():\n    assert summarize([1, 2, 3]) == 6\n"
+        )
+    else:
+        mime = "text/x-c"
+        payload = (
+            "#include <stdio.h>\n\n"
+            f'int main(void) {{ printf("Batch %d\\n", {revision}); return 0; }}\n'
+        )
+    return _publish_document(generator, actor, row, at, row.pid, payload, mime_type=mime)
 
 
 def send_workflow_document(

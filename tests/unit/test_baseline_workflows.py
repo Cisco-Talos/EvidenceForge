@@ -1133,3 +1133,50 @@ def test_plain_mail_end_deadline_respects_overnight_wait(tmp_path: Path) -> None
         item.severity == "error" and item.field_path.endswith(".milestones.exchange")
         for item in findings
     )
+
+
+@pytest.mark.slow
+def test_workspace_workflows_record_one_edit_and_test_per_round(tmp_path: Path) -> None:
+    compiled = compile_scenario(_FIXTURE.with_name("workspace-workflow.yaml"))
+    output = tmp_path / "bundle"
+    lifecycle = _generate(compiled, output)
+    rows = [
+        json.loads(line)
+        for path in (output / "data").rglob("ecar.json")
+        for line in path.read_text(encoding="utf-8").splitlines()
+        if "scoped-inventory" in line or "scoped-report" in line
+    ]
+    for assignment, project in (
+        ("inventory_build", "scoped-inventory"),
+        ("report_test", "scoped-report"),
+    ):
+        workflow = lifecycle.required[assignment]
+        assert workflow.status == "completed" and workflow.workspace_progress is not None
+        rounds = workflow.workspace_progress.rounds
+        assert workflow.workspace_progress.round == rounds
+        writes = [
+            row
+            for row in rows
+            if project in row["properties"].get("file_path", "")
+            and row["action"] in {"CREATE", "WRITE"}
+        ]
+        assert len(writes) == rounds
+        commands = [
+            row["properties"]["command_line"]
+            for row in rows
+            if row["object"] == "PROCESS"
+            and row["action"] == "CREATE"
+            and row["principal"] == workflow.username
+            and project in row["properties"].get("command_line", "")
+        ]
+        if assignment == "inventory_build":
+            assert workflow.pauses >= 1
+            assert workflow.milestones["local_work"] > datetime(2026, 11, 2, 10, 5, tzinfo=UTC)
+            make = [cmd for cmd in commands if "make -C " in cmd]
+            assert len(make) == 2 * rounds
+            assert [row.endswith(" test") for row in make] == [False, True] * rounds
+        else:
+            assert sum(" -m pytest " in cmd for cmd in commands) == rounds
+    assert (
+        _evaluate(compiled, output).supplementary["workflow_completion"]["failed_requirements"] == 0
+    )

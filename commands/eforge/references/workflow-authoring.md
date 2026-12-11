@@ -58,6 +58,20 @@ or add an explicit assignment alongside another selected profile. Template
 authors can give a conversation one `mail_conversation` step with an
 `opening` and a bounded list of `responses`.
 
+## Bind a local workspace loop
+
+Use `builtin:edit_build_and_test` with a modeled Linux workstation that has
+Vim and Make, or `builtin:edit_and_test_script` with Vim and pytest. Bind
+`workspace: {name: inventory-service, source: inventory.c}` or a Python
+source file for the script variant. The project and file names select a
+simulated local workspace below the actor's home directory. Both templates
+repeat a bounded number of rounds and pause variable editor effort across
+foreground interruptions. The `local_work` milestone completes after the
+final test command. Process and file collection expose the edits and commands.
+
+Select `builtin:developer_background` for the routine developer and data
+analyst assignments, or add explicit assignments to another profile.
+
 ## Select the stock shared-folder assignment
 
 ```yaml

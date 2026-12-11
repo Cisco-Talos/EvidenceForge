@@ -1600,7 +1600,7 @@ applications:
           - "python3 -m pytest tests/ -v --tb=short"
           - "python3 -m pytest tests/unit/ -x"
     categories: [build]
-    personas: [developer]
+    personas: [developer, data_analyst]
 
   # ===== Linux Code Editors =====
   - id: vim
@@ -1640,7 +1640,7 @@ applications:
         command_templates:
           - "vim {linux_project}/{linux_source_file}"
     categories: [code]
-    personas: [developer, sysadmin, default]
+    personas: [developer, data_analyst, sysadmin, default]
 
   - id: nano
     display_name: "GNU nano"

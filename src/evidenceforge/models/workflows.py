@@ -96,6 +96,35 @@ class MailConversationStep(WorkflowModel):
     think_seconds: int = Field(default=20, ge=1, le=3600)
 
 
+class WorkspaceLoopStep(WorkflowModel):
+    """Repeat editor work and a local build/test cycle on one workspace."""
+
+    type: Literal["workspace_loop"]
+    build: bool = True
+    iterations: tuple[Annotated[int, Field(ge=1, le=6)], Annotated[int, Field(ge=1, le=6)]] = (2, 4)
+    effort_seconds: tuple[
+        Annotated[int, Field(ge=1, le=7200)], Annotated[int, Field(ge=1, le=7200)]
+    ] = (90, 420)
+    command_seconds: tuple[
+        Annotated[int, Field(ge=1, le=30)], Annotated[int, Field(ge=1, le=30)]
+    ] = (2, 8)
+
+    @model_validator(mode="after")
+    def ordered_ranges(self) -> WorkspaceLoopStep:
+        if any(
+            low > high for low, high in (self.iterations, self.effort_seconds, self.command_seconds)
+        ):
+            raise ValueError("workspace iteration and duration bounds must be ordered")
+        return self
+
+
+class WorkflowWorkspace(WorkflowModel):
+    """A bounded project and source file under the participant's simulated home."""
+
+    name: str = Field(min_length=1, max_length=64, pattern=r"^[a-zA-Z0-9][a-zA-Z0-9_-]*$")
+    source: str = Field(min_length=3, max_length=80, pattern=r"^[a-zA-Z0-9][a-zA-Z0-9_-]*\.(c|py)$")
+
+
 WorkflowStep = Annotated[
     EditDocumentStep
     | SendDocumentStep
@@ -103,7 +132,8 @@ WorkflowStep = Annotated[
     | OpenDocumentStep
     | PublishSharedFileStep
     | ReadSharedFileStep
-    | MailConversationStep,
+    | MailConversationStep
+    | WorkspaceLoopStep,
     Field(discriminator="type"),
 ]
 ResponseDelay = tuple[
@@ -124,9 +154,11 @@ class WorkflowTemplate(WorkflowModel):
 
     @model_validator(mode="after")
     def validate_graph(self) -> WorkflowTemplate:
-        if self.uses_plain_mail():
+        if self.uses_plain_mail() or self.uses_workspace():
             if len(self.steps) != 1 or self.start not in self.steps or self.initial_document:
-                raise ValueError("a mail conversation must be the only step in its template")
+                raise ValueError(
+                    "a conversation or workspace loop must be the only step in its template"
+                )
             return self
         if self.uses_shared_file() and (
             self.initial_document is not None
@@ -202,6 +234,11 @@ class WorkflowTemplate(WorkflowModel):
         """Whether the template binds mail clients without a document editor."""
 
         return any(isinstance(step, MailConversationStep) for step in self.steps.values())
+
+    def uses_workspace(self) -> bool:
+        """Whether the workflow owns one participant's local project."""
+
+        return any(isinstance(step, WorkspaceLoopStep) for step in self.steps.values())
 
     def uses_shared_file(self) -> bool:
         """Whether the graph binds to a file on an SMB share."""
@@ -321,6 +358,8 @@ class WorkflowAssignment(WorkflowModel):
 
     reply_count: int | None = Field(default=None, ge=1, le=5, exclude_if=lambda v: v is None)
 
+    workspace: WorkflowWorkspace | None = Field(default=None, exclude_if=lambda v: v is None)
+
     @field_validator("response_delay_seconds")
     @classmethod
     def ordered_delay(cls, value: ResponseDelay | None) -> ResponseDelay | None:
@@ -388,6 +427,7 @@ class WorkflowAssignmentPatch(WorkflowModel):
     )
     shared_file: WorkflowSharedFile | None = Field(default=None, exclude_if=lambda v: v is None)
     reply_count: int | None = Field(default=None, ge=1, le=5, exclude_if=lambda v: v is None)
+    workspace: WorkflowWorkspace | None = Field(default=None, exclude_if=lambda v: v is None)
     template: WorkflowRef | None = None
 
 
@@ -456,6 +496,14 @@ class SharedFileRevision(WorkflowModel):
     version: int = Field(ge=1)
 
 
+class WorkspaceProgress(WorkflowModel):
+    """The next uncommitted stage of a bounded workspace loop."""
+
+    round: int = Field(default=1, ge=1, le=6)
+    rounds: int = Field(ge=1, le=6)
+    stage: Literal["edit", "build", "test"] = "edit"
+
+
 class WorkflowOccurrence(WorkflowModel):
     """Bounded checkpoint state and outcome for one selected occurrence."""
 
@@ -495,6 +543,9 @@ class WorkflowOccurrence(WorkflowModel):
         default=None, exclude_if=lambda v: v is None
     )
     shared_pickup: SharedFileRevision | None = Field(default=None, exclude_if=lambda v: v is None)
+    workspace_progress: WorkspaceProgress | None = Field(
+        default=None, exclude_if=lambda v: v is None
+    )
     milestones: dict[str, datetime] = Field(default_factory=dict)
     pauses: int = 0
     reason: str = ""

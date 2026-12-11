@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import random
 from datetime import UTC, datetime, time, timedelta
+from pathlib import PurePosixPath
 from typing import TYPE_CHECKING
 from zoneinfo import ZoneInfo
 
@@ -14,6 +15,7 @@ from evidenceforge.generation.workflow_actions import (
     open_workflow_attachment,
     receive_workflow_document,
     save_workflow_document,
+    save_workflow_source,
     send_workflow_document,
     send_workflow_mail,
     stage_workflow_fixture,
@@ -45,6 +47,8 @@ from evidenceforge.models.workflows import (
     WorkflowLifecycle,
     WorkflowOccurrence,
     WorkflowPlan,
+    WorkspaceLoopStep,
+    WorkspaceProgress,
 )
 from evidenceforge.utils.rng import _stable_seed
 from evidenceforge.utils.time import ensure_utc
@@ -66,6 +70,7 @@ _DEFERRAL_REASONS = frozenset(
         "waiting_for_required_work",
         "waiting_for_session",
         "waiting_for_shared_file_window",
+        "waiting_for_workspace_command_window",
     }
 )
 
@@ -118,7 +123,28 @@ def _occurrence(
             step=plan.definitions[assignment.template].start,
             start_by=assignment.required.start_by if assignment.required is not None else None,
         )
-    if plan.definitions[assignment.template].uses_plain_mail():
+    template = plan.definitions[assignment.template]
+    step = template.steps[template.start]
+    if isinstance(step, WorkspaceLoopStep):
+        assert assignment.workspace is not None
+        workspace = PurePosixPath("/home", user.username, "projects", assignment.workspace.name)
+        source = workspace / assignment.workspace.source
+        rounds = _random(seed, f"{occurrence_id}:workspace-rounds").randint(*step.iterations)
+        return WorkflowOccurrence(
+            occurrence_id=occurrence_id,
+            assignment=key,
+            username=user.username,
+            hostname=participant.system.hostname,
+            recipient="",
+            filename=source.name,
+            work_date=work_date,
+            ready_at=start,
+            step=template.start,
+            start_by=assignment.required.start_by if assignment.required else None,
+            file_path=source.as_posix(),
+            workspace_progress=WorkspaceProgress(rounds=rounds),
+        )
+    if template.uses_plain_mail():
         return WorkflowOccurrence(
             occurrence_id=occurrence_id,
             assignment=key,
@@ -252,6 +278,10 @@ def _edit_session(
                 update={"ready_at": ready_at, "reason": "waiting_for_editor"}
             )
         command = f'"{participant.editor}"'
+        if occurrence.workspace_progress is not None:
+            from shlex import quote
+
+            command = f"{quote(participant.editor)} {quote(occurrence.file_path)}"
         if participant.platform == "windows":
             command += " /e"
         pid = generator.generate_process(
@@ -352,6 +382,126 @@ def _advance_shared_file_step(
             reason="waiting_for_recipient",
         )
     return occurrence.model_copy(update=updates), result.at + _NEXT_TICK
+
+
+def _advance_workspace(
+    engine: GenerationEngine,
+    generator: ActivityGenerator,
+    actor: WorkflowParticipant,
+    row: WorkflowOccurrence,
+    step: WorkspaceLoopStep,
+    at: datetime,
+    boundary: datetime,
+    logon_id: str,
+    *,
+    work_paused: bool,
+    foreground_paused: bool,
+) -> tuple[WorkflowOccurrence, datetime]:
+    """Run one workspace phase and keep completed phases committed across recovery."""
+
+    progress = row.workspace_progress
+    assert progress is not None
+    rng = _random(
+        engine.scenario.generation_seed,
+        f"{row.occurrence_id}:{progress.round}:{progress.stage}",
+    )
+    if row.started_at is None:
+        row = row.model_copy(update={"started_at": at})
+    if progress.stage == "edit":
+        opened = _edit_session(generator, actor, row, logon_id, at)
+        if opened is None:
+            return row.model_copy(
+                update={"status": "abandoned", "reason": "editor_unavailable"}
+            ), at
+        if opened.ready_at > at:
+            return opened, at
+        row = opened
+        effort = row.remaining_seconds
+        if effort is None:
+            low, high = step.effort_seconds
+            effort = rng.triangular(low, high, low + (high - low) / 3)
+        finish = at + timedelta(seconds=effort)
+        if finish >= boundary:
+            elapsed = (boundary - at).total_seconds()
+            return row.model_copy(
+                update={
+                    "ready_at": boundary,
+                    "remaining_seconds": max(0.0, effort - elapsed),
+                    "active_seconds": row.active_seconds + elapsed,
+                    "pauses": row.pauses + work_paused,
+                    "foreground_pauses": row.foreground_pauses + foreground_paused,
+                    "reason": "pending_effort",
+                }
+            ), boundary
+        saved = save_workflow_source(generator, actor, row, finish)
+        if saved is None:
+            return row.model_copy(
+                update={"status": "abandoned", "reason": "save_unavailable"}
+            ), finish
+        return row.model_copy(
+            update={
+                **saved,
+                "workspace_progress": progress.model_copy(
+                    update={"stage": "build" if step.build else "test"}
+                ),
+                "ready_at": finish + _NEXT_TICK,
+                "remaining_seconds": None,
+                "active_seconds": row.active_seconds + effort,
+                "reason": "saved",
+                "pid": 0,
+                "process_id": "",
+                "logon_id": "",
+            }
+        ), finish + _NEXT_TICK
+
+    if at + timedelta(seconds=step.command_seconds[1] + 2) >= boundary:
+        return row.model_copy(
+            update={"ready_at": boundary, "reason": "waiting_for_workspace_command_window"}
+        ), at
+    from shlex import quote
+
+    workspace = quote(PurePosixPath(row.file_path).parent.as_posix())
+    source = quote(row.file_path)
+    image = actor.build_image if progress.stage == "build" else actor.test_image
+    if step.build:
+        goal = " test" if progress.stage == "test" else ""
+        command = f"{quote(image)} -C {workspace}{goal}"
+    else:
+        command = f"{quote(image)} -m pytest {source}"
+    pid = generator.generate_process(
+        actor.user,
+        actor.system,
+        at,
+        logon_id,
+        image,
+        command,
+        source_visible_by=boundary - timedelta(seconds=step.command_seconds[1] + 1),
+    )
+    process = generator.state_manager.get_process(actor.system.hostname, pid) if pid else None
+    if process is None:
+        return row.model_copy(
+            update={"status": "abandoned", "reason": "workspace_command_unavailable"}
+        ), at
+    finish = generator._generate_bounded_foreground_process_termination(
+        user=actor.user,
+        system=actor.system,
+        start_time=process.executed_at or process.start_time,
+        pid=pid,
+        process_name=image,
+        logon_id=logon_id,
+        lifetime=step.command_seconds,
+        rng=rng,
+    )
+    updates: dict[str, object] = {"ready_at": finish + _NEXT_TICK, "reason": progress.stage}
+    if progress.stage == "build":
+        updates["workspace_progress"] = progress.model_copy(update={"stage": "test"})
+    elif progress.round < progress.rounds:
+        updates["workspace_progress"] = progress.model_copy(
+            update={"round": progress.round + 1, "stage": "edit"}
+        )
+    else:
+        updates.update(milestones=row.milestones | {row.step: finish}, status="completed")
+    return row.model_copy(update=updates), finish + _NEXT_TICK
 
 
 def _advance_mail_conversation(
@@ -539,6 +689,23 @@ def _advance_step(
                 "reason": "waiting_for_session",
             }
         ), at
+    if isinstance(step, WorkspaceLoopStep):
+        assert isinstance(participant, WorkflowParticipant)
+        workspace_boundary = min(until, next_busy, session_end, pass_end)
+        return _advance_workspace(
+            engine,
+            generator,
+            participant,
+            occurrence,
+            step,
+            at,
+            workspace_boundary,
+            logon_id,
+            work_paused=workspace_boundary == next_busy and next_busy < until,
+            foreground_paused=any(
+                start == workspace_boundary and start < until for start, _ in background_work
+            ),
+        )
     if isinstance(step, MailConversationStep):
         if mail_peer is None:
             return occurrence.model_copy(
@@ -886,7 +1053,9 @@ def generate_workflow_hour(
         authored_times: tuple[datetime, ...] = ()
         template = plan.definitions[plan.assignments[row.assignment].template]
         if interleave_authored and (
-            row.assignment in engine.scenario.story_workflows or template.uses_shared_file()
+            row.assignment in engine.scenario.story_workflows
+            or template.uses_shared_file()
+            or template.uses_workspace()
         ):
             engine._execute_authored_events_for_hour(
                 current_hour, through=now, include_workflow_follow_ons=False

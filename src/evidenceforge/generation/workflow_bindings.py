@@ -45,6 +45,7 @@ from evidenceforge.models.workflows import (
     WorkflowAudience,
     WorkflowPlan,
     WorkflowTemplate,
+    WorkspaceLoopStep,
 )
 from evidenceforge.utils.time import ensure_utc, parse_duration, resolve_time_window
 
@@ -76,6 +77,8 @@ class WorkflowParticipant(WorkflowActor):
     recipients: tuple[User, ...]
     reviewers: tuple[WorkflowActor, ...]
     shared_file: CompiledStorageFile | None = None
+    build_image: str = ""
+    test_image: str = ""
 
 
 def workflow_audience(scenario: Scenario, audience: WorkflowAudience) -> list[User]:
@@ -104,6 +107,8 @@ def workflow_participants(
 
     if template.uses_shared_file():
         return _shared_file_participants(scenario, assignment, storage_world)
+    if template.uses_workspace():
+        return _workspace_participants(scenario, assignment, registry, template)
     if assignment.shared_file is not None:
         return []
     handoff = template.hands_off()
@@ -195,6 +200,58 @@ def workflow_participants(
                 )
             )
     return result
+
+
+def _workspace_participants(
+    scenario: Scenario,
+    assignment: WorkflowAssignment,
+    registry: DeploymentContentRegistry,
+    template: WorkflowTemplate,
+) -> list[WorkflowParticipant]:
+    """Bind a local project to installed Linux editor, build, and test tools."""
+
+    step = template.steps[template.start]
+    assert isinstance(step, WorkspaceLoopStep)
+    audience = assignment.recipients
+    if assignment.workspace is None or any((audience.users, audience.groups, audience.personas)):
+        return []
+    suffix = ".c" if step.build else ".py"
+    if not assignment.workspace.source.endswith(suffix):
+        return []
+    hosts = {host.hostname: host for host in scenario.environment.systems}
+    assigned = {host.assigned_user: host for host in reversed(scenario.environment.systems)}
+    required = ("vim", "make") if step.build else ("vim", "pytest")
+    candidates: list[WorkflowParticipant] = []
+    for user in workflow_audience(scenario, assignment.authors):
+        host = hosts.get(user.primary_system or "") or assigned.get(user.username)
+        if host is None or host.type != "workstation" or _get_os_category(host.os) != "linux":
+            continue
+        profile = registry.user_profile_for(host.hostname, user.username, "linux")
+        if profile is None:
+            continue
+        images: list[str] = []
+        for app in required:
+            binding = registry.user_application_assignment_for_application(profile.profile_id, app)
+            if binding is not None and (
+                image := registry.application_executable_for_assignment(binding)
+            ):
+                images.append(image)
+        if len(images) == len(required):
+            editor, tool = images
+            candidates.append(
+                WorkflowParticipant(
+                    user,
+                    host,
+                    editor,
+                    "",
+                    "linux",
+                    (),
+                    (),
+                    build_image=tool if step.build else "",
+                    test_image=tool,
+                )
+            )
+    return candidates
 
 
 def _shared_file_participants(
@@ -475,6 +532,24 @@ def _milestone_times(
     """Estimate successful outcomes over the bounded DAG."""
 
     initial = template.steps[template.start]
+    if isinstance(initial, WorkspaceLoopStep):
+        at = start
+        for _ in range(initial.iterations[pessimistic]):
+            at = _estimate_step_finish(
+                scenario, author, at, horizon, commitments, initial.effort_seconds[pessimistic]
+            )
+            # Local commands must begin in one contiguous collection pass.
+            for _ in range(2 if initial.build else 1):
+                at = _estimate_step_finish(
+                    scenario,
+                    author,
+                    at,
+                    horizon,
+                    commitments,
+                    0,
+                    initial.command_seconds[pessimistic],
+                )
+        return {template.start: at}
     if isinstance(initial, MailConversationStep):
         assert reviewer is not None
         return {
@@ -639,6 +714,8 @@ def workflow_validation_findings(
                         if assignment.shared_file is not None
                         else "No eligible pair with Outlook and access to their internal IMAPS mailboxes."
                         if template.uses_plain_mail()
+                        else "Bind a local workspace and an eligible Linux workstation with its editor and tools."
+                        if template.uses_workspace()
                         else "No eligible sender and reviewer with Excel, Outlook, and an internal "
                         "route to an IMAPS mailbox."
                         if template.hands_off()
@@ -688,16 +765,16 @@ def workflow_validation_findings(
         delay = assignment.response_delay_seconds or DEFAULT_RESPONSE_DELAY_SECONDS
         for pessimistic in (False, True):
             by_step: dict[str, datetime] = {}
-            for recipient in candidates[0].recipients:
-                address = recipient.email.lower()
+            for recipient in candidates[0].recipients or (None,):
+                address = recipient.email.lower() if recipient else ""
                 transport = (
                     (0.0, 0.0)
-                    if shared
+                    if shared or recipient is None
                     else internal_smtp_delivery_bounds(
                         mailboxes[author.email.lower()], mailboxes[address]
                     )
                 )
-                reviewer = reviewers.get(recipient.username)
+                reviewer = reviewers.get(recipient.username) if recipient else None
                 estimated = _milestone_times(
                     scenario,
                     template,

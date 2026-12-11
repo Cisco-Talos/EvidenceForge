@@ -9,6 +9,14 @@ document_fixtures:
 
 workflow_catalog:
   definitions:
+    edit_build_and_test:
+      start: local_work
+      steps:
+        local_work: {type: workspace_loop}
+    edit_and_test_script:
+      start: local_work
+      steps:
+        local_work: {type: workspace_loop, build: false}
     reply_to_email:
       start: exchange
       steps:
@@ -57,6 +65,20 @@ workflow_catalog:
           type: send_document
           think_seconds: 15
   profiles:
+    developer_background:
+      assignments:
+        local_build:
+          template: edit_build_and_test
+          authors: {personas: [developer]}
+          workspace: {name: inventory-service, source: inventory.c}
+          participation: 0.35
+          cadence: {local_time: "10:15", spread_minutes: 75}
+        analysis_script:
+          template: edit_and_test_script
+          authors: {personas: [data_analyst]}
+          workspace: {name: reporting-tools, source: summary.py}
+          participation: 0.35
+          cadence: {local_time: "10:30", spread_minutes: 75}
     mail_background:
       assignments:
         routine_replies:

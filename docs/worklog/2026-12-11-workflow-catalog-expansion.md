@@ -19,3 +19,16 @@ messages with alternating senders and a complete reply chain. The one-reply and
 three-reply tests, impossible overnight deadline test, and exact resume between
 replies passed. Exact recovery produced the same portable files as uninterrupted
 generation.
+
+## Local projects
+
+The two workspace templates bind a Linux workstation, one safe project path,
+a source file, and installed editor and command tools. The developer variant
+uses Vim and Make. The analysis variant uses Vim and pytest. Each round commits
+a source version before invoking the build or test. Recovery preserves the
+round, next phase, editor identity, and remaining effort.
+
+The dedicated scenario passed CLI evaluation for both workflows. The evidence
+test confirmed one file revision per round and the expected command order. The
+developer resumed from an authored interruption in the middle of the first edit.
+A checkpoint taken during that interruption reproduced the full portable bundle.

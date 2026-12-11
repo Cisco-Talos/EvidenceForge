@@ -1495,3 +1495,36 @@ def test_plain_mail_conversation_recovers_between_replies(
     assert row["status"] == "completed"
     assert len(set(row["mail_thread"])) == 4
     assert deterministic_bundle_files(expected) == deterministic_bundle_files(recovered)
+
+
+@pytest.mark.slow
+def test_workspace_workflow_recovers_during_interrupted_edit(
+    tmp_path: Path, scenarios_dir: Path
+) -> None:
+    scenario = scenarios_dir / "workspace-workflow.yaml"
+    environment = _cli_environment()
+    expected = tmp_path / "ordinary"
+    recovered = tmp_path / "recovered"
+    _run_cli(
+        "generate",
+        str(scenario),
+        "--output",
+        str(expected),
+        "--checkpoint-hours",
+        "1",
+        environment=environment,
+    )
+    _suspend_at_checkpoint(scenario, recovered, after_hour=1, environment=environment)
+    _run_cli(
+        "generate",
+        "--output",
+        str(recovered),
+        "--resume",
+        "--resume-policy",
+        "exact",
+        environment=environment,
+    )
+    truth = json.loads((recovered / "GROUND_TRUTH.json").read_text(encoding="utf-8"))
+    row = truth["workflow_lifecycle"]["required"]["inventory_build"]
+    assert row["status"] == "completed" and row["pauses"] >= 1
+    assert deterministic_bundle_files(expected) == deterministic_bundle_files(recovered)

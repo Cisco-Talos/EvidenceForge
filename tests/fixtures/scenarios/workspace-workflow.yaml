@@ -1,0 +1,70 @@
+scenario_version: "2.0"
+name: local-workspaces
+description: Two Linux users edit and test separate local projects during a morning shift.
+generation_seed: 42
+time_window: {start: "2026-11-02T09:00:00Z", duration: 4h, warmup: 1h}
+environment:
+  description: Separate development and analysis workstations
+  domain: example.test
+  users:
+    - {username: devon, full_name: Devon Reed, email: devon@example.test, persona: developer, primary_system: DEV-01}
+    - {username: riley, full_name: Riley Bell, email: riley@example.test, persona: data_analyst, primary_system: DATA-01}
+  systems:
+    - {hostname: DEV-01, ip: 10.18.0.10, os: Ubuntu 24.04, type: workstation}
+    - {hostname: DATA-01, ip: 10.18.0.11, os: Ubuntu 24.04, type: workstation}
+  network:
+    segments:
+      - {name: office, cidr: 10.18.0.0/24, exposure: internal, systems: [DEV-01, DATA-01]}
+  deployment_overrides:
+    - system: DEV-01
+      applications: [vim, make]
+      user_applications:
+        - {user: devon, applications: [vim, make]}
+    - system: DATA-01
+      applications: [vim, pytest]
+      user_applications:
+        - {user: riley, applications: [vim, pytest]}
+baseline_activity:
+  description: Sparse workstation activity
+  intensity: low
+  variation: low
+  suspicious_noise: low
+  workflows:
+    profile: none
+    assignments:
+      inventory_build:
+        template: builtin:edit_build_and_test
+        authors: {users: [devon]}
+        workspace: {name: scoped-inventory, source: inventory.c}
+        required:
+          start_at: "2026-11-02T09:20:00Z"
+          start_by: "2026-11-02T09:26:00Z"
+          milestones: {local_work: "2026-11-02T11:20:00Z"}
+      report_test:
+        template: builtin:edit_and_test_script
+        authors: {users: [riley]}
+        workspace: {name: scoped-report, source: summary.py}
+        required:
+          start_at: "2026-11-02T09:25:00Z"
+          start_by: "2026-11-02T09:35:00Z"
+          milestones: {local_work: "2026-11-02T11:20:00Z"}
+    interruptions:
+      - {user: devon, start: "2026-11-02T09:21:00Z", end: "2026-11-02T10:05:00Z"}
+storyline:
+  - id: open-dev-workstation
+    time: "2026-11-02T09:15:00Z"
+    actor: devon
+    system: DEV-01
+    activity: Begin work
+    events: [{type: logon, logon_type: 2}]
+  - id: open-analysis-workstation
+    time: "2026-11-02T09:17:00Z"
+    actor: riley
+    system: DATA-01
+    activity: Begin work
+    events: [{type: logon, logon_type: 2}]
+output:
+  logs:
+    - {format: ecar}
+    - {format: bash_history}
+  destination: ./output

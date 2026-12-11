@@ -1,7 +1,7 @@
 schema_version: '1.0'
-current_revision: 663
+current_revision: 664
 history_start_revision: 1
-behavior_surface_sha256: 03f24131f2b226dd5a62d71115e1ca99c3e330013e9a67f992b9fc4cb94e712b
+behavior_surface_sha256: fe3af4dcd993cdf7699253c469d50572fd93291d95eaece6f2807e0f3e1e1179
 changes:
 - revision: 1
   id: initial-generation-behavior-contract
@@ -7596,3 +7596,13 @@ changes:
   - zeek
   summary: Add selectable plain replies and bounded conversations with exact working-time
     handoffs, canonical mailbox access, and durable message relationships.
+- revision: 664
+  id: stock-local-workspace-workflows
+  impact: localized
+  domains:
+  - baseline-workflows
+  - endpoint-process-lifecycle
+  formats:
+  - ecar
+  summary: Add bounded local workspace loops with checkpointed effort, source revisions,
+    qualified tools, and ordered existing process lifecycles.

@@ -160,6 +160,12 @@ def compile_workflows(
             )
         if template.uses_plain_mail() and assignment.documents:
             raise PackError(f"Workflow assignment {key!r} cannot attach documents to plain mail")
+        if assignment.workspace is not None and not template.uses_workspace():
+            raise PackError(
+                f"Workflow assignment {key!r} binds a workspace to an unrelated template"
+            )
+        if template.uses_workspace() and assignment.documents:
+            raise PackError(f"Workflow assignment {key!r} cannot bind office document profiles")
         required_definitions[assignment.template] = template
     fixtures = {
         assignment.attachment_fixture: builtin_document.document_fixtures[
