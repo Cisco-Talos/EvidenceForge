@@ -36,6 +36,9 @@ Ground-truth agreement was the only failed gate in either Studio report. Lab 1.2
 Generation behavior revision 654 records the new receipt semantics. The transaction and
 attribution changes are in `80986c3f`. Historical receipts remain readable. The same input
 validator, authored scenarios and organization pack are used for all three comparisons.
+Read-only validation passed on all three frozen inputs with the original findings. Labs 1.1
+and 1.2 had no warnings. Lab 1.3 had 35 warnings for typed facts outside the selected source
+coverage. These describe collection visibility and were separate from the failed agreement gate.
 
 An initial Lab 1.3 replay exposed a generator regression in revision 654. Its proxy and web logs
 matched, but 111 Windows Security XML files differed. A derived tunnel field had changed the
@@ -44,6 +47,10 @@ provisional status too early. Both changed Windows Filtering Platform thread IDs
 offsets. Revision 655 (`69b9e04e`) excludes the derived field from request identity and clears
 the provisional status when it records a plaintext observation. Three fixed-seed requests
 reproduced the original IDs with both the public and planner encoders.
+The next Lab 1.3 checkpoint provided an independent check on the Windows effect. All 934
+proxy-bound event 5156 observations from three previously affected hosts matched the original
+Windows XML by timestamp, thread ID and connection tuple. None matched revision 654 on those
+same fields.
 
 ## Calibration and regression coverage
 
@@ -81,7 +88,7 @@ and new office bundles each passed all three ground-truth checks. Commit `c442eb
 this correction. The automated tests exercise four seed/export combinations and still reject
 missing, duplicated and misattributed evidence.
 The same office input also produced six byte-identical files with the Splunk export
-(4,550,653 bytes) and six with SOF-ELK (2,970,577 bytes). The historical and new receipts
+(4,550,653 bytes) and six with SOF-ELK® (2,970,577 bytes). The historical and new receipts
 passed all three ground-truth checks for each export.
 
 For a historical Lab 1.3 receipt, changing the parsed intranet health response from 304 to 500
@@ -116,12 +123,17 @@ divided by 560 distinct campaign records, or 9.4375:1, against the existing 200:
 It excluded 1,476 red-herring records and 467 artifact-catalog records. The prior 1,946:1
 compared rows with authored storyline steps and awarded 100. Correcting volume reduced the
 overall score by 20 points and the plausibility changes account for the balance.
+An independent count from the web access log reproduced the split without any evaluator
+bindings. Of 7,321 rows, exactly 560 came from the two authored campaign client IPs and
+1,476 from the two red-herring client IPs. The two sets were disjoint. The remaining
+5,285 rows were background. One authored scan alone generated hundreds of visible rows.
 
 ## Test results
 
-- The routine suite passed 21,622 tests on `80948247` and 21,625 with the three transport
-  identity regressions in `69b9e04e`. Both runs skipped 156 tests. Studio helper tests ran
-  with their required local socket and process-inspection access.
+- The final routine suite passed **21,626 tests**, with 156 skipped and 2,540 extended tests
+  deselected. This includes the three transport-identity regressions in `69b9e04e` and the
+  additional seed/export case in `c442eb1c`. Studio helper tests ran with their required
+  local socket and process-inspection access.
 - Revision 655 passed all 84 network identity tests and eight selected slow integration
   tests for source agreement and explicit proxy storylines. All 16 independent calibration
   replays passed. Four held-out source-mix checks also passed in the routine suite.
@@ -142,7 +154,8 @@ path. A separate parser counts the authored HTTP signatures in the student-facin
 | --- | ---: | ---: | --- | ---: | ---: |
 | 1.1 | 77.63299322234047 | 2,036/2,036 | Pass | 1/1 | 1,454,728 |
 
-The first full Lab 1.1 replay used revision 654. Its ground truth, artifact catalog,
-collection profiles and resolved input also matched
-their original SHA-256 hashes. The only unmet Lab 1.1 comparison was the requested overall
+Both full Lab 1.1 replays, on revisions 654 and 655, produced that result. On revision 655,
+the ground truth, artifact catalog, collection profiles and resolved input also matched their
+original SHA-256 hashes. Each pillar and acceptance criterion equaled the corrected evaluation
+of the original Studio bundle. The only unmet Lab 1.1 comparison was the requested overall
 score floor of 99.11237245837768. The verified difference was **−21.47937923603721 points**.
