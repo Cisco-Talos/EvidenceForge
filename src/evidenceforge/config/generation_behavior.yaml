@@ -1,7 +1,7 @@
 schema_version: '1.0'
-current_revision: 653
+current_revision: 654
 history_start_revision: 1
-behavior_surface_sha256: a05bc0f19b98ef1fcf4d3ac8acd0e5b7836087cf0d09840801fc1810bb92cbe2
+behavior_surface_sha256: 5a39dd8dbb9dc9f0f7d0f6c5359759ef2f874600434e45d942c2adf69781f852
 changes:
 - revision: 1
   id: initial-generation-behavior-contract
@@ -7476,3 +7476,11 @@ changes:
   - zeek_conn
   summary: Order weighted failed-logon process, transport, and validation profiles by weight
     and name so freezing the same configuration preserves its seeded selections.
+- revision: 654
+  id: bind-proxy-ground-truth-to-transaction
+  impact: localized
+  domains:
+  - ground-truth-intent-outcomes
+  - ground-truth-source-expectations
+  formats: []
+  summary: Record proxy setup and request identities and timing, and retain network consequences through their transaction or lifecycle rather than a borrowed browser process.

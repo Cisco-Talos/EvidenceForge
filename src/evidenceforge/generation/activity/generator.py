@@ -10024,7 +10024,9 @@ class ActivityGenerator:
             status_code=status_code,
             tunnel_status_code=200
             if explicit_mode and dst_port == 443 and proxy_method != "CONNECT"
-            else status_code,
+            else status_code
+            if dst_port == 443 or proxy_method == "CONNECT"
+            else None,
             sc_bytes=sc_bytes,
             cs_bytes=cs_bytes,
             time_taken=time_taken,

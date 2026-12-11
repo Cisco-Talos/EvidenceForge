@@ -180,6 +180,9 @@ _CONTEXT_FIELDS: dict[str, tuple[str, ...]] = {
         "cache_result",
         "proxy_fqdn",
         "tunnel_status_code",
+        "tunnel_id",
+        "username",
+        "response_body_bytes",
     ),
     "ssl": ("server_name", "version", "established"),
 }
@@ -220,6 +223,24 @@ def _facts(event: CanonicalOccurrence) -> dict[str, JsonValue]:
                 for field in names
                 if hasattr(context, field)
             }
+    proxy = event.protocol.proxy
+    if proxy is not None:
+        transaction = proxy.transaction
+        receipt = result["proxy"]
+        receipt["access_version"] = 2
+        if proxy.method == "CONNECT":
+            phase = "connect"
+        elif not proxy.tunnel_id:
+            phase = "forward"
+        elif transaction and transaction.reused_transport:
+            phase = "reused_request"
+        else:
+            phase = "setup_and_request"
+        receipt["access_phase"] = phase
+        if transaction is not None:
+            receipt["request_at"] = transaction.request_at.isoformat()
+            if transaction.tunnel_request_at:
+                receipt["setup_at"] = transaction.tunnel_request_at.isoformat()
     derivation = event.process.command_derivation if event.process is not None else None
     if derivation is not None and isinstance(result.get("process"), dict):
         result["process"]["command_derivation"] = _json_value(derivation.to_facts())
@@ -600,11 +621,14 @@ class GroundTruthLedger:
         scenario: Scenario,
         deployment: CompiledCollectionDeployment,
         policy: ObservationPolicy,
+        output_target: str = "default",
     ) -> None:
         """Bind immutable run inputs once; checkpoint metadata owns the durable snapshot."""
         from evidenceforge.generation.ground_truth_expectations import GroundTruthExpectationPlanner
 
-        self._expectation_planner = GroundTruthExpectationPlanner(scenario, deployment, policy)
+        self._expectation_planner = GroundTruthExpectationPlanner(
+            scenario, deployment, policy, output_target
+        )
         self._db.execute(
             "INSERT OR REPLACE INTO metadata VALUES (?,?)",
             (
@@ -840,6 +864,11 @@ class GroundTruthLedger:
                 intent_id = previous[0] if previous else None
             if intent_id is None and not independent_mail:
                 for entity in entities:
+                    # A new transport can use a browser previously launched by an authored
+                    # action. Its PID establishes process ownership, not request causation.
+                    # Action, lifecycle, and transport identities still bind its true siblings.
+                    if event.network is not None and entity.startswith("process:"):
+                        continue
                     owner = self._db.execute(
                         "SELECT intent FROM ownership WHERE entity=?", (entity,)
                     ).fetchone()

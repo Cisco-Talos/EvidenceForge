@@ -230,7 +230,7 @@ class OccurrenceBuilder:
             ocsp_transaction=self.ocsp_transaction,
             pe=self.pe,
             pe_analyses=self.pe_analyses,
-            proxy=self.proxy,
+            proxy=self.proxy.bind_transport(self.network, self.timestamp) if self.proxy else None,
         )
 
     def seal(self) -> CanonicalOccurrence:
