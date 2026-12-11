@@ -1,0 +1,522 @@
+scenario_version: '2.0'
+name: workflow-platform-windows-linux
+description: Stock workflows on one simulated workstation platform.
+generation_seed: 42
+environment:
+  description: Small internal office
+  domain: example.test
+  users:
+  - username: alice
+    full_name: Alice Patel
+    email: alice@example.test
+    persona: qualification_operator
+    primary_system: WS-ALICE
+  - username: bob
+    full_name: Bob Patel
+    email: bob@example.test
+    persona: qualification_operator
+    primary_system: WS-BOB
+  - username: chris
+    full_name: Chris Patel
+    email: chris@example.test
+    persona: qualification_operator
+    primary_system: WS-CHRIS
+  - username: devon
+    full_name: Devon Patel
+    email: devon@example.test
+    persona: developer
+    primary_system: WS-DEVON
+  systems:
+  - hostname: WS-ALICE
+    ip: 10.18.0.10
+    os: Windows 11
+    type: workstation
+    assigned_user: alice
+    services:
+    - smb-client
+  - hostname: WS-BOB
+    ip: 10.18.0.11
+    os: Windows 11
+    type: workstation
+    assigned_user: bob
+    services:
+    - smb-client
+  - hostname: WS-CHRIS
+    ip: 10.18.0.12
+    os: Windows 11
+    type: workstation
+    assigned_user: chris
+    services:
+    - smb-client
+  - hostname: WS-DEVON
+    ip: 10.18.0.13
+    os: Windows 11
+    type: workstation
+    assigned_user: devon
+    services:
+    - smb-client
+  - hostname: MAIL-01
+    ip: 10.18.0.15
+    os: Ubuntu 24.04
+    type: server
+    roles:
+    - mail_server
+    services:
+    - smtp
+    - imaps
+  - hostname: PORTAL
+    ip: 10.18.0.16
+    os: Ubuntu 24.04
+    type: server
+    roles:
+    - web_server
+    services:
+    - http
+    - ssh
+    - nginx
+  - hostname: FS-01
+    ip: 10.18.0.17
+    os: Ubuntu 24.04
+    type: server
+    services:
+    - samba
+    - smbd
+    roles:
+    - file_server
+  email:
+    accepted_domains:
+    - example.test
+    mail_servers:
+    - name: office
+      hostname: mail.example.test
+      system: MAIL-01
+      platform: generic_smtp
+    default_mailbox_servers:
+    - office
+    artifacts:
+      mode: all
+    background_messages_per_user_per_day: 0
+  network:
+    segments:
+    - name: office
+      cidr: 10.18.0.0/24
+      exposure: internal
+      systems:
+      - WS-ALICE
+      - WS-BOB
+      - WS-CHRIS
+      - WS-DEVON
+      - MAIL-01
+      - PORTAL
+      - FS-01
+    sensors:
+    - type: network
+      name: core-zeek
+      monitoring_segments:
+      - office
+      direction: bidirectional
+      placement: span
+      log_formats:
+      - zeek
+  deployment_overrides:
+  - system: WS-ALICE
+    user_applications:
+    - user: alice
+      applications: &id001
+      - vscode
+      - dotnet
+      - powershell_query
+      - git
+      - firefox
+      - excel
+      - outlook
+    applications: *id001
+  - system: WS-BOB
+    user_applications:
+    - user: bob
+      applications: *id001
+    applications: *id001
+  - system: WS-CHRIS
+    user_applications:
+    - user: chris
+      applications: *id001
+    applications: *id001
+  - system: WS-DEVON
+    user_applications:
+    - user: devon
+      applications: *id001
+    applications: *id001
+  storage:
+    population: small
+    activity: low
+    servers:
+    - system: FS-01
+      presets: []
+      audit: high
+      default_volume: data
+      volumes:
+      - id: data
+        mount: /srv/shared
+        filesystem: ext4
+      shares:
+      - id: reports
+        name: Reports
+        volume: data
+        root: Operations
+        preset: collaboration
+        access:
+          read: &id002
+          - alice
+          - bob
+          - chris
+          - devon
+          modify: *id002
+        seed_files:
+        - ref: sheet-1
+          path: matrix_sheet_1.csv
+          size_bytes: 4096
+        - ref: sheet-2
+          path: matrix_sheet_2.csv
+          size_bytes: 4096
+        - ref: sheet-3
+          path: matrix_sheet_3.csv
+          size_bytes: 4096
+time_window:
+  start: '2026-11-23T09:00:00Z'
+  duration: 6h30m
+  warmup: 1h
+baseline_activity:
+  description: Ordinary office work
+  intensity: low
+  variation: medium
+  suspicious_noise: low
+  workflows:
+    profile: none
+    assignments:
+      create_and_email_document:
+        template: builtin:create_and_email_document
+        authors:
+          users:
+          - alice
+        required:
+          start_at: '2026-11-23T09:12:00Z'
+          start_by: '2026-11-23T09:22:00Z'
+          milestones:
+            send: null
+        filename: platform_create.csv
+        subject: Platform create report
+        recipients:
+          users:
+          - bob
+        response_delay_seconds:
+        - 300
+        - 300
+      review_and_return_attachment:
+        template: builtin:review_and_return_attachment
+        authors:
+          users:
+          - alice
+        required:
+          start_at: '2026-11-23T10:12:00Z'
+          start_by: '2026-11-23T10:22:00Z'
+          milestones:
+            reply: null
+        filename: platform_review.csv
+        subject: Platform review
+        recipients:
+          users:
+          - bob
+        response_delay_seconds:
+        - 300
+        - 300
+      open_emailed_attachment:
+        template: builtin:open_emailed_attachment
+        authors:
+          users:
+          - alice
+        required:
+          start_at: '2026-11-23T11:12:00Z'
+          start_by: '2026-11-23T11:22:00Z'
+          milestones:
+            open: null
+        filename: platform_open.csv
+        subject: Platform open
+        recipients:
+          users:
+          - bob
+        response_delay_seconds:
+        - 300
+        - 300
+      reply_to_email:
+        template: builtin:reply_to_email
+        authors:
+          users:
+          - alice
+        required:
+          start_at: '2026-11-23T12:12:00Z'
+          start_by: '2026-11-23T12:22:00Z'
+          milestones:
+            exchange: null
+        subject: Platform single reply
+        recipients:
+          users:
+          - bob
+        response_delay_seconds:
+        - 300
+        - 300
+      email_conversation:
+        template: builtin:email_conversation
+        authors:
+          users:
+          - alice
+        required:
+          start_at: '2026-11-23T13:12:00Z'
+          start_by: '2026-11-23T13:22:00Z'
+          milestones:
+            exchange: null
+        subject: Platform conversation
+        recipients:
+          users:
+          - bob
+        response_delay_seconds:
+        - 300
+        - 300
+      edit_build_and_test:
+        template: builtin:edit_build_and_test
+        authors:
+          users:
+          - devon
+        required:
+          start_at: '2026-11-23T09:28:00Z'
+          start_by: '2026-11-23T09:38:00Z'
+          milestones:
+            local_work: null
+        workspace:
+          name: platform-build
+          source: inventory.cs
+      edit_and_test_script:
+        template: builtin:edit_and_test_script
+        authors:
+          users:
+          - devon
+        required:
+          start_at: '2026-11-23T10:27:00Z'
+          start_by: '2026-11-23T10:37:00Z'
+          milestones:
+            local_work: null
+        workspace:
+          name: platform-script
+          source: summary.ps1
+      check_service_remotely:
+        template: builtin:check_service_remotely
+        authors:
+          users:
+          - devon
+        required:
+          start_at: '2026-11-23T11:32:00Z'
+          start_by: '2026-11-23T11:42:00Z'
+          milestones:
+            diagnose: null
+        resource:
+          system: PORTAL
+          service: nginx
+      sync_local_workspace:
+        template: builtin:sync_local_workspace
+        authors:
+          users:
+          - devon
+        required:
+          start_at: '2026-11-23T13:03:00Z'
+          start_by: '2026-11-23T13:13:00Z'
+          milestones:
+            dependencies: null
+        resource:
+          system: PORTAL
+          path: /repos/platform.git/info/refs
+          dependency_system: PORTAL
+          dependency_path: /dependencies/platform/index.json
+          workspace: platform-sync
+      foreground_commitment:
+        template: builtin:foreground_commitment
+        authors:
+          users:
+          - devon
+        required:
+          start_at: '2026-11-23T14:20:00Z'
+          start_by: '2026-11-23T14:30:00Z'
+          milestones: {}
+      open_prepared_file:
+        template: builtin:open_prepared_file
+        authors:
+          users:
+          - chris
+        required:
+          start_at: '2026-11-23T09:15:00Z'
+          start_by: '2026-11-23T09:25:00Z'
+          milestones:
+            inspect: null
+        resource:
+          file: platform_prepared.csv
+      download_and_open_document:
+        template: builtin:download_and_open_document
+        authors:
+          users:
+          - chris
+        required:
+          start_at: '2026-11-23T10:15:00Z'
+          start_by: '2026-11-23T10:25:00Z'
+          milestones:
+            inspect: null
+        resource:
+          system: PORTAL
+          path: /library/platform_download.csv
+          file: platform_download.csv
+      submit_web_form:
+        template: builtin:submit_web_form
+        authors:
+          users:
+          - chris
+        required:
+          start_at: '2026-11-23T11:15:00Z'
+          start_by: '2026-11-23T11:25:00Z'
+          milestones:
+            submit: null
+        resource:
+          system: PORTAL
+          path: /forms/platform
+      check_service_health:
+        template: builtin:check_service_health
+        authors:
+          users:
+          - chris
+        required:
+          start_at: '2026-11-23T12:15:00Z'
+          start_by: '2026-11-23T12:25:00Z'
+          milestones:
+            check: null
+        resource:
+          system: PORTAL
+          path: /services/platform
+      update_shared_file:
+        template: builtin:update_shared_file
+        authors:
+          users:
+          - chris
+        required:
+          start_at: '2026-11-23T09:32:00Z'
+          start_by: '2026-11-23T09:42:00Z'
+          milestones:
+            update: null
+        shared_file:
+          share: FS-01.reports
+          file_ref: sheet-1
+      read_shared_file:
+        template: builtin:read_shared_file
+        authors:
+          users:
+          - chris
+        required:
+          start_at: '2026-11-23T10:34:00Z'
+          start_by: '2026-11-23T10:44:00Z'
+          milestones:
+            read: null
+        shared_file:
+          share: FS-01.reports
+          file_ref: sheet-2
+      publish_and_pick_up_shared_file:
+        template: builtin:publish_and_pick_up_shared_file
+        authors:
+          users:
+          - chris
+        required:
+          start_at: '2026-11-23T13:18:00Z'
+          start_by: '2026-11-23T13:28:00Z'
+          milestones:
+            pickup: null
+        shared_file:
+          share: FS-01.reports
+          file_ref: sheet-3
+          revision: published
+        recipients:
+          users:
+          - bob
+        response_delay_seconds:
+        - 300
+        - 300
+  traffic_rates:
+    smb_interval: 50000
+output:
+  logs:
+  - format: ecar
+  - format: zeek
+  - format: web_access
+  - format: syslog
+  destination: ./output
+storyline:
+- id: alice-session
+  time: +3m
+  actor: alice
+  system: WS-ALICE
+  activity: Start the work session
+  events:
+  - type: logon
+    logon_type: 2
+- id: bob-session
+  time: +3m
+  actor: bob
+  system: WS-BOB
+  activity: Start the work session
+  events:
+  - type: logon
+    logon_type: 2
+- id: chris-session
+  time: +3m
+  actor: chris
+  system: WS-CHRIS
+  activity: Start the work session
+  events:
+  - type: logon
+    logon_type: 2
+- id: devon-session
+  time: +3m
+  actor: devon
+  system: WS-DEVON
+  activity: Start the work session
+  events:
+  - type: logon
+    logon_type: 2
+- id: alice-resumes-work
+  time: '2026-11-23T11:06:00Z'
+  actor: alice
+  system: WS-ALICE
+  activity: Sign in for review
+  events:
+  - type: logon
+    logon_type: 2
+personas:
+- name: qualification_operator
+  description: Office simulation test role
+  work_hours: 8am-6pm
+  work_timezone: UTC
+  typical_activities:
+  - office
+story_workflows:
+  inert_attachment_open:
+    template: builtin:inert_attachment_open
+    authors:
+      users:
+      - alice
+    required:
+      start_at: '2026-11-23T14:12:00Z'
+      start_by: '2026-11-23T14:22:00Z'
+      milestones:
+        open: null
+    attachment_fixture: builtin:inert_training_csv
+    filename: platform_inert.csv
+    subject: Platform training attachment
+    recipients:
+      users:
+      - bob
+    response_delay_seconds:
+    - 300
+    - 300

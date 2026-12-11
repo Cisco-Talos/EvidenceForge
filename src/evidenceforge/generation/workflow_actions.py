@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 from dataclasses import dataclass, field
 from datetime import timedelta
+from pathlib import PurePath, PurePosixPath, PureWindowsPath
 from typing import TYPE_CHECKING
 
 from evidenceforge.events.base import OccurrenceBuilder
@@ -61,8 +62,11 @@ def act_on_workflow_shared_file(
             operation="update" if publish else "read",
             purpose="interactive",
             target=SmbShareLocation(share=current.share, path=current.path),
-            path_style="unc",
-            client_access="windows_native",
+            path_style="mounted" if actor.smb_mapping else "unc",
+            client_access="windows_native"
+            if actor.platform == "windows"
+            else ("auto" if actor.smb_mapping else "smbclient"),
+            mapping=actor.smb_mapping,
         ),
         actor=actor.user,
         parent_system=actor.system,
@@ -93,6 +97,22 @@ def act_on_workflow_shared_file(
         version=operation["content_version"],
     )
     return SharedFileActionResult(result.completed_at, "published" if publish else "read", revision)
+
+
+def workflow_workspace_path(
+    generator: ActivityGenerator,
+    actor: WorkflowActor,
+    name: str,
+) -> PurePath:
+    """Resolve a native workspace path for the simulated participant."""
+
+    if actor.platform == "windows":
+        return PureWindowsPath(
+            generator._user_profile_directory(actor.user.username), "Projects", name
+        )
+    if actor.platform == "macos":
+        return PurePosixPath("/Users", actor.user.username, "Projects", name)
+    return PurePosixPath("/home", actor.user.username, "projects", name)
 
 
 def current_workflow_document(
@@ -310,7 +330,21 @@ def save_workflow_source(
 
     assert row.workspace_progress is not None
     revision = row.workspace_progress.round
-    if row.file_path.endswith(".py"):
+    if row.file_path.endswith(".ps1"):
+        mime = "text/plain"
+        payload = (
+            f"$Values = 1..{revision + 2}\n"
+            "$Summary = ($Values | Measure-Object -Sum).Sum\n"
+            "if ($Summary -lt 6) { throw 'Unexpected summary' }\n"
+            "$Summary\n"
+        )
+    elif row.file_path.endswith(".cs"):
+        mime = "text/plain"
+        payload = (
+            "namespace Inventory;\n\n"
+            f"internal static class Summary {{ internal const int Batch = {revision}; }}\n"
+        )
+    elif row.file_path.endswith(".py"):
         mime = "text/x-python"
         payload = (
             f"def summarize(values):\n    return sum(values[:{revision + 2}])\n\n"
@@ -325,6 +359,10 @@ def save_workflow_source(
     return _publish_document(generator, actor, row, at, row.pid, payload, mime_type=mime)
 
 
+def _mail_user_agent(actor: WorkflowActor) -> str:
+    return "Thunderbird 115.0" if actor.platform == "linux" else "Microsoft Outlook"
+
+
 def send_workflow_document(
     generator: ActivityGenerator,
     participant: WorkflowActor,
@@ -334,6 +372,7 @@ def send_workflow_document(
     deliver_before: datetime,
     *,
     handoff: bool = False,
+    logon_id: str = "",
 ) -> EmailDeliveryResult | None:
     """Attach only the exact version still accessible through the sender's path."""
 
@@ -352,7 +391,7 @@ def send_workflow_document(
     result = generator.generate_email_message(
         spec=EmailMessageEventSpec(
             to=[occurrence.recipient],
-            user_agent="Microsoft Outlook",
+            user_agent=_mail_user_agent(participant),
             subject=f"Re: {subject}"[:160] if occurrence.original_message_id else subject,
             body=(
                 f"Attached is the {occurrence.document_title.lower()} for {occurrence.work_date}."
@@ -373,6 +412,7 @@ def send_workflow_document(
         time=timestamp,
         workflow_attachment=record,
         workflow_client_image=participant.mail_client,
+        workflow_client_logon_id=logon_id,
         deliver_before=deliver_before,
         in_reply_to=occurrence.original_message_id,
         explicit_recipient_access=handoff or bool(occurrence.original_message_id),
@@ -390,6 +430,7 @@ def send_workflow_mail(
     body: str,
     at: datetime,
     deadline: datetime,
+    logon_id: str,
 ) -> EmailDeliveryResult | None:
     """Submit one plain message to the other participant's actual mailbox."""
 
@@ -401,7 +442,7 @@ def send_workflow_mail(
     return generator.generate_email_message(
         spec=EmailMessageEventSpec(
             to=[occurrence.recipient],
-            user_agent="Microsoft Outlook",
+            user_agent=_mail_user_agent(actor),
             subject=f"Re: {subject}"[:160] if thread else subject,
             body=body,
         ),
@@ -409,6 +450,7 @@ def send_workflow_mail(
         system=actor.system,
         time=at,
         workflow_client_image=actor.mail_client,
+        workflow_client_logon_id=logon_id,
         deliver_before=deadline,
         in_reply_to=thread[-1] if thread else "",
         references=thread,
@@ -432,6 +474,7 @@ def receive_workflow_document(
     occurrence: WorkflowOccurrence,
     at: datetime,
     boundary: datetime,
+    logon_id: str,
 ) -> WorkflowReceiveResult:
     """Download the delivered revision through the recipient's actual mailbox."""
 
@@ -443,7 +486,9 @@ def receive_workflow_document(
         != occurrence.original_attachment_sha256
     ):
         return WorkflowReceiveResult("attachment_unavailable", at)
-    result = access_workflow_mail(generator, actor, occurrence.original_message_id, at, boundary)
+    result = access_workflow_mail(
+        generator, actor, occurrence.original_message_id, at, boundary, logon_id
+    )
     if result.outcome != "received":
         return result
     updates = _publish_document(
@@ -460,6 +505,7 @@ def access_workflow_mail(
     message_id: str,
     at: datetime,
     boundary: datetime,
+    logon_id: str,
 ) -> WorkflowReceiveResult:
     """Access a delivered message with its recipient's qualified client and mailbox."""
 
@@ -480,15 +526,18 @@ def access_workflow_mail(
             server_hostname=generator._email_server_fqdn(server.hostname),
         ),
         requires_live_owner=True,
+        workflow_logon_id=logon_id,
     )
     if pid <= 0:
-        retry_at = generator.next_application_process_start(user, system, actor.mail_client, at)
+        retry_at = generator.next_application_process_start(
+            user, system, actor.mail_client, at, logon_id=logon_id
+        )
         if retry_at is not None:
             return WorkflowReceiveResult("waiting_for_mail_client", retry_at)
-        return WorkflowReceiveResult("mail_client_unavailable", at)
+        return WorkflowReceiveResult("waiting_for_mail_client", boundary)
     process = generator.state_manager.get_process(system.hostname, pid)
     if process is None:
-        return WorkflowReceiveResult("mail_client_unavailable", at)
+        return WorkflowReceiveResult("waiting_for_mail_client", boundary)
     started = ensure_utc(
         max(at, (process.executed_at or process.start_time) + timedelta(microseconds=1))
     )
@@ -504,7 +553,7 @@ def access_workflow_mail(
         platform=config.platform,
         protocol="imaps",
         duration=ATTACHMENT_ACCESS_SECONDS,
-        user_agent="Microsoft Outlook",
+        user_agent=_mail_user_agent(actor),
         message_ids=(message_id,),
         client_pid=pid,
         capture=capture,

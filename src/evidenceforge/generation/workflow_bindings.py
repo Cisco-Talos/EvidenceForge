@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections import defaultdict
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from typing import TYPE_CHECKING, Literal
 
@@ -13,6 +13,7 @@ from evidenceforge.generation.actions.email import (
     internal_smtp_delivery_bounds,
     mailbox_server_for_address,
 )
+from evidenceforge.generation.activity.bash_commands import package_manager_family_for_os
 from evidenceforge.generation.activity.helpers import _get_os_category
 from evidenceforge.generation.source_deployment_compiler import (
     SourceDeploymentCompilationError,
@@ -69,6 +70,7 @@ class WorkflowActor:
     editor: str
     mail_client: str
     platform: str
+    smb_mapping: str | None = field(default=None, kw_only=True)
 
 
 @dataclass(frozen=True, slots=True)
@@ -147,14 +149,16 @@ def workflow_participants(
         ):
             return None
         platform = _get_os_category(system.os)
-        if platform not in {"windows", "macos"}:
+        if platform not in {"windows", "linux", "macos"}:
             return None
         profile = registry.user_profile_for(system.hostname, user.username, platform)
         if profile is None:
             return None
-        editor = registry.user_application_assignment_for_application(profile.profile_id, "excel")
+        editor = registry.user_application_assignment_for_application(
+            profile.profile_id, "vscode" if platform == "linux" else "excel"
+        )
         outlook = registry.user_application_assignment_for_application(
-            profile.profile_id, "outlook"
+            profile.profile_id, "thunderbird" if platform == "linux" else "outlook"
         )
         if (not plain and editor is None) or outlook is None:
             return None
@@ -242,12 +246,7 @@ def _routine_participants(
         platform = _get_os_category(host.os)
         if platform not in {"windows", "macos", "linux"}:
             continue
-        shell_actions = {
-            "package_refresh",
-            "sync_repository",
-            "sync_dependencies",
-        }
-        if actions & shell_actions and platform != "linux":
+        if "package_refresh" in actions and package_manager_family_for_os(host.os) != "debian":
             continue
         profile = registry.user_profile_for(host.hostname, user.username, platform)
 
@@ -263,7 +262,7 @@ def _routine_participants(
                         return image
             return ""
 
-        editor = installed("excel", "vim", "nano") if "open_file" in actions else ""
+        editor = installed("excel", "vscode", "vim", "nano") if "open_file" in actions else ""
         needs_browser = bool(
             actions & {"download", "submit_form", "service_health", "sync_dependencies"}
         )
@@ -352,18 +351,28 @@ def _workspace_participants(
     audience = assignment.recipients
     if assignment.workspace is None or any((audience.users, audience.groups, audience.personas)):
         return []
-    suffix = ".c" if step.build else ".py"
-    if not assignment.workspace.source.endswith(suffix):
-        return []
     hosts = {host.hostname: host for host in scenario.environment.systems}
     assigned = {host.assigned_user: host for host in reversed(scenario.environment.systems)}
-    required = ("vim", "make") if step.build else ("vim", "pytest")
     candidates: list[WorkflowParticipant] = []
     for user in workflow_audience(scenario, assignment.authors):
         host = hosts.get(user.primary_system or "") or assigned.get(user.username)
-        if host is None or host.type != "workstation" or _get_os_category(host.os) != "linux":
+        if host is None or host.type != "workstation":
             continue
-        profile = registry.user_profile_for(host.hostname, user.username, "linux")
+        platform = _get_os_category(host.os)
+        if platform == "windows":
+            suffix = ".cs" if step.build else ".ps1"
+            required = ("vscode", "dotnet" if step.build else "powershell_query")
+        elif platform in {"linux", "macos"}:
+            suffix = ".c" if step.build else ".py"
+            required = (
+                "vscode" if platform == "macos" else "vim",
+                "make" if step.build else "pytest",
+            )
+        else:
+            continue
+        if not assignment.workspace.source.endswith(suffix):
+            continue
+        profile = registry.user_profile_for(host.hostname, user.username, platform)
         if profile is None:
             continue
         images: list[str] = []
@@ -381,7 +390,7 @@ def _workspace_participants(
                     host,
                     editor,
                     "",
-                    "linux",
+                    platform,
                     (),
                     (),
                     build_image=tool if step.build else "",
@@ -409,7 +418,7 @@ def _shared_file_participants(
         return []
     hosts = {system.hostname.casefold(): system for system in scenario.environment.systems}
     server = hosts.get(share.system.casefold())
-    if server is None or _get_os_category(server.os) != "windows":
+    if server is None or _get_os_category(server.os) not in {"windows", "linux"}:
         return []
     assigned = {
         system.assigned_user: system
@@ -419,21 +428,50 @@ def _shared_file_participants(
 
     def resolve(user: User, *, write: bool) -> WorkflowActor | None:
         host = hosts.get((user.primary_system or "").casefold()) or assigned.get(user.username)
-        if (
-            host is None
-            or host.hostname == share.system
-            or host.type != "workstation"
-            or _get_os_category(host.os) != "windows"
-        ):
+        if host is None or host.hostname == share.system or host.type != "workstation":
             return None
-        groups = {group.casefold() for group in user.groups}
+        platform = _get_os_category(host.os)
+        if platform not in {"windows", "linux", "macos"}:
+            return None
+        mapping = None
+        if platform != "windows":
+            mounts = [
+                row
+                for row in world.applicable_mappings(
+                    share.ref, username=user.username, hostname=host.hostname
+                )
+                if row.mount
+            ]
+            mapping = next((row for row in mounts if row.lifecycle == "persistent"), None)
+            if mapping is None and len(mounts) == 1:
+                mapping = mounts[0]
+            if platform == "macos" and mapping is None:
+                return None
+        principal = (
+            mapping.principal
+            if mapping is not None and mapping.credential_mode == "fixed"
+            else user.username
+        )
+        if principal is None:
+            return None
+        credential = next(
+            (
+                row
+                for row in scenario.environment.users
+                if row.username.casefold() == principal.casefold()
+            ),
+            None,
+        )
+        groups = {group.casefold() for group in credential.groups} if credential else set()
         groups.update(
             group.name.casefold()
             for group in scenario.environment.groups or []
-            if user.username in group.members
+            if principal in group.members
         )
-        if share.access.permits(user.username, groups, write=write):
-            return WorkflowActor(user, host, "", "", "windows")
+        if share.access.permits(principal, groups, write=write):
+            return WorkflowActor(
+                user, host, "", "", platform, smb_mapping=mapping.id if mapping else None
+            )
         return None
 
     needs_reader = template.hands_off()
@@ -459,10 +497,11 @@ def _shared_file_participants(
                     actor.system,
                     "",
                     "",
-                    "windows",
+                    actor.platform,
                     tuple(row.user for row in eligible),
                     eligible,
                     file,
+                    smb_mapping=actor.smb_mapping,
                 )
             )
     return result
@@ -862,23 +901,23 @@ def workflow_validation_findings(
                     "error" if required else "info",
                     path,
                     (
-                        "No eligible Windows publisher and reader for the configured shared file. "
+                        "No eligible publisher and reader for the configured shared file. "
                         "Bind a seeded file and grant each participant the necessary share access."
                         if shared and template.hands_off()
-                        else "Bind a seeded share file and an eligible Windows user with access."
+                        else "Bind a seeded share file and an eligible user with share access."
                         if shared
                         else "Shared file bindings require shared-file workflow steps."
                         if assignment.shared_file is not None
-                        else "No eligible pair with Outlook and access to their internal IMAPS mailboxes."
+                        else "No eligible pair with an installed mail client and access to internal IMAPS mailboxes."
                         if template.uses_plain_mail()
-                        else "Bind a local workspace and an eligible Linux workstation with its editor and tools."
+                        else "Bind a local workspace and a workstation with matching installed editor and build or test tools."
                         if template.uses_workspace()
                         else "Bind an eligible workstation, applications, and the action's modeled resource."
                         if template.uses_routine()
-                        else "No eligible sender and reviewer with Excel, Outlook, and an internal "
+                        else "No eligible sender and reviewer with installed editor, mail client, and internal "
                         "route to an IMAPS mailbox."
                         if template.hands_off()
-                        else "No eligible author with Excel, Outlook, and an internal mail route."
+                        else "No eligible author with installed editor, mail client, and an internal mail route."
                     ),
                 )
             )
@@ -903,7 +942,9 @@ def workflow_validation_findings(
                 )
             )
         elif earliest >= final_pass:
-            platform_name = "Windows" if candidates[0].platform == "windows" else "macOS"
+            platform_name = {"windows": "Windows", "linux": "Linux", "macos": "macOS"}[
+                candidates[0].platform
+            ]
             findings.append(
                 (
                     "warning",

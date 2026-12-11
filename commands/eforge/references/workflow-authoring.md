@@ -44,8 +44,9 @@ baseline_activity:
             reply: "2026-11-02T16:30:00Z"
 ```
 
-Bind real users from the scenario and check their modeled workstations, installed Excel and
-Outlook, and internal mail route. The response delay consumes the recipient's working seconds
+Bind real users and an internal mail route. Use Outlook and Excel on Windows or
+macOS, or Thunderbird and VS Code on Linux. The Linux editor works on the same
+CSV bytes as the spreadsheet clients. The response delay consumes the recipient's working seconds
 after delivery. Use an explicit milestone when the story depends on a specific step. If the
 exercise asks a learner to trace a message or exact file revision, select collection and
 artifact exports that can show that fact.
@@ -55,7 +56,8 @@ artifact exports that can show that fact.
 Use `builtin:reply_to_email` for one reply or `builtin:email_conversation` for
 three replies. An assignment can use `reply_count` to request one to five
 replies. The initial email is separate from that count. Both participants
-need a supported Outlook client and access to their internal IMAPS mailbox.
+need an installed Outlook client on Windows or macOS, or Thunderbird on
+Linux, plus access to their internal IMAPS mailbox.
 Use `response_delay_seconds` to override the 5–120 minute working-time
 default for each turn. The `exchange` milestone marks delivery of the final
 reply. To trace the thread, export email artifacts and follow Message-ID,
@@ -69,14 +71,21 @@ authors can give a conversation one `mail_conversation` step with an
 
 ## Bind a local workspace loop
 
-Use `builtin:edit_build_and_test` with a modeled Linux workstation that has
-Vim and Make, or `builtin:edit_and_test_script` with Vim and pytest. Bind
-`workspace: {name: inventory-service, source: inventory.c}` or a Python
-source file for the script variant. The project and file names select a
-simulated local workspace below the actor's home directory. Both templates
-repeat a bounded number of rounds and pause variable editor effort across
-foreground interruptions. The `local_work` milestone completes after the
-final test command. Process and file collection expose the edits and commands.
+Bind the `workspace` project name and source file to the actor's modeled
+workstation. The local build and script variants use different installed tools
+depending on the platform.
+
+| Workstation | `builtin:edit_build_and_test` | `builtin:edit_and_test_script` |
+| --- | --- | --- |
+| Windows | VS Code and .NET build/test with a `.cs` source file | VS Code and Windows PowerShell with a `.ps1` script |
+| Linux | Vim and Make with a `.c` source file | Vim and pytest with a `.py` script |
+| macOS | VS Code and Make with a `.c` source file | VS Code and pytest with a `.py` script |
+
+The project and file select a simulated path below the user's home directory.
+The `local_work` milestone follows the last modeled test. Process and file
+collection expose ordered edits and commands. The stock developer profile
+supplies C and Python workspace bindings. For Windows, override the relevant
+`workspace.source` or use an explicit assignment.
 
 Select `builtin:developer_background` for the routine developer and data
 analyst assignments, or add explicit assignments to another profile.
@@ -94,10 +103,12 @@ baseline_activity:
         shared_file: {share: FS-01.reports, file_ref: daily-report}
 ```
 
-The first shared-folder binding uses interactive Windows workstations and a Windows
-SMB server. Resolve the seeded file on the named share and check write access for
-the publisher and read access for a distinct colleague. The workflow updates that
-file over SMB. The reader's working-time delay starts when publication completes.
+Use a seeded file on a modeled Windows SMB host or Linux Samba server. Windows
+clients use native UNC access. Linux clients can use a modeled CIFS mount or
+direct `smbclient`. macOS clients require an applicable modeled SMB mount.
+Check share access for the effective mapping credentials, including write access
+for the publisher and read access for a distinct colleague. The reader's
+working-time delay starts when publication completes.
 
 Use the same stock template, `builtin:publish_and_pick_up_shared_file`, in an explicit
 assignment if the scenario selects another profile. To require a particular version,
@@ -111,16 +122,16 @@ It reports an error for an uncovered window or a warning for partial coverage.
 
 | Template | Required binding | Learner evidence |
 | --- | --- | --- |
-| `builtin:update_shared_file` | Seeded SMB share file, eligible Windows actor with write access | Server file update |
-| `builtin:read_shared_file` | Seeded SMB share file, eligible Windows actor with read access | Server file read |
-| `builtin:open_emailed_attachment` | Eligible Outlook and Excel participants with internal delivery and retrieval | Email artifact and endpoint file open |
+| `builtin:update_shared_file` | Seeded SMB share file, eligible workstation actor with write access | Server file update |
+| `builtin:read_shared_file` | Seeded SMB share file, eligible workstation actor with read access | Server file read |
+| `builtin:open_emailed_attachment` | Eligible mail client and CSV editor per participant, with internal delivery and retrieval | Email artifact and endpoint file open |
 | `builtin:open_prepared_file` | `resource.file` with a safe CSV name and an eligible editor | Endpoint file read |
 | `builtin:download_and_open_document` | `resource.system`, `resource.path` ending with `resource.file`, eligible network client and editor | HTTP file response, local file create and read |
 | `builtin:submit_web_form` | Internal web server and modeled form path | HTTP POST and response |
-| `builtin:sync_local_workspace` | Linux workstation with Git and an eligible HTTP client, plus repo path, workspace name, and dependency server and path | Process and repository/dependency requests |
+| `builtin:sync_local_workspace` | Workstation with Git and an eligible HTTP client, plus repo path, workspace name, and dependency server and path | Process and repository/dependency requests |
 | `builtin:check_service_health` | Internal web server and modeled health path | HTTP response |
 | `builtin:check_service_remotely` | A modeled Linux SSH recipient and named service on that host | SSH session and remote diagnostic process |
-| `builtin:linux_maintenance_and_health` | Linux workstation with a modeled maintenance endpoint and health endpoint | Package command, repository request, and health response |
+| `builtin:linux_maintenance_and_health` | Debian-family Linux workstation with modeled APT and health endpoints | Package command, repository request, and health response |
 | `builtin:foreground_commitment` | Workstation actor and a schedule | Time reserved from other foreground workflows |
 
 A routine web target is a modeled system with the `web_server` role. These

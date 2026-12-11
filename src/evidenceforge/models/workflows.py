@@ -122,7 +122,9 @@ class WorkflowWorkspace(WorkflowModel):
     """A bounded project and source file under the participant's simulated home."""
 
     name: str = Field(min_length=1, max_length=64, pattern=r"^[a-zA-Z0-9][a-zA-Z0-9_-]*$")
-    source: str = Field(min_length=3, max_length=80, pattern=r"^[a-zA-Z0-9][a-zA-Z0-9_-]*\.(c|py)$")
+    source: str = Field(
+        min_length=3, max_length=80, pattern=r"^[a-zA-Z0-9][a-zA-Z0-9_-]*\.(c|py|cs|ps1)$"
+    )
 
 
 RoutineAction = Literal[

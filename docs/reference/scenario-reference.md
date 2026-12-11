@@ -1299,23 +1299,24 @@ selector is given, eligible internal recipients who share a persona or group
 with the author get a higher selection weight. Author and recipient selectors
 can specify users, groups, and personas.
 
-The pilot binds Excel and Outlook from each modeled Windows or macOS user's
-installed applications. The user needs an interactive session and an internal
-mail route. It models a CSV save and
-attachment, including the exact saved file version consumed by Outlook. The
+Document mail binds Excel and Outlook on modeled Windows and macOS workstations,
+or VS Code and Thunderbird on Linux. The user needs an interactive session and
+an internal mail route. The attachment references the exact saved CSV version. The
 edit's sampled effort resumes after foreground interruptions while its
 original editor and session survive. Ongoing foreground activity reserves the
 actor for a brief, sampled interval. The edit consumes effort around those
 intervals, persona shifts and lunch breaks, locks, and authored commitments.
 
-Plain reply and conversation templates bind Outlook and an internal IMAPS
-mailbox for both participants. Use `reply_count` to override the number of
+Plain reply and conversation templates bind Outlook or Thunderbird and an
+internal IMAPS mailbox for both participants. Use `reply_count` to override the number of
 replies and `response_delay_seconds` to override the per-turn working-time
 delay. `exchange` completes when the last reply is delivered. Email artifacts
 carry the message and thread headers.
 
-Local development templates bind a Linux participant with installed tools and
-a `workspace` mapping containing the project `name` and `source` filename.
+Local development templates bind a workstation with installed tools and a
+`workspace` mapping containing the project `name` and `source` filename.
+Windows uses C# with .NET or PowerShell scripts. Linux and macOS use C with
+Make or Python with pytest.
 They bound the number of edit and test rounds and carry unfinished effort
 through checkpoints. Routine file, web, and service templates use a
 `resource` mapping to bind modeled artifacts or internal hosts. A foreground

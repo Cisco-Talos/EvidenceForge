@@ -21255,6 +21255,7 @@ class ActivityGenerator:
         storyline_id: str = "",
         workflow_attachment: LocalArtifactVersionRecord | None = None,
         workflow_client_image: str = "",
+        workflow_client_logon_id: str = "",
         deliver_before: datetime | None = None,
         in_reply_to: str = "",
         references: tuple[str, ...] = (),
@@ -21270,6 +21271,7 @@ class ActivityGenerator:
             storyline_id=storyline_id,
             workflow_attachment=workflow_attachment,
             workflow_client_image=workflow_client_image,
+            workflow_client_logon_id=workflow_client_logon_id,
             deliver_before=deliver_before,
             in_reply_to=in_reply_to,
             references=references,
@@ -21683,17 +21685,24 @@ class ActivityGenerator:
         image: str | None,
         command_line: str,
         requires_live_owner: bool = False,
+        workflow_logon_id: str = "",
     ) -> tuple[int, str | None]:
         """Create or reuse a user mail client process for endpoint flow attribution."""
         if image is None:
             return -1, None
         os_category = _get_os_category(system.os)
+        candidates = (
+            self.state_manager.get_active_sessions_for_user_at(user.username, time)
+            if workflow_logon_id
+            else self.state_manager.get_sessions_for_user_at(user.username, time)
+        )
         sessions = [
             session
-            for session in self.state_manager.get_sessions_for_user_at(user.username, time)
+            for session in candidates
             if session.system == system.hostname
             and session.session_kind not in {"network", "service"}
             and _session_started_by(session, time)
+            and (not workflow_logon_id or session.logon_id == workflow_logon_id)
         ]
         if os_category == "windows":
             sessions = [
@@ -21870,12 +21879,14 @@ class ActivityGenerator:
         time: datetime,
         user_agent: str,
         workflow_client_image: str = "",
+        workflow_client_logon_id: str = "",
     ) -> tuple[int, str | None]:
         """Return source PID/image ownership for SMTP submission or relay hops."""
         if "external_mail_server" in (src_system.roles or []):
             return -1, None
         if hop.get("submission"):
-            self._ensure_email_submission_session(actor=actor, system=src_system, time=time)
+            if not workflow_client_logon_id:
+                self._ensure_email_submission_session(actor=actor, system=src_system, time=time)
             image = workflow_client_image or self._email_access_process_image(
                 src_system, "smtp", user_agent, _get_rng(), username=actor.username
             )
@@ -21891,6 +21902,7 @@ class ActivityGenerator:
                 image=image,
                 command_line=command_line,
                 requires_live_owner=bool(workflow_client_image),
+                workflow_logon_id=workflow_client_logon_id,
             )
         if hop.get("server_to_server"):
             if _get_os_category(src_system.os) == "linux":
@@ -22410,11 +22422,16 @@ class ActivityGenerator:
                 time=hop_times[0],
                 user_agent=user_agent,
                 workflow_client_image=request.workflow_client_image,
+                workflow_client_logon_id=request.workflow_client_logon_id,
             )
             pid, _image = submission_owner
             if track_delivery and pid <= 0:
                 retry_at = self.next_application_process_start(
-                    request.actor, client, request.workflow_client_image, hop_times[0]
+                    request.actor,
+                    client,
+                    request.workflow_client_image,
+                    hop_times[0],
+                    logon_id=request.workflow_client_logon_id or None,
                 )
                 return EmailDeliveryResult(
                     artifact_id,

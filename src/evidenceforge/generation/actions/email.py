@@ -91,6 +91,7 @@ class EmailDeliveryRequest:
     storyline_id: str = ""
     workflow_attachment: LocalArtifactVersionRecord | None = None
     workflow_client_image: str = ""
+    workflow_client_logon_id: str = ""
     deliver_before: datetime | None = None
     in_reply_to: str = ""
     references: tuple[str, ...] = ()

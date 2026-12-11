@@ -318,7 +318,7 @@ def test_required_shared_folder_workflow_checks_eligibility(tmp_path: Path, miss
     data = yaml.safe_load(_SHARED_FOLDER.read_text(encoding="utf-8"))
     if missing == "reader_access":
         data["environment"]["storage"]["servers"][0]["shares"][0]["access"]["read"] = ["alice"]
-        fragment = "No eligible Windows publisher and reader"
+        fragment = "No eligible publisher and reader"
     elif missing == "server_file_evidence":
         data["output"]["logs"] = [{"format": "windows_event_security"}]
         fragment = "needs server eCAR file collection"

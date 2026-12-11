@@ -4,7 +4,9 @@ from __future__ import annotations
 
 import random
 from datetime import UTC, datetime, time, timedelta
-from pathlib import PurePosixPath
+from pathlib import PurePosixPath, PureWindowsPath
+from shlex import join
+from subprocess import list2cmdline
 from typing import TYPE_CHECKING
 from zoneinfo import ZoneInfo
 
@@ -19,6 +21,7 @@ from evidenceforge.generation.workflow_actions import (
     send_workflow_document,
     send_workflow_mail,
     stage_workflow_fixture,
+    workflow_workspace_path,
 )
 from evidenceforge.generation.workflow_bindings import (
     WorkflowActor,
@@ -56,6 +59,7 @@ from evidenceforge.utils.rng import _stable_seed
 from evidenceforge.utils.time import ensure_utc
 
 if TYPE_CHECKING:
+    from evidenceforge.generation.actions.email import EmailDeliveryResult
     from evidenceforge.generation.activity.generator import ActivityGenerator
     from evidenceforge.generation.engine.core import GenerationEngine
 
@@ -132,7 +136,9 @@ def _occurrence(
     step = template.steps[template.start]
     if isinstance(step, WorkspaceLoopStep):
         assert assignment.workspace is not None
-        workspace = PurePosixPath("/home", user.username, "projects", assignment.workspace.name)
+        generator = engine.activity_generator
+        assert generator is not None
+        workspace = workflow_workspace_path(generator, participant, assignment.workspace.name)
         source = workspace / assignment.workspace.source
         rounds = _random(seed, f"{occurrence_id}:workspace-rounds").randint(*step.iterations)
         return WorkflowOccurrence(
@@ -146,7 +152,7 @@ def _occurrence(
             ready_at=start,
             step=template.start,
             start_by=assignment.required.start_by if assignment.required else None,
-            file_path=source.as_posix(),
+            file_path=str(source),
             workspace_progress=WorkspaceProgress(rounds=rounds),
         )
     if template.uses_plain_mail() or template.uses_routine():
@@ -283,11 +289,13 @@ def _edit_session(
                 update={"ready_at": ready_at, "reason": "waiting_for_editor"}
             )
         command = f'"{participant.editor}"'
-        if occurrence.workspace_progress is not None:
-            from shlex import quote
-
-            command = f"{quote(participant.editor)} {quote(occurrence.file_path)}"
-        if participant.platform == "windows":
+        if occurrence.workspace_progress is not None or participant.platform == "linux":
+            path = occurrence.file_path or generator._email_sender_attachment_path(
+                user, system, occurrence.filename
+            )
+            argv = (participant.editor, path)
+            command = list2cmdline(argv) if participant.platform == "windows" else join(argv)
+        elif participant.platform == "windows":
             command += " /e"
         pid = generator.generate_process(
             user,
@@ -545,16 +553,22 @@ def _advance_workspace(
         return row.model_copy(
             update={"ready_at": boundary, "reason": "waiting_for_workspace_command_window"}
         ), at
-    from shlex import quote
-
-    workspace = quote(PurePosixPath(row.file_path).parent.as_posix())
-    source = quote(row.file_path)
     image = actor.build_image if progress.stage == "build" else actor.test_image
-    if step.build:
-        goal = " test" if progress.stage == "test" else ""
-        command = f"{quote(image)} -C {workspace}{goal}"
+    if actor.platform == "windows":
+        source = PureWindowsPath(row.file_path)
+        if step.build:
+            argv = (image, progress.stage, str(source.parent))
+        else:
+            argv = (image, "-NoProfile", "-NonInteractive", "-File", str(source))
+        command = list2cmdline(argv)
     else:
-        command = f"{quote(image)} -m pytest {source}"
+        if step.build:
+            argv = (image, "-C", str(PurePosixPath(row.file_path).parent))
+            if progress.stage == "test":
+                argv += ("test",)
+        else:
+            argv = (image, "-m", "pytest", row.file_path)
+        command = join(argv)
     pid = generator.generate_process(
         actor.user,
         actor.system,
@@ -591,6 +605,22 @@ def _advance_workspace(
     return row.model_copy(update=updates), finish + _NEXT_TICK
 
 
+def _mail_delivery_deferral(
+    delivery: EmailDeliveryResult | None, boundary: datetime
+) -> tuple[datetime, str] | None:
+    """Retry only a submission that the mail owner deferred before committing."""
+
+    if delivery is None:
+        return None
+    if delivery.retry_at is not None:
+        return delivery.retry_at, "waiting_for_mail_client"
+    if delivery.defer_reason == "mail_client_unavailable":
+        return boundary, "waiting_for_mail_client"
+    if delivery.defer_reason == "delivery_window":
+        return boundary, "waiting_for_delivery_window"
+    return None
+
+
 def _advance_mail_conversation(
     engine: GenerationEngine,
     generator: ActivityGenerator,
@@ -602,6 +632,7 @@ def _advance_mail_conversation(
     at: datetime,
     boundary: datetime,
     delivery_boundary: datetime,
+    logon_id: str,
 ) -> tuple[WorkflowOccurrence, datetime]:
     """Commit one mailbox access or send and persist its turn before progressing."""
 
@@ -609,7 +640,7 @@ def _advance_mail_conversation(
     if row.started_at is None:
         row = row.model_copy(update={"started_at": at})
     if row.mail_thread and not row.mailbox_uid:
-        access = access_workflow_mail(generator, actor, row.mail_thread[-1], at, boundary)
+        access = access_workflow_mail(generator, actor, row.mail_thread[-1], at, boundary, logon_id)
         if access.outcome == "received":
             return row.model_copy(
                 update={
@@ -641,16 +672,15 @@ def _advance_mail_conversation(
     turn = len(row.mail_thread)
     body = step.responses[min(turn - 1, len(step.responses) - 1)] if turn else step.opening
     delivery = send_workflow_mail(
-        generator, actor, row, assignment.subject, body, finish, delivery_boundary
+        generator, actor, row, assignment.subject, body, finish, delivery_boundary, logon_id
     )
     updates: dict[str, object] = {
         "active_seconds": row.active_seconds + effort,
         "remaining_seconds": 0.0,
     }
-    if delivery is not None and delivery.retry_at is not None:
-        updates.update(ready_at=delivery.retry_at, reason="waiting_for_mail_client")
-    elif delivery is not None and delivery.defer_reason == "delivery_window":
-        updates.update(ready_at=delivery_boundary, reason="waiting_for_delivery_window")
+    if deferral := _mail_delivery_deferral(delivery, delivery_boundary):
+        ready, reason = deferral
+        updates.update(ready_at=ready, reason=reason)
     elif delivery is None or delivery.outcome != "delivered" or delivery.delivered_at is None:
         updates.update(status="abandoned", reason="delivery_unavailable")
     else:
@@ -827,6 +857,7 @@ def _advance_step(
             at,
             min(until, next_busy, session_end),
             min(pass_end, session_end),
+            logon_id,
         )
     if isinstance(step, (PublishSharedFileStep, ReadSharedFileStep)):
         return _advance_shared_file_step(
@@ -875,7 +906,7 @@ def _advance_step(
 
     if isinstance(step, ReceiveDocumentStep):
         result = receive_workflow_document(
-            generator, participant, occurrence, at, min(until, next_busy, session_end)
+            generator, participant, occurrence, at, min(until, next_busy, session_end), logon_id
         )
         if result.outcome in {"waiting_for_mailbox_window", "waiting_for_mail_client"}:
             return occurrence.model_copy(
@@ -952,16 +983,10 @@ def _advance_step(
             assignment.subject.replace("{document_title}", occurrence.document_title),
             min(pass_end, session_end),
             handoff=isinstance(template.steps.get(step.on_delivered or ""), ReceiveDocumentStep),
+            logon_id=logon_id,
         )
-        retry_at = delivery.retry_at if delivery is not None else None
-        if delivery is not None and delivery.defer_reason == "delivery_window":
-            retry_at = min(pass_end, session_end)
-        if retry_at is not None:
-            reason = (
-                "waiting_for_mail_client"
-                if delivery is not None and delivery.retry_at is not None
-                else "waiting_for_delivery_window"
-            )
+        if deferral := _mail_delivery_deferral(delivery, min(pass_end, session_end)):
+            retry_at, reason = deferral
             return occurrence.model_copy(
                 update={
                     "ready_at": retry_at,
@@ -1005,8 +1030,6 @@ def _advance_step(
                     artifact_version="",
                     file_path="",
                 )
-        elif delivery is not None and delivery.defer_reason == "mail_client_unavailable":
-            outcome = delivery.defer_reason
 
     success = outcome in {"saved", "delivered"}
     if success:
@@ -1160,7 +1183,8 @@ def generate_workflow_hour(
         if not choices:
             break
         now, username, candidates = min(
-            choices, key=lambda choice: (choice[0] if handoffs else hour, choice[1])
+            choices,
+            key=lambda choice: (choice[0] if handoffs or interleave_authored else hour, choice[1]),
         )
         now = ensure_utc(now)
         ids = by_actor[username]
@@ -1169,13 +1193,7 @@ def generate_workflow_hour(
         row = min(ready, key=lambda item: _foreground_priority(plan, item, engine.end_time))
         participant = by_assignment.get((row.assignment, username))
         authored_times: tuple[datetime, ...] = ()
-        template = plan.definitions[plan.assignments[row.assignment].template]
-        if interleave_authored and (
-            row.assignment in engine.scenario.story_workflows
-            or template.uses_shared_file()
-            or template.uses_workspace()
-            or template.uses_routine()
-        ):
+        if interleave_authored:
             engine._execute_authored_events_for_hour(
                 current_hour, through=now, include_workflow_follow_ons=False
             )

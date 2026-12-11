@@ -1,7 +1,7 @@
 schema_version: '1.0'
-current_revision: 665
+current_revision: 666
 history_start_revision: 1
-behavior_surface_sha256: e5a54084542700f8480d1c4f9168abffad6bcfdae30fc30294ca0f25e7478dcc
+behavior_surface_sha256: 9dce5804db5ef0050aa9dedd599d87b544937cb72efd380e6db47fdcdc4b97fb
 changes:
 - revision: 1
   id: initial-generation-behavior-contract
@@ -7619,3 +7619,17 @@ changes:
   - zeek
   summary: Add selectable role workflows built on existing scheduling, endpoint,
     shared file, web, and remote session owners.
+- revision: 666
+  id: cross-platform-workflow-bindings
+  impact: localized
+  domains:
+  - baseline-workflows
+  - email-delivery
+  - smb-activity
+  - endpoint-process-lifecycle
+  formats:
+  - ecar
+  - macos_endpoint_security
+  - zeek
+  summary: Bind stock workflows to qualified native workstation applications and
+    SMB presentations across Windows, Linux, and macOS.

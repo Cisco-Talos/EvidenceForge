@@ -6,8 +6,8 @@ import hashlib
 import random
 from dataclasses import dataclass, field
 from datetime import timedelta
-from pathlib import PurePosixPath
-from shlex import quote
+from shlex import join, quote, split
+from subprocess import list2cmdline
 from typing import TYPE_CHECKING
 
 from evidenceforge.events.contexts import HttpContext
@@ -17,6 +17,7 @@ from evidenceforge.generation.workflow_actions import (
     current_workflow_document,
     open_workflow_attachment,
     stage_workflow_fixture,
+    workflow_workspace_path,
 )
 from evidenceforge.utils.time import ensure_utc
 
@@ -47,6 +48,9 @@ def _routine_tool(
     deadline: datetime,
     logon_id: str,
 ) -> tuple[int, datetime]:
+    arguments = tuple(split(command)) if actor.platform == "macos" else None
+    if arguments is not None:
+        command = join(arguments)
     pid = generator.generate_process(
         actor.user,
         actor.system,
@@ -239,8 +243,9 @@ def execute_routine(
     locator = f"http://{target.hostname}{path}"
     if action == "sync_repository":
         assert resource.workspace is not None
-        workspace = PurePosixPath("/home", actor.user.username, "projects", resource.workspace)
-        command = f"{quote(image)} -C {quote(workspace.as_posix())} fetch origin"
+        workspace = workflow_workspace_path(generator, actor, resource.workspace)
+        argv = (image, "-C", str(workspace), "fetch", "origin")
+        command = list2cmdline(argv) if actor.platform == "windows" else join(argv)
     elif action == "package_refresh":
         command = "apt-get update"
     elif "curl" in image:

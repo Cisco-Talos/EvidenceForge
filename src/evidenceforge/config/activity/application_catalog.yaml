@@ -1009,7 +1009,7 @@ applications:
         command_templates:
           - "code --no-sandbox {linux_project}"
     categories: [code]
-    personas: [developer, sysadmin, analyst, default]
+    personas: [developer, sysadmin, analyst, data_analyst, default]
 
   - id: notepadpp
     display_name: "Notepad++"
@@ -1308,7 +1308,7 @@ applications:
         command_templates:
           - "thunderbird"
     categories: [user_app, office]
-    personas: [executive, hr, accountant, default]
+    personas: [executive, hr, accountant, analyst, developer, help_desk, legal_counsel, receptionist, security_analyst, default]
     system_types: [workstation]
 
   - id: git
@@ -2045,7 +2045,7 @@ applications:
           - 'powershell.exe -Command "{ps_command}"'
           - 'powershell.exe -ExecutionPolicy Bypass -File {ps_script}'
     categories: [query]
-    personas: [analyst, developer, sysadmin, default]
+    personas: [analyst, developer, sysadmin, data_analyst, default]
 
   # ===== Linux Query Tools =====
   - id: mysql
