@@ -9,6 +9,23 @@ document_fixtures:
 
 workflow_catalog:
   definitions:
+    reply_to_email:
+      start: exchange
+      steps:
+        exchange: {type: mail_conversation}
+    email_conversation:
+      start: exchange
+      steps:
+        exchange:
+          type: mail_conversation
+          replies: 3
+          opening: Could you confirm whether the proposed time works for you?
+          responses:
+          - That works for me. Which room are we using?
+          - We will use the usual room. I will update the invitation.
+          - Thanks, I have added it to my calendar.
+          - I will bring the notes from last time.
+          - Great, see you then.
     publish_and_pick_up_shared_file:
       start: publish
       steps:
@@ -40,6 +57,13 @@ workflow_catalog:
           type: send_document
           think_seconds: 15
   profiles:
+    mail_background:
+      assignments:
+        routine_replies:
+          template: reply_to_email
+          subject: Schedule confirmation
+          participation: 0.25
+          cadence: {local_time: "10:30", spread_minutes: 75}
     shared_folder_background:
       assignments:
         shared_reports:

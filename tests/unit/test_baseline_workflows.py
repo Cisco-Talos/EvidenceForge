@@ -29,7 +29,7 @@ from evidenceforge.events.ground_truth_occurrence import BASELINE_EVIDENCE_ID
 from evidenceforge.generation import workflows as workflow_runtime
 from evidenceforge.generation.activity.generator import ActivityGenerator
 from evidenceforge.generation.engine.core import GenerationEngine
-from evidenceforge.generation.workflow_bindings import WorkflowParticipant
+from evidenceforge.generation.workflow_bindings import WorkflowActor, WorkflowParticipant
 from evidenceforge.models.exceptions import PackError
 from evidenceforge.models.workflows import (
     WorkflowConfig,
@@ -632,6 +632,8 @@ def test_failed_edit_or_replaced_revision_sends_no_mail(
             at: datetime,
             until: datetime,
             background_work: tuple[tuple[datetime, datetime], ...],
+            *,
+            mail_peer: WorkflowActor | None = None,
         ) -> tuple[WorkflowOccurrence, datetime]:
             if (
                 occurrence.assignment == "shift_handover"
@@ -647,7 +649,15 @@ def test_failed_edit_or_replaced_revision_sends_no_mail(
                     occurrence.logon_id,
                 )
             return advance(
-                engine, generator, plan, participant, occurrence, at, until, background_work
+                engine,
+                generator,
+                plan,
+                participant,
+                occurrence,
+                at,
+                until,
+                background_work,
+                mail_peer=mail_peer,
             )
 
         monkeypatch.setattr(workflow_runtime, "_advance_step", close_editor)
@@ -1076,4 +1086,50 @@ def test_conditional_workflow_follow_on_requires_report_only_after_an_open(
     assert report["failed_follow_ons"] == int(opened)
     assert report["follow_ons"][0]["outcome"] == (
         "missing_receipt" if opened else "skipped_missing_milestone"
+    )
+
+
+@pytest.mark.parametrize("reply_count", [1, 3])
+@pytest.mark.slow
+def test_plain_mail_workflow_links_attachment_free_replies(
+    tmp_path: Path, reply_count: int
+) -> None:
+    raw = yaml.safe_load(_FIXTURE.with_name("plain-mail-workflow.yaml").read_text())
+    assignment = raw["baseline_activity"]["workflows"]["assignments"]["schedule_confirmation"]
+    assignment["template"] = (
+        "builtin:reply_to_email" if reply_count == 1 else "builtin:email_conversation"
+    )
+    assignment["reply_count"] = reply_count
+    compiled = compile_scenario(_write(tmp_path / "scenario.yaml", raw))
+    output = tmp_path / "bundle"
+    row = _generate(compiled, output).required["schedule_confirmation"]
+    messages = {
+        message["Message-ID"]: message
+        for path in (output / "artifacts" / "email").glob("*.eml")
+        if (message := BytesParser(policy=policy.default).parsebytes(path.read_bytes()))
+    }
+    assert len(messages) == len(row.mail_thread) == reply_count + 1
+    assert set(messages) == set(row.mail_thread)
+    assert row.milestones["exchange"] >= datetime(2026, 11, 3, 7, 15, tzinfo=UTC)
+    for ordinal, message_id in enumerate(row.mail_thread):
+        message = messages[message_id]
+        assert not list(message.iter_attachments())
+        assert str(message["From"]).startswith("bob@" if ordinal % 2 else "alice@")
+        if ordinal:
+            assert message["In-Reply-To"] == row.mail_thread[ordinal - 1]
+            assert str(message["References"]).split() == list(row.mail_thread[:ordinal])
+    report = _evaluate(compiled, output)
+    assert report.supplementary["workflow_completion"]["failed_requirements"] == 0
+
+
+def test_plain_mail_end_deadline_respects_overnight_wait(tmp_path: Path) -> None:
+    raw = yaml.safe_load(_FIXTURE.with_name("plain-mail-workflow.yaml").read_text())
+    assignment = raw["baseline_activity"]["workflows"]["assignments"]["schedule_confirmation"]
+    assignment["required"]["milestones"]["exchange"] = "2026-11-02T23:00:00Z"
+    compiled = compile_scenario(_write(tmp_path / "scenario.yaml", raw))
+    with effective_config_scope(compiled.effective_config):
+        findings = ScenarioValidator(compiled.scenario).validate()
+    assert any(
+        item.severity == "error" and item.field_path.endswith(".milestones.exchange")
+        for item in findings
     )

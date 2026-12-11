@@ -1,7 +1,7 @@
 schema_version: '1.0'
-current_revision: 662
+current_revision: 663
 history_start_revision: 1
-behavior_surface_sha256: 41a4f24d82bc33028f686673c9ea4cf0dd7c38ec50862bb52c29db3345b48aa8
+behavior_surface_sha256: 03f24131f2b226dd5a62d71115e1ca99c3e330013e9a67f992b9fc4cb94e712b
 changes:
 - revision: 1
   id: initial-generation-behavior-contract
@@ -7585,3 +7585,14 @@ changes:
   formats: []
   summary: Validate server eCAR collection during publication and pickup for a
     required exact shared-file revision.
+- revision: 663
+  id: stock-plain-mail-conversations
+  impact: localized
+  domains:
+  - baseline-workflows
+  - email-delivery
+  formats:
+  - ecar
+  - zeek
+  summary: Add selectable plain replies and bounded conversations with exact working-time
+    handoffs, canonical mailbox access, and durable message relationships.

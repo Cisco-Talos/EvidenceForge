@@ -93,6 +93,7 @@ class EmailDeliveryRequest:
     workflow_client_image: str = ""
     deliver_before: datetime | None = None
     in_reply_to: str = ""
+    references: tuple[str, ...] = ()
     explicit_recipient_access: bool = False
 
 

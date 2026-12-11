@@ -35,6 +35,7 @@ from evidenceforge.models.workflows import (
     ATTACHMENT_ACCESS_SECONDS,
     DEFAULT_RESPONSE_DELAY_SECONDS,
     EditDocumentStep,
+    MailConversationStep,
     OpenDocumentStep,
     PublishSharedFileStep,
     ReadSharedFileStep,
@@ -106,10 +107,16 @@ def workflow_participants(
     if assignment.shared_file is not None:
         return []
     handoff = template.hands_off()
+    plain = template.uses_plain_mail()
+    aliases = (
+        {item.address.casefold() for item in scenario.environment.email.distribution_groups}
+        if plain and scenario.environment.email is not None
+        else set()
+    )
     recipients = tuple(
         user
         for user in workflow_audience(scenario, assignment.recipients)
-        if user.email.lower() in mailboxes
+        if user.email.lower() in mailboxes and user.email.casefold() not in aliases
     )
     if not recipients:
         return []
@@ -122,7 +129,11 @@ def workflow_participants(
 
     def resolve(user: User) -> WorkflowActor | None:
         system = hosts.get(user.primary_system or "") or assigned.get(user.username)
-        if system is None or user.email.lower() not in mailboxes:
+        if (
+            system is None
+            or user.email.lower() not in mailboxes
+            or user.email.casefold() in aliases
+        ):
             return None
         platform = _get_os_category(system.os)
         if platform not in {"windows", "macos"}:
@@ -134,11 +145,11 @@ def workflow_participants(
         outlook = registry.user_application_assignment_for_application(
             profile.profile_id, "outlook"
         )
-        if editor is None or outlook is None:
+        if (not plain and editor is None) or outlook is None:
             return None
-        editor_image = registry.application_executable_for_assignment(editor)
+        editor_image = registry.application_executable_for_assignment(editor) if editor else ""
         outlook_image = registry.application_executable_for_assignment(outlook)
-        if editor_image and outlook_image:
+        if (plain or editor_image) and outlook_image:
             return WorkflowActor(user, system, editor_image, outlook_image, platform)
         return None
 
@@ -162,7 +173,11 @@ def workflow_participants(
     result: list[WorkflowParticipant] = []
     for user in workflow_audience(scenario, assignment.authors):
         actor = resolve(user)
-        if actor is None:
+        if actor is None or (
+            plain
+            and mailbox_server_for_address(scenario.environment, user.email.lower())
+            not in imap_servers
+        ):
             continue
         eligible_reviewers = tuple(row for row in reviewers if row.user.username != user.username)
         audience = tuple(row.user for row in eligible_reviewers) if handoff else recipients
@@ -415,6 +430,33 @@ def _estimate_step_finish(
     return horizon
 
 
+def _estimate_conversation_finish(
+    scenario: Scenario,
+    step: MailConversationStep,
+    replies: int,
+    actors: tuple[User, User],
+    calendars: tuple[list[tuple[datetime, datetime]], list[tuple[datetime, datetime]]],
+    start: datetime,
+    horizon: datetime,
+    transport: float,
+    response_delay: float,
+) -> datetime:
+    """Advance delivery and receipt bounds on the alternating work calendars."""
+
+    at = start
+    for position in range(replies + 1):
+        actor, calendar = actors[position % 2], calendars[position % 2]
+        if position:
+            at = after_working_delay(scenario, actor, at, horizon, calendar, response_delay)
+            at = _estimate_step_finish(
+                scenario, actor, at, horizon, calendar, ATTACHMENT_ACCESS_SECONDS
+            )
+        at = _estimate_step_finish(
+            scenario, actor, at, horizon, calendar, step.think_seconds, transport
+        )
+    return at
+
+
 def _milestone_times(
     scenario: Scenario,
     template: WorkflowTemplate,
@@ -425,12 +467,29 @@ def _milestone_times(
     transport: float,
     *,
     pessimistic: bool,
+    reply_count: int | None = None,
     reviewer: User | None = None,
     response_delay: float = 0.0,
     reviewer_commitments: list[tuple[datetime, datetime]] | None = None,
 ) -> dict[str, datetime]:
     """Estimate successful outcomes over the bounded DAG."""
 
+    initial = template.steps[template.start]
+    if isinstance(initial, MailConversationStep):
+        assert reviewer is not None
+        return {
+            template.start: _estimate_conversation_finish(
+                scenario,
+                initial,
+                reply_count or initial.replies,
+                (author, reviewer),
+                (commitments, reviewer_commitments or []),
+                start,
+                horizon,
+                transport,
+                response_delay,
+            )
+        }
     completions: dict[str, datetime] = {}
 
     def visit(
@@ -578,6 +637,8 @@ def workflow_validation_findings(
                         if shared
                         else "Shared file bindings require shared-file workflow steps."
                         if assignment.shared_file is not None
+                        else "No eligible pair with Outlook and access to their internal IMAPS mailboxes."
+                        if template.uses_plain_mail()
                         else "No eligible sender and reviewer with Excel, Outlook, and an internal "
                         "route to an IMAPS mailbox."
                         if template.hands_off()
@@ -646,6 +707,7 @@ def workflow_validation_findings(
                     commitments,
                     transport[pessimistic],
                     pessimistic=pessimistic,
+                    reply_count=assignment.reply_count,
                     reviewer=reviewer,
                     response_delay=delay[pessimistic],
                     reviewer_commitments=authored_commitments(plan, reviewer.username)

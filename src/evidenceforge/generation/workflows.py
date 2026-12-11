@@ -9,11 +9,13 @@ from zoneinfo import ZoneInfo
 
 from evidenceforge.generation.actions.email import internal_mailbox_ips
 from evidenceforge.generation.workflow_actions import (
+    access_workflow_mail,
     act_on_workflow_shared_file,
     open_workflow_attachment,
     receive_workflow_document,
     save_workflow_document,
     send_workflow_document,
+    send_workflow_mail,
     stage_workflow_fixture,
 )
 from evidenceforge.generation.workflow_bindings import (
@@ -33,6 +35,7 @@ from evidenceforge.generation.workflow_follow_ons import schedule_workflow_follo
 from evidenceforge.models.workflows import (
     DEFAULT_RESPONSE_DELAY_SECONDS,
     EditDocumentStep,
+    MailConversationStep,
     OpenDocumentStep,
     PublishSharedFileStep,
     ReadSharedFileStep,
@@ -110,6 +113,19 @@ def _occurrence(
             hostname=participant.system.hostname,
             recipient=_choose_recipient(participant, _random(seed, occurrence_id)),
             filename=participant.shared_file.path,
+            work_date=work_date,
+            ready_at=start,
+            step=plan.definitions[assignment.template].start,
+            start_by=assignment.required.start_by if assignment.required is not None else None,
+        )
+    if plan.definitions[assignment.template].uses_plain_mail():
+        return WorkflowOccurrence(
+            occurrence_id=occurrence_id,
+            assignment=key,
+            username=user.username,
+            hostname=participant.system.hostname,
+            recipient=_choose_recipient(participant, _random(seed, occurrence_id)),
+            filename="",
             work_date=work_date,
             ready_at=start,
             step=plan.definitions[assignment.template].start,
@@ -338,6 +354,107 @@ def _advance_shared_file_step(
     return occurrence.model_copy(update=updates), result.at + _NEXT_TICK
 
 
+def _advance_mail_conversation(
+    engine: GenerationEngine,
+    generator: ActivityGenerator,
+    plan: WorkflowPlan,
+    actor: WorkflowActor,
+    peer: WorkflowActor,
+    row: WorkflowOccurrence,
+    step: MailConversationStep,
+    at: datetime,
+    boundary: datetime,
+    delivery_boundary: datetime,
+) -> tuple[WorkflowOccurrence, datetime]:
+    """Commit one mailbox access or send and persist its turn before progressing."""
+
+    assignment = plan.assignments[row.assignment]
+    if row.started_at is None:
+        row = row.model_copy(update={"started_at": at})
+    if row.mail_thread and not row.mailbox_uid:
+        access = access_workflow_mail(generator, actor, row.mail_thread[-1], at, boundary)
+        if access.outcome == "received":
+            return row.model_copy(
+                update={
+                    "ready_at": access.at + _NEXT_TICK,
+                    "mailbox_uid": access.updates["mailbox_uid"],
+                    "reason": "received",
+                }
+            ), access.at + _NEXT_TICK
+        return row.model_copy(
+            update={
+                "ready_at": access.at,
+                "reason": access.outcome,
+                "status": "pending" if access.outcome in _DEFERRAL_REASONS else "abandoned",
+            }
+        ), at
+
+    effort = row.remaining_seconds if row.remaining_seconds is not None else step.think_seconds
+    finish = at + timedelta(seconds=effort)
+    if finish >= boundary:
+        elapsed = (boundary - at).total_seconds()
+        return row.model_copy(
+            update={
+                "ready_at": boundary,
+                "remaining_seconds": max(0.0, effort - elapsed),
+                "active_seconds": row.active_seconds + elapsed,
+                "reason": "pending_effort",
+            }
+        ), boundary
+    turn = len(row.mail_thread)
+    body = step.responses[min(turn - 1, len(step.responses) - 1)] if turn else step.opening
+    delivery = send_workflow_mail(
+        generator, actor, row, assignment.subject, body, finish, delivery_boundary
+    )
+    updates: dict[str, object] = {
+        "active_seconds": row.active_seconds + effort,
+        "remaining_seconds": 0.0,
+    }
+    if delivery is not None and delivery.retry_at is not None:
+        updates.update(ready_at=delivery.retry_at, reason="waiting_for_mail_client")
+    elif delivery is not None and delivery.defer_reason == "delivery_window":
+        updates.update(ready_at=delivery_boundary, reason="waiting_for_delivery_window")
+    elif delivery is None or delivery.outcome != "delivered" or delivery.delivered_at is None:
+        updates.update(status="abandoned", reason="delivery_unavailable")
+    else:
+        delivered = delivery.delivered_at
+        thread = (*row.mail_thread, delivery.message_id)
+        updates.update(
+            mail_thread=thread,
+            message_id=delivery.message_id,
+            eml_path=delivery.artifact_path,
+            mailbox_uid="",
+            remaining_seconds=None,
+        )
+        if len(thread) > (assignment.reply_count or step.replies):
+            updates.update(
+                milestones=row.milestones | {row.step: delivered},
+                status="completed",
+                ready_at=delivered + _NEXT_TICK,
+                reason="delivered",
+            )
+        else:
+            delay = assignment.response_delay_seconds or DEFAULT_RESPONSE_DELAY_SECONDS
+            ready = after_working_delay(
+                engine.scenario,
+                peer.user,
+                delivered + _NEXT_TICK,
+                engine.end_time,
+                authored_commitments(plan, peer.user.username),
+                _random(
+                    engine.scenario.generation_seed, f"{row.occurrence_id}:turn:{len(thread)}"
+                ).uniform(*delay),
+            )
+            updates.update(
+                username=peer.user.username,
+                hostname=peer.system.hostname,
+                recipient=actor.user.email,
+                ready_at=ready,
+                reason="waiting_for_recipient",
+            )
+    return row.model_copy(update=updates), finish + _NEXT_TICK
+
+
 def _advance_step(
     engine: GenerationEngine,
     generator: ActivityGenerator,
@@ -347,6 +464,8 @@ def _advance_step(
     at: datetime,
     until: datetime,
     background_work: tuple[tuple[datetime, datetime], ...] = (),
+    *,
+    mail_peer: WorkflowActor | None = None,
 ) -> tuple[WorkflowOccurrence, datetime]:
     assignment = plan.assignments[occurrence.assignment]
     template = plan.definitions[assignment.template]
@@ -420,6 +539,23 @@ def _advance_step(
                 "reason": "waiting_for_session",
             }
         ), at
+    if isinstance(step, MailConversationStep):
+        if mail_peer is None:
+            return occurrence.model_copy(
+                update={"status": "abandoned", "reason": "binding_unavailable"}
+            ), at
+        return _advance_mail_conversation(
+            engine,
+            generator,
+            plan,
+            participant,
+            mail_peer,
+            occurrence,
+            step,
+            at,
+            min(until, next_busy, session_end),
+            min(pass_end, session_end),
+        )
     if isinstance(step, (PublishSharedFileStep, ReadSharedFileStep)):
         return _advance_shared_file_step(
             engine,
@@ -675,6 +811,7 @@ def generate_workflow_hour(
     if registry is None:
         return set()
     by_assignment: dict[tuple[str, str], WorkflowActor] = {}
+    by_mailbox: dict[tuple[str, str], WorkflowActor] = {}
     mailboxes = internal_mailbox_ips(engine.scenario.environment)
     handoffs = any(template.hands_off() for template in plan.definitions.values())
     for key, assignment in sorted(plan.assignments.items()):
@@ -688,8 +825,10 @@ def generate_workflow_hour(
         )
         for participant in participants:
             by_assignment[key, participant.user.username] = participant
+            by_mailbox[key, participant.user.email.lower()] = participant
             for reviewer in participant.reviewers:
                 by_assignment.setdefault((key, reviewer.user.username), reviewer)
+                by_mailbox.setdefault((key, reviewer.user.email.lower()), reviewer)
         if assignment.required is not None:
             if key in required or key in active or not participants:
                 continue
@@ -793,7 +932,15 @@ def generate_workflow_hour(
             )
         else:
             next_row, now = _advance_step(
-                engine, generator, plan, participant, row, now, boundary, background_work
+                engine,
+                generator,
+                plan,
+                participant,
+                row,
+                now,
+                boundary,
+                background_work,
+                mail_peer=by_mailbox.get((row.assignment, row.recipient.lower())),
             )
         available_from[username] = now
         if boundary < end and next_row.ready_at == boundary and next_row.reason == "pending_effort":

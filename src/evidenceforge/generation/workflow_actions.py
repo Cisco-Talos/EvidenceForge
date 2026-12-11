@@ -343,6 +343,40 @@ def send_workflow_document(
     return None
 
 
+def send_workflow_mail(
+    generator: ActivityGenerator,
+    actor: WorkflowActor,
+    occurrence: WorkflowOccurrence,
+    subject: str,
+    body: str,
+    at: datetime,
+    deadline: datetime,
+) -> EmailDeliveryResult | None:
+    """Submit one plain message to the other participant's actual mailbox."""
+
+    if generator._expand_email_recipients([occurrence.recipient]) != [
+        occurrence.recipient.lower()
+    ] or not generator._plan_email_route(actor.user.email, [occurrence.recipient], actor.system):
+        return None
+    thread = occurrence.mail_thread
+    return generator.generate_email_message(
+        spec=EmailMessageEventSpec(
+            to=[occurrence.recipient],
+            user_agent="Microsoft Outlook",
+            subject=f"Re: {subject}"[:160] if thread else subject,
+            body=body,
+        ),
+        actor=actor.user,
+        system=actor.system,
+        time=at,
+        workflow_client_image=actor.mail_client,
+        deliver_before=deadline,
+        in_reply_to=thread[-1] if thread else "",
+        references=thread,
+        explicit_recipient_access=True,
+    )
+
+
 @dataclass(frozen=True, slots=True)
 class WorkflowReceiveResult:
     """The disposition of a modeled attachment retrieval attempt."""
@@ -350,6 +384,7 @@ class WorkflowReceiveResult:
     outcome: str
     at: datetime
     updates: dict[str, str] = field(default_factory=dict)
+    client_pid: int = 0
 
 
 def receive_workflow_document(
@@ -361,7 +396,6 @@ def receive_workflow_document(
 ) -> WorkflowReceiveResult:
     """Download the delivered revision through the recipient's actual mailbox."""
 
-    user, system = actor.user, actor.system
     if (
         not occurrence.original_message_id
         or occurrence.delivery_at is None
@@ -370,6 +404,27 @@ def receive_workflow_document(
         != occurrence.original_attachment_sha256
     ):
         return WorkflowReceiveResult("attachment_unavailable", at)
+    result = access_workflow_mail(generator, actor, occurrence.original_message_id, at, boundary)
+    if result.outcome != "received":
+        return result
+    updates = _publish_document(
+        generator, actor, occurrence, result.at, result.client_pid, occurrence.payload
+    )
+    if updates is None:
+        return WorkflowReceiveResult("attachment_unavailable", result.at)
+    return WorkflowReceiveResult("received", result.at, updates | result.updates)
+
+
+def access_workflow_mail(
+    generator: ActivityGenerator,
+    actor: WorkflowActor,
+    message_id: str,
+    at: datetime,
+    boundary: datetime,
+) -> WorkflowReceiveResult:
+    """Access a delivered message with its recipient's qualified client and mailbox."""
+
+    user, system = actor.user, actor.system
     server_name = generator._email_server_for_user_address(user.email.lower())
     server = generator._email_system_for_server_name(server_name)
     config = generator._email_servers_by_name()[server_name]
@@ -411,15 +466,11 @@ def receive_workflow_document(
         protocol="imaps",
         duration=ATTACHMENT_ACCESS_SECONDS,
         user_agent="Microsoft Outlook",
-        message_ids=(occurrence.original_message_id,),
+        message_ids=(message_id,),
         client_pid=pid,
         capture=capture,
     )
     transport = capture.transaction
     if transport is None or transport.outcome != "success" or transport.closed_at is None:
         return WorkflowReceiveResult("mailbox_unavailable", started)
-    finished = transport.closed_at
-    updates = _publish_document(generator, actor, occurrence, finished, pid, occurrence.payload)
-    if updates is None:
-        return WorkflowReceiveResult("attachment_unavailable", finished)
-    return WorkflowReceiveResult("received", finished, updates | {"mailbox_uid": uid})
+    return WorkflowReceiveResult("received", transport.closed_at, {"mailbox_uid": uid}, pid)

@@ -21257,6 +21257,7 @@ class ActivityGenerator:
         workflow_client_image: str = "",
         deliver_before: datetime | None = None,
         in_reply_to: str = "",
+        references: tuple[str, ...] = (),
         explicit_recipient_access: bool = False,
     ) -> EmailDeliveryResult:
         """Generate SMTP delivery evidence for one modeled email message."""
@@ -21271,6 +21272,7 @@ class ActivityGenerator:
             workflow_client_image=workflow_client_image,
             deliver_before=deliver_before,
             in_reply_to=in_reply_to,
+            references=references,
             explicit_recipient_access=explicit_recipient_access,
         )
         return EmailDeliveryActionBundle(executor=self, request=request).execute()
@@ -22463,7 +22465,10 @@ class ActivityGenerator:
         custom_headers = dict(corpus_entry.headers or {}) if corpus_entry is not None else {}
         if request.in_reply_to:
             custom_headers.update(
-                {"In-Reply-To": request.in_reply_to, "References": request.in_reply_to}
+                {
+                    "In-Reply-To": request.in_reply_to,
+                    "References": " ".join(request.references or (request.in_reply_to,)),
+                }
             )
         email_ctx = EmailContext(
             message_id=message_id,

@@ -154,6 +154,12 @@ def compile_workflows(
             raise PackError(f"Workflow assignment {key!r} binds a share to a non-SMB template")
         if template.uses_shared_file() and assignment.documents:
             raise PackError(f"Workflow assignment {key!r} must bind a seeded share file")
+        if assignment.reply_count is not None and not template.uses_plain_mail():
+            raise PackError(
+                f"Workflow assignment {key!r} supplies reply_count without a conversation"
+            )
+        if template.uses_plain_mail() and assignment.documents:
+            raise PackError(f"Workflow assignment {key!r} cannot attach documents to plain mail")
         required_definitions[assignment.template] = template
     fixtures = {
         assignment.attachment_fixture: builtin_document.document_fixtures[

@@ -41,6 +41,23 @@ after delivery. Use an explicit milestone when the story depends on a specific s
 exercise asks a learner to trace a message or exact file revision, select collection and
 artifact exports that can show that fact.
 
+## Select a plain email reply or conversation
+
+Use `builtin:reply_to_email` for one reply or `builtin:email_conversation` for
+three replies. An assignment can use `reply_count` to request one to five
+replies. The initial email is separate from that count. Both participants
+need a supported Outlook client and access to their internal IMAPS mailbox.
+Use `response_delay_seconds` to override the 5–120 minute working-time
+default for each turn. The `exchange` milestone marks delivery of the final
+reply. To trace the thread, export email artifacts and follow Message-ID,
+In-Reply-To, and References. TLS connection metadata shows mailbox access
+timing.
+
+Select `builtin:mail_background` to enable the routine reply assignment,
+or add an explicit assignment alongside another selected profile. Template
+authors can give a conversation one `mail_conversation` step with an
+`opening` and a bounded list of `responses`.
+
 ## Select the stock shared-folder assignment
 
 ```yaml

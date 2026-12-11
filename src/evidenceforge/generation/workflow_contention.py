@@ -11,6 +11,7 @@ from typing import TYPE_CHECKING
 from evidenceforge.generation.workflow_calendar import FOREGROUND_TICK, work_interval
 from evidenceforge.models.workflows import (
     EditDocumentStep,
+    MailConversationStep,
     OpenDocumentStep,
     PublishSharedFileStep,
     ReadSharedFileStep,
@@ -53,6 +54,8 @@ def foreground_requirements(
 
     def visit(node: str, low: timedelta, high: timedelta, reviewing: bool = False) -> None:
         step = template.steps[node]
+        if isinstance(step, MailConversationStep):
+            return  # Alternating mail turns are bounded on each participant's calendar.
         if isinstance(step, ReceiveDocumentStep):
             if after_handoff:
                 for next_step in (step.on_received, step.on_unavailable):

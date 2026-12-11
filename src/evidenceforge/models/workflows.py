@@ -80,13 +80,30 @@ class ReadSharedFileStep(WorkflowModel):
     on_unavailable: WorkflowId | None = None
 
 
+class MailConversationStep(WorkflowModel):
+    """Deliver a plain message and a bounded number of replies."""
+
+    type: Literal["mail_conversation"]
+    replies: int = Field(default=1, ge=1, le=5)
+    opening: str = Field(
+        default="Could you confirm the details when you have a moment?",
+        min_length=1,
+        max_length=1000,
+    )
+    responses: tuple[Annotated[str, Field(min_length=1, max_length=1000)], ...] = Field(
+        default=("That works for me. Thank you.",), min_length=1, max_length=5
+    )
+    think_seconds: int = Field(default=20, ge=1, le=3600)
+
+
 WorkflowStep = Annotated[
     EditDocumentStep
     | SendDocumentStep
     | ReceiveDocumentStep
     | OpenDocumentStep
     | PublishSharedFileStep
-    | ReadSharedFileStep,
+    | ReadSharedFileStep
+    | MailConversationStep,
     Field(discriminator="type"),
 ]
 ResponseDelay = tuple[
@@ -107,6 +124,10 @@ class WorkflowTemplate(WorkflowModel):
 
     @model_validator(mode="after")
     def validate_graph(self) -> WorkflowTemplate:
+        if self.uses_plain_mail():
+            if len(self.steps) != 1 or self.start not in self.steps or self.initial_document:
+                raise ValueError("a mail conversation must be the only step in its template")
+            return self
         if self.uses_shared_file() and (
             self.initial_document is not None
             or any(
@@ -173,9 +194,14 @@ class WorkflowTemplate(WorkflowModel):
     def hands_off(self) -> bool:
         """Whether a selected recipient must be able to run workflow steps."""
         return any(
-            isinstance(step, (ReceiveDocumentStep, ReadSharedFileStep))
+            isinstance(step, (ReceiveDocumentStep, ReadSharedFileStep, MailConversationStep))
             for step in self.steps.values()
         )
+
+    def uses_plain_mail(self) -> bool:
+        """Whether the template binds mail clients without a document editor."""
+
+        return any(isinstance(step, MailConversationStep) for step in self.steps.values())
 
     def uses_shared_file(self) -> bool:
         """Whether the graph binds to a file on an SMB share."""
@@ -293,6 +319,8 @@ class WorkflowAssignment(WorkflowModel):
     )
     shared_file: WorkflowSharedFile | None = Field(default=None, exclude_if=lambda v: v is None)
 
+    reply_count: int | None = Field(default=None, ge=1, le=5, exclude_if=lambda v: v is None)
+
     @field_validator("response_delay_seconds")
     @classmethod
     def ordered_delay(cls, value: ResponseDelay | None) -> ResponseDelay | None:
@@ -359,6 +387,7 @@ class WorkflowAssignmentPatch(WorkflowModel):
         default=None, max_length=12, exclude_if=lambda value: value is None
     )
     shared_file: WorkflowSharedFile | None = Field(default=None, exclude_if=lambda v: v is None)
+    reply_count: int | None = Field(default=None, ge=1, le=5, exclude_if=lambda v: v is None)
     template: WorkflowRef | None = None
 
 
@@ -461,6 +490,7 @@ class WorkflowOccurrence(WorkflowModel):
     original_attachment_sha256: str = Field(default="", exclude_if=lambda v: not v)
     delivery_at: datetime | None = Field(default=None, exclude_if=lambda v: v is None)
     mailbox_uid: str = Field(default="", exclude_if=lambda v: not v)
+    mail_thread: tuple[str, ...] = Field(default=(), max_length=6, exclude_if=lambda v: not v)
     shared_publication: SharedFileRevision | None = Field(
         default=None, exclude_if=lambda v: v is None
     )

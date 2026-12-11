@@ -1461,3 +1461,37 @@ def test_inert_attachment_follow_on_fires_once_before_and_after_recovery(
     assert score["acceptance_passed"]
     assert score["supplementary"]["workflow_completion"]["failed_follow_ons"] == 0
     assert score["supplementary"]["ground_truth_agreement"]["incorrect"] == 0
+
+
+@pytest.mark.slow
+def test_plain_mail_conversation_recovers_between_replies(
+    tmp_path: Path, scenarios_dir: Path
+) -> None:
+    scenario = scenarios_dir / "plain-mail-workflow.yaml"
+    environment = _cli_environment()
+    expected = tmp_path / "ordinary"
+    recovered = tmp_path / "recovered"
+    _run_cli(
+        "generate",
+        str(scenario),
+        "--output",
+        str(expected),
+        "--checkpoint-hours",
+        "1",
+        environment=environment,
+    )
+    _suspend_at_checkpoint(scenario, recovered, after_hour=17, environment=environment)
+    _run_cli(
+        "generate",
+        "--output",
+        str(recovered),
+        "--resume",
+        "--resume-policy",
+        "exact",
+        environment=environment,
+    )
+    truth = json.loads((recovered / "GROUND_TRUTH.json").read_text(encoding="utf-8"))
+    row = truth["workflow_lifecycle"]["required"]["schedule_confirmation"]
+    assert row["status"] == "completed"
+    assert len(set(row["mail_thread"])) == 4
+    assert deterministic_bundle_files(expected) == deterministic_bundle_files(recovered)
