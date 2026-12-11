@@ -1298,3 +1298,90 @@ def test_routine_resources_and_story_commitments_validate(tmp_path: Path) -> Non
         and "learner-visible" in item.message
         for item in errors
     )
+
+
+@pytest.mark.parametrize(
+    ("assignment", "milestone"), [("onboarding_form", "submit"), ("monitoring_health", "check")]
+)
+@pytest.mark.parametrize(
+    ("case", "expected"),
+    [
+        ("endpoint_only", "error"),
+        ("wrong_server", "error"),
+        ("sensor_off_path", "error"),
+        ("before_request", "error"),
+        ("after_deadline", "error"),
+        ("dropped", "error"),
+        ("partial_window", "warning"),
+        ("probabilistic_loss", "warning"),
+        ("server", None),
+        ("sensor", None),
+        ("adjacent_sources", None),
+        ("no_required_milestone", None),
+    ],
+)
+def test_required_http_milestone_checks_collection(
+    tmp_path: Path, assignment: str, milestone: str, case: str, expected: str | None
+) -> None:
+    raw = yaml.safe_load(_FIXTURE.with_name("stock-role-workflows.yaml").read_text())
+    workflows = raw["baseline_activity"]["workflows"]
+    assignments = workflows["profiles"]["catalog_qualification"]["assignments"]
+    selected = {**workflows["assignments"], **assignments}[assignment]
+    raw["baseline_activity"]["workflows"] = {
+        "profile": "none",
+        "assignments": {assignment: selected},
+    }
+    env = raw["environment"]
+    overrides: list[dict[str, Any]] = []
+    formats = ["ecar"]
+    if case in {"sensor", "sensor_off_path", "adjacent_sources"}:
+        formats.append("zeek")
+    if case not in {"endpoint_only", "sensor", "sensor_off_path", "no_required_milestone"}:
+        formats.append("web_access")
+    raw["output"]["logs"] = [{"format": fmt} for fmt in formats]
+
+    if case == "sensor_off_path":
+        env["network"]["segments"].append(
+            {"name": "off-path", "cidr": "10.55.1.0/24", "exposure": "internal"}
+        )
+        env["network"]["sensors"][0]["monitoring_segments"] = ["off-path"]
+    if case == "no_required_milestone":
+        selected["required"].pop("milestones")
+    if case == "wrong_server":
+        overrides.append({"source_instance": "web:portal", "enabled": False})
+    elif case in {"dropped", "probabilistic_loss"}:
+        overrides.append(
+            {"source_instance": "web:portal", "missingness": 1 if case == "dropped" else 0.5}
+        )
+    elif case in {"before_request", "after_deadline", "partial_window", "adjacent_sources"}:
+        windows = {
+            "before_request": ("09:00:00", "10:15:00"),
+            "after_deadline": ("11:11:00", "11:30:00"),
+            "partial_window": ("10:30:00", "11:00:00"),
+            "adjacent_sources": ("10:15:00", "10:40:00"),
+        }
+        start, end = windows[case]
+        overrides.append(
+            {
+                "source_instance": "web:portal",
+                "windows": [{"start": f"2026-11-02T{start}Z", "end": f"2026-11-02T{end}Z"}],
+            }
+        )
+        if case == "adjacent_sources":
+            overrides.append(
+                {
+                    "source_instance": "zeek:office-zeek",
+                    "windows": [{"start": "2026-11-02T10:40:00Z", "end": "2026-11-02T12:00:00Z"}],
+                }
+            )
+    env["observation_overrides"] = overrides
+
+    compiled = compile_scenario(_write(tmp_path / "scenario.yaml", raw))
+    with effective_config_scope(compiled.effective_config):
+        findings = ScenarioValidator(compiled.scenario).validate()
+    assert [
+        item.severity
+        for item in findings
+        if item.field_path.endswith(f".{assignment}.required.milestones.{milestone}")
+        and ("Required HTTP milestone" in item.message or "HTTP collection" in item.message)
+    ] == ([expected] if expected else [])

@@ -136,7 +136,11 @@ It reports an error for an uncovered window or a warning for partial coverage.
 
 A routine web target is a modeled system with the `web_server` role. These
 workflows use synthetic HTTP requests. Inspectable request and response evidence
-requires appropriate collection. For a separate package or dependency endpoint,
+requires server web access collection or Zeek HTTP collection on the request path.
+When you require a form submission or health response milestone, validation
+errors if none of its possible request times can be observed. It warns when
+collection only covers part of that window or coverage depends on a source with
+modeled loss. For a separate package or dependency endpoint,
 supply `resource.dependency_system` and `resource.dependency_path`. A diagnostic
 process shows that a check ran. A health response can support a specific
 health outcome when collected.

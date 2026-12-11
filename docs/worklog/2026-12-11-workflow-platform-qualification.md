@@ -55,3 +55,16 @@ Closing checks passed 248 routine tests and 13 platform integration cases,
 along with four catalog and four checkpoint regressions. The configuration
 validator reported zero findings, and the wheel contains the exact updated
 workflow bindings and installed authoring reference.
+
+## Required HTTP evidence coverage
+
+Required form and health-response milestones now check the union of collection
+windows on the target web server and at Zeek sensors on the HTTP path. No possible
+coverage produces an error. Timing gaps or probabilistic loss produce a warning
+when some coverage is possible. Workflow evaluation still uses the shared
+completion contract.
+
+The validation matrix covers both actions, disabled and lossy sources, off-path
+sensors, early and late collection windows, and adjacent windows across sources.
+The CLI rejected the endpoint-only reproduction and accepted it with server web
+access collection enabled. The existing shared-file window tests also passed.

@@ -1,7 +1,7 @@
 schema_version: '1.0'
-current_revision: 666
+current_revision: 667
 history_start_revision: 1
-behavior_surface_sha256: 9dce5804db5ef0050aa9dedd599d87b544937cb72efd380e6db47fdcdc4b97fb
+behavior_surface_sha256: 02f5031e0675c9249eb79583f66c68b9658df38177dfe9fae09dd3320f8059f5
 changes:
 - revision: 1
   id: initial-generation-behavior-contract
@@ -7633,3 +7633,12 @@ changes:
   - zeek
   summary: Bind stock workflows to qualified native workstation applications and
     SMB presentations across Windows, Linux, and macOS.
+- revision: 667
+  id: required-workflow-http-coverage
+  impact: none
+  domains:
+  - baseline-workflows
+  - source-evidence
+  formats: []
+  summary: Validate HTTP evidence coverage on the bound server and network path
+    for required form submission and service health milestones.

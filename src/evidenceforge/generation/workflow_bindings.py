@@ -15,6 +15,7 @@ from evidenceforge.generation.actions.email import (
 )
 from evidenceforge.generation.activity.bash_commands import package_manager_family_for_os
 from evidenceforge.generation.activity.helpers import _get_os_category
+from evidenceforge.generation.network_visibility import NetworkVisibilityEngine
 from evidenceforge.generation.source_deployment_compiler import (
     SourceDeploymentCompilationError,
     compile_scenario_source_deployment,
@@ -55,6 +56,7 @@ if TYPE_CHECKING:
     from collections.abc import Iterable
 
     from evidenceforge.events.collection_policy import CollectionWindow
+    from evidenceforge.generation.collection_deployment import CompiledCollectionDeployment
     from evidenceforge.generation.deployment_registry import DeploymentContentRegistry
     from evidenceforge.generation.storage_world import CompiledStorageFile
     from evidenceforge.models.scenario import Scenario, System, User, WorkflowMilestoneAnchor
@@ -507,13 +509,19 @@ def _shared_file_participants(
     return result
 
 
-def _version_collection_windows(scenario: Scenario, hostname: str) -> tuple[CollectionWindow, ...]:
-    """Get the effective collection intervals for version-bearing file evidence."""
+def _workflow_collection(scenario: Scenario) -> CompiledCollectionDeployment | None:
+    """Resolve collection once for the workflow evidence preflight."""
     try:
-        deployment = compile_scenario_source_deployment(scenario).deployment
+        return compile_scenario_source_deployment(scenario).deployment
     except SourceDeploymentCompilationError:
         # Source deployment validation also reports malformed collection policies.
-        return ()
+        return None
+
+
+def _version_collection_windows(
+    deployment: CompiledCollectionDeployment, hostname: str
+) -> tuple[CollectionWindow, ...]:
+    """Get the effective collection intervals for version-bearing file evidence."""
     windows = (
         window
         for source in deployment.iter_format("ecar")
@@ -527,7 +535,7 @@ def _version_collection_windows(scenario: Scenario, hostname: str) -> tuple[Coll
         )
         for window in source.policy.windows
     )
-    return tuple(sorted(windows, key=lambda window: (window.start is not None, window.start)))
+    return tuple(windows)
 
 
 def _work_windows(
@@ -547,16 +555,17 @@ def _work_windows(
 
 
 def _collection_coverage(
-    windows: tuple[CollectionWindow, ...], work: Iterable[tuple[datetime, datetime]]
+    windows: Iterable[CollectionWindow], work: Iterable[tuple[datetime, datetime]]
 ) -> Literal["none", "partial", "full"]:
     """Compare the union of collection intervals to the possible work intervals."""
-    if not windows:
+    ordered = sorted(windows, key=lambda window: (window.start is not None, window.start))
+    if not ordered:
         return "none"
     overlaps = False
     complete = True
     for start, end in work:
         covered_until = start
-        for window in windows:
+        for window in ordered:
             window_start = max(start, window.start or start)
             window_end = min(end, window.end or end)
             if window_start >= window_end:
@@ -572,6 +581,41 @@ def _collection_coverage(
     if not overlaps:
         return "none"
     return "full" if complete else "partial"
+
+
+def _http_evidence_coverage(
+    deployment: CompiledCollectionDeployment,
+    visibility: NetworkVisibilityEngine,
+    actor: WorkflowParticipant,
+    work: tuple[tuple[datetime, datetime], ...],
+) -> Literal["none", "partial", "full"]:
+    """Find collection for the request and result on the bound cleartext HTTP path."""
+    assert actor.target is not None
+    sensor_hosts = {
+        str(sensor.hostname or sensor.name).casefold()
+        for sensor in visibility.get_observing_sensors(actor.system.ip, actor.target.ip, 80)
+    }
+    possible: list[CollectionWindow] = []
+    lossless: list[CollectionWindow] = []
+    for fmt, hosts in (
+        ("web_access", {actor.target.hostname.casefold()}),
+        ("zeek_http", sensor_hosts),
+    ):
+        for source in deployment.iter_format(fmt):
+            if (
+                source.identity.hostname not in hosts
+                or not source.policy.enabled
+                or not source.policy.capabilities.covers(CollectionCapability.HTTP)
+            ):
+                continue
+            missingness = source.policy.missingness_for(fmt)
+            if missingness < 1:
+                possible.extend(source.policy.windows)
+            if missingness == 0:
+                lossless.extend(source.policy.windows)
+    if _collection_coverage(lossless, work) == "full":
+        return "full"
+    return "none" if _collection_coverage(possible, work) == "none" else "partial"
 
 
 def _shared_evidence_findings(
@@ -823,6 +867,15 @@ def workflow_validation_findings(
     findings: list[tuple[str, str, str]] = []
     final_pass = workflow_pass_start(start, end - timedelta(microseconds=1))
     mailboxes = internal_mailbox_ips(scenario.environment)
+    deployment = (
+        _workflow_collection(scenario)
+        if any(
+            assignment.required and assignment.required.milestones
+            for assignment in plan.assignments.values()
+        )
+        else None
+    )
+    visibility: NetworkVisibilityEngine | None = None
     storage_world: StorageWorldModel | None = None
     if any(template.uses_shared_file() for template in plan.definitions.values()):
         try:
@@ -999,7 +1052,8 @@ def workflow_validation_findings(
             bounds.append(by_step)
         lower, upper = bounds
         if (
-            shared
+            deployment is not None
+            and shared
             and assignment.shared_file is not None
             and assignment.shared_file.revision == "published"
             and any(
@@ -1019,7 +1073,7 @@ def workflow_validation_findings(
                     author,
                     reader_estimates,
                     lower,
-                    _version_collection_windows(scenario, server),
+                    _version_collection_windows(deployment, server),
                     start,
                     end,
                 )
@@ -1090,7 +1144,8 @@ def workflow_validation_findings(
                         "Required workflow milestone cannot complete by its deadline within available work and transfer time.",
                     )
                 )
-            elif upper[step] >= end or (deadline is not None and upper[step] > deadline):
+                continue
+            if upper[step] >= end or (deadline is not None and upper[step] > deadline):
                 findings.append(
                     (
                         "warning",
@@ -1098,6 +1153,38 @@ def workflow_validation_findings(
                         "Required workflow milestone is feasible but longer work, transfer, or recipient delay may miss its deadline.",
                     )
                 )
+            if (
+                deployment is not None
+                and isinstance(definition, RoutineActivityStep)
+                and definition.action in {"submit_form", "service_health"}
+            ):
+                if visibility is None:
+                    visibility = NetworkVisibilityEngine(
+                        scenario.environment.network, scenario.environment.systems
+                    )
+                # Runtime contention can defer an otherwise feasible request up to its deadline.
+                evidence_end = min(end, ensure_utc(deadline) + FOREGROUND_TICK) if deadline else end
+                work = tuple(_work_windows(scenario, author, plan, lower[step], evidence_end))
+                coverage = _http_evidence_coverage(deployment, visibility, candidates[0], work)
+                if coverage == "none":
+                    findings.append(
+                        (
+                            "error",
+                            milestone_path,
+                            "Required HTTP milestone needs web access collection on the target or "
+                            "Zeek HTTP collection on its network path. The configured collection "
+                            "cannot observe the request and response within its evidence window.",
+                        )
+                    )
+                elif coverage == "partial":
+                    findings.append(
+                        (
+                            "warning",
+                            milestone_path,
+                            "HTTP collection only partially covers the evidence window for this "
+                            "required milestone because of collection timing or modeled loss.",
+                        )
+                    )
     for username, deadlines in sorted(foreground.items()):
         findings.extend(
             foreground_contention_findings(
