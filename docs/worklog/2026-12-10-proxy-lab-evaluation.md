@@ -121,12 +121,21 @@ gives the measured 1.60% without assigning a numeric anomaly score. The remainin
 measure scored 88.16496611170233. The corrected volume ratio was 5,285 background records
 divided by 560 distinct campaign records, or 9.4375:1, against the existing 200:1 target.
 It excluded 1,476 red-herring records and 467 artifact-catalog records. The prior 1,946:1
-compared rows with authored storyline steps and awarded 100. Correcting volume reduced the
-overall score by 20 points and the plausibility changes account for the balance.
+used the four authored storyline steps as its denominator and awarded 100.
 An independent count from the web access log reproduced the split without any evaluator
 bindings. Of 7,321 rows, exactly 560 came from the two authored campaign client IPs and
 1,476 from the two red-herring client IPs. The two sets were disjoint. The remaining
 5,285 rows were background. One authored scan alone generated hundreds of visible rows.
+
+Each of the five pillars carries 20% of the overall score. Removing the unsupported timing
+scores left volume adequacy as the only measurable timing check in this web-only lab. It scored
+zero under the existing volume rubric. The size of the overall change reflects that weighting.
+
+| Lab 1.1 pillar | Original | Corrected | Overall points lost |
+| --- | ---: | ---: | ---: |
+| Timing | 100 | 0 | 20 |
+| Plausibility | 95.56186229188836 | 88.16496611170233 | 1.47937923603721 |
+| Parseability, causality and ground-truth agreement | 100 each | 100 each | 0 |
 
 ## Test results
 
@@ -150,12 +159,49 @@ generation manifest. For each published bundle the CLI checks the authoritative 
 and a separate comparison hashes every original and replayed file under `data/` by relative
 path. A separate parser counts the authored HTTP signatures in the student-facing sources.
 
-| Lab | Fresh overall score | Fresh ground-truth checks | Acceptance | Identical native log files | Identical native bytes |
-| --- | ---: | ---: | --- | ---: | ---: |
-| 1.1 | 77.63299322234047 | 2,036/2,036 | Pass | 1/1 | 1,454,728 |
+| Lab | Generator revision | Fresh overall score | Ground-truth checks | Hard gates passed | Decision | Identical native files | Identical native bytes |
+| --- | ---: | ---: | ---: | ---: | --- | ---: | ---: |
+| 1.1 | 655 | 77.63299322234047 | 2,036/2,036 | 9/9 | Pass | 1/1 | 1,454,728 |
+| 1.2 | 654 | 82.03595668427045 | 555/555 | 9/9 | Pass | 1/1 | 306,661,588 |
+| 1.3 | 655 | 94.44416999331122 | 73/73 | 11/11 | Pass | 131/131 | 2,141,469,691 |
+
+The final evaluator (`c442eb1c`) passed each completed bundle. All 133 native files matched
+their Studio originals byte for byte, totaling 2,449,586,007 bytes. An independent count
+recovered all 607 authored HTTP requests across Labs 1.2 and 1.3, including red herrings.
+For those two labs the changed evidence files were `GROUND_TRUTH.json`, `GROUND_TRUTH.md`
+and `GROUND_TRUTH_EVENTS.jsonl`. The bundle manifests record their new hashes.
 
 Both full Lab 1.1 replays, on revisions 654 and 655, produced that result. On revision 655,
 the ground truth, artifact catalog, collection profiles and resolved input also matched their
 original SHA-256 hashes. Each pillar and acceptance criterion equaled the corrected evaluation
 of the original Studio bundle. The only unmet Lab 1.1 comparison was the requested overall
 score floor of 99.11237245837768. The verified difference was **−21.47937923603721 points**.
+
+Lab 1.3 passed all 11 applicable hard gates on revision 655. The independent source count
+again found all 44 campaign and eight red-herring requests. Its 123 authored occurrence
+receipts included 14 forwarded proxy requests and three inspected requests with setup.
+The reduced ground-truth check count reflects the narrower attribution of background activity.
+The source counts, including 1,412,257 Windows Security records, matched the original bundle.
+
+The remaining Lab 1.3 diurnal score of 28.26210970582566 describes its weekend observations.
+Of 122 modeled users, 33 had at least 30 active minutes and a window that included both
+working and off-shift hours. Another 86 lacked that contrast and three had fewer than 30 active
+minutes. For example, all 56 observed active minutes for one user fell off shift, with a
+Sunday 13:00 local peak. The raw anomaly count was 61 of 5,000. The source mix included
+web access, which lacked a qualified independent reference.
+
+The first full Lab 1.2 replay (revision 654) passed all nine applicable hard gates at
+82.03595668427045, with 555/555 ground-truth checks and no uncertain HTTP intents. All 555
+authored requests had a tunnel setup and a corresponding request row. This accounts for the
+726 campaign rows and 384 red-herring rows in the proxy log. Its 748,284 background rows
+gave a measured 1,030.69:1 ratio against the medium-intensity target of 2,000:1. The
+evaluator recovered 10/10 visible investigative links and evaluated 122 users for local
+activity and diversity. The 73 anomalies in 5,000 eligible observations (1.46%) fell just
+below the proxy-only reference interval of 1.68%–4.94%, giving an anomaly score of 87.15.
+User diversity scored 31.03 and time-of-day activity scored 45.54.
+
+A second Lab 1.2 run was started to compare all three on revision 655 after the Windows
+identity fix. Lab 1.2 exports only proxy logs. Its original bundle and first full replay had
+both passed, and the first replay's single proxy log matched the original SHA-256 hash.
+At the user's request the extra run was stopped after 51 of 80 simulated hours.
+The Lab 1.2 result above comes from the completed revision 654 bundle.
