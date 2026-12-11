@@ -777,8 +777,6 @@ def _validate_raw_overlays(result: ValidationResult) -> tuple[list[Path], bool]:
                 continue  # personas handled in separate pre-check
 
             if rel_path == "activity/workflow_catalog.yaml":
-                from pydantic import ValidationError
-
                 from evidenceforge.models.workflows import WorkflowCatalogDocument
 
                 try:

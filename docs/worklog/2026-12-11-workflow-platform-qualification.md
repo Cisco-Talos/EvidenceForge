@@ -68,3 +68,9 @@ The validation matrix covers both actions, disabled and lossy sources, off-path
 sensors, early and late collection windows, and adjacent windows across sources.
 The CLI rejected the endpoint-only reproduction and accepted it with server web
 access collection enabled. The existing shared-file window tests also passed.
+
+The first draft-PR CI run caught compatibility gaps outside the focused workflow
+suite. Config overlays now use the common validation exception handler, and mail
+network requests preserve their established IDs when an attachment version is
+absent. The ordering fixture isolates the authored event queue, and the typed
+config census and skill reference account for the workflow catalog.

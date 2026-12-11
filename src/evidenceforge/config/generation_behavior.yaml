@@ -1,7 +1,7 @@
 schema_version: '1.0'
-current_revision: 667
+current_revision: 668
 history_start_revision: 1
-behavior_surface_sha256: 02f5031e0675c9249eb79583f66c68b9658df38177dfe9fae09dd3320f8059f5
+behavior_surface_sha256: 80678c0d7d305648de2f2d3773346cde93b93456e740e712e421f52397c2e7a6
 changes:
 - revision: 1
   id: initial-generation-behavior-contract
@@ -7642,3 +7642,15 @@ changes:
   formats: []
   summary: Validate HTTP evidence coverage on the bound server and network path
     for required form submission and service health milestones.
+- revision: 668
+  id: preserve-non-workflow-mail-request-identities
+  impact: localized
+  domains:
+  - network-intent-identity
+  - email-delivery
+  formats:
+  - ecar
+  - email_artifacts
+  - zeek
+  summary: Preserve established mail request identities when no workflow-owned
+    attachment version is present.
