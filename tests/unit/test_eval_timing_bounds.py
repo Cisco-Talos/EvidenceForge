@@ -242,6 +242,10 @@ class TestDiurnalPattern:
         audit = _rec("windows_event_security", {"EventID": 4634, "TargetUserName": "jsmith"}, T0)
         records = {"proxy_access": proxy, "windows_event_security": [*login, audit]}
         result = TemporalRealismScorer().score(records, scenario)
+        detail = next(sub.details for sub in result.sub_scores if sub.key == "diurnal_pattern")
+        assert "jsmith scored" in detail and "15/35 active minutes off shift" in detail
+        assert "Mon 09:00 America/Los_Angeles" in detail
+        assert "proxy_access (30), windows_event_security (20)" in detail
         report = result.supplementary["diurnal_pattern"]
         assert report["modeled_users"] == 1 and report["below_minimum"] == 0
         (actor,) = report["lowest_scoring_users"]

@@ -434,10 +434,23 @@ class TimingScorer(DimensionScorer):
                     }
                 )
 
+        details = f"Scored {len(user_scores)} of {len(users)} modeled users with at least 30 active minutes and observable on- and off-shift hours (window-adjusted hour×weekday JSD). Interactive starts, shell commands and unreferred browser navigation count once per user-minute."
         if report is not None:
-            report["lowest_scoring_users"] = sorted(
-                diagnostics, key=lambda row: (row["score"], row["user"])
-            )[:10]
+            lowest = sorted(diagnostics, key=lambda row: (row["score"], row["user"]))[:10]
+            report["lowest_scoring_users"] = lowest
+            for entry in lowest[:3]:
+                peak = entry["busiest_local_hours"][0]
+                source_counts = ", ".join(
+                    f"{source} ({count})"
+                    for source, count in sorted(entry["source_observations"].items())
+                )
+                details += (
+                    f" {entry['user']} scored {entry['score']:.1f} with "
+                    f"{entry['off_shift_minutes']}/{entry['active_minutes']} active minutes off shift. "
+                    f"The busiest hour was {peak['weekday']} {peak['hour']:02d}:00 {entry['timezone']}."
+                )
+                if source_counts:
+                    details += f" Observations came from {source_counts}."
         score = statistics.mean(user_scores) if user_scores else None
         return SubScore(
             name="Diurnal Pattern",
@@ -445,7 +458,7 @@ class TimingScorer(DimensionScorer):
             weight=0.20,
             score=score,
             skipped=not user_scores,
-            details=f"Scored {len(user_scores)} of {len(users)} modeled users with at least 30 active minutes and observable on- and off-shift hours (window-adjusted hour×weekday JSD). Interactive starts, shell commands and unreferred browser navigation count once per user-minute.",
+            details=details,
         )
 
     # --- Sub-score 5: Volume Adequacy ---
