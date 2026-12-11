@@ -265,6 +265,7 @@ class GenerationEngine(EmitterSetupMixin, BaselineMixin, StorylineMixin):
         self.source_timing_planner: SourceTimingPlanner | None = None
         self.start_time: datetime | None = None
         self.end_time: datetime | None = None
+        self._workflow_state: dict[str, object]
         self.malicious_events: list[dict] = []  # Track for GROUND_TRUTH.md
         self.red_herring_events: list[dict] = []  # Track for Red Herrings section
         # Independent pre-planning oracle plus execution-side reconciliation evidence. Rendered
@@ -1224,18 +1225,33 @@ class GenerationEngine(EmitterSetupMixin, BaselineMixin, StorylineMixin):
             for field in ("request_multipart", "response_multipart")
             if (entity := getattr(entry, field, None)) is not None
         )
-        if self.dispatcher.local_artifact_registry is None and (
-            needs_filesystem
+        workflow_plan = self.compiled_scenario.effective_config.workflow_plan
+        needs_workflow_artifacts = bool(workflow_plan and workflow_plan.assignments)
+        needs_process_artifacts = (
+            self.dispatcher.local_artifact_registry is not None
+            or needs_filesystem
             or needs_multipart_files
             or any(
                 spec.type == "macos_launch_item"
                 for step in self.scenario.storyline
                 for spec in step.events
             )
+        )
+        if self.dispatcher.local_artifact_registry is None and (
+            needs_process_artifacts or needs_workflow_artifacts
         ):
             from evidenceforge.generation.deployment_registry import LocalArtifactVersionRegistry
 
             self.dispatcher.bind_local_artifact_registry(LocalArtifactVersionRegistry())
+        runtime_content_manager = None
+        if needs_workflow_artifacts and not needs_process_artifacts:
+            from evidenceforge.generation.runtime_content import RuntimeContentIdentityManager
+
+            registry = self.dispatcher.local_artifact_registry
+            assert registry is not None
+            runtime_content_manager = RuntimeContentIdentityManager(
+                registry, infer_process_artifacts=False
+            )
         self.activity_generator = ActivityGenerator(
             state_manager=self.state_manager,
             emitters=self.emitters,
@@ -1253,6 +1269,7 @@ class GenerationEngine(EmitterSetupMixin, BaselineMixin, StorylineMixin):
             generation_window_start=self.warmup_start_time,
             generation_window_end=self.end_time,
             public_identity_registry=self.public_identity_registry,
+            runtime_content_manager=runtime_content_manager,
         )
         self.activity_generator._network_resolver = self.network_resolver
         self.activity_generator._scenario_environment = self.scenario.environment
@@ -2284,6 +2301,16 @@ class GenerationEngine(EmitterSetupMixin, BaselineMixin, StorylineMixin):
         )
 
         document = generator.build_document()
+        if self.compiled_scenario.effective_config.workflow_plan is not None:
+            from evidenceforge.models.workflows import WorkflowLifecycle
+
+            document = document.model_copy(
+                update={
+                    "workflow_lifecycle": WorkflowLifecycle.model_validate(
+                        getattr(self, "_workflow_state", {})
+                    )
+                }
+            )
         generator.write_json(self.ground_truth_dir / GROUND_TRUTH_JSON_FILENAME, document)
         generator.generate(output_path, document)
         from evidenceforge.generation.storage_world import write_storage_manifest

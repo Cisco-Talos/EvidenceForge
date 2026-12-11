@@ -96,6 +96,14 @@ class CompiledStorageAccess(BaseModel):
 
     model_config = ConfigDict(frozen=True, extra="forbid")
 
+    def permits(self, principal: str, groups: set[str], *, write: bool) -> bool:
+        """Check one modeled principal against the effective share access lists."""
+        members = {principal.casefold(), *groups, "authenticated users", "domain users"}
+        allowed = self.modify if write else self.read
+        return not members.intersection(item.casefold() for item in self.deny) and bool(
+            members.intersection(item.casefold() for item in allowed)
+        )
+
 
 class CompiledStorageFile(BaseModel):
     """Metadata for one evidence-eligible file; no payload is retained."""

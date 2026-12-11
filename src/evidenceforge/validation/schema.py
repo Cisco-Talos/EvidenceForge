@@ -250,6 +250,7 @@ class ScenarioValidator:
         self._validate_user_primary_system_references()
         self._validate_group_member_references()
         self._validate_storyline_references()
+        self._validate_workflows()
         self._validate_action_capabilities()
         self._validate_ids_alert_attachments()
         self._validate_uniqueness()
@@ -1734,6 +1735,31 @@ class ScenarioValidator:
                     suggestion="Use full lossless ES process collection, or declare partial coverage explicitly.",
                 )
             )
+
+    def _validate_workflows(self) -> None:
+        from evidenceforge.config.provider import current_effective_config
+
+        config = current_effective_config()
+        plan = getattr(config, "workflow_plan", None)
+        if plan is None or not plan.assignments:
+            for index, entry in enumerate(self.scenario.workflow_follow_ons):
+                self.issues.append(
+                    ValidationIssue(
+                        severity="error",
+                        field_path=f"workflow_follow_ons.{index}.after_workflow.assignment",
+                        message=f"Undefined story workflow assignment {entry.after_workflow.assignment!r}.",
+                    )
+                )
+            return
+        from evidenceforge.generation.deployment_compiler import compile_deployment_registry
+        from evidenceforge.generation.workflow_bindings import workflow_validation_findings
+        from evidenceforge.generation.world_model import WorldModel
+
+        registry = compile_deployment_registry(
+            self.scenario, WorldModel(self.scenario, "validation.invalid")
+        )
+        for severity, path, message in workflow_validation_findings(self.scenario, plan, registry):
+            self.issues.append(ValidationIssue(severity=severity, field_path=path, message=message))
 
     def _validate_network_identities(self) -> None:
         """Validate scenario-local network identity consistency and public host coverage."""

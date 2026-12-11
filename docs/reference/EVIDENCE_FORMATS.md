@@ -169,7 +169,11 @@ top-level `ARTIFACTS_MANIFEST.json`; materialized email messages live outside
   messages. They record message IDs, sender/recipient metadata, subject/date,
   optional `eml_path`, and blind-safe `artifact_export_status` /
   `artifact_export_reason` fields explaining whether an `.eml` was materialized
-  or the row is metadata-only. They do not include storyline/internal case IDs,
+  or the row is metadata-only. Materialized messages can also carry SHA-256
+  digests for MIME attachments with literal payloads. The shared source
+  agreement check uses these digests, the attachment position, and its media
+  type and filename. It reports oversized messages as unavailable for this
+  check. The manifest excludes storyline/internal case IDs,
   exercise verdict or classification labels, local filesystem artifact paths,
   expanded delivery recipients, or SMTP transport-route internals.
 - `artifacts/email/<artifact-id>.eml` — RFC 5322 message artifacts for selected

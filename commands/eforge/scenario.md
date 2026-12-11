@@ -55,7 +55,7 @@ decisions must remain explicit.
 
 ## Load only what the task needs
 
-Never load every scenario reference by default. Read these direct references conditionally:
+Load scenario references only as needed.
 
 - `/eforge:references:scenario-core` — before creating, revising, or repairing authored YAML.
 - `/eforge:references:scenario-pack-consumption` — for the context checkpoint or pack consumption.
@@ -78,6 +78,7 @@ Never load every scenario reference by default. Read these direct references con
 - `/eforge:references:scenario-email` — only for email topology, messages, reads, or corpora.
 - `/eforge:references:scenario-http` — only for HTTP, proxy, uploads, downloads, or multipart.
 - `/eforge:references:scenario-smb` — only for Windows/Linux storage topology or `smb_activity`.
+- `/eforge:references:workflow-authoring` — for workflow templates, assignments, and milestones.
 - `/eforge:references:scenario-payloads` — only for spillage, adversarial, or encoded content.
 - `/eforge:references:scenario-briefing` — only when creating or updating `ENVIRONMENT.md`.
 

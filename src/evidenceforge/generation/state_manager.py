@@ -28164,6 +28164,29 @@ class StateManager:
                 and state.path.casefold() == candidate.path.casefold()
             )
 
+    def smb_current_file(self, seed: CompiledStorageFile) -> CompiledStorageFile | None:
+        """Resolve the committed occupant of a known share path for an SMB action."""
+        key = (seed.share.casefold(), seed.path.casefold())
+        with self._lock:
+            if key in self._smb_file_mutation_owner_by_path:
+                return None
+            file_id = self._smb_file_by_share_path.get(key, seed.file_id)
+            state = self._smb_file_state_for_observation(file_id)
+            if state is None:
+                return seed if file_id == seed.file_id else None
+            if state.deleted or (state.share.casefold(), state.path.casefold()) != key:
+                return None
+            return CompiledStorageFile(
+                file_id=state.file_id,
+                share=state.share,
+                path=state.path,
+                version=state.version,
+                size_bytes=state.size_bytes,
+                mime_type=state.mime_type,
+                tags=state.tags,
+                seed_ref=seed.seed_ref if state.file_id == seed.file_id else None,
+            )
+
     def smb_file_size(self, file: CompiledStorageFile) -> int:
         """Return the current size for a compiled catalog entry without touching it."""
 

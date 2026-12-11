@@ -964,6 +964,7 @@ GENERATION_ENGINE_CHECKPOINT_FIELDS = _fields(
         "_baseline_rdp_last_session",
         "_baseline_locked_intervals",
         "_baseline_startup_next_age_seconds",
+        "_workflow_state",
         "_created_account_effect_times",
         "_created_account_sids",
         "_dhcp_lease_state",

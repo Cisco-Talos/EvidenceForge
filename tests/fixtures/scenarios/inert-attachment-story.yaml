@@ -1,0 +1,174 @@
+scenario_version: '2.0'
+name: inert-attachment-story
+description: A simulated recipient opens a plain training attachment and reports it
+  internally.
+generation_seed: 42
+environment:
+  description: Small internal office
+  domain: example.test
+  users:
+  - username: alice
+    full_name: Alice Morgan
+    email: alice@example.test
+    persona: desk_coordinator
+    primary_system: WS-ALICE
+    groups:
+    - operations
+  - username: bob
+    full_name: Bob Palmer
+    email: bob@example.test
+    persona: early_reviewer
+    primary_system: WS-BOB
+    groups:
+    - reviewers
+  - username: helpdesk
+    full_name: Exercise Help Desk
+    email: helpdesk@example.test
+    enabled: false
+  systems:
+  - hostname: WS-ALICE
+    ip: 10.18.0.10
+    os: Windows 11
+    type: workstation
+  - hostname: WS-BOB
+    ip: 10.18.0.11
+    os: Windows 11
+    type: workstation
+  - hostname: MAIL-01
+    ip: 10.18.0.15
+    os: Windows Server 2022
+    type: server
+    roles:
+    - mail_server
+    services:
+    - smtp
+    - imaps
+  email:
+    accepted_domains:
+    - example.test
+    mail_servers:
+    - name: office
+      hostname: mail.example.test
+      system: MAIL-01
+      platform: exchange
+    default_mailbox_servers:
+    - office
+    artifacts:
+      mode: all
+    background_messages_per_user_per_day: 0
+  network:
+    segments:
+    - name: office
+      cidr: 10.18.0.0/24
+      exposure: internal
+      systems:
+      - WS-ALICE
+      - WS-BOB
+      - MAIL-01
+    sensors:
+    - type: network
+      name: core-zeek
+      monitoring_segments:
+      - office
+      direction: bidirectional
+      placement: span
+      log_formats:
+      - zeek
+  deployment_overrides:
+  - system: WS-ALICE
+    applications:
+    - excel
+    - outlook
+    user_applications:
+    - user: alice
+      applications:
+      - excel
+      - outlook
+  - system: WS-BOB
+    applications:
+    - excel
+    - outlook
+    user_applications:
+    - user: bob
+      applications:
+      - excel
+      - outlook
+time_window:
+  start: '2026-11-02T16:00:00Z'
+  duration: 20h
+  warmup: 1h
+baseline_activity:
+  description: Ordinary office work
+  intensity: low
+  variation: medium
+  suspicious_noise: low
+  workflows:
+    profile: none
+output:
+  logs:
+  - format: ecar
+  - format: zeek
+  destination: ./output
+storyline:
+- id: afternoon-coordinator-login
+  time: '2026-11-02T16:02:00Z'
+  actor: alice
+  system: WS-ALICE
+  activity: Start the afternoon coordination session
+  events:
+  - type: logon
+    logon_type: 2
+- id: morning-review-login
+  time: '2026-11-03T08:50:00Z'
+  actor: bob
+  system: WS-BOB
+  activity: Open the workstation session for the morning review
+  events:
+  - type: logon
+    logon_type: 2
+- id: report_attachment
+  after_workflow:
+    assignment: attachment_exercise
+    milestone: open
+    delay: 75m
+  participant: recipient
+  activity: The recipient reports the opened attachment to the exercise help desk.
+  events:
+  - type: email_message
+    to:
+    - helpdesk@example.test
+    subject: Training attachment report
+    body: I opened the training attachment and am reporting it for review.
+personas:
+- name: desk_coordinator
+  description: Weekday coordination
+  work_hours: 9am-5pm
+  work_timezone: UTC
+  typical_activities:
+  - office
+- name: early_reviewer
+  description: Early office review
+  work_hours: 7am-3pm
+  work_timezone: UTC
+  typical_activities:
+  - office
+story_workflows:
+  attachment_exercise:
+    template: builtin:inert_attachment_open
+    authors:
+      users:
+      - alice
+    recipients:
+      users:
+      - bob
+    attachment_fixture: builtin:inert_training_csv
+    filename: training_attachment.csv
+    subject: Training attachment
+    response_delay_seconds:
+    - 6900
+    - 6900
+    required:
+      start_at: '2026-11-02T16:12:00Z'
+      start_by: '2026-11-02T16:44:00Z'
+      milestones:
+        open: '2026-11-03T10:00:00Z'

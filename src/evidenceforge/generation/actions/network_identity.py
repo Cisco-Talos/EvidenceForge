@@ -1542,6 +1542,14 @@ class _CanonicalIdentityEncoder:
                     semantic_fields = tuple(
                         name for name in semantic_fields if name != optional_name
                     )
+        if type(value) is _contexts.EmailContext:
+            field_name = "local_attachment_version"
+            version = _identity_dataclass_field_value(
+                self._types, value, value_mro, field_name, None, (*path, field_name)
+            )
+            if type(version) is str and not version:
+                # Existing mail requests have no workflow-owned attachment version.
+                semantic_fields = tuple(name for name in semantic_fields if name != field_name)
         if type(value) is _contexts.ProcessContext:
             outcome = _identity_dataclass_field_value(
                 self._types, value, value_mro, "exit_outcome", None, (*path, "exit_outcome")

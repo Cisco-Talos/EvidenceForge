@@ -113,7 +113,7 @@ fields:
   - name: content_version
     type: integer
     required: false
-    description: Canonical file content version when available
+    description: Canonical nonnegative file content version when available
     constraints:
       min_value: 0
   - name: src_ip

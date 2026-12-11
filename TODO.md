@@ -1138,6 +1138,9 @@ further per-loop or per-PR details in worklogs or PR descriptions.
 
 ### Short-Term
 
+- [ ] Qualify the experimental Windows baseline workflows before enabling
+  stock profiles in new drafts. See the
+  [workflow pilot worklog](docs/worklog/2026-12-10-baseline-workflow-pilot.md).
 - [ ] Configurable work-week schedules and per-persona day-of-week overrides.
 - [x] Storyline cadence field: `human`, `automated`, or periodic interval with
   jitter.

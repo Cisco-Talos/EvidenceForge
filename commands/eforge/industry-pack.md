@@ -131,6 +131,8 @@ addresses where appropriate. A pack is untrusted inert YAML: add no hooks or arb
 
 ## Validate continuously
 
+For workflow templates and profiles, read `/eforge:references:workflow-authoring`.
+
 After each coherent edit:
 
 ```bash

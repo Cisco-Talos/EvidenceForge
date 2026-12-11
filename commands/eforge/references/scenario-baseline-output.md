@@ -35,6 +35,9 @@ the independent census remains in `GROUND_TRUTH.json` without a complete-coverag
 low|medium|high|ludicrous` (default high), optional `traffic_rates`, `traffic_affinities` (default
 `[]`), and `traffic_suppression` (default `[]`).
 
+Optional `workflows` selects a baseline profile and can define templates, assignments, and
+interruptions. See `/eforge:references:workflow-authoring` for the schema and milestone rules.
+
 `traffic_rates` keys are configured traffic families. Each value is a positive integer, positive
 `[lo, hi]` integer range, or `low|medium|high`. Prefer ordinary intensity controls unless the
 exercise needs an exact family override.

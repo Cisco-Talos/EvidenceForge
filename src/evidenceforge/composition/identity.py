@@ -9,9 +9,11 @@ import hashlib
 import json
 from typing import Any
 
+from evidenceforge.models.workflows import WORKFLOW_CONFIG_PATH
+
 from .models import CompiledScenario
 
-_NON_SEMANTIC_PACKAGED_DEFAULTS = frozenset({"generation_behavior.yaml"})
+_NON_SEMANTIC_PACKAGED_DEFAULTS = frozenset({"generation_behavior.yaml", WORKFLOW_CONFIG_PATH})
 
 
 def is_semantic_packaged_default(relative_path: str) -> bool:

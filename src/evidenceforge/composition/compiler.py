@@ -19,6 +19,7 @@ from evidenceforge.config.context import ConfigurationContextError, SelectedCont
 from evidenceforge.config.overlay import overlay_project_root_scope
 from evidenceforge.models.exceptions import PackError, SchemaValidationError
 from evidenceforge.models.scenario import Scenario
+from evidenceforge.models.workflows import WORKFLOW_CONFIG_PATH, WorkflowConfig
 from evidenceforge.schema import identify_document
 from evidenceforge.schema import scenario_payload as authored_payload
 from evidenceforge.utils import LoadedSourceGraph, load_scenario_source_graph
@@ -40,7 +41,7 @@ from .models import (
     ScenarioV2Document,
     SelectedPack,
 )
-from .packs import LoadedPack, PackRepository
+from .packs import LoadedPack, PackRepository, pack_namespace
 from .semantic_validation import (
     packaged_builtin_application_ids,
     packaged_builtin_dns_domains,
@@ -50,6 +51,7 @@ from .semantic_validation import (
     packaged_builtin_storage_preset_ids,
     validate_selected_pack_semantics,
 )
+from .workflows import compile_workflows, workflow_overlay
 
 CONFIG_FAMILY_REGISTRY: dict[str, str] = {
     "persona_catalog": "pack-safe",
@@ -707,6 +709,7 @@ def compile_scenario_graph(
     organization_model_origins: dict[str, str] = {}
     merge_decisions: list[dict[str, str]] = []
     authored_kind: str
+    organization: LoadedPack | None = None
     if contract.schema_version in {"2.0", "3.0"}:
         try:
             composition = CompositionSpec.model_validate(raw.get("composition") or {})
@@ -741,7 +744,6 @@ def compile_scenario_graph(
         for pack in selected:
             catalog_field_origins.update(pack.catalog_field_origins)
         lower: dict[str, Any] = {}
-        organization: LoadedPack | None = None
         if organization_index is not None:
             organization = selected[organization_index]
             organization_model_origins = dict(organization.organization_model_origins)
@@ -776,7 +778,8 @@ def compile_scenario_graph(
                 graph,
                 input_kind="scenario-1.0",
             )
-        scenario_data = authored_payload(raw, contract)
+        authored = authored_payload(raw, contract)
+        scenario_data = copy.deepcopy(authored)
         scenario_data["version"] = "1.0"
         authored_kind = "scenario-1.0"
 
@@ -831,8 +834,42 @@ def compile_scenario_graph(
             }
             for decision in _project_pack_adapter_merge_decisions(catalogs, layer.files)
         )
+    industry_workflows: list[tuple[str, str, WorkflowConfig]] = []
+    workflow_layers: list[tuple[str, str, WorkflowConfig]] = []
+    try:
+        for pack in selected:
+            owner = pack_namespace(pack.manifest.publisher, pack.manifest.name)
+            if pack.workflow_catalog is not None:
+                target = workflow_layers if pack is organization else industry_workflows
+                target.append((owner, pack.selected().location, pack.workflow_catalog))
+            if pack is organization and (values := pack.baseline_activity.get("workflows")):
+                workflow_layers.append(
+                    (owner, pack.selected().location, WorkflowConfig.model_validate(values))
+                )
+        for origin, files in [
+            ("project-overlay", project_overlays),
+            *((layer.name, layer.files) for layer in layers),
+        ]:
+            if (overlay := workflow_overlay(files.get(WORKFLOW_CONFIG_PATH))) is not None:
+                workflow_layers.append(("", origin, overlay))
+        authored_baseline = authored.get("baseline_activity") or {}
+        if "workflows" in authored_baseline:
+            workflow_layers.append(
+                ("", "scenario", WorkflowConfig.model_validate(authored_baseline["workflows"]))
+            )
+        workflow_plan = compile_workflows(
+            industries=industry_workflows, layers=workflow_layers, stories=scenario.story_workflows
+        )
+    except (ValidationError, PackError) as exc:
+        raise _ScenarioSchemaValidationError(
+            f"invalid workflow configuration: {exc}",
+            graph,
+            input_kind=authored_kind,
+            path_prefix="baseline_activity.workflows",
+        ) from exc
     effective_config = EffectiveConfig(
         project_root=".",
+        workflow_plan=workflow_plan,
         packaged_defaults=_load_packaged_defaults(),
         catalogs=catalogs,
         project_overlays=project_overlays,

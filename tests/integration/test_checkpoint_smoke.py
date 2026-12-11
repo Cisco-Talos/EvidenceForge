@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import shlex
@@ -9,7 +10,9 @@ import subprocess
 import sys
 import time
 import xml.etree.ElementTree as ET
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
+from email import policy
+from email.parser import BytesParser
 from pathlib import Path
 
 import pytest
@@ -1229,3 +1232,379 @@ def test_macos_active_persistence_group_checkpoint(tmp_path: Path, scenarios_dir
         persistence=True,
         persistence_group=True,
     )
+
+
+@pytest.mark.parametrize("phase", ["during_edit", "after_save"])
+def test_windows_workflow_resumes_exactly_during_edit_and_before_attachment(
+    tmp_path: Path, scenarios_dir: Path, phase: str
+) -> None:
+    data = yaml.safe_load((scenarios_dir / "windows-workflow.yaml").read_text(encoding="utf-8"))
+    scenario = tmp_path / "workflow.yaml"
+    environment = _cli_environment()
+    if phase == "after_save":
+        workflows = data["baseline_activity"]["workflows"]
+        required = workflows["assignments"]["shift_handover"]["required"]
+        required["start_at"] = "2024-01-15T10:42:00Z"
+        required["start_by"] = "2024-01-15T10:43:00Z"
+        discovery = tmp_path / "uninterrupted"
+        scenario.write_text(yaml.safe_dump(data), encoding="utf-8")
+        _run_cli("generate", str(scenario), "--output", str(discovery), environment=environment)
+        truth = json.loads((discovery / "GROUND_TRUTH.json").read_text(encoding="utf-8"))
+        edited = datetime.fromisoformat(
+            truth["workflow_lifecycle"]["required"]["shift_handover"]["milestones"]["edit"]
+        )
+        data["baseline_activity"]["workflows"]["interruptions"].append(
+            {
+                "user": "alice",
+                "start": (edited + timedelta(microseconds=2)).isoformat(),
+                "end": "2024-01-15T11:10:00Z",
+            }
+        )
+    scenario.write_text(yaml.safe_dump(data), encoding="utf-8")
+    output = tmp_path / "recovered"
+    expected = tmp_path / "ordinary"
+    _run_cli(
+        "generate",
+        str(scenario),
+        "--output",
+        str(expected),
+        "--checkpoint-hours",
+        "1",
+        environment=environment,
+    )
+    _suspend_at_checkpoint(scenario, output, after_hour=3, environment=environment)
+    _run_cli(
+        "generate",
+        "--output",
+        str(output),
+        "--resume",
+        "--resume-policy",
+        "exact",
+        environment=environment,
+    )
+    truth = json.loads((output / "GROUND_TRUTH.json").read_text(encoding="utf-8"))
+    row = truth["workflow_lifecycle"]["required"]["shift_handover"]
+    assert row["status"] == "completed" and row["pauses"] >= 1
+    if phase == "after_save":
+        assert row["milestones"]["edit"] < "2024-01-15T11:00:00Z" < row["milestones"]["send"]
+    assert deterministic_bundle_files(expected) == deterministic_bundle_files(output)
+
+
+@pytest.mark.slow
+def test_shared_folder_workflow_resumes_once_between_publish_and_pickup(
+    tmp_path: Path, scenarios_dir: Path
+) -> None:
+    scenario = scenarios_dir / "shared-folder-workflow.yaml"
+    environment = _cli_environment()
+    expected = tmp_path / "ordinary"
+    recovered = tmp_path / "recovered"
+    _run_cli(
+        "generate",
+        str(scenario),
+        "--output",
+        str(expected),
+        "--checkpoint-hours",
+        "1",
+        environment=environment,
+    )
+    _suspend_at_checkpoint(scenario, recovered, after_hour=2, environment=environment)
+    _run_cli(
+        "generate",
+        "--output",
+        str(recovered),
+        "--resume",
+        "--resume-policy",
+        "exact",
+        environment=environment,
+    )
+    truth = json.loads((recovered / "GROUND_TRUTH.json").read_text(encoding="utf-8"))
+    lifecycle = truth["workflow_lifecycle"]
+    row = lifecycle["required"]["shift_handover"]
+    assert row["shared_publication"] == row["shared_pickup"]
+    assert lifecycle["counts"]["shift_handover"]["completed"] == 1
+    assert deterministic_bundle_files(expected) == deterministic_bundle_files(recovered)
+
+
+@pytest.mark.slow
+def test_document_handoff_resumes_while_recipient_is_off_shift(
+    tmp_path: Path, scenarios_dir: Path
+) -> None:
+    scenario = scenarios_dir / "document-handoff-workflow.yaml"
+    environment = _cli_environment()
+    expected = tmp_path / "ordinary"
+    output = tmp_path / "recovered"
+    _run_cli(
+        "generate",
+        str(scenario),
+        "--output",
+        str(expected),
+        "--checkpoint-hours",
+        "1",
+        environment=environment,
+    )
+    _suspend_at_checkpoint(scenario, output, after_hour=2, environment=environment)
+    _run_cli(
+        "generate",
+        "--output",
+        str(output),
+        "--resume",
+        "--resume-policy",
+        "exact",
+        environment=environment,
+    )
+    truth = json.loads((output / "GROUND_TRUTH.json").read_text(encoding="utf-8"))
+    row = truth["workflow_lifecycle"]["required"]["coverage_review"]
+    assert row["status"] == "completed" and row["original_message_id"] != row["message_id"]
+    assert deterministic_bundle_files(expected) == deterministic_bundle_files(output)
+
+
+@pytest.mark.slow
+def test_inert_attachment_follow_on_fires_once_before_and_after_recovery(
+    tmp_path: Path, scenarios_dir: Path
+) -> None:
+    scenario = scenarios_dir / "inert-attachment-story.yaml"
+    environment = _cli_environment()
+    expected = tmp_path / "ordinary"
+    _run_cli(
+        "generate",
+        str(scenario),
+        "--output",
+        str(expected),
+        "--checkpoint-hours",
+        "1",
+        environment=environment,
+    )
+
+    def verify(bundle: Path) -> tuple[datetime, datetime]:
+        truth = json.loads((bundle / "GROUND_TRUTH.json").read_text(encoding="utf-8"))
+        lifecycle = truth["workflow_lifecycle"]
+        occurrence = lifecycle["required"]["attachment_exercise"]
+        report = lifecycle["follow_ons"]["report_attachment"]
+        assert occurrence["status"] == "completed" and report["status"] == "fired"
+        sent, received, opened = (
+            datetime.fromisoformat(occurrence["milestones"][step])
+            for step in ("send", "receive", "open")
+        )
+        fired = datetime.fromisoformat(report["fired_at"])
+        assert sent < datetime(2026, 11, 2, 17, tzinfo=UTC)
+        assert datetime(2026, 11, 3, 8, 55, tzinfo=UTC) <= received < opened
+        assert report["trigger_at"] == occurrence["milestones"]["open"]
+        assert datetime.fromisoformat(report["due_at"]) == opened + timedelta(minutes=75)
+        assert fired >= opened + timedelta(minutes=75)
+        assert report["actor"] == occurrence["username"] == "bob"
+        assert report["system"] == occurrence["hostname"] == "WS-BOB"
+        assert report["artifact_version"] == occurrence["artifact_version"]
+        assert report["source_message_id"] == occurrence["original_message_id"]
+        assert report["attachment_sha256"] == occurrence["original_attachment_sha256"]
+
+        manifest = json.loads((bundle / "ARTIFACTS_MANIFEST.json").read_text(encoding="utf-8"))
+        messages = manifest["email"]["messages"]
+        assert len(messages) == 2
+        assert {row["message_id"] for row in messages} == {
+            report["source_message_id"],
+            report["message_id"],
+        }
+        original = next(row for row in messages if row["message_id"] == report["source_message_id"])
+        attachment_path = bundle / "artifacts" / "email" / original["eml_path"]
+        attachment_mail = BytesParser(policy=policy.default).parsebytes(
+            attachment_path.read_bytes()
+        )
+        (attachment,) = attachment_mail.iter_attachments()
+        payload = attachment.get_payload(decode=True)
+        assert attachment.get_content_type() == "text/csv" and isinstance(payload, bytes)
+        assert b"Plain CSV training fixture" in payload
+        assert hashlib.sha256(payload).hexdigest() == report["attachment_sha256"]
+        message = next(row for row in messages if row["message_id"] == report["message_id"])
+        assert message["sender"] == "bob@example.test"
+        eml = bundle / "artifacts" / "email" / message["eml_path"]
+        mail = BytesParser(policy=policy.default).parsebytes(eml.read_bytes())
+        assert mail["To"].addresses[0].addr_spec == "helpdesk@example.test"
+        assert mail["Date"].datetime >= fired.replace(microsecond=0)
+        endpoint = [
+            record
+            for source in (bundle / "data").rglob("ecar.json")
+            if source.parent.name.startswith("WS-BOB")
+            for line in source.read_text(encoding="utf-8").splitlines()
+            if "training_attachment.csv" in line
+            and (record := json.loads(line))["properties"].get("file_path")
+            == occurrence["file_path"]
+        ]
+        assert [record["action"] for record in endpoint] == ["CREATE", "READ"]
+        assert endpoint[0]["objectID"] == endpoint[1]["objectID"]
+        assert "excel" in endpoint[1]["properties"]["image_path"].lower()
+        return opened, fired
+
+    opened, fired = verify(expected)
+    start = datetime(2026, 11, 2, 16, tzinfo=UTC)
+    before = (opened - start) // timedelta(hours=1) + 1
+    after = (fired - start) // timedelta(hours=1) + 1
+    assert opened < start + timedelta(hours=before) < fired
+    assert fired < start + timedelta(hours=after) < start + timedelta(hours=20)
+
+    for label, hour in (("before-report", before), ("after-report", after)):
+        output = tmp_path / label / "bundle"
+        output.parent.mkdir()
+        _suspend_at_checkpoint(scenario, output, after_hour=hour, environment=environment)
+        _run_cli(
+            "generate",
+            "--output",
+            str(output),
+            "--resume",
+            "--resume-policy",
+            "exact",
+            environment=environment,
+        )
+        assert verify(output) == (opened, fired)
+        assert deterministic_bundle_files(expected) == deterministic_bundle_files(output)
+
+    score = json.loads(_run_cli("eval", str(expected), "--format", "json", environment=environment))
+    assert score["acceptance_passed"]
+    assert score["supplementary"]["workflow_completion"]["failed_follow_ons"] == 0
+    assert score["supplementary"]["ground_truth_agreement"]["incorrect"] == 0
+
+
+@pytest.mark.slow
+def test_plain_mail_conversation_recovers_between_replies(
+    tmp_path: Path, scenarios_dir: Path
+) -> None:
+    scenario = scenarios_dir / "plain-mail-workflow.yaml"
+    environment = _cli_environment()
+    expected = tmp_path / "ordinary"
+    recovered = tmp_path / "recovered"
+    _run_cli(
+        "generate",
+        str(scenario),
+        "--output",
+        str(expected),
+        "--checkpoint-hours",
+        "1",
+        environment=environment,
+    )
+    _suspend_at_checkpoint(scenario, recovered, after_hour=17, environment=environment)
+    _run_cli(
+        "generate",
+        "--output",
+        str(recovered),
+        "--resume",
+        "--resume-policy",
+        "exact",
+        environment=environment,
+    )
+    truth = json.loads((recovered / "GROUND_TRUTH.json").read_text(encoding="utf-8"))
+    row = truth["workflow_lifecycle"]["required"]["schedule_confirmation"]
+    assert row["status"] == "completed"
+    assert len(set(row["mail_thread"])) == 4
+    assert deterministic_bundle_files(expected) == deterministic_bundle_files(recovered)
+
+
+@pytest.mark.slow
+def test_workspace_workflow_recovers_during_interrupted_edit(
+    tmp_path: Path, scenarios_dir: Path
+) -> None:
+    scenario = scenarios_dir / "workspace-workflow.yaml"
+    environment = _cli_environment()
+    expected = tmp_path / "ordinary"
+    recovered = tmp_path / "recovered"
+    _run_cli(
+        "generate",
+        str(scenario),
+        "--output",
+        str(expected),
+        "--checkpoint-hours",
+        "1",
+        environment=environment,
+    )
+    _suspend_at_checkpoint(scenario, recovered, after_hour=1, environment=environment)
+    _run_cli(
+        "generate",
+        "--output",
+        str(recovered),
+        "--resume",
+        "--resume-policy",
+        "exact",
+        environment=environment,
+    )
+    truth = json.loads((recovered / "GROUND_TRUTH.json").read_text(encoding="utf-8"))
+    row = truth["workflow_lifecycle"]["required"]["inventory_build"]
+    assert row["status"] == "completed" and row["pauses"] >= 1
+    assert deterministic_bundle_files(expected) == deterministic_bundle_files(recovered)
+
+
+@pytest.mark.slow
+def test_routine_download_recovers_before_opening_the_same_file(
+    tmp_path: Path, scenarios_dir: Path
+) -> None:
+    raw = yaml.safe_load((scenarios_dir / "stock-role-workflows.yaml").read_text())
+    raw["time_window"]["duration"] = "2h"
+    environment = raw["environment"]
+    environment["users"] = [row for row in environment["users"] if row["username"] == "imani"]
+    environment["systems"] = [
+        row for row in environment["systems"] if row["hostname"] in {"WS-IMANI", "PORTAL"}
+    ]
+    environment["deployment_overrides"] = [
+        row for row in environment["deployment_overrides"] if row["system"] == "WS-IMANI"
+    ]
+    environment["network"]["segments"][0]["systems"] = ["WS-IMANI", "PORTAL"]
+    environment.pop("storage")
+    environment.pop("email")
+    raw["storyline"] = [row for row in raw["storyline"] if row["actor"] == "imani"]
+    assignments = raw["baseline_activity"]["workflows"]["profiles"]["catalog_qualification"][
+        "assignments"
+    ]
+    download = assignments["business_report"]
+    download["template"] = "patient_document_review"
+    download["required"] = {
+        "start_at": "2026-11-02T10:58:00Z",
+        "start_by": "2026-11-02T10:58:40Z",
+        "milestones": {"inspect": "2026-11-02T11:30:00Z"},
+    }
+    raw["baseline_activity"]["workflows"] = {
+        "definitions": {
+            "patient_document_review": {
+                "start": "download",
+                "steps": {
+                    "download": {
+                        "type": "routine_activity",
+                        "action": "download",
+                        "effort_seconds": [8, 8],
+                        "on_completed": "inspect",
+                    },
+                    "inspect": {
+                        "type": "routine_activity",
+                        "action": "open_file",
+                        "effort_seconds": [180, 180],
+                    },
+                },
+            },
+        },
+        "assignments": {"business_report": download},
+    }
+    scenario = tmp_path / "scenario.yaml"
+    scenario.write_text(yaml.safe_dump(raw), encoding="utf-8")
+    cli_environment = _cli_environment()
+    uninterrupted, recovered = tmp_path / "ordinary", tmp_path / "recovered"
+    _run_cli(
+        "generate",
+        str(scenario),
+        "--output",
+        str(uninterrupted),
+        "--checkpoint-hours",
+        "1",
+        environment=cli_environment,
+    )
+    _suspend_at_checkpoint(scenario, recovered, after_hour=1, environment=cli_environment)
+    _run_cli(
+        "generate",
+        "--output",
+        str(recovered),
+        "--resume",
+        "--resume-policy",
+        "exact",
+        environment=cli_environment,
+    )
+    truth = json.loads((recovered / "GROUND_TRUTH.json").read_text())
+    result = truth["workflow_lifecycle"]["required"]["business_report"]
+    assert result["status"] == "completed"
+    assert result["milestones"]["download"] < "2026-11-02T11:00"
+    assert result["milestones"]["inspect"] > "2026-11-02T11:00"
+    assert deterministic_bundle_files(uninterrupted) == deterministic_bundle_files(recovered)

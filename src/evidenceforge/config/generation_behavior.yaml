@@ -1,7 +1,7 @@
 schema_version: '1.0'
-current_revision: 653
+current_revision: 669
 history_start_revision: 1
-behavior_surface_sha256: a05bc0f19b98ef1fcf4d3ac8acd0e5b7836087cf0d09840801fc1810bb92cbe2
+behavior_surface_sha256: 493999c8267277c05f11a3910dd2deb8fc5a2c53998e2026768eed32c523ef61
 changes:
 - revision: 1
   id: initial-generation-behavior-contract
@@ -7476,3 +7476,194 @@ changes:
   - zeek_conn
   summary: Order weighted failed-logon process, transport, and validation profiles by weight
     and name so freezing the same configuration preserves its seeded selections.
+- revision: 654
+  id: opt-in-windows-workflow-pilot
+  impact: localized
+  domains:
+  - baseline-workflows
+  - process-file-mail-correlation
+  formats:
+  - ecar
+  - windows_event_sysmon
+  - zeek_smtp
+  - zeek_files
+  summary: Add opt-in Windows document and mail workflows with interruptible user
+    effort and exact saved attachment versions.
+- revision: 655
+  id: shared-email-attachment-digests
+  impact: localized
+  domains:
+  - email-artifacts
+  formats:
+  - email_artifacts
+  summary: Publish shared attachment digests for materialized email with known literal
+    payloads so source agreement can check the MIME artifact independent of its origin.
+- revision: 656
+  id: qualify-workflow-scheduling-and-evidence
+  impact: localized
+  domains:
+  - baseline-workflows
+  - email-artifacts
+  - source-evidence
+  formats:
+  - ecar
+  - zeek_smtp
+  - email_artifacts
+  summary: Admit workflow mail using canonical transport timing, record shared source
+    expectations for tracked local file versions, and model configurable office documents.
+- revision: 657
+  id: interleaved-required-workflow-scheduling
+  impact: localized
+  domains:
+  - baseline-workflows
+  - workflow-lifecycle
+  formats:
+  - ecar
+  - email_artifacts
+  - zeek_smtp
+  summary: Budget required foreground work jointly, prioritize due work across
+    interleaved occurrences, and retain aggregate workflow deferral and abandonment
+    reasons across phases and checkpoints.
+- revision: 658
+  id: cross-platform-document-handoff
+  impact: localized
+  domains:
+  - baseline-workflows
+  - email-artifacts
+  - source-evidence
+  formats:
+  - ecar
+  - email_artifacts
+  - zeek_smtp
+  summary: Transfer an exact delivered attachment between Windows and macOS workflow
+    participants, honor the recipient's working time, and tie replies to the original message.
+- revision: 659
+  id: inert-attachment-storyline-follow-ons
+  impact: localized
+  domains:
+  - baseline-workflows
+  - email-artifacts
+  - storyline
+  - source-evidence
+  formats:
+  - ecar
+  - email_artifacts
+  - zeek_smtp
+  summary: Reuse attachment handoffs for inert story fixtures and persist required
+    storyline follow-ons anchored to exact recipient opens.
+- revision: 660
+  id: conditional-workflow-follow-ons
+  impact: localized
+  domains:
+  - baseline-workflows
+  - storyline
+  - source-evidence
+  formats:
+  - ecar
+  - email_artifacts
+  summary: Allow an absent open to skip a conditional report while verifying the
+    report whenever its trigger occurs.
+- revision: 661
+  id: shared-folder-workflow-handoff
+  impact: localized
+  domains:
+  - baseline-workflows
+  - smb-file-activity
+  - source-evidence
+  formats:
+  - ecar
+  - windows_event_security
+  - zeek_smb_files
+  summary: Schedule an opt-in SMB publish and pickup with a checkpointed revision
+    and the existing share action and evidence contracts.
+- revision: 662
+  id: shared-file-evidence-window-validation
+  impact: none
+  domains:
+  - baseline-workflows
+  - source-evidence
+  formats: []
+  summary: Validate server eCAR collection during publication and pickup for a
+    required exact shared-file revision.
+- revision: 663
+  id: stock-plain-mail-conversations
+  impact: localized
+  domains:
+  - baseline-workflows
+  - email-delivery
+  formats:
+  - ecar
+  - zeek
+  summary: Add selectable plain replies and bounded conversations with exact working-time
+    handoffs, canonical mailbox access, and durable message relationships.
+- revision: 664
+  id: stock-local-workspace-workflows
+  impact: localized
+  domains:
+  - baseline-workflows
+  - endpoint-process-lifecycle
+  formats:
+  - ecar
+  summary: Add bounded local workspace loops with checkpointed effort, source revisions,
+    qualified tools, and ordered existing process lifecycles.
+- revision: 665
+  id: stock-routine-role-workflows
+  impact: localized
+  domains:
+  - baseline-workflows
+  - smb-activity
+  - ordinary-web-activity
+  formats:
+  - ecar
+  - web_access
+  - zeek
+  summary: Add selectable role workflows built on existing scheduling, endpoint,
+    shared file, web, and remote session owners.
+- revision: 666
+  id: cross-platform-workflow-bindings
+  impact: localized
+  domains:
+  - baseline-workflows
+  - email-delivery
+  - smb-activity
+  - endpoint-process-lifecycle
+  formats:
+  - ecar
+  - macos_endpoint_security
+  - zeek
+  summary: Bind stock workflows to qualified native workstation applications and
+    SMB presentations across Windows, Linux, and macOS.
+- revision: 667
+  id: required-workflow-http-coverage
+  impact: none
+  domains:
+  - baseline-workflows
+  - source-evidence
+  formats: []
+  summary: Validate HTTP evidence coverage on the bound server and network path
+    for required form submission and service health milestones.
+- revision: 668
+  id: preserve-non-workflow-mail-request-identities
+  impact: localized
+  domains:
+  - network-intent-identity
+  - email-delivery
+  formats:
+  - ecar
+  - email_artifacts
+  - zeek
+  summary: Preserve established mail request identities when no workflow-owned
+    attachment version is present.
+- revision: 669
+  id: workflow-timing-runtime-sampling
+  impact: localized
+  domains:
+  - baseline-workflows
+  - activity-timing
+  formats:
+  - ecar
+  - email_artifacts
+  - web_access
+  - zeek
+  summary: Sample workflow starts, effort, handoffs, and action durations through
+    the shared deterministic timing runtime while retaining seeded schedules.

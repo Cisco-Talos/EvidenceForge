@@ -129,6 +129,22 @@ Each unused catalog remains present with an empty predictable root, such as
 `application_catalog: {}`. This lets authors and tools predict every available filename and root
 key across all packs.
 
+Industry and organization packs can add an optional
+`catalogs/workflow_catalog.yaml` with a `workflow_catalog` root during the
+[workflow experiment](scenario-reference.md#experimental-baseline-workflows).
+Industry catalogs can export templates and profiles. Organization catalogs can
+also define concrete assignments. Organization baseline fragments and scenarios
+can add or override assignments in `baseline_activity.workflows`. The project
+overlay and named configuration overlays support the same authoring shape in
+`activity/workflow_catalog.yaml`.
+
+Pack-local template and profile IDs can be referenced as
+`<publisher>/<pack-name>:<id>`. A shared installed template uses a `builtin:`
+ID. Distinct profile choices across selected industries require one explicit
+choice in the organization, project, named overlay, or scenario. That choice
+can be `none`. The resolved scenario captures selected definitions and assignments
+for reproducibility.
+
 A pack manifest identifies its public contract and compatibility:
 
 ```yaml

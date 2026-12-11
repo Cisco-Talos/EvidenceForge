@@ -5158,6 +5158,10 @@ export interface components {
             ground_truth_coverage?: {
                 [key: string]: unknown;
             } | null;
+            /** Workflow Completion */
+            workflow_completion?: {
+                [key: string]: unknown;
+            } | null;
         };
         /**
          * ScorecardPillar

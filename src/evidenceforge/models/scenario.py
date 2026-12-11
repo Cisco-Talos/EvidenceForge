@@ -36,7 +36,7 @@ import ipaddress
 import math
 import re
 from collections.abc import Mapping
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import Annotated, Any, Literal
 
 import pytz
@@ -55,6 +55,13 @@ from evidenceforge.config.work_schedule import WEEKDAYS, PersonaScheduleFields
 from evidenceforge.models.http import HttpMultipartEntitySpec
 from evidenceforge.models.ids import IdsAlertAttachmentSpec
 from evidenceforge.models.routing import LinkTap, RoutingTopology
+from evidenceforge.models.workflows import (
+    StoryWorkflowAssignment,
+    WorkflowConfig,
+    WorkflowId,
+    WorkflowModel,
+    WorkflowRef,
+)
 from evidenceforge.naming import SCENARIO_NAME_PATTERN
 from evidenceforge.source_families import (
     FORMAT_FAMILIES,
@@ -847,6 +854,8 @@ class BaselineActivity(BaseModel):
         default_factory=list,
         description="Scoped down-ranking or removal of default baseline traffic.",
     )
+
+    workflows: WorkflowConfig | None = Field(default=None, exclude_if=lambda value: value is None)
 
     @field_validator("traffic_rates")
     @classmethod
@@ -2432,6 +2441,60 @@ class StorylineEvent(BaseModel):
     activity: str
     event_spacing: EventSpacingConfig | None = None
     events: list[EventSpec]
+
+
+class WorkflowMilestoneAnchor(WorkflowModel):
+    """Reference a committed milestone in a single authored workflow occurrence."""
+
+    assignment: WorkflowRef
+    milestone: WorkflowId
+    delay: str = Field(max_length=24, pattern=r"^(\d+(ms|[hms]))+$")
+    on_missing: Literal["fail", "skip"] = Field(default="fail", exclude_if=lambda v: v == "fail")
+
+    @field_validator("delay")
+    @classmethod
+    def check_delay(cls, value: str) -> str:
+        from evidenceforge.utils.time import parse_duration
+
+        try:
+            valid = timedelta() < parse_duration(value) <= timedelta(hours=24)
+        except OverflowError:
+            valid = False
+        if not valid:
+            raise ValueError("workflow follow-on delay must be positive and at most 24h")
+        return value
+
+
+class WorkflowFollowOn(WorkflowModel):
+    """One typed internal report from the recipient after an attachment is opened."""
+
+    id: WorkflowId
+    after_workflow: WorkflowMilestoneAnchor
+    participant: Literal["recipient"] = "recipient"
+    activity: str = Field(min_length=1, max_length=512)
+    events: list[EmailMessageEventSpec] = Field(min_length=1, max_length=1)
+
+    @field_validator("events")
+    @classmethod
+    def check_report(cls, events: list[EmailMessageEventSpec]) -> list[EmailMessageEventSpec]:
+        for spec in events:
+            if (
+                len(spec.to) != 1
+                or spec.cc
+                or spec.bcc
+                or spec.sender is not None
+                or spec.corpus_id is not None
+                or spec.artifact_id is not None
+                or spec.attachments
+                or len(spec.subject or "") > 160
+                or len(spec.body or "") > 2048
+                or spec.outcome != "delivered"
+                or spec.mail_action != "deliver"
+            ):
+                raise ValueError(
+                    "workflow follow-ons require one plain internal report from the recipient"
+                )
+        return events
 
 
 class RedHerringEvent(BaseModel):
@@ -4044,6 +4107,12 @@ class Scenario(BaseModel):
         ),
     )
     storyline: list[StorylineEvent] | None = Field(default_factory=list)
+    story_workflows: dict[WorkflowId, StoryWorkflowAssignment] = Field(
+        default_factory=dict, max_length=32, exclude_if=lambda v: not v
+    )
+    workflow_follow_ons: list[WorkflowFollowOn] = Field(
+        default_factory=list, max_length=32, exclude_if=lambda v: not v
+    )
     red_herrings: list[RedHerringEvent] = Field(
         default_factory=list,
         description="Suspicious-but-benign events that muddy analyst attribution",
@@ -4058,6 +4127,31 @@ class Scenario(BaseModel):
     )
 
     model_config = ConfigDict(extra="forbid")
+
+    @model_validator(mode="before")
+    @classmethod
+    def split_workflow_follow_ons(cls, data: Any) -> Any:
+        """Preserve absolute storyline entries and retain dependency-based entries separately."""
+        if not isinstance(data, dict) or not isinstance(data.get("storyline"), list):
+            return data
+        fixed, follow_ons = [], []
+        for step in data["storyline"]:
+            target = follow_ons if isinstance(step, dict) and "after_workflow" in step else fixed
+            target.append(step)
+        if not follow_ons:
+            return data
+        if data.get("workflow_follow_ons"):
+            raise ValueError("use one representation for workflow follow-ons")
+        return data | {"storyline": fixed, "workflow_follow_ons": follow_ons}
+
+    @model_validator(mode="after")
+    def check_workflow_follow_on_ids(self) -> "Scenario":
+        existing = {step.id for step in [*(self.storyline or []), *self.red_herrings]}
+        for step in self.workflow_follow_ons:
+            if step.id in existing:
+                raise ValueError(f"duplicate workflow follow-on id {step.id!r}")
+            existing.add(step.id)
+        return self
 
     @field_validator("logon_grace_period")
     @classmethod

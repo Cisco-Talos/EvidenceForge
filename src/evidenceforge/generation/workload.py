@@ -499,6 +499,39 @@ def estimate_workload(
         len([user for user in scenario.environment.users if user.enabled]),
     )
     baseline_occurrences = generation_hours * baseline_entities * 250
+    from evidenceforge.config.provider import current_effective_config
+
+    workflow_attachment_payload = 0
+    workflow_plan = getattr(current_effective_config(), "workflow_plan", None)
+    if workflow_plan is not None:
+        from evidenceforge.generation.workflow_bindings import workflow_audience
+        from evidenceforge.models.workflows import SendDocumentStep
+
+        calendar_days = math.ceil(primary_seconds / 86_400) + 1
+        for assignment in workflow_plan.assignments.values():
+            actors = workflow_audience(scenario, assignment.authors)
+            occurrences = 1 if assignment.required is not None else calendar_days * len(actors)
+            steps = workflow_plan.definitions[assignment.template].steps.values()
+            baseline_occurrences += 4 * occurrences * len(steps)
+            maximum_name_bytes = max((len(actor.username.encode()) for actor in actors), default=0)
+            payload_bytes = max(
+                (
+                    128
+                    + maximum_name_bytes
+                    + document.rows_per_document[1]
+                    * (
+                        maximum_name_bytes
+                        + 32
+                        + 2
+                        * max(sum(len(cell.encode()) + 3 for cell in row) for row in document.rows)
+                    )
+                    + 2 * sum(len(column.encode()) + 3 for column in document.columns)
+                    for document in assignment.documents.values()
+                ),
+                default=512 + maximum_name_bytes,
+            )
+            sends = sum(isinstance(step, SendDocumentStep) for step in steps)
+            workflow_attachment_payload += occurrences * sends * payload_bytes
 
     explicit_occurrences = 0
     explicit_canonical_occurrences = 0
@@ -629,7 +662,9 @@ def estimate_workload(
         for label, sizes in attachment_groups
         if not label.startswith("background corpus message ")
     )
-    attachment_payload_bytes = authored_attachment_payload + background_attachment_payload
+    attachment_payload_bytes = (
+        authored_attachment_payload + background_attachment_payload + workflow_attachment_payload
+    )
     email_artifact_bytes = math.ceil(attachment_payload_bytes * 4 / 3)
     enabled_formats = len(
         expand_formats({entry["format"] for entry in scenario.output.logs if "format" in entry})

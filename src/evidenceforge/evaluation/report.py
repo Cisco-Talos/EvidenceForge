@@ -54,12 +54,46 @@ def format_text_report(report: QualityReport, console: Console, verbose: bool = 
         profile = observation.get("profile", "complete")
         manifest_note = "manifest loaded" if observation.get("manifest_present") else "no manifest"
         console.print(f"Observation profile: {profile} ({manifest_note})")
+    workflow = report.supplementary.get("workflow_completion")
+    if workflow is not None:
+        console.print(
+            f"Workflow completion: {workflow['failed_requirements']} unmet requirements "
+            f"across {len(workflow['requirements'])} required occurrences."
+        )
+        for assignment, counts in sorted(workflow["counts"].items()):
+            summary = ", ".join(
+                f"{label.replace('_', ' ')} {count}" for label, count in sorted(counts.items())
+            )
+            console.print(f"  {assignment}: {summary}", markup=False)
+            for label, key in (
+                ("Deferrals", "deferral_reasons"),
+                ("Abandonments", "abandonment_reasons"),
+            ):
+                reasons = workflow.get(key, {}).get(assignment, {})
+                if reasons:
+                    detail = ", ".join(
+                        f"{reason.replace('_', ' ')} {count}"
+                        for reason, count in sorted(reasons.items())
+                    )
+                    console.print(f"    {label} · {detail}", markup=False)
+        for requirement in workflow["requirements"]:
+            if not requirement["passed"]:
+                diagnostics = ["missed start"] if requirement["missed_start"] else []
+                diagnostics.extend(f"missed {step}" for step in requirement["missing_milestones"])
+                console.print(
+                    f"  {requirement['assignment']}: {', '.join(diagnostics)}", markup=False
+                )
+        for follow_on in workflow.get("follow_ons", []):
+            console.print(
+                f"  {follow_on['id']} · {follow_on['outcome'].replace('_', ' ')}",
+                markup=False,
+            )
     agreement = report.supplementary.get("ground_truth_agreement")
     if agreement:
         console.print(
             f"Ground truth agreement: {agreement['score']:.2f}% (minimum 95%); {agreement['correct']} correct / "
             f"{agreement['correct'] + agreement['incorrect']} checks, "
-            f"{len(agreement['actions'])} equally weighted actions; "
+            f"{len(agreement['actions'])} equally weighted action groups; "
             f"{agreement['expected_absences']} expected absences, "
             f"{agreement['coverage_gaps']} coverage gaps."
         )

@@ -8454,6 +8454,43 @@ class TestActivityGenerator:
         assert len(owners) == 1
         assert owners[0].start_time < timestamp
 
+    def test_inferred_browser_does_not_claim_executable_for_unprofiled_principal(
+        self,
+        activity_gen: ActivityGenerator,
+        test_user: User,
+        test_system: System,
+        state_manager: StateManager,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        at = datetime(2026, 11, 3, 9, tzinfo=UTC)
+        state_manager.create_session(
+            username=test_user.username,
+            system=test_system.hostname,
+            logon_type=2,
+            source_ip="-",
+            start_time=at - timedelta(minutes=1),
+            session_kind="interactive",
+        )
+        deployment = Mock()
+        deployment.user_profile_for.return_value = None
+        deployment.resolve_binary.return_value = None
+        monkeypatch.setattr(activity_gen.dispatcher, "deployment_registry", deployment)
+        monkeypatch.setattr(
+            activity_gen, "_runtime_content_manager", Mock(infer_process_artifacts=True)
+        )
+        browser_launch = Mock(side_effect=AssertionError("No admissible browser owner"))
+        monkeypatch.setattr(activity_gen, "generate_process", browser_launch)
+        assert activity_gen._ensure_browser_http_client_process(
+            source_system=test_system,
+            time=at,
+            http=HttpContext(host="www.example.test", user_agent="Mozilla/5.0 Firefox/128.0"),
+            dst_port=443,
+        ) == (-1, None)
+        deployment.user_profile_for.assert_called_once_with(
+            test_system.hostname, test_user.username, "windows"
+        )
+        browser_launch.assert_not_called()
+
     def test_outlook_catalog_singleton_reuses_recycle_launch(
         self, activity_gen, test_user, test_system, state_manager
     ):
@@ -8520,6 +8557,61 @@ class TestActivityGenerator:
         assert earlier_pid == later_pid
         assert len(owners) == 1
         assert owners[0].start_time < timestamp
+
+    def test_workflow_mail_client_waits_for_planned_owner_then_reopens_after_exit(
+        self,
+        activity_gen: ActivityGenerator,
+        test_user: User,
+        test_system: System,
+        state_manager: StateManager,
+    ) -> None:
+        requested = datetime(2024, 1, 15, 10, tzinfo=UTC)
+        launch = requested + timedelta(minutes=5)
+        logon_id = state_manager.create_session(
+            username=test_user.username,
+            system=test_system.hostname,
+            logon_type=2,
+            source_ip="-",
+            start_time=requested - timedelta(minutes=1),
+            session_kind="interactive",
+        )
+        image = r"C:\Program Files\Microsoft Office\root\Office16\OUTLOOK.EXE"
+        command = f'"{image}" /recycle'
+        key = activity_gen._singleton_application_key(
+            test_system, test_user.username, logon_id, image
+        )
+        assert activity_gen.claim_singleton_application_interval(
+            key, launch, activity_gen._scenario_end_time
+        )
+        planned = activity_gen.generate_process(
+            test_user, test_system, launch, logon_id, image, command
+        )
+        ready_at = activity_gen.next_application_process_start(
+            test_user, test_system, image, requested
+        )
+        assert ready_at is not None and ready_at >= launch
+
+        def ensure_client(at: datetime) -> int:
+            pid, _ = activity_gen._ensure_email_client_process(
+                user=test_user,
+                system=test_system,
+                time=at,
+                image=image,
+                command_line=command,
+                requires_live_owner=True,
+            )
+            return pid
+
+        assert ensure_client(requested) == -1
+        assert ensure_client(ready_at) == planned
+        exited = ready_at + timedelta(minutes=30)
+        assert state_manager.end_process(test_system.hostname, planned, end_time=exited)
+        assert ensure_client(ready_at + timedelta(minutes=5)) == -1
+        retry = exited + timedelta(minutes=1)
+        restarted = ensure_client(retry)
+        assert restarted > 0 and restarted != planned
+        replacement = state_manager.get_process(test_system.hostname, restarted)
+        assert replacement is not None and replacement.start_time >= retry
 
     def test_sqlcmd_unresolved_host_emits_failed_network_attempt(
         self, activity_gen, test_system, state_manager, mock_emitters

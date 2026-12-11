@@ -38,6 +38,7 @@ from evidenceforge.events.evidence_source_rules import (
 )
 from evidenceforge.events.ground_truth import GroundTruthDocument
 from evidenceforge.events.ground_truth_occurrence import (
+    BASELINE_EVIDENCE_ID,
     GroundTruthOccurrence,
     GroundTruthSourceExpectation,
     read_ground_truth_occurrences,
@@ -1506,7 +1507,13 @@ def evaluate_ground_truth(
                 "details": details
                 if details is not None
                 else {
-                    "expected": _bounded_facts(specs[action.intent_id].model_dump(mode="json")),
+                    "expected": _bounded_facts(
+                        specs[action.intent_id].model_dump(mode="json")
+                        if action.intent_id in specs
+                        else row.facts
+                        if row is not None
+                        else {}
+                    ),
                     "actual_occurrence_kinds": sorted(seen_by_intent[action.intent_id]),
                     "actual": semantic_actual[action.intent_id],
                     "outcome": document.intent_outcomes.get(action.intent_id),
@@ -1592,7 +1599,12 @@ def evaluate_ground_truth(
                 actions[intent_id].incorrect += 1
                 fail(actions[intent_id], "canonical_relationship_disagreement", details=violations)
     for row in stream:
-        if row.intent_id not in actions:
+        if row.section == "baseline" and row.intent_id == BASELINE_EVIDENCE_ID:
+            if BASELINE_EVIDENCE_ID not in actions:
+                actions[BASELINE_EVIDENCE_ID] = ActionAgreement(
+                    intent_id=BASELINE_EVIDENCE_ID, storyline_id="Baseline evidence"
+                )
+        elif row.intent_id not in intent_inputs:
             for action in actions.values():
                 action.incorrect += 1
                 fail(action, "unknown_intent", row)
@@ -1603,10 +1615,11 @@ def evaluate_ground_truth(
             smb_results[row.intent_id].add(str(row.facts["smb"].get("result")))
         seen_facts[row.intent_id].update(row.facts)
         seen_by_intent[row.intent_id].add(row.kind)
-        spec = specs[row.intent_id]
-        intent = intent_inputs[row.intent_id]
-        if (
-            row.kind in source_event_contracts()["authored_kinds"].get(spec.type, [])
+        spec = specs.get(row.intent_id)
+        intent = intent_inputs.get(row.intent_id)
+        spec_type = spec.type if spec is not None else None
+        if spec is not None and (
+            row.kind in source_event_contracts()["authored_kinds"].get(spec_type, [])
             or row.kind == "job_control"
         ):
             semantic_actual[row.intent_id].append(
@@ -1624,7 +1637,7 @@ def evaluate_ground_truth(
                 }
             )
             semantic_actual[row.intent_id] = semantic_actual[row.intent_id][-2:]
-        if spec.type == "macos_launch_item" and row.kind == "job_control":
+        if spec_type == "macos_launch_item" and row.kind == "job_control":
             control = row.facts.get("job_control") or {}
             if (
                 control.get("launchd_operation") != spec.operation
@@ -1633,9 +1646,9 @@ def evaluate_ground_truth(
                 and control.get("file_path") != spec.path
             ):
                 semantic_errors[row.intent_id].add("authored_launch_item_facts_disagreement")
-        if row.kind in source_event_contracts()["authored_kinds"].get(spec.type, []):
+        if row.kind in source_event_contracts()["authored_kinds"].get(spec_type, []):
             for path, field in (
-                source_event_contracts()["authored_bindings"].get(spec.type, {}).items()
+                source_event_contracts()["authored_bindings"].get(spec_type, {}).items()
             ):
                 context, key = path.split(".", 1)
                 actual = (row.facts.get(context) or {}).get(key)
@@ -1645,7 +1658,7 @@ def evaluate_ground_truth(
                     expected = str(expected).replace("\\", "/").rsplit("/", 1)[-1].casefold()
                 if actual != expected:
                     semantic_errors[row.intent_id].add("authored_typed_facts_disagreement")
-        if spec.type == "process" and row.kind == "connection" and not row.facts.get("dns"):
+        if spec_type == "process" and row.kind == "connection" and not row.facts.get("dns"):
             match = re.search(r"https?://[^\s'\"<>]+", spec.command_line or "")
             if match:
                 try:
@@ -1660,7 +1673,7 @@ def evaluate_ground_truth(
                         process_network_matches.add(row.intent_id)
                 except ValueError:
                     pass
-        if spec.type == "process" and row.kind in {"process_create", "process_exec"}:
+        if spec_type == "process" and row.kind in {"process_create", "process_exec"}:
             proc = row.facts.get("process") or {}
 
             def basename(value: object) -> str:
@@ -1682,7 +1695,7 @@ def evaluate_ground_truth(
                 == intent.system.casefold()
             ):
                 root_matches.add(row.intent_id)
-        if spec.type == "dns_query" and row.facts.get("dns"):
+        if spec_type == "dns_query" and row.facts.get("dns"):
             dns = row.facts["dns"]
             answers = (
                 spec.answer
@@ -1699,7 +1712,7 @@ def evaluate_ground_truth(
             ):
                 root_matches.add(row.intent_id)
         if (
-            spec.type in {"connection", "beacon"}
+            spec_type in {"connection", "beacon"}
             and row.kind == "connection"
             and not row.facts.get("dns")
         ):
@@ -1723,12 +1736,12 @@ def evaluate_ground_truth(
                 and (row.facts.get("firewall") or {}).get("action") != "deny"
             ):
                 semantic_errors[row.intent_id].add("authored_enforcement_disagreement")
-        if spec.type in {"logon", "failed_logon"} and row.kind == spec.type:
+        if spec_type in {"logon", "failed_logon"} and row.kind == spec_type:
             auth = row.facts.get("auth") or {}
             expected_user = getattr(spec, "target_username", None) or intent.actor
             if auth.get("username", "").rsplit("\\", 1)[-1].casefold() != expected_user.casefold():
                 semantic_errors[row.intent_id].add("authored_authentication_disagreement")
-        if spec.type == "email_message" and row.facts.get("email"):
+        if spec_type == "email_message" and row.facts.get("email"):
             email = row.facts["email"]
             if (
                 email.get("mail_action") != spec.mail_action
@@ -2219,7 +2232,7 @@ def evaluate_ground_truth(
                 if not found and not policy_only:
                     errors.append("missing_evidence")
             if (
-                spec.type == "smb_activity"
+                spec_type == "smb_activity"
                 and spec.require_evidence
                 and expectation.expected == "present"
                 and expectation.format in smb_formats
@@ -2286,10 +2299,18 @@ def evaluate_ground_truth(
                     )
             elif expectation.expected == "present":
                 action.correct += 1
-            if expectation.expected == "present":
+            if expectation.expected == "present" and spec is not None:
                 bindings[row.intent_id].extend(found)
     required_kinds = source_event_contracts()["authored_kinds"]
     for identity, action in actions.items():
+        if identity == BASELINE_EVIDENCE_ID:
+            total = action.correct + action.incorrect
+            action.score = 100 * action.correct / total if total else 100.0
+            if not total:
+                action.zero_check_reason = (
+                    "expected_absence" if action.expected_absences else "no_configured_source"
+                )
+            continue
         outcome = document.intent_outcomes.get(identity, {})
         spec = specs[identity]
         allowed_noop = (

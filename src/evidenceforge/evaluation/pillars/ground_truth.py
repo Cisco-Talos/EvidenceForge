@@ -1,4 +1,4 @@
-"""Pillar 5: deterministic, equally action-weighted ground-truth agreement."""
+"""Pillar 5: deterministic, action-weighted ground-truth agreement."""
 
 from __future__ import annotations
 
@@ -50,7 +50,7 @@ class GroundTruthAgreementScorer(DimensionScorer):
         zero = sum(a.correct + a.incorrect == 0 for a in result.actions)
         details = (
             f"{result.correct} correct / {result.correct + result.incorrect} applicable source checks across "
-            f"{len(result.actions)} equally weighted authored actions; {result.expected_absences} expected absences, "
+            f"{len(result.actions)} action groups; {result.expected_absences} expected absences, "
             f"{result.coverage_gaps} coverage gaps; {zero} zero-check actions score 100%."
         )
         sub = SubScore(

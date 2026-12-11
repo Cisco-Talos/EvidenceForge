@@ -23,6 +23,7 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError
 from evidenceforge._windows_cleanup import remove_owned_tree
 from evidenceforge.config import get_config_directory
 from evidenceforge.models.exceptions import ConfigurationError, EvidenceForgeError, PackError
+from evidenceforge.models.workflows import WorkflowCatalogDocument, WorkflowConfig
 from evidenceforge.utils import (
     LoadedSourceGraph,
     ScenarioIncludeBudget,
@@ -164,6 +165,7 @@ class LoadedPack:
     catalog_field_origins: dict[str, str]
     organization_model_origins: dict[str, str]
     industry_dependency_declaring_files: tuple[Path, ...]
+    workflow_catalog: WorkflowConfig | None = None
 
     def selected(self) -> SelectedPack:
         """Return portable identity metadata for compiled/resolved documents."""
@@ -503,12 +505,47 @@ def _rewrite_reference_list(
     return changed
 
 
+def _rewrite_workflow_self_references(
+    document: dict[str, Any], old_name: str, new_name: str
+) -> bool:
+    """Rewrite only workflow IDs and known profile or template references."""
+
+    changed = False
+    for key in ("profile", "fallback_profile", "template"):
+        if key in document:
+            document[key], renamed = _rewrite_self_reference(document[key], old_name, new_name)
+            changed = changed or renamed
+    for key in ("definitions", "profiles", "assignments", "assignment_overrides"):
+        entries = document.get(key)
+        if not isinstance(entries, dict):
+            continue
+        for entry_id, entry in list(entries.items()):
+            new_id, renamed = _rewrite_self_reference(entry_id, old_name, new_name)
+            if renamed:
+                if new_id in entries:
+                    raise PackError(f"Workflow reference rewrite collides at {new_id!r}")
+                del entries[entry_id]
+                entries[new_id] = entry
+                changed = True
+            if key != "definitions" and isinstance(entry, dict):
+                changed = _rewrite_workflow_self_references(entry, old_name, new_name) or changed
+    return changed
+
+
 def _rewrite_pack_self_references(document: Any, *, old_name: str, new_name: str) -> bool:
     """Rewrite only typed semantic self-reference fields in one pack YAML mapping."""
 
     if not isinstance(document, dict):
         return False
     changed = False
+
+    workflow_catalog = document.get("workflow_catalog")
+    baseline_workflows = document.get("baseline_activity", {})
+    if isinstance(baseline_workflows, dict):
+        baseline_workflows = baseline_workflows.get("workflows")
+    for workflow in (workflow_catalog, baseline_workflows):
+        if isinstance(workflow, dict):
+            changed = _rewrite_workflow_self_references(workflow, old_name, new_name) or changed
 
     personas = document.get("persona_catalog")
     if isinstance(personas, dict):
@@ -1504,6 +1541,28 @@ class PackRepository:
                 )
             )
 
+        workflow_catalog: WorkflowConfig | None = None
+        workflow_path = "catalogs/workflow_catalog.yaml"
+        if os.path.lexists(root / workflow_path):
+            workflow_document, workflow_graph = _load_pack_document(
+                root,
+                workflow_path,
+                WorkflowCatalogDocument,
+                include_budget_state=include_budget_state,
+            )
+            assert isinstance(workflow_document, WorkflowCatalogDocument)
+            workflow_catalog = workflow_document.workflow_catalog
+            if manifest.type == "industry" and (
+                workflow_catalog.assignments or workflow_catalog.interruptions
+            ):
+                raise PackError(
+                    "Industry workflow catalogs own templates and profiles, not concrete assignments"
+                )
+            workflow_files = {source.path for source in workflow_graph.sources}
+            _capture_graph_source_bytes(semantic_bytes_by_path, workflow_graph, root=root)
+            semantic_files.update(workflow_files)
+            payload_files.update(workflow_files)
+
         environment: dict[str, Any] = {}
         baseline_activity: dict[str, Any] = {}
         organization_model_origins: dict[str, str] = {}
@@ -1624,6 +1683,7 @@ class PackRepository:
             catalog_field_origins=catalog_field_origins,
             organization_model_origins=organization_model_origins,
             industry_dependency_declaring_files=dependency_declaring_files,
+            workflow_catalog=workflow_catalog,
         )
 
     def _verify_packaged_digest(self, manifest: PackManifest, digest: str) -> None:

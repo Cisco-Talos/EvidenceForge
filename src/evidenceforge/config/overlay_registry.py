@@ -58,6 +58,12 @@ def _family(
 
 _FAMILIES = (
     _family(
+        "activity/workflow_catalog.yaml",
+        "deep-mapping",
+        "workflow-authoring.md",
+        "Baseline workflow templates and assignments.",
+    ),
+    _family(
         "activity/macos_endpoint_security_profiles.yaml",
         "deep-mapping",
         "config-host-activity.md",

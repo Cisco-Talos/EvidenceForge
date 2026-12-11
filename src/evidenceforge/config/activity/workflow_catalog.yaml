@@ -1,0 +1,193 @@
+document_fixtures:
+  inert_training_csv:
+    title: Training attachment
+    columns: [Label, Value]
+    rows_per_document: [2, 2]
+    rows:
+      - [Exercise, Attachment handling]
+      - [Contents, Plain CSV training fixture]
+
+workflow_catalog:
+  definitions:
+    foreground_commitment:
+      start: unavailable
+      steps:
+        unavailable: {type: routine_activity, action: commitment, effort_seconds: [900, 2700]}
+    open_prepared_file:
+      start: inspect
+      steps:
+        inspect: {type: routine_activity, action: open_file, effort_seconds: [20, 100]}
+    download_and_open_document:
+      start: download
+      steps:
+        download: {type: routine_activity, action: download, on_completed: inspect}
+        inspect: {type: routine_activity, action: open_file, effort_seconds: [20, 100]}
+    submit_web_form:
+      start: submit
+      steps:
+        submit: {type: routine_activity, action: submit_form, effort_seconds: [45, 240]}
+    sync_local_workspace:
+      start: repository
+      steps:
+        repository: {type: routine_activity, action: sync_repository, on_completed: dependencies}
+        dependencies: {type: routine_activity, action: sync_dependencies}
+    check_service_health:
+      start: check
+      steps:
+        check: {type: routine_activity, action: service_health}
+    check_service_remotely:
+      start: diagnose
+      steps:
+        diagnose: {type: routine_activity, action: remote_diagnostic}
+    linux_maintenance_and_health:
+      start: refresh
+      steps:
+        refresh: {type: routine_activity, action: package_refresh, on_completed: check}
+        check: {type: routine_activity, action: service_health}
+    update_shared_file:
+      start: update
+      steps:
+        update: {type: publish_shared_file}
+    read_shared_file:
+      start: read
+      steps:
+        read: {type: read_shared_file}
+    open_emailed_attachment:
+      start: prepare
+      steps:
+        prepare: {type: edit_document, effort_seconds: [90, 300], on_saved: send}
+        send: {type: send_document, on_delivered: receive}
+        receive: {type: receive_document, on_received: open}
+        open: {type: open_document}
+    edit_build_and_test:
+      start: local_work
+      steps:
+        local_work: {type: workspace_loop}
+    edit_and_test_script:
+      start: local_work
+      steps:
+        local_work: {type: workspace_loop, build: false}
+    reply_to_email:
+      start: exchange
+      steps:
+        exchange: {type: mail_conversation}
+    email_conversation:
+      start: exchange
+      steps:
+        exchange:
+          type: mail_conversation
+          replies: 3
+          opening: Could you confirm whether the proposed time works for you?
+          responses:
+          - That works for me. Which room are we using?
+          - We will use the usual room. I will update the invitation.
+          - Thanks, I have added it to my calendar.
+          - I will bring the notes from last time.
+          - Great, see you then.
+    publish_and_pick_up_shared_file:
+      start: publish
+      steps:
+        publish: {type: publish_shared_file, on_published: pickup}
+        pickup: {type: read_shared_file}
+    inert_attachment_open:
+      initial_document: fixture
+      start: send
+      steps:
+        send: {type: send_document, think_seconds: 15, on_delivered: receive}
+        receive: {type: receive_document, on_received: open}
+        open: {type: open_document}
+    review_and_return_attachment:
+      start: draft
+      steps:
+        draft: {type: edit_document, effort_seconds: [90, 420], on_saved: send}
+        send: {type: send_document, think_seconds: 15, on_delivered: receive}
+        receive: {type: receive_document, on_received: review}
+        review: {type: edit_document, effort_seconds: [120, 600], on_saved: reply}
+        reply: {type: send_document, think_seconds: 20}
+    create_and_email_document:
+      start: edit
+      steps:
+        edit:
+          type: edit_document
+          effort_seconds: [180, 720]
+          on_saved: send
+        send:
+          type: send_document
+          think_seconds: 15
+  profiles:
+    coordination_background:
+      assignments:
+        appointments:
+          template: foreground_commitment
+          authors: {personas: [executive, hr, intern, marketing, project_manager, sales]}
+          participation: 0.3
+          cadence: {local_time: "13:15", spread_minutes: 110}
+    developer_background:
+      assignments:
+        local_build:
+          template: edit_build_and_test
+          authors: {personas: [developer]}
+          workspace: {name: inventory-service, source: inventory.c}
+          participation: 0.35
+          cadence: {local_time: "10:15", spread_minutes: 75}
+        analysis_script:
+          template: edit_and_test_script
+          authors: {personas: [data_analyst]}
+          workspace: {name: reporting-tools, source: summary.py}
+          participation: 0.35
+          cadence: {local_time: "10:30", spread_minutes: 75}
+    mail_background:
+      assignments:
+        routine_replies:
+          template: reply_to_email
+          subject: Schedule confirmation
+          participation: 0.25
+          cadence: {local_time: "10:30", spread_minutes: 75}
+    shared_folder_background:
+      assignments:
+        shared_reports:
+          template: publish_and_pick_up_shared_file
+          participation: 0.45
+          cadence:
+            local_time: "14:00"
+            spread_minutes: 60
+    office_background:
+      assignments:
+        office_documents:
+          template: create_and_email_document
+          filename: "{document}_{work_date}.csv"
+          subject: "{document_title}"
+          documents:
+            open_requests:
+              title: Open requests
+              columns: [Request, Owner, Status, Follow up]
+              rows_per_document: [2, 4]
+              rows:
+                - [Confirm supplier ETA, Purchasing, Waiting, Check before noon]
+                - [Verify calendar coverage, Office Services, Assigned, Ask team leads]
+                - [Update office directory, Operations, In review, Confirm desk moves]
+                - [Review returned invoices, Finance, Open, Check reference numbers]
+                - [Reconcile access card inventory, Reception, Done, File the count]
+            stock_review:
+              title: Stock review
+              columns: [Item, On hand, Reorder point, Action]
+              rows_per_document: [3, 5]
+              rows:
+                - [Printer paper, "9", "12", Add to weekly order]
+                - [Shipping labels, "28", "15", Hold]
+                - [Spare laptop docks, "3", "4", Ask purchasing for lead time]
+                - [Visitor lanyards, "42", "25", Hold]
+                - [Packing envelopes, "17", "20", Recount after dispatch]
+            coverage_notes:
+              title: Coverage notes
+              columns: [Block, Desk, Status, Follow up]
+              rows_per_document: [2, 4]
+              rows:
+                - [Morning, Front desk, Covered, Route calls to the desk]
+                - [Lunch, Intake, Cover needed, Confirm the relief slot]
+                - [Afternoon, Dispatch, Covered, Share tomorrow's pickup list]
+                - [Close, Shared inbox, Pending, Confirm the on-call owner]
+          participation: 0.45
+          cadence:
+            local_time: "10:00"
+            spread_minutes: 90

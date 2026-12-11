@@ -232,7 +232,7 @@ applications:
           - "firefox --new-tab {internal_url}"
           - "firefox -P default"
     categories: [user_app, browser]
-    personas: [developer, analyst, sysadmin, security_analyst, hr, accountant, intern, help_desk, default]
+    personas: [developer, analyst, sysadmin, security_analyst, hr, accountant, intern, help_desk, legal_counsel, marketing, receptionist, sales, default]
     system_types: [workstation]
 
   - id: outlook
@@ -385,7 +385,7 @@ applications:
           - path: 'C:\Windows\System32\ws2_32.dll'
             release_policy: host_build
     categories: [user_app, office]
-    personas: [developer, analyst, sysadmin, security_analyst, executive, hr, accountant, intern, help_desk, default]
+    personas: [developer, analyst, sysadmin, security_analyst, executive, hr, accountant, intern, help_desk, legal_counsel, receptionist, default]
     system_types: [workstation]
 
   - id: word
@@ -609,7 +609,7 @@ applications:
           - path: 'C:\Windows\System32\gdi32.dll'
             release_policy: host_build
     categories: [user_app, office]
-    personas: [analyst, executive, hr, accountant, intern, help_desk, default]
+    personas: [analyst, executive, hr, accountant, intern, help_desk, legal_counsel, marketing, sales, security_analyst, default]
     system_types: [workstation]
 
   - id: edge
@@ -1009,7 +1009,7 @@ applications:
         command_templates:
           - "code --no-sandbox {linux_project}"
     categories: [code]
-    personas: [developer, sysadmin, analyst, default]
+    personas: [developer, sysadmin, analyst, data_analyst, default]
 
   - id: notepadpp
     display_name: "Notepad++"
@@ -1308,7 +1308,7 @@ applications:
         command_templates:
           - "thunderbird"
     categories: [user_app, office]
-    personas: [executive, hr, accountant, default]
+    personas: [executive, hr, accountant, analyst, developer, help_desk, legal_counsel, receptionist, security_analyst, default]
     system_types: [workstation]
 
   - id: git
@@ -1600,7 +1600,7 @@ applications:
           - "python3 -m pytest tests/ -v --tb=short"
           - "python3 -m pytest tests/unit/ -x"
     categories: [build]
-    personas: [developer]
+    personas: [developer, data_analyst]
 
   # ===== Linux Code Editors =====
   - id: vim
@@ -1640,7 +1640,7 @@ applications:
         command_templates:
           - "vim {linux_project}/{linux_source_file}"
     categories: [code]
-    personas: [developer, sysadmin, default]
+    personas: [developer, data_analyst, sysadmin, default]
 
   - id: nano
     display_name: "GNU nano"
@@ -2045,7 +2045,7 @@ applications:
           - 'powershell.exe -Command "{ps_command}"'
           - 'powershell.exe -ExecutionPolicy Bypass -File {ps_script}'
     categories: [query]
-    personas: [analyst, developer, sysadmin, default]
+    personas: [analyst, developer, sysadmin, data_analyst, default]
 
   # ===== Linux Query Tools =====
   - id: mysql

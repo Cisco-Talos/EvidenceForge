@@ -91,6 +91,11 @@ relationships:
     position: after
     min_ms: 0
     max_ms: 55000
+  baseline.workflow_foreground_dwell:
+    class: human_workflow
+    position: after
+    min_ms: 12000
+    max_ms: 45000
   macos.baseline.session_lead:
     class: causal_prerequisite
     position: before

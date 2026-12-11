@@ -32,6 +32,9 @@ Packs are optional. Do not scan packs for Scenario 1.0 or monolithic Scenario 2.
 
 ## Validate read-only
 
+For workflow composition, participant eligibility, and milestone issues, read
+`/eforge:references:workflow-authoring`.
+
 Use `--json` for structured diagnostics; inspect `severity_counts` and `issues`, including field paths, messages, suggestions, and sources.
 Do not pipe its JSON through Python merely to regroup or reprint issues.
 

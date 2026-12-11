@@ -38,6 +38,7 @@ import math
 from collections import Counter
 from datetime import UTC, datetime
 from heapq import nsmallest
+from pathlib import Path
 from typing import Any
 
 from evidenceforge.evaluation._shared import (
@@ -53,6 +54,7 @@ from evidenceforge.evaluation.dimensions import (
     _noop_callback,
     aggregate_sub_scores,
 )
+from evidenceforge.evaluation.email_artifact_agreement import check_email_artifact_attachments
 from evidenceforge.evaluation.models import PillarScore, SubScore
 from evidenceforge.evaluation.parsers import ParsedRecord, RecordCorpus
 from evidenceforge.evaluation.rules import load_rules_file
@@ -114,7 +116,7 @@ class PlausibilityScorer(DimensionScorer):
         progress("sub_score_done", {"name": "Distribution Fit", "score": s3.score})
 
         progress("sub_score_start", {"name": "Cross-Source Field Agreement", "step": 4, "total": 7})
-        s4 = self._score_field_agreement(records, scenario)
+        s4 = self._score_field_agreement(records, scenario, bundle_root=context.ground_truth_root)
         progress("sub_score_done", {"name": "Cross-Source Field Agreement", "score": s4.score})
 
         progress("sub_score_start", {"name": "User Behavioral Diversity", "step": 5, "total": 7})
@@ -254,7 +256,11 @@ class PlausibilityScorer(DimensionScorer):
     # --- Sub-score 4: Cross-Source Field Agreement ---
 
     def _score_field_agreement(
-        self, records: RecordCorpus, scenario: Scenario | None = None
+        self,
+        records: RecordCorpus,
+        scenario: Scenario | None = None,
+        *,
+        bundle_root: Path | None = None,
     ) -> SubScore:
         pairs_config = load_rules_file("cross_source_pairs.yaml").get("pairs", [])
         if not pairs_config:
@@ -318,6 +324,31 @@ class PlausibilityScorer(DimensionScorer):
         if len(failures) < 10:
             failures.extend(email_failures[: 10 - len(failures)])
 
+        if bundle_root is not None:
+            for artifact in records.get("email_artifacts", []):
+                if artifact.parse_errors or not (
+                    artifact.fields.get("attachment_digests") or artifact.fields.get("in_reply_to")
+                ):
+                    continue
+                result = check_email_artifact_attachments(bundle_root, artifact)
+                if result == "unavailable":
+                    diagnostics["email_attachment_unavailable"] = (
+                        diagnostics.get("email_attachment_unavailable", 0) + 1
+                    )
+                    continue
+                total_matched += 1
+                if result == "matched":
+                    total_agreeing += 1
+                elif len(failures) < 10:
+                    kind = (
+                        "reply or attachment"
+                        if artifact.fields.get("in_reply_to")
+                        else "attachment"
+                    )
+                    failures.append(
+                        f"Email {kind} disagrees with manifest row {artifact.line_number}"
+                    )
+
         http_matched, http_agreeing, http_failures = _score_http_file_consistency(records)
         total_matched += http_matched
         total_agreeing += http_agreeing
@@ -353,6 +384,11 @@ class PlausibilityScorer(DimensionScorer):
                 f"{diagnostics.get('ambiguous', 0)} ambiguous HTTP joins and "
                 f"{diagnostics.get('unmatched_endpoint', 0)} unresolved HTTP endpoints; "
                 f"{diagnostics.get('partial_ocsp', 0)} incomplete OCSP responses unscored"
+                + (
+                    f"; {diagnostics['email_attachment_unavailable']} oversized email artifacts unscored"
+                    if "email_attachment_unavailable" in diagnostics
+                    else ""
+                )
             ),
             unavailable_check_count=sum(diagnostics.values()),
             sample_failures=failures,

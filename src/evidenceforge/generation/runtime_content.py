@@ -174,12 +174,15 @@ class PreparedMacosFileRename:
 class RuntimeContentIdentityManager:
     """Build and prepare exact runtime artifact/content identities."""
 
-    __slots__ = ("_registry",)
+    __slots__ = ("_registry", "infer_process_artifacts")
 
-    def __init__(self, registry: LocalArtifactVersionRegistry) -> None:
-        """Bind the one engine-owned bounded local artifact registry."""
+    def __init__(
+        self, registry: LocalArtifactVersionRegistry, *, infer_process_artifacts: bool = True
+    ) -> None:
+        """Bind the registry and its policy for automatically inferred process effects."""
 
         self._registry = registry
+        self.infer_process_artifacts = infer_process_artifacts
 
     @property
     def registry(self) -> LocalArtifactVersionRegistry:
