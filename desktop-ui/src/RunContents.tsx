@@ -6,8 +6,8 @@ import { formatBundleSize, type useJobControls } from "./components";
 import { CopyPathButton } from "./CopyPathButton";
 import { EmptyState, ErrorBanner } from "./Feedback";
 import { ActionShortcut } from "./ObjectActions";
-import { JobStatusPill, StatusPill } from "./StatusPill";
-import { inputsNeedAttention, type RunInputStatus } from "./ScenarioStates";
+import { JobStatusPill } from "./StatusPill";
+import type { RunInputStatus } from "./ScenarioStates";
 import { jobSubmittedAt } from "./jobOrder";
 import { jobDisplayStatus } from "./jobOutcomes";
 import { logTypeLabel } from "./logTypeLabel";
@@ -37,7 +37,7 @@ function isReadable(job: StudioJob) {
 function RunDetails({ job, controls, info, inputs, onError }: {
   job: StudioJob; controls: Controls; info?: BundleInfo; inputs: RunInputStatus; onError: (message: string) => void;
 }) {
-  const { actions, percent, progress, detail, phase, failureCleanup, diagnostics, logRequested } = controls;
+  const { actions, progress, detail, failureCleanup, diagnostics, logRequested } = controls;
   const incomplete = job.status !== "completed";
   const interrupted = ["failed", "stopped"].includes(job.status);
   const started = job.started_at;
@@ -45,10 +45,7 @@ function RunDetails({ job, controls, info, inputs, onError }: {
   const elapsed = started && finished && finished >= started ? Math.round(finished - started) : null;
   return <>
     <div className="run-stage">
-      <JobStatusPill status={jobDisplayStatus(job)} />
-      {failureCleanup ? <strong>Cleaning up…</strong> : incomplete && !interrupted && job.status !== "cancelled" &&
-        <><strong>{job.status === "running" && phase + " · "}{percent == null ? "Preparing" : percent + "%"}</strong>
-          {percent != null && <progress max={100} value={percent} aria-label="Generation progress" />}</>}
+      {!incomplete && <JobStatusPill status={jobDisplayStatus(job)} />}
       {!!progress?.total_hours && <span>{progress.completed_hours} of {progress.total_hours} simulated hours</span>}
       {job.status === "stopped" && !job.can_resume && <span>No checkpoint to resume</span>}
     </div>
@@ -83,7 +80,7 @@ function RunDetails({ job, controls, info, inputs, onError }: {
 /** Selecting a result only reads saved metadata. Queueing remains an explicit job action. */
 export function RunContents({ job, controls, api, tab, inputs, comparisons, initialComparison, attempt, running, onError }: {
   job: StudioJob; controls: Controls; api: StudioApi; tab: RunTab; inputs: RunInputStatus;
-  comparisons: StudioJob[]; initialComparison?: string; attempt?: StudioJob; running?: string; onError: (message: string) => void;
+  comparisons: StudioJob[]; initialComparison?: string; attempt?: StudioJob; running: boolean; onError: (message: string) => void;
 }) {
   const [choice, setChoice] = useState(initialComparison);
   const [compare, setCompare] = useState(false);
@@ -99,39 +96,34 @@ export function RunContents({ job, controls, api, tab, inputs, comparisons, init
   const canCompare = !!main && !!candidate && isReadable(candidate);
   const comparing = compare && canCompare && !!selected;
   const failure = attempt && !["queued", "running", "paused"].includes(attempt.status) ? attempt : undefined;
-  const warning = inputsNeedAttention(inputs) && !(selected && inputs.state === "criteria");
+  const failureDetail = failure && (failure.scorecard?.error || failure.status_message ||
+    (!main && "No saved scorecard is available."));
   const feedback = error ? <ErrorBanner onRetry={retry}>{error}</ErrorBanner> :
     reportId && !report ? <p className="muted" role="status">Loading saved scorecard…</p> : null;
   const otherTypes = info.data?.log_types?.filter(t => report?.source_counts[t] == null);
   return <>
     <Tabs.Content value="evaluation" forceMount hidden={tab !== "evaluation"}>
-      {(!!comparisons.length || warning) && <div className="run-results">
-        {!!comparisons.length && <>
-          <label>Viewing
-            <select aria-label="Saved result" value={selected?.id || ""} onChange={event => {
-              setChoice(event.target.value);
-              setCompare(false);
-            }}>
-              <option value="">Main evaluation{!main && " · No saved report"}</option>
-              {comparisons.map(c => <option key={c.id} value={c.id}>{reportOption(c)}</option>)}
-            </select>
-          </label>
-          {canCompare && <button className="button-quiet" onClick={() => {
-            setChoice(candidate.id);
-            setCompare(!comparing);
-          }}>{comparing ? "View scorecard" : "Compare results"}</button>}
-        </>}
-        {warning && <StatusPill label={inputs.label} tone="warn" detail={inputs.detail} />}
+      {!!comparisons.length && <div className="run-results">
+        <label>Viewing
+          <select aria-label="Saved result" value={selected?.id || ""} onChange={event => {
+            setChoice(event.target.value);
+            setCompare(false);
+          }}>
+            <option value="">Main evaluation{!main && " · No saved report"}</option>
+            {comparisons.map(c => <option key={c.id} value={c.id}>{reportOption(c)}</option>)}
+          </select>
+        </label>
+        {canCompare && <button className="button-quiet" onClick={() => {
+          setChoice(candidate.id);
+          setCompare(!comparing);
+        }}>{comparing ? "View scorecard" : "Compare results"}</button>}
       </div>}
-      {running && <p className="muted small" role="status">{running}{main && !selected && " · Previous saved score shown"}</p>}
-      {!selected && failure && <p className="run-attempt" role="status">
-        {failure.status === "completed" ? "Report unavailable" : "Evaluation " + failure.status}
-        {main && " · Previous saved score shown"}{(failure.scorecard?.error || failure.status_message) && " · " + (failure.scorecard?.error || failure.status_message)}
-      </p>}
+      {!selected && failureDetail && <p className="run-attempt" role="status">{failureDetail}</p>}
       {feedback || (report && reportId ? <SavedScorecard key={reportId} jobId={reportId} report={report} api={api}
         originalJobId={selected ? main?.id : undefined} compare={comparing} /> :
         selected ? <p className="muted small">{selected.scorecard?.error || selected.status_message || "No saved comparison report is available."}</p> :
-        !failure && !running && <EmptyState title={job.status === "completed" ? "Generation complete" : "Generation incomplete"} compact>
+        running ? <p className="muted small" role="status">Waiting for a saved scorecard…</p> :
+        !failure && <EmptyState title={job.status === "completed" ? "Generation complete" : "Generation incomplete"} compact>
           {job.status === "completed" ? "Choose Evaluate to check this run’s saved logs." : "Complete generation before evaluating the data."}
         </EmptyState>)}
     </Tabs.Content>

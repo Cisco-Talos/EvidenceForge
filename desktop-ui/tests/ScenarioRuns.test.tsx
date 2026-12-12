@@ -21,8 +21,8 @@ function setup(jobs = [run, second, evaluation], request = vi.fn(async (_path: s
   return { ...view, props, request, onChanged, onError, api };
 }
 function row(id: string) { return document.getElementById("workspace-run-" + id)!; }
-async function open(id: string) { await userEvent.click(within(row(id)).getByRole("button", { name: /^Run / })); }
-async function back() { await userEvent.click(screen.getByRole("button", { name: "Back to runs" })); }
+function toggle(id: string) { return within(row(id)).getByRole("button", { name: /^Run [0-9]/ }); }
+async function toggleRun(id: string) { await userEvent.click(toggle(id)); }
 async function menu(id: string) { await userEvent.click(within(row(id)).getByRole("button", { name: /^Bundle options for Run/ })); }
 afterEach(() => cleanup());
 
@@ -36,27 +36,34 @@ test("runs directly list bundles and their scores in stable original submission 
   expect(within(row("second")).queryByRole("progressbar")).toBeNull();
   expect(row("second")).not.toHaveTextContent("Completed");
   expect(request).not.toHaveBeenCalled();
-  await open("unfinished");
+  await toggleRun("unfinished");
+  expect(document.querySelector("#bundle-import > summary")).toBeVisible();
   await menu("unfinished");
   expect(screen.queryByRole("menuitem", { name: "Evaluate" })).toBeNull();
   await userEvent.setup().keyboard("{Escape}");
-  await back();
-  await open("first");
+  await toggleRun("unfinished");
+  await toggleRun("first");
   await userEvent.setup().click(within(row("first")).getByRole("button", { name: "Evaluate" }));
   expect(request).toHaveBeenCalledWith("/v1/jobs/evaluations", "POST", { generation_id: "first" });
   rerender(<Tooltip.Provider><ScenarioRuns {...props} jobs={[{ ...second, started_at: 999 }, evaluation, { ...run, started_at: 1000 }]} /></Tooltip.Provider>);
   expect([...container.querySelectorAll(".workspace-run")].map((entry) => entry.id)).toEqual(["workspace-run-second", "workspace-run-first"]);
 });
 
-test("opening a run inspects just that scorecard and returns to the selected row", async () => {
+test("the same row opens its saved scorecard inline and collapses it without hiding other runs", async () => {
   const { request } = setup();
-  await open("second");
-  expect(await screen.findByRole("region", { name: "Saved scorecard" })).toBeVisible();
+  const button = toggle("second");
+  expect(button).toHaveAttribute("aria-expanded", "false");
+  await toggleRun("second");
+  const panel = document.getElementById(button.getAttribute("aria-controls")!)!;
+  expect(button.closest(".run-row")?.nextElementSibling).toBe(panel);
+  expect(button).toHaveAttribute("aria-expanded", "true");
+  expect(await within(panel).findByRole("region", { name: "Saved scorecard" })).toBeVisible();
   expect(request).toHaveBeenCalledWith("/v1/jobs/latest-score/scorecard");
   expect(request).toHaveBeenCalledTimes(1);
   expect(within(row("second")).getByRole("button", { name: "Re-evaluate" })).toBeVisible();
-  expect(row("first")).not.toBeVisible();
-  expect(screen.getByRole("button", { name: "Back to runs" })).toHaveFocus();
+  expect(row("first")).toBeVisible();
+  expect(button).toHaveFocus();
+  expect(screen.queryByRole("button", { name: "Back to runs" })).toBeNull();
   await menu("second");
   for (const name of ["Export bundle…", "Delete bundle…", "Remove from Studio…", "View files"]) expect(screen.getByRole("menuitem", { name })).toBeVisible();
   await userEvent.setup().keyboard("{Escape}");
@@ -66,9 +73,31 @@ test("opening a run inspects just that scorecard and returns to the selected row
   expect(screen.getByRole("button", { name: "View raw report" })).toBeVisible();
   // The scorecard carries its own evaluation time; the run no longer repeats it.
   expect(within(row("second")).queryByText(/Latest saved evaluation/)).toBeNull();
-  await back();
+  await toggleRun("second");
+  expect(button).toHaveAttribute("aria-expanded", "false");
+  expect(panel).not.toBeVisible();
+  expect(screen.queryByRole("region", { name: "Saved scorecard" })).toBeNull();
   expect(row("first")).toBeVisible();
-  expect(row("second").querySelector(".run-open")).toHaveFocus();
+  expect(button).toHaveFocus();
+  expect(request).toHaveBeenCalledTimes(1);
+});
+
+test("runs expand independently and retain their own tabs and source breakdowns", async () => {
+  const firstScore = { ...evaluation, id: "first-score", generation_id: "first" };
+  const { request } = setup([run, firstScore, second, evaluation]);
+  const user = userEvent.setup();
+  await user.click(toggle("second"));
+  await user.click(await within(row("second")).findByText("Records by source"));
+  await user.click(toggle("first"));
+  await within(row("first")).findByText("Records by source");
+  expect(screen.getAllByRole("region", { name: "Saved scorecard" })).toHaveLength(2);
+  expect(request.mock.calls.map(([path]) => path)).toEqual(["/v1/jobs/latest-score/scorecard", "/v1/jobs/first-score/scorecard"]);
+  await user.click(within(row("first")).getByRole("tab", { name: "Run Details" }));
+  expect(within(row("second")).getByRole("tab", { name: "Evaluation" })).toHaveAttribute("aria-selected", "true");
+  await user.click(toggle("first"));
+  expect(toggle("first")).toHaveAttribute("aria-expanded", "false");
+  expect(toggle("second")).toHaveAttribute("aria-expanded", "true");
+  expect(within(row("second")).getByRole("table", { name: "Record counts by source" })).toBeVisible();
 });
 
 test("only the latest saved evaluation is shown and older links resolve to the same run", async () => {
@@ -83,7 +112,7 @@ test("only the latest saved evaluation is shown and older links resolve to the s
 
 test.each(["queued", "running", "paused"])("an existing %s evaluation prevents a duplicate while keeping the previous saved score visible", async (status) => {
   setup([second, evaluation, { ...evaluation, id: "new-attempt", created_at: 400, status, scorecard: undefined }]);
-  await open("second");
+  await toggleRun("second");
   expect(within(row("second")).getByRole("button", { name: "Re-evaluate" })).toBeDisabled();
   expect(row("second")).toHaveTextContent(status === "paused" ? "Evaluation paused" : status === "queued" ? "Evaluation queued" : "Evaluation in progress");
   expect(await screen.findByRole("region", { name: "Saved scorecard" })).toBeVisible();
@@ -106,23 +135,25 @@ test("queuing one evaluation leaves other run actions available and recovers fro
   expect(within(row("first")).getByRole("button", { name: "Evaluate" })).toBeEnabled();
 });
 
-test("delayed evaluation navigation opens the exact run; updates respect Back to runs and explicit navigation reopens it", async () => {
+test("a delayed evaluation link opens its run and only explicit navigation reopens it after collapse", async () => {
   const { props, rerender, request } = setup([run, second], vi.fn(async () => detail), "latest-score");
-  expect(row("second").querySelector(".run-inspection")).toBeNull();
+  expect(row("second").querySelector(".run-inspection")).not.toBeVisible();
   rerender(<Tooltip.Provider><ScenarioRuns {...props} jobs={[run, second, evaluation]} /></Tooltip.Provider>);
   await screen.findByRole("region", { name: "Saved scorecard" });
   expect(request).toHaveBeenCalledWith("/v1/jobs/latest-score/scorecard");
-  expect(row("first")).not.toBeVisible();
-  await back();
+  expect(row("first")).toBeVisible();
+  expect(toggle("second")).toHaveFocus();
+  await toggleRun("second");
   rerender(<Tooltip.Provider><ScenarioRuns {...props} jobs={[run, { ...second }, { ...evaluation }]} /></Tooltip.Provider>);
-  expect(row("second").querySelector(".run-inspection")).toBeNull();
+  expect(row("second").querySelector(".run-inspection")).not.toBeVisible();
   rerender(<Tooltip.Provider><ScenarioRuns {...props} jobs={[run, second, evaluation]} focusVersion={1} /></Tooltip.Provider>);
   await waitFor(() => expect(row("second").querySelector(".run-inspection")).toBeVisible());
+  expect(toggle("second")).toHaveFocus();
 });
 
 test("a new saved report replaces the scorecard inline and a failed retry preserves its predecessor", async () => {
   const { props, rerender, request } = setup([second, evaluation]);
-  await open("second");
+  await toggleRun("second");
   await screen.findByRole("region", { name: "Saved scorecard" });
   const failed = { ...evaluation, id: "retry", status: "failed", created_at: 500, scorecard: undefined, status_message: "Evaluation stopped" };
   rerender(<Tooltip.Provider><ScenarioRuns {...props} jobs={[second, evaluation, failed]} /></Tooltip.Provider>);
@@ -138,10 +169,21 @@ test("a failed score remains red while unverified inputs have a separate warning
   rerender(<Tooltip.Provider><ScenarioRuns {...props} snapshot={{ dependencies: { scenario: { ready: true, fingerprint: "checked-later", changed_at: 300, rows: [] } } } as StudioSnapshot} /></Tooltip.Provider>);
   expect(within(row("second")).getByText("Failed · 96/100").closest(".status-pill")).toHaveClass("tone-err");
   expect(within(row("second")).getByText("Inputs unverified")).toBeVisible();
-  await open("second");
+  await toggleRun("second");
+  expect(within(row("second")).getByText("Inputs unverified")).toBeVisible();
+  expect(toggle("second")).toHaveAccessibleDescription(/a later dependency check cannot establish/);
   await userEvent.click(screen.getByRole("tab", { name: "Run Details" }));
   expect(within(row("second")).getByText(/a later dependency check cannot establish/)).toBeVisible();
   expect(within(row("second")).queryByText(/dependencies have changed/)).toBeNull();
+});
+
+test.each(["running", "paused", "queued"])("an expanded %s generation has one progress bar and shows the hour count below", async status => {
+  const progress = { phase: "Generating", completed_hours: 2, total_hours: 8, warmup_hours: 0, storyline_event: 0, storyline_total: 0, detail: "Hour 2" };
+  setup([{ ...run, status, progress }]);
+  await toggleRun("first");
+  expect(within(row("first")).getByRole("progressbar")).toHaveAttribute("value", "25");
+  expect(within(row("first")).getByRole("tab", { name: "Run Details" })).toHaveAttribute("aria-selected", "true");
+  expect(within(row("first")).getByText("2 of 8 simulated hours")).toBeVisible();
 });
 
 test.each([
@@ -150,7 +192,7 @@ test.each([
   { status: "stopped", can_resume: false, action: "Regenerate", endpoint: "/v1/jobs/first/regenerate", body: undefined },
 ])("$status runs retain their lifecycle actions", async ({ status, can_resume, action, endpoint, body }) => {
   const { request } = setup([{ ...run, status, can_resume }]);
-  await open("first");
+  await toggleRun("first");
   await userEvent.setup().click(within(row("first")).getByRole("button", { name: action }));
   expect(request).toHaveBeenCalledWith(endpoint, "POST", ...(body ? [body] : []));
 });
@@ -158,7 +200,7 @@ test.each([
 test("partial export, built-in viewing and confirmed bundle deletion operate on the selected run", async () => {
   const request = vi.fn(async (path: string) => path.endsWith("/files") ? { root: "/first", files: [], truncated: false } : detail);
   const { api } = setup([{ ...run, status: "stopped" }], request as ReturnType<typeof vi.fn<(_path: string) => Promise<typeof detail>>>);
-  await open("first");
+  await toggleRun("first");
   const user = userEvent.setup();
   await menu("first");
   await user.click(screen.getByRole("menuitem", { name: "Export partial bundle…" }));
@@ -179,7 +221,7 @@ test("unowned runs have history removal without bundle deletion", async () => {
   await menu("first");
   expect(screen.getByRole("menuitem", { name: "Remove from Studio…" })).not.toHaveAttribute("data-disabled");
   expect(screen.queryByRole("menuitem", { name: "Delete bundle…" })).toBeNull();
-  expect(row("first").querySelector(".run-inspection")).toBeNull();
+  expect(row("first").querySelector(".run-inspection")).not.toBeVisible();
 });
 
 test("a linked active evaluation disables deletion of its completed source bundle", async () => {
@@ -195,7 +237,7 @@ test("source counts lead the disclosures, keep the largest first and survive tab
     : { ...detail, total_records: 7788, source_counts: { email_artifacts: 467, web_access: 7321 } });
   setup([second, evaluation], request as ReturnType<typeof vi.fn<(_path: string) => Promise<typeof detail>>>);
   const user = userEvent.setup();
-  await open("second");
+  await toggleRun("second");
   const report = await screen.findByRole("region", { name: "Saved scorecard" });
   const source = report.querySelector("details")!;
   expect(source).toHaveClass("scorecard-sources");
@@ -217,7 +259,7 @@ test("source counts lead the disclosures, keep the largest first and survive tab
   expect(request.mock.calls.map(([path]) => path)).toEqual(["/v1/jobs/latest-score/scorecard", "/v1/jobs/second/properties"]);
 });
 
-test("a comparison link selects the saved comparison and Back returns to the main score", async () => {
+test("a comparison link opens inline and the summary keeps the main score", async () => {
   const comparison = { ...evaluation, id: "comparison", is_comparison: true, created_at: 401, scorecard: { overall_score: 100, acceptance_passed: true } };
   const request = vi.fn(async (path: string) => path.includes("comparison") ?
     { ...detail, policy_mode: "comparison", overall_score: 100, acceptance_passed: true } : detail);
@@ -225,6 +267,7 @@ test("a comparison link selects the saved comparison and Back returns to the mai
   const picker = await screen.findByRole("combobox", { name: "Saved result" });
   expect(picker).toHaveValue("comparison");
   expect(await screen.findByText("100.00/100")).toBeVisible();
+  expect(toggle("second")).toHaveTextContent("Failed · 92/100");
   expect(request).toHaveBeenCalledExactlyOnceWith("/v1/jobs/comparison/scorecard");
   await userEvent.click(screen.getByRole("button", { name: "Compare results" }));
   const region = await screen.findByRole("region", { name: "Compare saved evaluations" });
@@ -233,7 +276,7 @@ test("a comparison link selects the saved comparison and Back returns to the mai
   await userEvent.selectOptions(picker, "");
   expect(await screen.findByText("Acceptance failed")).toBeVisible();
   expect(screen.queryByRole("region", { name: "Compare saved evaluations" })).toBeNull();
-  await back();
+  await toggleRun("second");
   expect(row("second")).toHaveTextContent("Failed · 92/100");
   expect(request.mock.calls.every(([path]) => path.endsWith("/scorecard"))).toBe(true);
 });
@@ -244,23 +287,30 @@ test("a failed re-evaluation never hides a passing saved result or triggers a re
   const { request } = setup([second, previous, failed], vi.fn(async () => ({ ...detail, ...previous.scorecard })));
   expect(row("second")).toHaveTextContent("Passed · 77.63/100");
   expect(row("second")).toHaveTextContent("Evaluation failed · Previous score shown");
-  await open("second");
+  await toggleRun("second");
   expect(await screen.findByText("Acceptance passed")).toBeVisible();
-  expect(screen.getByText(/Previous saved score shown · Read failed/)).toBeVisible();
+  expect(toggle("second")).toHaveTextContent("Evaluation failed · Previous score shown");
+  expect(screen.getByText("Read failed")).toBeVisible();
   expect(request).toHaveBeenCalledExactlyOnceWith("/v1/jobs/latest-score/scorecard");
 });
 
-test("run navigation restores the list scroll position and handles an inspected run being removed", async () => {
+test("Enter and Space toggle the row in place and removing an open run leaves its neighbor available", async () => {
   const { props, rerender, container } = setup([run, second]);
+  const user = userEvent.setup();
   container.classList.add("main-area");
   container.scrollTop = 260;
-  await open("first");
-  container.scrollTop = 0;
-  await back();
+  const button = toggle("first");
+  button.focus();
+  await user.keyboard("{Enter}");
+  expect(button).toHaveAttribute("aria-expanded", "true");
+  expect(screen.getByRole("tablist")).toBeVisible();
+  await user.keyboard(" ");
+  expect(button).toHaveAttribute("aria-expanded", "false");
+  expect(button).toHaveFocus();
   expect(container.scrollTop).toBe(260);
-  expect(row("first").querySelector(".run-open")).toHaveFocus();
-  await open("first");
+  await user.keyboard("{Enter}");
   rerender(<Tooltip.Provider><ScenarioRuns {...props} jobs={[second]} /></Tooltip.Provider>);
-  expect(row("second")).toBeVisible();
-  expect(screen.queryByRole("button", { name: "Back to runs" })).toBeNull();
+  expect(row("first")).toBeNull();
+  expect(toggle("second")).toBeVisible();
+  expect(toggle("second")).toHaveAttribute("aria-expanded", "false");
 });

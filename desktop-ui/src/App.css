@@ -2134,7 +2134,7 @@ html[data-platform="linux"] select optgroup { color: var(--text-1); background-c
 }
 
 
-/* Scenario run list and focused inspection */
+/* Scenario run list and inline details */
 .run-table, .scorecard-detail {
   --ok: var(--ok-on-soft);
   --warn: var(--warn-on-soft);
@@ -2145,28 +2145,23 @@ html[data-platform="linux"] select optgroup { color: var(--text-1); background-c
   --library-columns: var(--run-data) 13rem;
   font-variant-numeric: tabular-nums;
 }
-.run-table.inspecting { overflow: visible; border: 0; }
-.run-table.inspecting .library-table-head,
-.workspace-section:has(.run-inspection) > .workspace-section-header:has(> .workspace-section-toggle[aria-expanded="true"]),
-.scenario-workspace:has([data-workspace-section="runs"]:not([hidden]) .workspace-section-body:not([hidden]) .run-inspection) :is(.readiness, .workspace-description-area) { display: none; }
-.workspace-section:has(.run-inspection) > .workspace-section-body { border-top: 0; padding: var(--space-4); }
 .run-table .col-records, .run-table .col-size { text-align: right; }
 .run-table .col-records small { display: none; }
-.run-table .library-table-body:has(.run-inspection) > li { border-bottom: 0; }
 .run-row { padding: 0 var(--space-3) 0 var(--space-2); }
-.run-row:hover, .run-row:focus-within { background: var(--surface-2); }
+.run-row:hover, .run-row:focus-within, .run-row:has(.run-open[aria-expanded="true"]) { background: var(--surface-2); }
 .run-open {
   grid-column: 1 / -2; display: grid; grid-template-columns: var(--run-data); align-items: center;
   gap: var(--space-3); text-align: left; font-variant-numeric: tabular-nums; min-width: 0;
   padding: var(--space-3) 0; color: var(--text-1); border: 0; background: transparent;
 }
 .run-open:focus-visible { outline-offset: -2px; }
+.run-open[aria-expanded="true"] .run-identity strong svg { transform: rotate(90deg); }
 .run-identity, .run-score-summary { display: flex; flex-direction: column; align-items: flex-start; min-width: 0; gap: var(--space-1); }
 .run-identity strong { display: inline-flex; align-items: center; gap: var(--space-1); }
 .run-identity > small, .run-score-summary > small { color: var(--text-2); font-size: var(--text-sm); overflow-wrap: anywhere; }
 .run-identity .summary-inputs, .run-score-summary .run-attempt, .run-attempt { color: var(--warn); }
 .run-score-summary .status-pill { align-self: flex-start; max-width: 100%; }
-.run-inspection { min-width: 0; }
+.run-inspection { min-width: 0; padding: 0 var(--space-3) var(--space-3); border-top: 1px solid var(--border); }
 .run-heading, .run-actions, .run-stage, .run-results, .run-results label, .run-tabs {
   display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2);
 }
@@ -2182,10 +2177,9 @@ html[data-platform="linux"] select optgroup { color: var(--text-1); background-c
 .run-tabs [aria-selected="true"] { color: var(--text-1); border-color: var(--accent); }
 .run-inspection [role="tabpanel"] { min-width: 0; }
 .run-inspection [role="tabpanel"] > p { margin: var(--space-2) 0; }
-.run-stage, .run-results { margin-bottom: var(--space-3); }
+.run-stage:not(:empty), .run-results { margin-bottom: var(--space-3); }
 .run-results label { min-width: 0; font-size: var(--text-sm); color: var(--text-2); }
 .run-results select { max-width: 100%; min-width: 0; color: var(--text-1); background: var(--surface-2); border: 1px solid var(--border-strong); border-radius: var(--radius-sm); padding: var(--space-1) var(--space-2); }
-.run-results > .status-pill { margin-left: auto; }
 .workspace-run progress { accent-color: var(--info); max-width: 100%; }
 .run-facts { display: grid; grid-template-columns: auto minmax(0,1fr); gap: var(--space-3) var(--space-5); }
 .run-facts dt { color: var(--text-2); }

@@ -319,7 +319,9 @@ test("a saved evaluation scorecard stays visible on the scenario and run", async
     expect(screen.getByText("Schema gate")).toBeVisible();
     await user.click(screen.getByText("Records by source"));
     expect(screen.getByText("Zeek · conn")).toHaveAttribute("title", "zeek_conn");
-    await user.click(screen.getByRole("button", { name: "Back to runs" }));
+    expect(screen.getByRole("button", { name: "Generate & Evaluate", exact: true })).toBeVisible();
+    expect(row.querySelector(".run-open")).toHaveAttribute("aria-expanded", "true");
+    await user.click(row.querySelector(".run-open")!);
     expect(screen.queryByRole("region", { name: "Saved scorecard" })).toBeNull();
     await user.click(row.querySelector(".run-open")!);
     expect(await screen.findByRole("region", { name: "Saved scorecard" })).toBeVisible();

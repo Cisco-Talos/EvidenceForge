@@ -806,9 +806,14 @@ version to label it with.
 
 ### Inspect a run
 
-Open **Generate & Evaluate** and select a run. The list shows the newest submission first,
-with its captured revision, outcome, evaluated record count and size. Progress appears
-while work is underway. **Back to runs** restores your position in the list.
+Open **Generate & Evaluate** and click a run row to expand its details directly below it.
+Click the same row again to collapse it. With the row focused, **Enter** or **Space**
+does the same thing. You can keep several runs open, each on its own tab.
+
+The list shows the newest submission first, with its captured revision, outcome, evaluated
+record count and size. Progress appears while work is underway. The row keeps the main
+evaluation score even when you view a saved comparison below it. Expanding a run reads
+saved results without starting an evaluation.
 
 - **Evaluation** opens first for completed generations. The verdict, score and links to
   findings appear above **Records by source**. A run without a saved report offers **Evaluate**.

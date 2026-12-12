@@ -101,9 +101,9 @@ web build, Ruff and the behavior manifest check passed.
 
 ## Run inspection and saved scorecards
 
-**Generate & Evaluate** now opens a focused view of the selected generation. The main
+**Generate & Evaluate** opens the selected generation directly below its row. The main
 evaluation remains the default, including after a failed retry. A comparison link selects
-that specific report. **Back to runs** restores focus and scroll position. Unfinished runs
+that specific report. The row retains the main score while viewing comparisons. Unfinished runs
 open on progress and recovery controls. The [Studio guide](../studio.md#inspect-a-run)
 covers the three tabs and saved results.
 
@@ -122,3 +122,12 @@ fixture run metadata in both themes, including a narrow viewport. They displayed
 records for Lab 1.1, 750,864 for Lab 1.2 and 2,215,181 for Lab 1.3 at the recorded passing
 scores of 77.63, 81.84 and 93.29. The separate required-volume report failed at 77.63
 and the draft comparison scored 95.38. No generation, evaluation or migration was needed.
+
+The inline follow-up keeps the workspace header, neighboring runs and imported bundles
+visible. Each row toggles independently by click, Enter or Space. Updating job snapshots
+preserves manual collapses. Activity links still open the requested run and result.
+The row now owns the input warning and generation progress bar.
+
+All 555 Studio tests passed, along with the production build, Ruff and whitespace checks.
+Isolated Chromium checks covered both themes, multiple open runs, keyboard collapse,
+the last row in a short window and narrow layouts using the same saved lab reports.

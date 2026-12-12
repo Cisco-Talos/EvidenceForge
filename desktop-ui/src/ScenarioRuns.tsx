@@ -1,5 +1,5 @@
-import { useContext, useEffect, useLayoutEffect, useRef, useState } from "react";
-import { ArrowLeft, ChevronRight, TriangleAlert } from "lucide-react";
+import { useContext, useEffect, useId, useRef, useState } from "react";
+import { ChevronRight, TriangleAlert } from "lucide-react";
 import { Tabs } from "radix-ui";
 import type { CatalogItem, ImportedBundle, StudioApi, StudioJob, StudioSnapshot } from "./api";
 import { JobActionContext } from "./JobActionContext";
@@ -20,69 +20,56 @@ interface RunsProps {
   item: CatalogItem; snapshot: StudioSnapshot; api: StudioApi; focusJobId: string | null; focusVersion: number;
   onChanged: () => Promise<void>; onError: (message: string) => void;
 }
-interface Selection { id: string; tab?: RunTab; comparison?: string; version?: number }
+interface Selection { tab?: RunTab; comparison?: string; navigation?: string }
 
 const columns = [
   { key: "run", label: "Run" }, { key: "outcome", label: "Outcome" },
   { key: "records", label: "Records" }, { key: "size", label: "Size" }, { key: "actions", label: "" },
 ];
 
-/** Keep the list mounted so pending actions, original order and keyboard focus survive inspection. */
+// Reveal the tab strip when opening a run at the bottom edge of the workspace.
+function revealTabs(tabs: HTMLDivElement | null) {
+  tabs?.scrollIntoView?.({ block: "nearest" });
+}
+
 export function ScenarioRuns(props: RunsProps) {
-  const { jobs, imports, snapshot, api, onError, onChanged, focusJobId, focusVersion } = props;
+  const { jobs, imports, snapshot, api, onError, onChanged, focusJobId } = props;
   const sharedContext = useContext(JobActionContext);
-  const [selection, setSelection] = useState<Selection>();
-  const root = useRef<HTMLDivElement>(null);
-  const returnTo = useRef<{ id: string; scroll: number } | null>(null);
   const generations = jobs.filter(job => job.kind === "generation");
   const focused = jobs.find(job => job.id === focusJobId);
   const target = focused?.kind === "generation" ? focused.id : focused?.generation_id;
-  const focusRun = generations.find(job => job.id === target)?.id;
-  const focusComparison = focused?.is_comparison ? focused.id : undefined;
-  const inspecting = selection && generations.some(job => job.id === selection.id);
-
-  function inspect(next: Selection) {
-    if (returnTo.current?.id !== next.id) returnTo.current = { id: next.id, scroll: root.current?.closest(".main-area")?.scrollTop || 0 };
-    setSelection(next);
-  }
-  useEffect(() => {
-    if (focusRun) inspect({ id: focusRun, comparison: focusComparison, version: focusVersion });
-  }, [focusRun, focusJobId, focusVersion, focusComparison]);
-
-  useLayoutEffect(() => {
-    if (inspecting) {
-      const back = root.current?.querySelector<HTMLButtonElement>(".back-to-runs");
-      back?.focus({ preventScroll: true });
-      back?.scrollIntoView?.({ block: "nearest" });
-    } else if (returnTo.current) {
-      const area = root.current?.closest(".main-area");
-      if (area) area.scrollTop = returnTo.current.scroll;
-      document.getElementById("workspace-run-" + returnTo.current.id)?.querySelector("button")?.focus({ preventScroll: true });
-      returnTo.current = null;
-      setSelection(undefined);
-    }
-  }, [inspecting, selection?.id, selection?.version]);
-
   const numbers = runNumbers(generations);
   return <JobActionContext.Provider value={sharedContext || { snapshot, jobs, removedIds: snapshot.removed_job_ids || [] }}>
-    <div className="scenario-runs" ref={root}>
-      <LibraryTable label="Scenario runs" className={inspecting ? "run-table inspecting" : "run-table"} columns={columns}>
-        {orderedBundles(generations, imports).map(entry => <li key={entry.id} hidden={!!inspecting && selection.id !== entry.id}>
+    <div className="scenario-runs">
+      <LibraryTable label="Scenario runs" className="run-table" columns={columns}>
+        {orderedBundles(generations, imports).map(entry => <li key={entry.id}>
           {entry.kind === "import" ?
             <ImportedBundleRow bundle={entry.bundle} api={api} onError={onError} onChanged={onChanged} /> :
-            <RunEntry job={entry.job} number={numbers.get(entry.id)!} props={props} selection={selection?.id === entry.id ? selection : undefined}
-              inspect={inspect} onBack={() => setSelection(undefined)} />}
+            <RunEntry job={entry.job} number={numbers.get(entry.id)!} props={props} focus={entry.id === target ? focused : undefined} />}
         </li>)}
       </LibraryTable>
     </div>
   </JobActionContext.Provider>;
 }
 
-function RunEntry({ job, number, props, selection, inspect, onBack }: {
-  job: StudioJob; number: number; props: RunsProps; selection?: Selection; inspect: (next: Selection) => void; onBack: () => void;
+function RunEntry({ job, number, props, focus }: {
+  job: StudioJob; number: number; props: RunsProps; focus?: StudioJob;
 }) {
-  const { item, snapshot, sizes, jobs, api, onError, onChanged } = props;
-  const open = (tab?: RunTab) => inspect({ ...selection, id: job.id, tab });
+  const { item, snapshot, sizes, jobs, api, onError, onChanged, focusVersion } = props;
+  const [selection, setSelection] = useState<Selection>();
+  const panelId = useId();
+  const toggle = useRef<HTMLButtonElement>(null);
+  const focusId = focus?.id;
+  const comparison = focus?.is_comparison ? focusId : undefined;
+  // Only an explicit link should reopen a collapsed row when job snapshots refresh.
+  useEffect(() => {
+    if (!focusId) return;
+    setSelection({ comparison, navigation: focusId + ":" + focusVersion });
+    toggle.current?.focus({ preventScroll: true });
+    toggle.current?.scrollIntoView?.({ block: "nearest" });
+  }, [focusId, comparison, focusVersion]);
+
+  const open = (tab: RunTab) => setSelection(current => ({ ...current, tab }));
   const controls = useJobControls({ job, name: item.name, api, onError, onChanged,
     onInspect: view => open(view === "scorecard" ? "evaluation" : "details") });
   const { actions, submitted, savedEvaluation, activeEvaluation, requestingEvaluation } = controls;
@@ -94,6 +81,7 @@ function RunEntry({ job, number, props, selection, inspect, onBack }: {
   const complete = job.status === "completed";
   const tab = selection?.tab ?? (complete ? "evaluation" : "details");
   const inputs = generationInputs(job, item, snapshot);
+  const warning = inputsNeedAttention(inputs);
   const version = capturedVersion(job.scenario_source);
   const time = submitted ? formatTime(submitted) : "Time unknown";
   const title = "Run " + number + " · " + time;
@@ -119,26 +107,13 @@ function RunEntry({ job, number, props, selection, inspect, onBack }: {
     (activeEvaluation.is_comparison ? "Comparison " : "Evaluation ") +
     (activeEvaluation.status === "running" ? "in progress" : activeEvaluation.status));
   return <div id={"workspace-run-" + job.id} className="workspace-run">
-    {selection ? <section aria-label={title} className="run-inspection" key={selection.version}>
-      <div className="run-heading">
-        <button type="button" className="button-quiet back-to-runs" onClick={onBack}><ArrowLeft size={15} />Back to runs</button>
-        <strong title={job.id}>{title}</strong><span className="scenario-version">{version}</span>
-        {commands}
-      </div>
-      <Tabs.Root value={tab} onValueChange={value => open(value as RunTab)}>
-        <Tabs.List className="run-tabs" aria-label="Run sections">
-          <Tabs.Trigger value="evaluation">Evaluation</Tabs.Trigger>
-          <Tabs.Trigger value="files">Files &amp; Sources</Tabs.Trigger>
-          <Tabs.Trigger value="details">Run Details</Tabs.Trigger>
-        </Tabs.List>
-        <RunContents job={job} controls={controls} api={api} inputs={inputs} tab={tab} attempt={attempt}
-          comparisons={comparisons} onError={onError} initialComparison={selection.comparison} running={running} />
-      </Tabs.Root>
-    </section> : <div className="library-row-grid run-row">
-      <button type="button" className="run-open" onClick={() => open()} title={job.id}>
+    <div className="library-row-grid run-row">
+      <button type="button" className="run-open" ref={toggle} aria-expanded={!!selection} aria-controls={panelId}
+        aria-description={warning ? inputs.detail : undefined}
+        onClick={() => setSelection(selection ? undefined : {})} title={job.id}>
         <span className="run-identity"><strong><ChevronRight size={14} aria-hidden="true" />Run {number}</strong>
           <small>{time} · {version}</small>
-          {inputsNeedAttention(inputs) && <small className="summary-inputs" title={inputs.detail}>
+          {warning && <small className="summary-inputs" title={inputs.detail}>
             <TriangleAlert size={12} aria-hidden="true" />{inputs.label}</small>}
         </span>
         <span className="run-score-summary">
@@ -146,8 +121,8 @@ function RunEntry({ job, number, props, selection, inspect, onBack }: {
             <StatusPill label={(verdict == null ? "Indeterminate" : verdict ? "Passed" : "Failed") + score}
               tone={verdict == null ? "neutral" : verdict ? "ok" : "err"} /> :
             !attempt && <StatusPill tone="neutral" label="Not evaluated" />}
-          {running && <small>{running}</small>}
-          {attempt && !running && <small className="run-attempt">{attempt.status === "completed" ?
+          {running && <small role="status">{running}{report && !activeEvaluation?.is_comparison && " · Previous saved score shown"}</small>}
+          {attempt && !running && <small className="run-attempt" role="status">{attempt.status === "completed" ?
             "Report unavailable" : "Evaluation " + attempt.status}{report && " · Previous score shown"}</small>}
           {!!comparisons.length && !activeEvaluation?.is_comparison && <small>{countLabel(comparisons.length, "comparison")}</small>}
         </span>
@@ -155,7 +130,18 @@ function RunEntry({ job, number, props, selection, inspect, onBack }: {
         <span className="col-size">{size == null ? "—" : formatBundleSize(size)}</span>
       </button>
       {commands}
-    </div>}
+    </div>
+    <section id={panelId} aria-label={title} className="run-inspection" hidden={!selection}>
+      {selection && <Tabs.Root key={selection.navigation} value={tab} onValueChange={value => open(value as RunTab)}>
+        <Tabs.List ref={revealTabs} className="run-tabs" aria-label="Run sections">
+          <Tabs.Trigger value="evaluation">Evaluation</Tabs.Trigger>
+          <Tabs.Trigger value="files">Files &amp; Sources</Tabs.Trigger>
+          <Tabs.Trigger value="details">Run Details</Tabs.Trigger>
+        </Tabs.List>
+        <RunContents job={job} controls={controls} api={api} inputs={inputs} tab={tab} attempt={attempt}
+          comparisons={comparisons} onError={onError} initialComparison={selection.comparison} running={!!running} />
+      </Tabs.Root>}
+    </section>
     {controls.exportFeedback}
     {controls.dialogs}
   </div>;
@@ -166,8 +152,8 @@ function RunProgress({ job, controls }: { job: StudioJob; controls: ReturnType<t
   return <>
     <JobStatusPill status={jobDisplayStatus(job)} />
     {failureCleanup ? <small>Cleaning up…</small> :
-      ["running", "paused"].includes(job.status) && <>
-        <small>{job.status === "running" && phase}{job.status === "running" && percent != null && " · "}{percent != null && percent + "%"}</small>
+      (job.status === "running" || (percent != null && ["paused", "queued"].includes(job.status))) && <>
+        <small>{[job.status === "running" && phase, percent != null && percent + "%"].filter(Boolean).join(" · ")}</small>
         {percent != null && <progress max={100} value={percent} aria-label="Generation progress" />}
       </>}
   </>;
