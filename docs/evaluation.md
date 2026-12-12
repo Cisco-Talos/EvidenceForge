@@ -85,6 +85,9 @@ it and receives zero weight. The overall score averages the active pillar scores
 targets are informational. A score of 31 on an advisory pillar can accompany a passing verdict.
 
 Authors can set `evaluation.checks` on the scenario, industry manifest or organization manifest.
+Studio exposes the same fields under [Properties → Evaluation criteria](studio.md#edit-evaluation-criteria).
+A [single-check preview](studio.md#preview-using-saved-measurements) can use a saved report
+without scanning logs. A full comparison evaluates the original evidence.
 The installed inventory and bounds are available through `eforge schema evaluation --json`.
 An example for a quiet web scenario follows.
 
@@ -114,6 +117,10 @@ A scenario author's target states an expectation. The anomaly scorer identifies 
 when its reference comes from independent calibration data.
 
 ### Compare two policies on the same evidence
+
+In Studio, save the draft, choose **Re-evaluate** on the run, then **Compare with
+current draft criteria**. **Re-evaluate with captured criteria** continues to use the
+bundle's settings. The CLI provides both operations as well.
 
 ```sh
 eforge eval retained-bundle --format json --report-file captured.json

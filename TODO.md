@@ -1258,14 +1258,14 @@ further per-loop or per-PR details in worklogs or PR descriptions.
   implemented. Pack creation/editing/import/export and reviewed exact-version deletion are part
   of Stage 2; see the [pack lifecycle review](docs/worklog/2026-10-06-studio-pack-lifecycle.md).
   Broader guided editing, complete effective-value origins, isolated scenario **and pack** authoring
-  revisions, deeper preflight, resource-aware scheduling, evaluation comparisons, and delivery presets remain. Review each stage with the user before advancing. See the
+  revisions, deeper preflight, resource-aware scheduling, and delivery presets remain. Review each stage with the user before advancing. See the
   [Studio rebuild worklog](docs/worklog/2026-09-30-studio-rebuild.md).
   All CLI/skill changes must preserve traditional command-line and native-harness workflows.
   New configuration scopes must be optional, file-based, independently usable without Studio,
   and preserve existing root selection and family-specific merge contracts.
-- [ ] Discuss a Studio authoring view for inherited evaluation settings and per-check edits.
-  Authors can set requirements through chat and inspect the resulting Studio scorecard.
-  See the [evaluation settings worklog](docs/worklog/2026-12-11-scenario-evaluation-policy.md).
+- [x] Studio supports inherited evaluation criteria, per-field draft overrides, saved-measurement
+  previews and separate comparison reports. See the [Studio evaluation worklog](docs/worklog/2026-12-12-studio-evaluation-criteria.md)
+  and [evaluation settings worklog](docs/worklog/2026-12-11-scenario-evaluation-policy.md).
 - [x] Package standalone Studio with a private Python runtime, CLI/service, resources and skills.
   Initial field test targets Apple Silicon macOS 26; Developer ID signing/notarization are
   deferred by user decision. Universal macOS delivery is blocked by the locked cryptography

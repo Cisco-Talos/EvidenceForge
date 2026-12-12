@@ -32,7 +32,7 @@ export function jobStatusCounts(jobs: StudioJob[]): string {
 function runContext(job: StudioJob, item: CatalogItem, snapshot: StudioSnapshot): string {
   const time = jobSubmittedAt(job);
   return [`Latest run #${job.id.slice(0, 8)}`, time ? formatTime(time) : "Time unknown",
-    generationIsCurrent(job, item, snapshot) && "Current revision"].filter(Boolean).join(" · ");
+    generationInputs(job, item, snapshot).state === "current" && "Current revision"].filter(Boolean).join(" · ");
 }
 
 /** Operation outcome and input freshness are separate facts. */

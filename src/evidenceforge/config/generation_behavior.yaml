@@ -1,7 +1,7 @@
 schema_version: '1.0'
-current_revision: 656
+current_revision: 657
 history_start_revision: 1
-behavior_surface_sha256: 670570eb73c20edd0613690ad31613696566dee529cfaeefbaf0812447394a88
+behavior_surface_sha256: 352c71668884c0ae3d37657a143b6dbeb7ea926a4f1dc603230196ed53fe47b5
 changes:
 - revision: 1
   id: initial-generation-behavior-contract
@@ -7500,3 +7500,11 @@ changes:
   - resolved-scenario
   formats: []
   summary: Capture optional evaluation declarations and their field origins in resolved scenario metadata. Log rendering and canonical event generation are unaffected.
+- revision: 657
+  id: distinguish-evaluation-edits-in-studio
+  impact: none
+  domains:
+  - resolved-scenario
+  formats: []
+  summary: Separate Studio's display identities for evaluation settings and generation inputs.
+    Bundle integrity checks, rendered logs and ground truth stay unchanged.

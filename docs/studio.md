@@ -818,6 +818,46 @@ left no error message. Validation checks the inputs; it cannot guarantee that th
 installed runtime will finish generation. Preserve partial output and use **Resume**
 when offered, or **Regenerate** for a new run after correcting the reported problem.
 
+### Edit evaluation criteria
+
+Open **Evaluation criteria** on the **Author** card or select **Properties… → Evaluation
+criteria** on a scenario, industry pack or organization pack. Filter by role or choose
+**Customized here** to see only the checks declared at that scope. Expand a check to see
+its role, the minimum and aspirational scores out of 100, and any native references. For
+example, **Volume adequacy** uses background records per campaign record. The scoring
+curve shows the corresponding cutoffs when a single measurement maps directly to a score.
+
+Each field inherits independently from EvidenceForge defaults, industry packs, the
+organization pack and finally the scenario. Peer industries must agree. Choose **Override**
+to set a value here, even if it equals today's inherited value. **Inherit** removes that
+field’s override. **Restore inherited check** removes all overrides on that check at this
+scope. To re-enable a check that a pack turns off, override **Role** and choose **Required**
+or **Advisory**. Record schema conformance and format constraints always require 100/100.
+
+Use **Save properties** to write the draft. Studio verifies both the source revision and
+the inherited settings before saving. If another edit changed them, reopen Properties to
+review the new values. Published and legacy sources are read-only. Create an editable draft
+to change them. You can also author the same settings through chat.
+
+### Preview using saved measurements
+
+In a scenario, expand a check and choose **Preview using saved measurements**. Select a
+generation with a saved main evaluation. The preview updates as you edit. It reads the
+report only and leaves the draft, logs and history unchanged. It estimates one check,
+without issuing an overall score or acceptance verdict.
+
+| Label | Meaning |
+|---|---|
+| **Compatible** | The saved run’s inputs match and Studio can use the recorded measurement or score. A future generation can still differ. |
+| **Potentially affected** | The proposed criteria, scenario inputs, packs or evaluator version differ, or Studio cannot verify the context. Read the reason beside the label. |
+| **Re-evaluation required** | The report lacks the information needed to calculate this check reliably. Other checks can still be previewed. |
+
+A role or minimum can often be applied to a saved score. A changed scoring reference needs
+enough measurements to reproduce the original score with the same evaluator version. For
+example, two request counts can support a new volume target. A mean across several users
+cannot reproduce each user’s burstiness score. Turning on a check that was off also needs
+a full evaluation. No preview automatically queues one.
+
 ### Read the saved scorecard
 
 Read the acceptance verdict first. Expand a pillar to see the measured units and denominator,
@@ -826,12 +866,34 @@ miss shows **Below target**. An off check has zero weight. Missing required evid
 acceptance. A historical report keeps its own verdict. Details absent from that report
 are shown as unavailable.
 
-Author evaluation settings through scenario or pack chat. New runs capture those declarations.
-To compare an existing generation in Studio, the evaluation API accepts its `generation_id`
-and a `policy_scenario_id` from the current workspace. Studio snapshots that policy at queue
-time and saves its scorecard separately under the run. The original result remains the run's
-headline. The [evaluation guide](evaluation.md#compare-two-policies-on-the-same-evidence)
-includes a CLI example and describes the report fingerprints.
+New runs capture the saved declarations. A **Criteria changed** label indicates that Studio
+verified matching generation inputs but found different evaluation settings. The run's
+headline continues to describe its captured criteria.
+
+Under **Generate & Evaluate**, select **Evaluate** or **Re-evaluate** on a completed run.
+Both full evaluation options read the original logs and can take a long time.
+
+- **Re-evaluate with captured criteria** uses the settings stored in the bundle. Bundles
+  without evaluation settings use the installed defaults. Completing this evaluation
+  replaces the main scorecard.
+- **Compare with current draft criteria** is available for a matching draft. Save your
+  edits first. Studio snapshots that draft's criteria when the comparison is queued. The
+  generation still supplies the actors, baseline intensity, time window, logs and ground truth.
+  The result appears as a separate **Policy comparison** under the run and in Activity.
+
+For example, Lab 1.1's main evaluation scored **77.63/100**. The volume check recorded
+5,285 ÷ 560 requests, or **9.4375:1**. Its captured 200:1 reference gave **0/100** for this
+advisory check. The required checks passed. The comparison with the revised draft used a
+10:1 reference, yielding **88.75/100** on the same volume measurement. Its overall score
+was **95.38/100** with all of that draft’s criteria applied. The preview displays the
+individual check result. Only a full evaluation produces the overall score.
+
+Open **Changed checks** to compare scores, roles and targets. Studio warns when the evidence
+digest or evaluator version differs or cannot be verified. **Technical details** shows the
+recorded identifiers. The evaluation API accepts `generation_id` for the main scorecard
+and adds `policy_scenario_id` for a separate comparison. The
+[evaluation guide](evaluation.md#compare-two-policies-on-the-same-evidence) includes the
+equivalent CLI command and explains fingerprints.
 
 ### Large evaluations
 

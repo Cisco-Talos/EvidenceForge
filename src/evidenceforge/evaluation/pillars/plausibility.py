@@ -50,6 +50,7 @@ from evidenceforge.evaluation._shared import (
 from evidenceforge.evaluation.anomaly import detect_anomalies
 from evidenceforge.evaluation.anomaly_calibration import anomaly_reference_band
 from evidenceforge.evaluation.context import EvaluationContext
+from evidenceforge.evaluation.curves import anomaly_score, distribution_score, similarity_score
 from evidenceforge.evaluation.dimensions import (
     DimensionScorer,
     ProgressCallback,
@@ -285,12 +286,7 @@ class PlausibilityScorer(DimensionScorer):
                 observed = bounded_map((k, v / total) for k, v in observed_counts.items())
                 jsd = _jensen_shannon_divergence(reference, observed)
 
-                if jsd <= 0:
-                    field_score = 100.0
-                elif jsd >= tolerance * 2:
-                    field_score = 0.0
-                else:
-                    field_score = max(0.0, 100.0 * (1.0 - jsd / (tolerance * 2)))
+                field_score = distribution_score(jsd, tolerance)
 
                 populations.append(
                     {
@@ -496,12 +492,7 @@ class PlausibilityScorer(DimensionScorer):
 
         ref = self.references("user_diversity")
         low, high = ref["full_credit_similarity"], ref["zero_credit_similarity"]
-        if avg_sim <= low:
-            score = 100.0
-        elif avg_sim >= high:
-            score = 0.0
-        else:
-            score = 100.0 * (high - avg_sim) / (high - low)
+        score = similarity_score(avg_sim, low, high)
 
         return SubScore(
             name="User Behavioral Diversity",
@@ -578,12 +569,7 @@ class PlausibilityScorer(DimensionScorer):
         score = None
         if band:
             low, high = band
-            if rate < low:
-                score = 100.0 * rate / low
-            elif rate > high:
-                score = max(0.0, 100.0 * (2.0 - rate / high))
-            else:
-                score = 100.0
+            score = anomaly_score(rate, low, high)
             reference += f" {low:.2%}–{high:.2%}"
         breakdown = ", ".join(
             f"{key} {diagnostics.get(f'anomalous:{key}', 0)}/{n}"

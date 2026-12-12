@@ -32,7 +32,7 @@ test("ground truth follows scores with precise score, distinct counts and colore
   const heading = await screen.findByText("Ground truth");
   expect(container.querySelector(".scorecard-pillars")!.compareDocumentPosition(heading) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   expect(screen.getByText("99.29/100")).toBeInTheDocument();
-  expect(screen.getByText("99.29% · Pass")).toHaveClass("subscore-marginal");
+  expect(screen.getByText("99.29/100 · Pass")).toHaveClass("subscore-marginal");
   expect(screen.getByText("3 defective checks · 5 diagnostic messages")).toBeVisible();
   await openGroundTruth();
   expect(screen.getByText(/97 correct \/ 100 checks across 20 equally weighted actions/)).toBeVisible();
@@ -136,13 +136,13 @@ test("existing help icon explains scoring on keyboard focus", async () => {
 test("complete agreement and saved custom minimum get appropriate verdicts", async () => {
   show({ ...agreement, score: 100, incorrect: 0, findings: [], total_findings: 0 });
   await openGroundTruth();
-  expect(screen.getByText("100.00% · Pass")).toHaveClass("subscore-passed");
+  expect(screen.getByText("100.00/100 · Pass")).toHaveClass("subscore-passed");
   expect(screen.getByText("No ground-truth disagreements were reported.")).toBeVisible();
   cleanup();
   show({ ...agreement, score: 94.99 }, { acceptance_criteria: [{ name: "ground_truth.ground_truth_agreement", threshold: 96, level: "hard", passed: false, actual: 94.99 }] });
   await openGroundTruth();
-  expect(screen.getByText("94.99% · Below minimum")).toHaveClass("subscore-failed");
-  expect(screen.getByText(/Minimum 96%/)).toBeVisible();
+  expect(screen.getByText("94.99/100 · Below minimum")).toHaveClass("subscore-failed");
+  expect(screen.getByText(/^Minimum 96\/100/)).toBeVisible();
 });
 
 test("legacy scorecard states missing agreement coverage", async () => {
@@ -159,12 +159,13 @@ test("a saved pass distinguishes advisory misses, off checks and unknown histori
       { name: "Volume", score: 0, skipped: false, details: "", rating: "below_target", settings, measurement: { campaign_requests: 560 } },
       { name: "Burstiness", score: null, skipped: true, details: "", rating: "unrated", settings: { ...settings, role: "off", reference: {} } }
     ] }] });
-  await screen.findByText("COMPARISON EVALUATION");
+  await screen.findByText(/Comparison criteria · Saved separately/);
   expect(screen.getByText("Acceptance passed")).toBeVisible();
   await userEvent.click(screen.getByText("Timing"));
-  expect(screen.getByText("Volume · Below target")).toBeVisible();
-  expect(screen.getByText("Burstiness · Off")).toBeVisible();
-  expect(screen.getByText("campaign requests · 560")).toBeVisible();
-  expect(screen.getByText("full credit ratio 200 (engine default)", { selector: "small" })).toBeVisible();
-  expect(screen.getByText("99.29% · Historical minimum unavailable")).toBeInTheDocument();
+  expect(screen.getByText("Volume")).toBeVisible();
+  expect(screen.getByText("Below target")).toBeVisible();
+  expect(screen.getByText("Burstiness")).toBeVisible();
+  expect(screen.getByText("Campaign requests · 560")).toBeVisible();
+  expect(screen.getByText("200:1 full credit")).toBeVisible();
+  expect(screen.getByText("99.29/100 · Historical minimum unavailable")).toBeInTheDocument();
 });

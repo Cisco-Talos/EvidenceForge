@@ -75,7 +75,12 @@ from evidenceforge.desktop.progress import GenerationProgress
 from evidenceforge.desktop.skill_setup import skill_targets
 from evidenceforge.desktop.state import EvaluationJob, GenerationJob
 from evidenceforge.evaluation.models import AcceptanceCriterion, QualityReport, SubScore
-from evidenceforge.models.evaluation_policy import EffectiveCheck, RecordedPolicy
+from evidenceforge.evaluation.preview import PreviewResult, preview_check
+from evidenceforge.models.evaluation_policy import (
+    EffectiveCheck,
+    EvaluationSettings,
+    RecordedPolicy,
+)
 from evidenceforge.models.exceptions import (
     ConfigurationError,
     EvidenceForgeError,
@@ -641,6 +646,7 @@ class ScorecardSubscore(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     name: str
+    check_id: str | None = None
     score: float | None
     details: str
     skipped: bool
@@ -657,13 +663,13 @@ def _scorecard_subscore(
 ) -> ScorecardSubscore:
     """Project only settings and decisions saved in this report."""
     criterion = next((check for check in criteria if check.sub_score_key == sub.key), None)
-    setting = (
-        next((value for key, value in policy.checks.items() if key.endswith("." + sub.key)), None)
-        if policy
-        else None
-    )
+    check_id = criterion.name if criterion else None
+    if not check_id and policy:
+        check_id = next((key for key in policy.checks if key.endswith("." + sub.key)), None)
+    setting = policy.checks.get(check_id) if policy and check_id else None
     projected = ScorecardSubscore(
         name=sub.name,
+        check_id=check_id,
         score=sub.score,
         details=sub.details,
         skipped=sub.skipped,
@@ -709,6 +715,7 @@ class ScorecardCriterion(BaseModel):
 
     name: str
     threshold: float
+    aspirational: float | None = None
     actual: float | None
     passed: bool | None
     level: Literal["hard", "target"]
@@ -727,6 +734,8 @@ class ScorecardDetail(BaseModel):
     acceptance_passed: bool | None
     policy_mode: Literal["captured", "comparison"] | None = None
     policy_fingerprint: str | None = None
+    evidence_digest: str | None = None
+    source_digest: str | None = None
     evaluator_version: str | None = None
     total_records: int
     source_counts: dict[str, int]
@@ -796,6 +805,7 @@ class StudioSnapshot(BaseModel):
     # Current content identity for scenarios whose runs captured different files; a run whose
     # `scenario_source.content_identity` matches generated from the same content.
     content_identities: dict[str, str] = Field(default_factory=dict)
+    generation_identities: dict[str, str] = Field(default_factory=dict)
     forecasts: dict[str, PredictionRecord] = Field(default_factory=dict)
     conversations: list[Conversation]
     codex_health: CodexHealth
@@ -907,7 +917,9 @@ class StudioService:
         self.library_lock = asyncio.Lock()
         self.artifact_groups: dict[str, ArtifactGroup] = {}
         # Derived, recomputable: current-scenario content identities keyed by exact inputs.
-        self._content_identities: dict[tuple[str, str, str | None], str | None] = {}
+        self._content_identities: dict[
+            tuple[str, str, str | None], tuple[str | None, str | None]
+        ] = {}
         self.workspace_selection_lock = asyncio.Lock()
         self.asset_inventories: dict[str, Inventory] = {}
         self.prediction_task: asyncio.Task[None] | None = None
@@ -1718,7 +1730,7 @@ class StudioService:
         items: list[CatalogItem],
         jobs: list[dict[str, Any]],
         dependencies: dict[str, dict[str, Any]],
-    ) -> dict[str, str]:
+    ) -> tuple[dict[str, str], dict[str, str]]:
         """Identify current scenario content for scenarios whose runs captured other files.
 
         A run whose source or dependency digests differ may still have generated from the same
@@ -1747,17 +1759,21 @@ class StudioService:
         if len(self._content_identities) > 512:
             self._content_identities.clear()
         identities: dict[str, str] = {}
+        generations: dict[str, str] = {}
         for item, fingerprint in needed.values():
             key = (item.id, item.source_sha256, fingerprint)
             if key not in self._content_identities:
                 self._content_identities[key] = self._compile_content_identity(item.path)
-            if identity := self._content_identities[key]:
+            identity, generation = self._content_identities[key]
+            if identity:
                 identities[item.id] = identity
-        return identities
+            if generation:
+                generations[item.id] = generation
+        return identities, generations
 
-    def _compile_content_identity(self, source: Path) -> str | None:
+    def _compile_content_identity(self, source: Path) -> tuple[str | None, str | None]:
         """Compile a scenario exactly as a queued run would and digest its content."""
-        from evidenceforge.composition.artifacts import compiled_content_identity
+        from evidenceforge.composition.artifacts import compiled_content_identities
         from evidenceforge.composition.compiler import compile_scenario
         from evidenceforge.studio.contexts import context_path
 
@@ -1766,12 +1782,12 @@ class StudioService:
             compiled = compile_scenario(
                 source, project_root=workspace, context=context_path(source, workspace)
             )
-            return compiled_content_identity(compiled)
+            return compiled_content_identities(compiled)
         except (EvidenceForgeError, OSError, ValueError, yaml.YAMLError) as error:
             logging.getLogger(__name__).debug(
                 "Cannot identify scenario content (%s)", type(error).__name__
             )
-            return None
+            return None, None
 
     def snapshot(self) -> dict[str, Any]:
         """Return a coherent view for first load and reconnection."""
@@ -1779,6 +1795,7 @@ class StudioService:
         items = self.store.items(workspace)
         jobs = [job_summary(payload) for payload in self.store.job_payloads(workspace)]
         dependencies = self.store.dependency_health([item.id for item in items])
+        identities, generations = self._scenario_content_identities(items, jobs, dependencies)
         starters = [
             item.id for item in items if item.kind == "scenario" and is_starter_draft(item.path)
         ]
@@ -1817,7 +1834,8 @@ class StudioService:
             "views": [json.loads(view.model_dump_json()) for view in self.store.views(workspace)],
             "validations": self.store.validations([item.id for item in items]),
             "dependencies": dependencies,
-            "content_identities": self._scenario_content_identities(items, jobs, dependencies),
+            "content_identities": identities,
+            "generation_identities": generations,
             "forecasts": self.store.resource_predictions(
                 [item.id for item in items if item.id not in starters]
             ),
@@ -5169,6 +5187,17 @@ def create_app(
             result_file, media_type="application/json", filename=f"evaluation-{job_id}.json"
         )
 
+    @app.post("/v1/jobs/{job_id}/criteria-preview")
+    def criteria_preview(
+        job_id: str, proposal: EvaluationSettings, studio: StudioService = Depends(authorized)
+    ) -> PreviewResult:
+        """Read the bounded report only. Never open generated logs or queue work."""
+        _, report = saved_scorecard(job_id, studio)
+        try:
+            return preview_check(report, proposal)
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+
     @app.get("/v1/jobs/{job_id}/scorecard")
     def scorecard(job_id: str, studio: StudioService = Depends(authorized)) -> ScorecardDetail:
         """Read one saved evaluation without putting the full report in every snapshot."""
@@ -5177,6 +5206,8 @@ def create_app(
         return ScorecardDetail(
             policy_mode=policy.mode if policy else None,
             policy_fingerprint=policy.fingerprint if policy else None,
+            evidence_digest=policy.evidence_digest if policy else None,
+            source_digest=policy.source_digest if policy else None,
             evaluator_version=policy.evaluator_version if policy else None,
             scenario_name=report.scenario_name,
             evaluated_at=report.evaluated_at.isoformat(),
@@ -5199,6 +5230,7 @@ def create_app(
                 ScorecardCriterion(
                     name=criterion.name,
                     threshold=criterion.threshold,
+                    aspirational=criterion.aspirational,
                     actual=criterion.actual,
                     passed=criterion.passed,
                     level=criterion.level,

@@ -11,7 +11,7 @@ from typing import Literal
 import yaml
 from pydantic import BaseModel, ConfigDict
 
-from evidenceforge.composition.artifacts import content_identity
+from evidenceforge.composition.artifacts import content_identities
 from evidenceforge.composition.models import GenerationManifestDocument
 from evidenceforge.config.provider import _register_trusted_derived_cache
 
@@ -33,6 +33,8 @@ class CapturedScenario(BaseModel):
     # Digest of what the run generated from, independent of lifecycle metadata and pack
     # provenance (see `composition.artifacts.content_identity`). Absent for manifest-only sources.
     content_identity: str | None = None
+    generation_identity: str | None = None
+    baseline_intensity: str | None = None
 
 
 def _stamp(path: Path, limit: int) -> _SourceStamp:
@@ -66,7 +68,9 @@ def _read_source(path: Path, expected: str, stamp: _SourceStamp) -> CapturedScen
         scenario = document["scenario"]
         provenance = document.get("provenance", {})
         artifact = provenance.get("artifact") if isinstance(provenance, dict) else None
-        identity = content_identity(document)
+        identity, generation = content_identities(document)
+        baseline = scenario.get("baseline_activity")
+        intensity = baseline.get("intensity") if isinstance(baseline, dict) else None
         if isinstance(artifact, dict) and artifact.get("kind") == "scenario":
             return CapturedScenario(
                 name=artifact["name"],
@@ -76,8 +80,16 @@ def _read_source(path: Path, expected: str, stamp: _SourceStamp) -> CapturedScen
                 draft_id=artifact.get("draft_id"),
                 status=artifact.get("status", "unknown"),
                 content_identity=identity,
+                generation_identity=generation,
+                baseline_intensity=intensity,
             )
-        return CapturedScenario(name=scenario["name"], status="legacy", content_identity=identity)
+        return CapturedScenario(
+            name=scenario["name"],
+            status="legacy",
+            content_identity=identity,
+            generation_identity=generation,
+            baseline_intensity=intensity,
+        )
     except (OSError, ValueError, KeyError, yaml.YAMLError) as error:
         logger.debug("Cannot inspect captured source (%s)", type(error).__name__)
         return None

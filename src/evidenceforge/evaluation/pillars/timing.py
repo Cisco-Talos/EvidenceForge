@@ -48,6 +48,7 @@ from evidenceforge.evaluation._shared import (
     human_activity_source,
 )
 from evidenceforge.evaluation.context import EvaluationContext
+from evidenceforge.evaluation.curves import burstiness_score, volume_score
 from evidenceforge.evaluation.dimensions import (
     DimensionScorer,
     ProgressCallback,
@@ -272,14 +273,7 @@ class TimingScorer(DimensionScorer):
             cv = statistics.stdev(gaps) / mean_gap
 
             cvs.append(cv)
-            if low <= cv <= high:
-                cv_scores.append(100.0)
-            elif cv <= low / 2:
-                cv_scores.append(0.0)
-            elif cv < low:
-                cv_scores.append(100.0 * (cv - low / 2) / (low / 2))
-            else:
-                cv_scores.append(max(0.0, 100.0 * (1.0 - (cv - high) / high)))
+            cv_scores.append(burstiness_score(cv, low, high))
 
         score = statistics.mean(cv_scores) if cv_scores else None
         return SubScore(
@@ -590,14 +584,7 @@ class TimingScorer(DimensionScorer):
         target = self.references("volume_adequacy").get(
             "full_credit_ratio", VOLUME_TARGETS.get(scenario.baseline_activity.intensity, 5000)
         )
-        half_target = target / 2
-
-        if ratio >= target:
-            score = 100.0
-        elif ratio <= half_target:
-            score = 0.0
-        else:
-            score = 100.0 * (ratio - half_target) / (target - half_target)
+        score = volume_score(ratio, target)
 
         return SubScore(
             name="Volume Adequacy",

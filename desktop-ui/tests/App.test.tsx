@@ -1695,7 +1695,7 @@ test.each([false, true])("View YAML uses the built-in viewer in browser and nati
 });
 
 test.each([
-  { scorecard: { overall_score: 92.3, acceptance_passed: false }, expected: "error", detail: "Failed acceptance · 92/100" },
+  { scorecard: { overall_score: 92.3, acceptance_passed: false }, expected: "error", detail: "Failed acceptance · 92.3/100" },
   { scorecard: { overall_score: 61, acceptance_passed: true }, expected: "success", detail: "Passed acceptance · 61/100" },
   { scorecard: { overall_score: 99, acceptance_passed: null }, expected: "warning", detail: "indeterminate" },
   { scorecard: undefined, expected: "warning", detail: "unavailable" },
@@ -1720,9 +1720,9 @@ test("library and workspace show a failed evaluation even with a high overall sc
     await renderExpandedApp();
     const row = screen.getByRole("button", { name: "Open scenario Alpha" }).closest(".scenario-row") as HTMLElement;
     expect(within(row).getByText("Failed acceptance").closest(".status-pill")).toHaveClass("tone-err");
-    expect(within(row).getByLabelText(/Evaluation: Failed acceptance · 92\/100/)).toBeTruthy();
+    expect(within(row).getByLabelText(/Evaluation: Failed acceptance · 92\.3\/100/)).toBeTruthy();
     await userEvent.setup().click(screen.getByRole("button", { name: "Open scenario Alpha" }));
-    expect(screen.getByLabelText(/Evaluation: Failed acceptance · 92\/100/).classList.contains("tone-err")).toBe(true);
+    expect(screen.getByLabelText(/Evaluation: Failed acceptance · 92\.3\/100/).classList.contains("tone-err")).toBe(true);
     expect(scenarioStates({ ...snapshot.items[0], source_sha256: "new-revision" }, snapshot)[2].state).toBe("stale");
   } finally { snapshot.jobs = originalJobs; }
 });
@@ -1863,13 +1863,13 @@ test("scorecards start with pillar scores, explain failed acceptance, and expose
   const user = userEvent.setup();
   await user.click(within(pillar).getByText("Causality"));
   expect(pillar.open).toBe(true);
-  expect(screen.getByText("Event presence")).toBeTruthy();
+  expect(within(pillar).getByText("Event presence")).toBeTruthy();
   expect(screen.getByText("3 of 4 expected events found")).toBeTruthy();
   const checks = container.querySelector(".scorecard-criteria") as HTMLDetailsElement;
   expect(checks.open).toBe(false);
   await user.click(screen.getByText("Acceptance checks"));
   expect(checks.open).toBe(true);
-  expect(screen.getByText("75 / 85 threshold · Required")).toBeTruthy();
+  expect(screen.getByText("75.00/100 · Minimum 85/100 · Required")).toBeTruthy();
   expect(readTextPreview).not.toHaveBeenCalled();
   await user.click(screen.getByRole("button", { name: "View raw report" }));
   await waitFor(() => expect(container.querySelector(".language-json")).toBeTruthy());

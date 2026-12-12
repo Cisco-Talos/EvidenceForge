@@ -4,6 +4,7 @@ import { isTauri } from "@tauri-apps/api/core";
 import { StudioApi, StudioJob, ValidationResult, type ExportProgress } from "./api";
 import { BundleFileBrowser, type BundleFiles } from "./BundleFileBrowser";
 import { ActionShortcut, ObjectMenu, RemovalConfirmation, type ObjectAction } from "./ObjectActions";
+import { comparisonDrafts, EvaluationDialog } from "./EvaluationDialog";
 import { JobActionContext } from "./JobActionContext";
 import { latestSavedEvaluation } from "./workspaceSummaries";
 import { CopyPathButton, writePathToClipboard } from "./CopyPathButton";
@@ -56,6 +57,7 @@ export function JobCard({ job, name: scenarioName, grouped = false, sizeBytes, h
 }) {
   const context = useContext(JobActionContext);
   const row = useRef<HTMLDetailsElement>(null);
+  const [evaluateOpen, setEvaluateOpen] = useState(false);
   const [propertiesOpen, setPropertiesOpen] = useState(false);
   const [files, setFiles] = useState<BundleFiles | null>(null);
   const [confirmRemoval, setConfirmRemoval] = useState<"history" | "bundle" | null>(null);
@@ -135,7 +137,12 @@ export function JobCard({ job, name: scenarioName, grouped = false, sizeBytes, h
   const verdict = job.scorecard?.acceptance_passed === true ? "Pass" : job.scorecard?.acceptance_passed === false ? "Fail" : "Indeterminate";
   const qualityScore = job.scorecard?.overall_score == null ? "N/A" : `${Number(job.scorecard.overall_score.toFixed(2))}/100`;
   const result = job.scorecard?.error || (job.scorecard ? `${verdict} · ${qualityScore}` : job.status === "running" ? "Evaluating…" : job.status_message || "Waiting");
-  const evaluate: ObjectAction = { id: "evaluate", label: savedEvaluation ? "Re-evaluate" : "Evaluate", group: "work", disabled: working || job.status !== "completed" || evaluationActive, reason: working ? "An operation is in progress" : evaluationActive ? "An evaluation for this run is already active" : "Complete generation first", description: "Evaluate captured data; a completed report replaces previous scores", run: () => requestJob("/v1/jobs/evaluations", { generation_id: job.id }) };
+  const originalJobId = job.is_comparison ? latestSavedEvaluation((context?.jobs || []).filter(entry =>
+    entry.kind === "evaluation" && entry.generation_id === job.generation_id))?.id : undefined;
+  const evaluate: ObjectAction = { id: "evaluate", label: savedEvaluation ? "Re-evaluate" : "Evaluate", group: "work", disabled: working || job.status !== "completed" || evaluationActive, reason: working ? "An operation is in progress" : evaluationActive ? "An evaluation for this run is already active" : "Complete generation first", description: "Choose captured criteria or compare with a draft", run: () => {
+    if (savedEvaluation || comparisonDrafts(job, context?.snapshot).length) setEvaluateOpen(true);
+    else return requestJob("/v1/jobs/evaluations", { generation_id: job.id });
+  } };
   const actions: ObjectAction[] = [
     { id: "open", label: "Open details", group: "inspect", run: openDetails },
     ...extraActions,
@@ -174,16 +181,18 @@ export function JobCard({ job, name: scenarioName, grouped = false, sizeBytes, h
       {/* A finished run's last progress line ("Generating ground truth…") is history, not status. */}
       {generation && job.status !== "completed" && <><p className="muted small">{detail}</p>{!!progress?.storyline_total && <p className="muted small">Storyline {progress.storyline_event} of {progress.storyline_total}</p>}</>}
       {!generation && job.scorecard && !job.scorecard.error && <p className="muted small">{(job.scorecard.total_records || 0).toLocaleString()} records evaluated</p>}
-      {showScorecard && !generation && <ScorecardPanel jobId={job.id} api={api} />}
+      {showScorecard && !generation && <ScorecardPanel originalJobId={originalJobId} jobId={job.id} api={api} />}
       {job.status_message && generation && <p className="job-message">{job.status_message}</p>}
       {expanded && <JobDiagnostics job={job} api={api} onError={onError} requestedLog={logRequested} refreshVersion={logRefresh} onLoading={setLogLoading} />}
       {exporting && isTauri() && <ExportStatus progress={exportProgress} api={api} onError={onError} />}
       {savedExport && <SavedPath path={savedExport} onError={onError} />}
       {expanded && detailsExtra}
     </div>
+    {evaluateOpen && <EvaluationDialog job={job} drafts={comparisonDrafts(job, context?.snapshot)} existing={!!savedEvaluation} snapshot={context?.snapshot}
+      api={api} onClose={() => setEvaluateOpen(false)} onChanged={onChanged} onError={onError} />}
     {propertiesOpen && <BundlePropertiesDialog id={job.id} api={api} onClose={() => setPropertiesOpen(false)} />}
     {files && <BundleFileBrowser jobId={job.id} files={files} api={api} onClose={() => setFiles(null)} onError={onError} />}
-    {scorecardOpen && scorecardId && <Modal title="Scorecard" description="Saved evaluation of this run’s captured data." size="xl" className="scorecard-dialog" dismissOnOutside onClose={() => setScorecardOpen(false)} actions={<button type="button" className="button-quiet" onClick={() => setScorecardOpen(false)}>Close scorecard</button>}><ScorecardPanel jobId={scorecardId} api={api} /></Modal>}
+    {scorecardOpen && scorecardId && <Modal title="Scorecard" description="Saved evaluation of this run’s captured data." size="xl" className="scorecard-dialog" dismissOnOutside onClose={() => setScorecardOpen(false)} actions={<button type="button" className="button-quiet" onClick={() => setScorecardOpen(false)}>Close scorecard</button>}><ScorecardPanel originalJobId={originalJobId} jobId={scorecardId} api={api} /></Modal>}
     {confirmRemoval && <RemovalConfirmation title={confirmRemoval === "history" ? "Remove from Studio?" : "Delete this bundle?"} label={confirmRemoval === "history" ? "Remove from Studio" : "Delete bundle"} busy={working} onCancel={() => setConfirmRemoval(null)} onConfirm={remove}><p>{confirmRemoval === "history" ? "This job disappears from Activity. Its run files and saved scorecard remain available." : "The run directory, linked evaluations and their Studio records will be removed. The authored scenario remains available."}</p><div className="path-with-copy"><span className="path-value source-path" title={job.output_root}>{job.output_root}</span><CopyPathButton path={job.output_root} label="Copy bundle path" onError={onError} /></div></RemovalConfirmation>}
   </details>;
 }
