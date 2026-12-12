@@ -184,7 +184,7 @@ jobs:
   release-slow-legacy:
     if: github.event_name != 'pull_request' && needs.release-scope.outputs.cleanup != 'true' && needs.validate-release-version.outputs.ci-modern == 'false'
     needs: [release-scope, validate-release-version]
-    uses: Cisco-Talos/EvidenceForge/.github/workflows/release-slow.yml@4302afd5f38126118ad4346efb7c76b3dac8d06d
+    uses: Cisco-Talos/EvidenceForge/.github/workflows/release-slow.yml@f91a368d63f980f6d4e71e49f692ea2392b2cf77
     with:
       source-ref: ${{ needs.validate-release-version.outputs.sha }}
 
