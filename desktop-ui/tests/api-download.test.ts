@@ -8,6 +8,27 @@ vi.mock("@tauri-apps/api/event", () => ({ listen: vi.fn() }));
 
 afterEach(() => { vi.clearAllMocks(); vi.unstubAllGlobals(); });
 
+test("loading saved runs gets a bounded wait without changing ordinary API requests", async () => {
+  vi.useFakeTimers();
+  const fetch = vi.fn((_url: string, options: RequestInit) => new Promise<Response>((_resolve, reject) => {
+    options.signal!.addEventListener("abort", () => reject(new DOMException("aborted", "AbortError")));
+  }));
+  vi.stubGlobal("fetch", fetch);
+  try {
+    const client = new StudioApi({ url: "http://127.0.0.1:4400", token: "secret" });
+    const initial = expect(client.request("/v1/bootstrap")).rejects.toThrow("workspace and run history took longer than 120 seconds");
+    const regular = expect(client.request("/v1/jobs")).rejects.toThrow("within 15 seconds");
+    await vi.advanceTimersByTimeAsync(15000);
+    await regular;
+    await vi.advanceTimersByTimeAsync(104999);
+    expect(fetch.mock.calls[0][1].signal?.aborted).toBe(false);
+    await vi.advanceTimersByTimeAsync(1);
+    await initial;
+    expect(fetch).toHaveBeenCalledTimes(2);
+    expect(vi.getTimerCount()).toBe(0);
+  } finally { vi.useRealTimers(); }
+});
+
 test("a slow validation can finish after the ordinary request timeout", async () => {
   vi.useFakeTimers();
   let complete!: (response: Response) => void;

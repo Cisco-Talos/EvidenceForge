@@ -172,9 +172,9 @@ def content_identities(document: Mapping[str, Any]) -> tuple[str | None, str | N
 
 
 def compiled_content_identities(compiled: CompiledScenario) -> tuple[str | None, str | None]:
-    """Read back the compilation exactly as a captured run input is read."""
-    document = yaml.safe_load(serialize_resolved_document(build_resolved_document(compiled)))
-    return content_identities(document) if isinstance(document, dict) else (None, None)
+    """Hash the same JSON-compatible values given to the resolved YAML writer."""
+    document = build_resolved_document(compiled)
+    return content_identities(document.model_dump(mode="json"))
 
 
 def compiled_content_identity(compiled: CompiledScenario) -> str | None:

@@ -80,13 +80,19 @@ Studio can remove outside read-only permissions from its own account-owned
 unsafe paths are refused. Authored workspace permissions and private file ACLs
 remain protected.
 
-While the helper initializes, Studio keeps the **Starting Studio** screen
-visible and allows up to 120 seconds for readiness on Windows and 24 seconds on
-macOS and Linux. A newly launched helper that
-exits is reported promptly. The launcher avoids loading the full application just
-to reconnect. The private `logs/service.log` records UTC phase timestamps, elapsed
-time, process ID and runtime identity for startup diagnosis without recording
-connection credentials. Idle event sockets close cooperatively during shutdown.
+**Starting Studio** covers launching the local helper and indexing the workspace.
+On macOS and Linux, Studio allows 24 seconds to find the helper. Once it verifies the
+running helper, it allows up to 120 seconds in total for readiness. Windows allows
+120 seconds from the start. Studio reports a helper that exits during startup promptly.
+
+**Opening workspace** means the helper has connected and Studio is loading the
+scenario library and saved run history. This step has a separate 120-second limit.
+Large workspaces may take longer on the first load while Studio compares saved inputs
+with edited scenarios. Leave the window open while the progress indicator is active.
+The private `logs/service.log` records UTC timestamps, elapsed time, process ID and
+runtime identity without connection credentials. The `workspace_snapshot` and
+`workspace_snapshot_ready` entries bracket the first library read. Idle event sockets
+close cooperatively during shutdown.
 
 Studio selects MXC for its packaged Windows Codex process and checks that it can
 run the private CLI read-only before connecting authoring. This requires a

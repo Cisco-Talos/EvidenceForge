@@ -9,9 +9,11 @@ import subprocess
 import sys
 import time
 import zipfile
+from concurrent.futures import ThreadPoolExecutor
 from hashlib import sha256
 from pathlib import Path
 from threading import Event
+from typing import Any
 
 import psutil
 import pytest
@@ -628,6 +630,97 @@ def test_resume_reports_only_current_attempt(
     assert progress["phase"] == "Failure Cleanup"
     assert progress["completed_hours"] == 1
     assert original.read_text(encoding="utf-8") == previous_attempt
+
+
+def test_cold_snapshot_shares_compilation_and_replays_concurrent_events(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    workspace = tmp_path / "workspace"
+    scenario = _scenario(workspace, "alpha")
+    monkeypatch.setenv("EFORGE_STUDIO_DEFAULT_WORKSPACE", str(workspace))
+    app = create_app(_paths(tmp_path / "private"), "local-secret")
+    headers = {"X-EForge-Token": "local-secret"}
+    studio = app.state.studio
+    studio.jobs.save_generation(
+        GenerationJob(
+            id="complete",
+            scenario=scenario,
+            output_root=workspace / "runs" / "complete",
+            progress_file=tmp_path / "complete.jsonl",
+            log_file=tmp_path / "complete.log",
+            started_at=1,
+            status="completed",
+            workspace=workspace,
+            source_sha256="different",
+        )
+    )
+    started, release = Event(), Event()
+    calls: list[Path] = []
+
+    def compile_once(source: Path) -> tuple[str, str]:
+        calls.append(source)
+        started.set()
+        assert release.wait(5)
+        return "current", "generation"
+
+    monkeypatch.setattr(studio, "_compile_content_identity", compile_once)
+    with TestClient(app) as client, ThreadPoolExecutor(max_workers=2) as pool:
+        assert "complete" in studio._progress_signatures
+        first = pool.submit(client.get, "/v1/bootstrap", headers=headers)
+        try:
+            assert started.wait(5)
+            retry = pool.submit(client.get, "/v1/bootstrap", headers=headers)
+            assert client.get("/v1/health", headers=headers).json()["ready"] == "true"
+            assert client.post("/v1/session/heartbeat", headers=headers).status_code == 200
+            event = studio.store.publish("test", "test.updated", {})
+        finally:
+            release.set()
+        initial = first.result(timeout=5).json()
+        refreshed = retry.result(timeout=5).json()
+        assert initial["seq"] < event.seq <= refreshed["seq"]
+        assert initial["content_identities"] == refreshed["content_identities"]
+        assert calls == [scenario]
+        assert [entry["id"] for entry in initial["jobs"]] == ["complete"]
+        events = client.get("/v1/events", headers=headers).json()
+        assert not any(e["kind"] == "job.updated" and e["entity_id"] == "complete" for e in events)
+
+
+def test_slow_background_progress_read_keeps_helper_responsive(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    workspace = tmp_path / "workspace"
+    scenario = _scenario(workspace, "alpha")
+    monkeypatch.setenv("EFORGE_STUDIO_DEFAULT_WORKSPACE", str(workspace))
+    app = create_app(_paths(tmp_path / "private"), "local-secret")
+    headers = {"X-EForge-Token": "local-secret"}
+    started, release, timed_out = Event(), Event(), Event()
+
+    def slow_read(payload: dict[str, Any]) -> dict[str, Any]:
+        started.set()
+        if not release.wait(5):
+            timed_out.set()
+        return job_summary(payload)
+
+    monkeypatch.setattr("evidenceforge.studio.service.job_summary", slow_read)
+    with TestClient(app) as client:
+        app.state.studio.jobs.save_generation(
+            GenerationJob(
+                id="paused",
+                scenario=scenario,
+                output_root=workspace / "runs" / "paused",
+                progress_file=tmp_path / "paused.jsonl",
+                log_file=tmp_path / "paused.log",
+                started_at=1,
+                status="paused",
+                workspace=workspace,
+            )
+        )
+        try:
+            assert started.wait(5)
+            assert client.post("/v1/session/heartbeat", headers=headers).status_code == 200
+            assert not timed_out.is_set()
+        finally:
+            release.set()
 
 
 def test_progress_append_emits_job_update_without_status_change(

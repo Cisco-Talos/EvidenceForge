@@ -17,6 +17,9 @@ from evidenceforge.config.provider import _register_trusted_derived_cache
 
 logger = logging.getLogger(__name__)
 _SourceStamp = tuple[int, int, int, int, str]
+# A single library can contain many multi-megabyte snapshots. Use the safe
+# libyaml implementation when present, with the same safe Python fallback.
+_SOURCE_LOADER = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
 
 
 class CapturedScenario(BaseModel):
@@ -62,7 +65,7 @@ def _read_source(path: Path, expected: str, stamp: _SourceStamp) -> CapturedScen
         content = path.read_bytes()
         if len(content) > 64 * 1024**2 or hashlib.sha256(content).hexdigest() != expected:
             return None
-        document = yaml.safe_load(content)
+        document = yaml.load(content, Loader=_SOURCE_LOADER)
         if not isinstance(document, dict) or not isinstance(document.get("scenario"), dict):
             return None
         scenario = document["scenario"]

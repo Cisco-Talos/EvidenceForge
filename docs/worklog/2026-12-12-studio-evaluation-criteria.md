@@ -61,3 +61,40 @@ bundle integrity checks.
   also passed, including combinations of additions, removals and inline comments.
 - Ruff lint and formatting, the generation behavior manifest check and Git whitespace checks
   passed.
+
+## Follow-up on the Studio startup timeout
+
+The affected macOS launch reached helper readiness in 39.65 seconds. The launcher had
+already timed out at 24 seconds. Subsequent launches reached that helper, but the renderer
+also had a separate 15-second limit for loading the workspace. The host was under heavy
+load before the reboot. The log did not record which HTTP request timed out on each retry.
+
+After the reboot, a read-only benchmark using a temporary copy of the Studio database
+reproduced the slow first read. The workspace held 35 items, 12 generations and nine
+evaluations. The same four changed scenarios needed compilation on both runs.
+
+| Cold read | Before | After |
+|---|---:|---:|
+| Saved job summaries | 11.46 s | 2.72 s |
+| Current scenario comparisons | 13.30 s | 5.61 s |
+| Total including starter and validation checks | 25.01 s | 8.59 s |
+
+The first poll now records progress signatures for completed runs without rebuilding
+their summaries. Actual updates run off the event loop. Concurrent snapshot requests share
+the cache, with the event cursor recorded before reading so changes during the load can
+be replayed. Captured YAML uses the safe libyaml loader when available. The current scenario
+comparison hashes the JSON-compatible input to the writer directly, avoiding a full YAML
+write and parse. Generation behavior revision 658 has no effect on emitted evidence.
+
+Verified helpers get up to 120 seconds to index. The renderer reports **Opening workspace**
+and allows a separate 120 seconds to read the library. Ordinary API deadlines remain unchanged.
+The source-run desktop helper reached readiness in 9.38 seconds and completed the first
+snapshot 9.46 seconds after it began. Later workspace reads took 0.51 and 0.67 seconds.
+All 12 captured files matched their stored hashes and both display identities matched
+the previous parser. A separate installed build opened during the window check and was
+closed. Its readiness timeout in the log belongs to that other build.
+
+The follow-up passed 545 frontend tests, 281 focused Python tests including native
+helper and ownership integration, and three focused checks after adding a regression
+that blocks progress reads while heartbeats continue. Generated types, the production
+web build, Ruff and the behavior manifest check passed.

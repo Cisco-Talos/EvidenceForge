@@ -13,6 +13,7 @@ import shutil
 import sqlite3
 import sys
 import tempfile
+import threading
 import time
 import zipfile
 from collections.abc import AsyncIterator, Callable
@@ -916,6 +917,8 @@ class StudioService:
         self.asset_lock = asyncio.Lock()
         self.library_lock = asyncio.Lock()
         self.artifact_groups: dict[str, ArtifactGroup] = {}
+        self._snapshot_lock = threading.Lock()
+        self._first_snapshot = True
         # Derived, recomputable: current-scenario content identities keyed by exact inputs.
         self._content_identities: dict[
             tuple[str, str, str | None], tuple[str | None, str | None]
@@ -947,6 +950,9 @@ class StudioService:
         await asyncio.to_thread(self.runtime_cleanup.successful_launch)
         await self.clean_runtimes()
         startup_phase("runtime_retention_checked")
+        # Bootstrap already includes prior runs. Only publish subsequent progress
+        # changes instead of parsing all completed runs again at first poll.
+        self._progress_signatures = await asyncio.to_thread(self._completed_progress)
         self.prediction_task = asyncio.create_task(self._prediction_loop())
         self.job_task = asyncio.create_task(self._job_loop())
         self.codex_task = asyncio.create_task(self._monitor_codex())
@@ -1395,6 +1401,13 @@ class StudioService:
             {"request_id": request_id, "method": method, "params": params},
         )
 
+    def _completed_progress(self) -> dict[str, tuple[tuple[str, int, int], ...]]:
+        return {
+            payload["id"]: progress_signature(GenerationJob.model_validate(payload))
+            for payload in self.store.job_payloads(self.settings.workspace, kind="generation")
+            if payload["status"] == "completed"
+        }
+
     async def _job_loop(self) -> None:
         while True:
             if (
@@ -1432,7 +1445,10 @@ class StudioService:
                         updates[job.id] = payload
                         self._progress_signatures[job.id] = signature
                 for payload in updates.values():
-                    await self.emit(payload["id"], "job.updated", job_summary(payload))
+                    # Reading a captured input or a long progress history must
+                    # leave the service available for health checks and leases.
+                    summary = await asyncio.to_thread(job_summary, payload)
+                    await self.emit(payload["id"], "job.updated", summary)
                 if time.monotonic() - self._last_scan >= 10:
                     await self.scan()
                 if time.monotonic() - self._last_runtime_cleanup >= 3600 or any(
@@ -1611,12 +1627,12 @@ class StudioService:
         groups = await asyncio.to_thread(inspect_groups, items)
         groups_changed = groups != self.artifact_groups
         self.artifact_groups = groups
-        self._last_scan = time.monotonic()
         if groups_changed or {item.id: item for item in items} != {
             item.id: item for item in before
         }:
             await self.emit(str(workspace), "library.refreshed", {"count": len(items)})
         await self.refresh_dependencies(items)
+        self._last_scan = time.monotonic()
         return items
 
     async def refresh_dependencies(
@@ -1791,6 +1807,21 @@ class StudioService:
 
     def snapshot(self) -> dict[str, Any]:
         """Return a coherent view for first load and reconnection."""
+        # Concurrent windows and retries can otherwise compile the same cold
+        # inputs repeatedly. Each reader still gets fresh store data.
+        with self._snapshot_lock:
+            if self._first_snapshot:
+                startup_phase("workspace_snapshot")
+            result = self._build_snapshot()
+            if self._first_snapshot:
+                startup_phase("workspace_snapshot_ready")
+                self._first_snapshot = False
+            return result
+
+    def _build_snapshot(self) -> dict[str, Any]:
+        # Replay updates made during a cold read, including jobs that finish
+        # while we compare a scenario's current inputs with its saved runs.
+        seq = self.store.latest_seq()
         workspace = self.settings.workspace
         items = self.store.items(workspace)
         jobs = [job_summary(payload) for payload in self.store.job_payloads(workspace)]
@@ -1806,7 +1837,7 @@ class StudioService:
             else set()
         )
         return {
-            "seq": self.store.latest_seq(),
+            "seq": seq,
             "settings": json.loads(self.settings.model_dump_json()),
             "publisher_status": publisher_status(workspace).model_dump(mode="json"),
             "paths": json.loads(self.paths.model_dump_json()),
@@ -3970,7 +4001,7 @@ def create_app(
             and studio.workspace_coordinator
             and studio.workspace_coordinator.status.state == "ready"
         ):
-            return studio.snapshot()
+            return await asyncio.to_thread(studio.snapshot)
         studio.chat.pause_workspace(studio.settings.workspace)
         registered = selection.path.absolute() in {
             studio.settings.workspace.absolute(),
@@ -4019,7 +4050,7 @@ def create_app(
         if studio.job_task is None:
             await studio.start()
         await studio.emit(str(studio.settings.workspace), "workspace.selected", {})
-        return studio.snapshot()
+        return await asyncio.to_thread(studio.snapshot)
 
     @app.get("/v1/examples")
     async def get_examples(studio: StudioService = Depends(authorized)) -> ExamplesStatus:
