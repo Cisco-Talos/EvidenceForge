@@ -98,3 +98,27 @@ The follow-up passed 545 frontend tests, 281 focused Python tests including nati
 helper and ownership integration, and three focused checks after adding a regression
 that blocks progress reads while heartbeats continue. Generated types, the production
 web build, Ruff and the behavior manifest check passed.
+
+## Run inspection and saved scorecards
+
+**Generate & Evaluate** now opens a focused view of the selected generation. The main
+evaluation remains the default, including after a failed retry. A comparison link selects
+that specific report. **Back to runs** restores focus and scroll position. Unfinished runs
+open on progress and recovery controls. The [Studio guide](../studio.md#inspect-a-run)
+covers the three tabs and saved results.
+
+The evaluation leads with acceptance, overall score and linked exceptions. **Records by
+source** is the first expandable row. Its header shows the total and number of sources.
+The same breakdown opens by default in **Files & Sources**. Pillars expand independently
+in a fixed order. Each check has one decision and the ground-truth pillar owns its
+diagnostics. Unmatched historical criteria and additional messages remain accessible.
+Filters change visibility only. The comparison view puts failed requirements and score
+changes first and preserves differences in observed measurements and source counts.
+
+Verified with 551 passing Studio tests across 51 files, generated API types, the production
+web build, Ruff lint and format checks, and Git whitespace checks. Vite retained its large
+JavaScript chunk warning. Isolated Chromium checks used the saved report projections with
+fixture run metadata in both themes, including a narrow viewport. They displayed 7,788
+records for Lab 1.1, 750,864 for Lab 1.2 and 2,215,181 for Lab 1.3 at the recorded passing
+scores of 77.63, 81.84 and 93.29. The separate required-volume report failed at 77.63
+and the draft comparison scored 95.38. No generation, evaluation or migration was needed.

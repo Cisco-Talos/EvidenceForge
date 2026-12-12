@@ -31,7 +31,7 @@ export function jobStatusCounts(jobs: StudioJob[]): string {
 
 function runContext(job: StudioJob, item: CatalogItem, snapshot: StudioSnapshot): string {
   const time = jobSubmittedAt(job);
-  return [`Latest run #${job.id.slice(0, 8)}`, time ? formatTime(time) : "Time unknown",
+  return ["Latest run", time ? formatTime(time) : "Time unknown",
     generationInputs(job, item, snapshot).state === "current" && "Current revision"].filter(Boolean).join(" · ");
 }
 
@@ -66,7 +66,7 @@ export function scoringSummary(generation: StudioJob | undefined, evaluation: St
     ? `${status} · ${report.overall_score == null ? "N/A" : `${Number(report.overall_score.toFixed(2))}/100`}${report.total_records == null ? "" : ` · ${report.total_records.toLocaleString()} records`}`
     : evaluation.status === "failed" ? "Evaluation failed" : report?.error ? "Score report unavailable" : `Evaluation ${evaluation.status}`;
   const failure = evaluation.status === "failed" ? report?.error || evaluation.status_message : undefined;
-  return { headline, detail: `${context} · Evaluation #${evaluation.id.slice(0, 8)}${failure ? ` · ${failure}` : ""}`, inputs };
+  return { headline, detail: `${context} · Evaluation ${jobSubmittedAt(evaluation) ? formatTime(jobSubmittedAt(evaluation)) : "time unknown"}${failure ? ` · ${failure}` : ""}`, inputs };
 }
 
 /** Summarize generation and evaluation of the same latest run, plus all owned/imported data. */
@@ -99,10 +99,10 @@ export function bundleSummary(jobs: StudioJob[], imports: ImportedBundle[], size
   if (!latest) return { headline: "No bundles yet", detail: "No generated or imported data" };
   const complete = jobs.filter((job) => job.status === "completed").length + imports.length;
   const totals = `${countLabel(entries.length, "bundle")} · ${complete} complete${entries.length > complete ? ` · ${entries.length - complete} incomplete` : ""}`;
-  if (latest.kind === "import") return { headline: `Completed · ${formatBundleSize(latest.bundle.size_bytes)} · Imported`, detail: `Latest bundle #${latest.id.slice(0, 8)} · ${formatTime(latest.time)} · ${totals}` };
+  if (latest.kind === "import") return { headline: `Completed · ${formatBundleSize(latest.bundle.size_bytes)} · Imported`, detail: `Latest bundle · ${formatTime(latest.time)} · ${totals}` };
   const size = sizes[latest.id];
   return { headline: `${latest.job.status[0].toUpperCase() + latest.job.status.slice(1)} · ${size == null ? latest.job.status === "queued" ? "Bundle pending" : "Size unavailable" : `${latest.job.status === "completed" ? "" : "Partial data "}${formatBundleSize(size)}`}`,
-    detail: `Latest run #${latest.id.slice(0, 8)} · ${latest.time ? formatTime(latest.time) : "Time unknown"} · ${totals}` };
+    detail: `Latest run · ${latest.time ? formatTime(latest.time) : "Time unknown"} · ${totals}` };
 }
 
 export function validationSummary(result: ValidationResult | undefined, stale: boolean, completedAt?: number): SectionSummary {

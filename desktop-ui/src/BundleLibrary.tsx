@@ -15,6 +15,7 @@ import { JobStatusPill } from "./StatusPill";
 import { EmptyState } from "./Feedback";
 import { bundleSummary, orderedBundles } from "./workspaceSummaries";
 import { HeaderSummary } from "./WorkspaceSection";
+import { runNumbers } from "./jobOrder";
 import { capturedVersion, groupBundles, type BundleGroup } from "./bundleGrouping";
 import { revealAction, SavedPath } from "./RevealInFinder";
 
@@ -72,7 +73,7 @@ export function ImportedBundleRow({ bundle, api, onError, onChanged }: {
 }
 
 function BundleGroupRow({ group, snapshot, sizes, api, onError, onChanged, onOpenScenario, disambiguate }: {
-  group: BundleGroup; snapshot: StudioSnapshot; sizes: Record<string, number | null>; api: StudioApi;
+  group: BundleGroup & { numbers: Map<string, number> }; snapshot: StudioSnapshot; sizes: Record<string, number | null>; api: StudioApi;
   onError: (message: string) => void; onChanged: () => Promise<void>; onOpenScenario: (item: CatalogItem) => void; disambiguate: boolean;
 }) {
   const row = useRef<HTMLDetailsElement>(null);
@@ -98,7 +99,7 @@ function BundleGroupRow({ group, snapshot, sizes, api, onError, onChanged, onOpe
   return <details ref={row} className="bundle-group job-group" onToggle={(event) => setListExpanded(event.currentTarget.open)}>
     <summary><ChevronRight size={17} className="disclosure-chevron" /><strong>{group.name}{disambiguate && group.publisher && <small className="bundle-publisher">{group.publisher}</small>}</strong><span>{group.jobs.length + group.imports.length}</span><small className="group-summary"><HeaderSummary summary={bundleSummary(group.jobs, group.imports, sizes)} /></small><ObjectMenu label={`Bundle group actions for ${group.name}${disambiguate ? ` (${group.publisher || "unassigned"})` : ""}`} actions={actions} /></summary>
     <div className="job-list">{orderedBundles(group.jobs, group.imports).map((entry) => entry.kind === "job"
-      ? <JobCard key={entry.id} job={entry.job} name={group.name} grouped sourceLabel={capturedVersion(entry.job.scenario_source)} sizeBytes={sizes[entry.id]} api={api} onError={onError} onChanged={onChanged} />
+      ? <JobCard key={entry.id} job={entry.job} name={group.name} grouped runNumber={group.numbers.get(entry.id)} sourceLabel={capturedVersion(entry.job.scenario_source)} sizeBytes={sizes[entry.id]} api={api} onError={onError} onChanged={onChanged} />
       : <ImportedBundleRow key={entry.id} bundle={entry.bundle} api={api} onError={onError} onChanged={onChanged} />)}</div>
   </details>;
 }
@@ -135,7 +136,7 @@ export function BundleLibrary({ snapshot, api, onError, onNotice, onChanged, onO
   const groups = useMemo(() => {
     const term = search.trim().toLowerCase();
     const inProject = (group: BundleGroup, id: string) => project === "all" || (project === "ungrouped" ? !group.owners[id]?.project_id : group.owners[id]?.project_id === project);
-    return groupBundles(snapshot).map((group) => ({ ...group,
+    return groupBundles(snapshot).map((group) => ({ ...group, numbers: runNumbers(group.jobs),
       jobs: group.jobs.filter((job) => inProject(group, job.id) &&
         (status === "all" || (status === "complete" ? job.status === "completed" : job.status !== "completed")) &&
         `${group.name} ${group.publisher || ""} ${job.id} ${job.output_root} ${capturedVersion(job.scenario_source)}`.toLowerCase().includes(term)),

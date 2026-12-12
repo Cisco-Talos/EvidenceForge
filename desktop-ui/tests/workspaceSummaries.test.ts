@@ -12,7 +12,7 @@ test("latest submission stays the summary target when an older run resumes later
   expect(latestJob([newer, run])?.id).toBe("new-run");
   const summary = generationSummary(latestJob([newer, run]), item, snapshot, 1024);
   expect(summary.headline).toBe("Failed · Partial data 1.0 KB");
-  expect(summary.detail).toContain("Latest run #new-run");
+  expect(summary.detail).toContain("Latest run ·");
 });
 
 test("equal timestamps and missing legacy dates use the same tie order for rows and header", () => {
@@ -33,7 +33,7 @@ test("merged runs summary keeps generation, score, counts and input freshness to
   expect(summary.score?.headline).toBe("Failed · 96/100");
   expect(summary.score?.status.state).toBe("error");
   expect(summary.detail).toContain("3 runs · 1 paused · 1 imported");
-  expect(summary.detail).toContain("Latest run #old-run");
+  expect(summary.detail).toContain("Latest run ·");
   expect(summary.inputs?.state).toBe("current");
   expect(runsSummary([{ ...run, id: "new", submitted_at: 40 }], [], [evaluation], item, snapshot, {}).score?.headline).toBe("Not evaluated");
   expect(runsSummary([], [imported], [], item, snapshot, {}).headline).toBe("Completed · 2.0 KB · Imported");

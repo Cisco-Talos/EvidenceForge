@@ -26,3 +26,8 @@ export function recentJobs(jobs: StudioJob[]): StudioJob[] {
   return [...jobs].sort((left, right) =>
     jobSubmittedAt(right) - jobSubmittedAt(left) || left.id.localeCompare(right.id));
 }
+
+/** Number the full scenario history before applying UI filters. */
+export function runNumbers(generations: StudioJob[]) {
+  return new Map(recentJobs(generations).map((job, i) => [job.id, generations.length - i]));
+}

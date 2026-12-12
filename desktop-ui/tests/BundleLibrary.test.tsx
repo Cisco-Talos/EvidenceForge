@@ -98,7 +98,7 @@ test("collapse all folds Studio and imported runs while keeping the group open, 
   await user.click(screen.getByRole("menuitem", { name: "Collapse all runs" }));
   expect(group.open).toBe(true);
   expect(runs().every((row) => !row.open)).toBe(true);
-  expect(screen.getByText("Run #latest")).toBeVisible();
+  expect(container.querySelector("#job-latest .job-row-title strong")).toHaveTextContent("Run 4");
 
   await user.click(group.querySelector("summary")!);
   expect(group.open).toBe(false);

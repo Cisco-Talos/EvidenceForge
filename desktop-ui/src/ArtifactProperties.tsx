@@ -1,3 +1,4 @@
+import { logTypeLabel } from "./logTypeLabel";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { CriteriaEditor, useCriteria } from "./CriteriaEditor";
 import { Modal } from "./Modal";
@@ -18,18 +19,6 @@ type Properties = components["schemas"]["ArtifactProperties"];
 type BundleInfo = components["schemas"]["BundleProperties"];
 type Info = components["schemas"]["ArtifactInfo"];
 const tabs = [{ id: "general", label: "General", icon: FileText }, { id: "evaluation", label: "Evaluation criteria", icon: SlidersHorizontal }, { id: "versions", label: "Versions & publication", icon: GitBranch }, { id: "dependencies", label: "Dependencies", icon: Layers3 }, { id: "technical", label: "Technical details", icon: Info }] as const;
-
-function logTypeLabel(format: string): string {
-  if (format === "windows") return "Windows (Security & Sysmon)";
-  if (format === "windows_event_security") return "Windows Security events";
-  if (format === "windows_event_sysmon" || format === "sysmon") return "Sysmon";
-  if (format === "ecar") return "EDR (eCAR)";
-  if (format === "macos_unified_log") return "macOS Unified Log";
-  if (format === "macos_endpoint_security") return "macOS Endpoint Security";
-  if (format === "zeek") return "Zeek";
-  if (format.startsWith("zeek_")) return `Zeek · ${format.slice(5).replace(/_/g, " ")}`;
-  return format.replace(/_/g, " ");
-}
 
 function PropertiesShell({ title, section, onSection, onClose, children, footer, dirty = false, busy = false, bundle = false }: {
   title: string; section: PropertiesSection; onSection: (section: PropertiesSection) => void;

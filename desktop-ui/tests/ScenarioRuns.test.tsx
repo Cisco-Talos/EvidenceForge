@@ -20,23 +20,27 @@ function setup(jobs = [run, second, evaluation], request = vi.fn(async (_path: s
   const view = render(<Tooltip.Provider><ScenarioRuns {...props} /></Tooltip.Provider>);
   return { ...view, props, request, onChanged, onError, api };
 }
-function row(id: string): HTMLDetailsElement { return document.getElementById(`workspace-run-${id}`) as HTMLDetailsElement; }
-async function open(id: string) { await userEvent.setup().click(row(id).querySelector("summary")!); }
-async function menu(id: string) { await userEvent.setup().click(within(row(id)).getByRole("button", { name: `Bundle options for ${id}` })); }
+function row(id: string) { return document.getElementById("workspace-run-" + id)!; }
+async function open(id: string) { await userEvent.click(within(row(id)).getByRole("button", { name: /^Run / })); }
+async function back() { await userEvent.click(screen.getByRole("button", { name: "Back to runs" })); }
+async function menu(id: string) { await userEvent.click(within(row(id)).getByRole("button", { name: /^Bundle options for Run/ })); }
 afterEach(() => cleanup());
 
 test("runs directly list bundles and their scores in stable original submission order", async () => {
   const imported = { id: "import", root: "/external/bundle", created_at: 150, size_bytes: 1024 } as ImportedBundle;
   const { container, request, props, rerender } = setup([second, evaluation, run, { ...run, id: "unfinished", status: "running", submitted_at: 400 }], vi.fn(async () => detail), null, [imported]);
-  expect([...container.querySelectorAll(".scenario-runs > .job-row")].map((entry) => entry.id)).toEqual(["workspace-run-unfinished", "workspace-run-second", "bundle-import", "workspace-run-first"]);
-  expect(row("second").querySelector("summary")).toHaveTextContent("2.0 MB");
-  expect(within(row("second")).getByText("Failed · 92/100 · 1,000 records")).toBeVisible();
-  expect(within(row("second")).getByLabelText(/Evaluation: Failed acceptance/)).toHaveClass("state-error");
+  expect([...container.querySelectorAll(".scenario-runs .library-table-body > li > div, .scenario-runs .imported-bundle-row")].map((entry) => entry.id)).toEqual(["workspace-run-unfinished", "workspace-run-second", "bundle-import", "workspace-run-first"]);
+  expect(row("second").querySelector(".run-open")).toHaveTextContent("2.0 MB");
+  expect(within(row("second")).getByText("Failed · 92/100").closest(".status-pill")).toHaveClass("tone-err");
+  expect(row("second")).toHaveTextContent("1,000 records");
+  expect(within(row("second")).queryByRole("progressbar")).toBeNull();
+  expect(row("second")).not.toHaveTextContent("Completed");
   expect(request).not.toHaveBeenCalled();
   await open("unfinished");
   await menu("unfinished");
-  expect(screen.getByRole("menuitem", { name: "Evaluate" })).toHaveAttribute("data-disabled");
+  expect(screen.queryByRole("menuitem", { name: "Evaluate" })).toBeNull();
   await userEvent.setup().keyboard("{Escape}");
+  await back();
   await open("first");
   await userEvent.setup().click(within(row("first")).getByRole("button", { name: "Evaluate" }));
   expect(request).toHaveBeenCalledWith("/v1/jobs/evaluations", "POST", { generation_id: "first" });
@@ -44,14 +48,17 @@ test("runs directly list bundles and their scores in stable original submission 
   expect([...container.querySelectorAll(".workspace-run")].map((entry) => entry.id)).toEqual(["workspace-run-second", "workspace-run-first"]);
 });
 
-test("expanding a run opens its scorecard beside bundle actions without an intermediate picker", async () => {
+test("opening a run inspects just that scorecard and returns to the selected row", async () => {
   const { request } = setup();
   await open("second");
   expect(await screen.findByRole("region", { name: "Saved scorecard" })).toBeVisible();
   expect(request).toHaveBeenCalledWith("/v1/jobs/latest-score/scorecard");
-  for (const name of ["View files", "Re-evaluate"]) expect(within(row("second")).getByRole("button", { name })).toBeVisible();
+  expect(request).toHaveBeenCalledTimes(1);
+  expect(within(row("second")).getByRole("button", { name: "Re-evaluate" })).toBeVisible();
+  expect(row("first")).not.toBeVisible();
+  expect(screen.getByRole("button", { name: "Back to runs" })).toHaveFocus();
   await menu("second");
-  for (const name of ["Export bundle…", "Delete bundle…", "Remove from Studio…", "View scorecard"]) expect(screen.getByRole("menuitem", { name })).toBeVisible();
+  for (const name of ["Export bundle…", "Delete bundle…", "Remove from Studio…", "View files"]) expect(screen.getByRole("menuitem", { name })).toBeVisible();
   await userEvent.setup().keyboard("{Escape}");
   expect(screen.queryByRole("button", { name: "View scorecard", exact: true })).toBeNull();
   expect(screen.queryByRole("combobox")).toBeNull();
@@ -59,6 +66,9 @@ test("expanding a run opens its scorecard beside bundle actions without an inter
   expect(screen.getByRole("button", { name: "View raw report" })).toBeVisible();
   // The scorecard carries its own evaluation time; the run no longer repeats it.
   expect(within(row("second")).queryByText(/Latest saved evaluation/)).toBeNull();
+  await back();
+  expect(row("first")).toBeVisible();
+  expect(row("second").querySelector(".run-open")).toHaveFocus();
 });
 
 test("only the latest saved evaluation is shown and older links resolve to the same run", async () => {
@@ -67,7 +77,7 @@ test("only the latest saved evaluation is shown and older links resolve to the s
   await screen.findByRole("region", { name: "Saved scorecard" });
   expect(request).toHaveBeenCalledWith("/v1/jobs/latest-score/scorecard");
   expect(request).not.toHaveBeenCalledWith("/v1/jobs/older-score/scorecard");
-  expect(row("second").querySelector("summary")).toHaveTextContent("Failed · 92/100");
+  expect(row("second")).toHaveTextContent("92.00/100");
   expect(screen.queryByText(/Earlier evaluations/)).toBeNull();
 });
 
@@ -75,9 +85,9 @@ test.each(["queued", "running", "paused"])("an existing %s evaluation prevents a
   setup([second, evaluation, { ...evaluation, id: "new-attempt", created_at: 400, status, scorecard: undefined }]);
   await open("second");
   expect(within(row("second")).getByRole("button", { name: "Re-evaluate" })).toBeDisabled();
-  expect(row("second").querySelector("summary")).toHaveTextContent(status === "paused" ? "Evaluation paused" : status === "queued" ? "Evaluation queued" : "Evaluation in progress");
+  expect(row("second")).toHaveTextContent(status === "paused" ? "Evaluation paused" : status === "queued" ? "Evaluation queued" : "Evaluation in progress");
   expect(await screen.findByRole("region", { name: "Saved scorecard" })).toBeVisible();
-  expect(screen.getByText(/Previous saved score remains available/)).toBeVisible();
+  expect(screen.getByText(/Previous saved score shown/)).toBeVisible();
 });
 
 test("queuing one evaluation leaves other run actions available and recovers from a failed request", async () => {
@@ -85,7 +95,7 @@ test("queuing one evaluation leaves other run actions available and recovers fro
   const request = vi.fn((_path?: string) => new Promise<typeof detail>((_resolve, fail) => { reject = fail; }));
   const { onError } = setup([run, second], request);
   const user = userEvent.setup();
-  await open("first"); await open("second");
+  // Queue directly from the list without opening a report.
   await user.click(within(row("first")).getByRole("button", { name: "Evaluate" }));
   expect(within(row("first")).getByText("Queuing evaluation…")).toBeVisible();
   await user.click(within(row("first")).getByRole("button", { name: "Evaluate" }));
@@ -96,18 +106,18 @@ test("queuing one evaluation leaves other run actions available and recovers fro
   expect(within(row("first")).getByRole("button", { name: "Evaluate" })).toBeEnabled();
 });
 
-test("delayed evaluation navigation opens the exact run; updates respect manual collapse and explicit navigation reopens it", async () => {
+test("delayed evaluation navigation opens the exact run; updates respect Back to runs and explicit navigation reopens it", async () => {
   const { props, rerender, request } = setup([run, second], vi.fn(async () => detail), "latest-score");
-  expect(row("second")).not.toHaveAttribute("open");
+  expect(row("second").querySelector(".run-inspection")).toBeNull();
   rerender(<Tooltip.Provider><ScenarioRuns {...props} jobs={[run, second, evaluation]} /></Tooltip.Provider>);
   await screen.findByRole("region", { name: "Saved scorecard" });
   expect(request).toHaveBeenCalledWith("/v1/jobs/latest-score/scorecard");
-  expect(row("first")).not.toHaveAttribute("open");
-  await open("second");
+  expect(row("first")).not.toBeVisible();
+  await back();
   rerender(<Tooltip.Provider><ScenarioRuns {...props} jobs={[run, { ...second }, { ...evaluation }]} /></Tooltip.Provider>);
-  expect(row("second")).not.toHaveAttribute("open");
+  expect(row("second").querySelector(".run-inspection")).toBeNull();
   rerender(<Tooltip.Provider><ScenarioRuns {...props} jobs={[run, second, evaluation]} focusVersion={1} /></Tooltip.Provider>);
-  await waitFor(() => expect(row("second")).toHaveAttribute("open"));
+  await waitFor(() => expect(row("second").querySelector(".run-inspection")).toBeVisible());
 });
 
 test("a new saved report replaces the scorecard inline and a failed retry preserves its predecessor", async () => {
@@ -126,9 +136,10 @@ test("a new saved report replaces the scorecard inline and a failed retry preser
 test("a failed score remains red while unverified inputs have a separate warning", async () => {
   const { props, rerender } = setup([second, { ...evaluation, scorecard: { overall_score: 96, acceptance_passed: false } }]);
   rerender(<Tooltip.Provider><ScenarioRuns {...props} snapshot={{ dependencies: { scenario: { ready: true, fingerprint: "checked-later", changed_at: 300, rows: [] } } } as StudioSnapshot} /></Tooltip.Provider>);
-  expect(within(row("second")).getByLabelText(/Evaluation: Failed acceptance · 96\/100/)).toHaveClass("state-error");
+  expect(within(row("second")).getByText("Failed · 96/100").closest(".status-pill")).toHaveClass("tone-err");
   expect(within(row("second")).getByText("Inputs unverified")).toBeVisible();
   await open("second");
+  await userEvent.click(screen.getByRole("tab", { name: "Run Details" }));
   expect(within(row("second")).getByText(/a later dependency check cannot establish/)).toBeVisible();
   expect(within(row("second")).queryByText(/dependencies have changed/)).toBeNull();
 });
@@ -140,8 +151,7 @@ test.each([
 ])("$status runs retain their lifecycle actions", async ({ status, can_resume, action, endpoint, body }) => {
   const { request } = setup([{ ...run, status, can_resume }]);
   await open("first");
-  if (action === "Regenerate") { await menu("first"); await userEvent.setup().click(screen.getByRole("menuitem", { name: action })); }
-  else await userEvent.setup().click(within(row("first")).getByRole("button", { name: action }));
+  await userEvent.setup().click(within(row("first")).getByRole("button", { name: action }));
   expect(request).toHaveBeenCalledWith(endpoint, "POST", ...(body ? [body] : []));
 });
 
@@ -153,6 +163,7 @@ test("partial export, built-in viewing and confirmed bundle deletion operate on 
   await menu("first");
   await user.click(screen.getByRole("menuitem", { name: "Export partial bundle…" }));
   expect(api.downloadBundle).toHaveBeenCalledWith("first", "Example-partial-first.zip", expect.any(Function));
+  await user.click(screen.getByRole("tab", { name: "Files & Sources" }));
   await user.click(within(row("first")).getByRole("button", { name: "View files" }));
   expect(request).toHaveBeenCalledWith("/v1/jobs/first/files");
   await user.click(screen.getByRole("button", { name: "Close bundle files" }));
@@ -168,7 +179,7 @@ test("unowned runs have history removal without bundle deletion", async () => {
   await menu("first");
   expect(screen.getByRole("menuitem", { name: "Remove from Studio…" })).not.toHaveAttribute("data-disabled");
   expect(screen.queryByRole("menuitem", { name: "Delete bundle…" })).toBeNull();
-  expect(row("first")).not.toHaveAttribute("open");
+  expect(row("first").querySelector(".run-inspection")).toBeNull();
 });
 
 test("a linked active evaluation disables deletion of its completed source bundle", async () => {
@@ -176,4 +187,80 @@ test("a linked active evaluation disables deletion of its completed source bundl
   await menu("second");
   expect(screen.getByRole("menuitem", { name: "Delete bundle…" })).toHaveAttribute("data-disabled");
   expect(screen.getByRole("menuitem", { name: "Delete bundle…" })).toHaveTextContent("Stop the linked evaluation first");
+});
+
+test("source counts lead the disclosures, keep the largest first and survive tab switches", async () => {
+  const request = vi.fn(async (path: string) => path.endsWith("/properties")
+    ? { data_files: 7, data_bytes: 1024, size_bytes: 2048, log_types: ["web_access", "email_artifacts"] }
+    : { ...detail, total_records: 7788, source_counts: { email_artifacts: 467, web_access: 7321 } });
+  setup([second, evaluation], request as ReturnType<typeof vi.fn<(_path: string) => Promise<typeof detail>>>);
+  const user = userEvent.setup();
+  await open("second");
+  const report = await screen.findByRole("region", { name: "Saved scorecard" });
+  const source = report.querySelector("details")!;
+  expect(source).toHaveClass("scorecard-sources");
+  expect(source.querySelector("summary")).toHaveTextContent("7,788 records · 2 sources");
+  expect(request).toHaveBeenCalledTimes(1);
+  await user.click(within(source).getByText("Records by source"));
+  const rows = within(source).getAllByRole("row");
+  expect(rows[1]).toHaveTextContent("Web access7,321");
+  expect(rows[2]).toHaveTextContent("Email artifacts467");
+  await user.click(screen.getByText("Parseability"));
+  await user.click(screen.getByRole("tab", { name: "Files & Sources" }));
+  expect(await screen.findByText(/7 data files/)).toBeVisible();
+  expect(screen.getByRole("table", { name: "Record counts by source" })).toBeVisible();
+  await user.click(screen.getByRole("tab", { name: "Run Details" }));
+  expect(screen.getByRole("button", { name: "View log" })).toBeVisible();
+  await user.click(screen.getByRole("tab", { name: "Evaluation" }));
+  expect(within(source).getByText("7,321")).toBeVisible();
+  expect(within(report).getByText("Valid records")).toBeVisible();
+  expect(request.mock.calls.map(([path]) => path)).toEqual(["/v1/jobs/latest-score/scorecard", "/v1/jobs/second/properties"]);
+});
+
+test("a comparison link selects the saved comparison and Back returns to the main score", async () => {
+  const comparison = { ...evaluation, id: "comparison", is_comparison: true, created_at: 401, scorecard: { overall_score: 100, acceptance_passed: true } };
+  const request = vi.fn(async (path: string) => path.includes("comparison") ?
+    { ...detail, policy_mode: "comparison", overall_score: 100, acceptance_passed: true } : detail);
+  setup([second, evaluation, comparison], request, comparison.id);
+  const picker = await screen.findByRole("combobox", { name: "Saved result" });
+  expect(picker).toHaveValue("comparison");
+  expect(await screen.findByText("100.00/100")).toBeVisible();
+  expect(request).toHaveBeenCalledExactlyOnceWith("/v1/jobs/comparison/scorecard");
+  await userEvent.click(screen.getByRole("button", { name: "Compare results" }));
+  const region = await screen.findByRole("region", { name: "Compare saved evaluations" });
+  expect(within(region).getByText("92.00/100")).toBeVisible();
+  expect(within(region).getByText("100.00/100")).toBeVisible();
+  await userEvent.selectOptions(picker, "");
+  expect(await screen.findByText("Acceptance failed")).toBeVisible();
+  expect(screen.queryByRole("region", { name: "Compare saved evaluations" })).toBeNull();
+  await back();
+  expect(row("second")).toHaveTextContent("Failed · 92/100");
+  expect(request.mock.calls.every(([path]) => path.endsWith("/scorecard"))).toBe(true);
+});
+
+test("a failed re-evaluation never hides a passing saved result or triggers a retry", async () => {
+  const previous = { ...evaluation, scorecard: { acceptance_passed: true, overall_score: 77.63, total_records: 7788 } };
+  const failed = { ...evaluation, id: "retry", status: "failed", scorecard: undefined, created_at: 400, status_message: "Read failed" };
+  const { request } = setup([second, previous, failed], vi.fn(async () => ({ ...detail, ...previous.scorecard })));
+  expect(row("second")).toHaveTextContent("Passed · 77.63/100");
+  expect(row("second")).toHaveTextContent("Evaluation failed · Previous score shown");
+  await open("second");
+  expect(await screen.findByText("Acceptance passed")).toBeVisible();
+  expect(screen.getByText(/Previous saved score shown · Read failed/)).toBeVisible();
+  expect(request).toHaveBeenCalledExactlyOnceWith("/v1/jobs/latest-score/scorecard");
+});
+
+test("run navigation restores the list scroll position and handles an inspected run being removed", async () => {
+  const { props, rerender, container } = setup([run, second]);
+  container.classList.add("main-area");
+  container.scrollTop = 260;
+  await open("first");
+  container.scrollTop = 0;
+  await back();
+  expect(container.scrollTop).toBe(260);
+  expect(row("first").querySelector(".run-open")).toHaveFocus();
+  await open("first");
+  rerender(<Tooltip.Provider><ScenarioRuns {...props} jobs={[second]} /></Tooltip.Provider>);
+  expect(row("second")).toBeVisible();
+  expect(screen.queryByRole("button", { name: "Back to runs" })).toBeNull();
 });

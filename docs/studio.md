@@ -804,10 +804,21 @@ warning; the readiness strip then shows **Generate** as not yet run for the curr
 from a draft whose content has since changed shows **Inputs changed**, since drafts have no
 version to label it with.
 
-Runs and jobs are listed newest first by original submission time. Each run's header has a
-copy button for its bundle path. Expand a run to monitor progress, operate its generation, view
-files, evaluate it, or export its bundle as a ZIP. **View files** opens a folder tree of the
-bundle, with the selected file's folders open; select a folder to expand or collapse it.
+### Inspect a run
+
+Open **Generate & Evaluate** and select a run. The list shows the newest submission first,
+with its captured revision, outcome, evaluated record count and size. Progress appears
+while work is underway. **Back to runs** restores your position in the list.
+
+- **Evaluation** opens first for completed generations. The verdict, score and links to
+  findings appear above **Records by source**. A run without a saved report offers **Evaluate**.
+- **Files & Sources** opens the source breakdown by default. **View files** opens the folder
+  tree. Choose **Export bundle…** to save a ZIP. A file count describes files on disk, while
+  record counts come from the selected evaluation.
+- **Run Details** opens first for unfinished generations. Check progress, recovery options,
+  the captured inputs and the generation log here. **Technical details** contains the run ID
+  and a copyable bundle path. The options menu also offers **Copy path** and **Properties…**.
+
 Studio retains the latest readable evaluation under the run's captured settings. An interrupted
 evaluation preserves the previous score. A completed evaluation under those settings replaces it
 even if required checks fail. Studio keeps policy comparisons in separate history entries.
@@ -815,8 +826,8 @@ even if required checks fail. Studio keeps policy comparisons in separate histor
 When generation reports an error, **Activity** shows the failure and message while the worker
 cleans up. **Stop** remains available during cleanup.
 
-If generation stops, expand the run in **Generate & Evaluate** or **Activity**. A recorded CLI error
-appears in the run details; **View log** shows its captured output, and **Refresh log**
+If generation stops, open the run in **Generate & Evaluate** or expand it in **Activity**.
+A recorded CLI error appears in the run details. **View log** shows its captured output and **Refresh log**
 updates the preview. Long logs show their last 32 KiB with a copyable path to the full
 file. A **Stopped** status means the process exited without a completed bundle; it
 can result from an error or interruption. Studio cannot infer a cause when the process
@@ -866,11 +877,28 @@ a full evaluation. No preview automatically queues one.
 
 ### Read the saved scorecard
 
-Read the acceptance verdict first. Expand a pillar to see the measured units and denominator,
-score, role, minimum, aspirational value and where each reference came from. An advisory
-miss shows **Below target**. An off check has zero weight. Missing required evidence fails
-acceptance. A historical report keeps its own verdict. Details absent from that report
-are shown as unavailable.
+The verdict describes the required checks. The overall score summarizes the measured
+pillars. A high score can accompany a failure when a required check misses its minimum or
+lacks evidence. A low advisory score can accompany a pass. Select a finding to open the
+corresponding check.
+
+**Records by source** is the first expandable row. It shows total records and the number
+of sources even when closed. Expand it to see the highest counts first. If a historical
+report lacks source counts, Studio says so without estimating them from files.
+
+Each pillar expands in place. Open several to compare them, or choose **Required** or
+**Needs attention** to open just the matching checks. **All checks** restores the previous
+expansions. Filters leave every recorded score and the verdict unchanged.
+
+Within a pillar, required failures come first, followed by advisory misses and missing
+evidence. Read the decision, score out of 100, minimum, observed units, denominator and
+reference together. **Scoring details & sources** gives the aspirational score and the
+origin of each setting when available. **Off** excludes a check from scoring.
+**Inapplicable** means the check does not apply to this evidence.
+
+Historical reports retain their recorded verdicts. Unavailable thresholds stay unknown.
+**Other recorded checks** preserves criteria without a matching pillar.
+**Additional findings** contains saved messages that the linked checks do not already explain.
 
 New runs capture the saved declarations. A **Criteria changed** label indicates that Studio
 verified matching generation inputs but found different evaluation settings. The run's
@@ -885,7 +913,7 @@ Both full evaluation options read the original logs and can take a long time.
 - **Compare with current draft criteria** is available for a matching draft. Save your
   edits first. Studio snapshots that draft's criteria when the comparison is queued. The
   generation still supplies the actors, baseline intensity, time window, logs and ground truth.
-  The result appears as a separate **Policy comparison** under the run and in Activity.
+  The result appears separately under **Viewing** in the run and as a comparison in **Activity**.
 
 For example, Lab 1.1's main evaluation scored **77.63/100**. The volume check recorded
 5,285 ÷ 560 requests, or **9.4375:1**. Its captured 200:1 reference gave **0/100** for this
@@ -894,9 +922,14 @@ advisory check. The required checks passed. The comparison with the revised draf
 was **95.38/100** with all of that draft’s criteria applied. The preview displays the
 individual check result. Only a full evaluation produces the overall score.
 
-Open **Changed checks** to compare scores, roles and targets. Studio warns when the evidence
-digest or evaluator version differs or cannot be verified. **Technical details** shows the
-recorded identifiers. The evaluation API accepts `generation_id` for the main scorecard
+Use **Viewing** to select a saved result. **Compare results** pairs the main report with the
+selected comparison, or with the newest readable comparison if you start from the main
+report. This reads saved reports only. **Changed checks** lists failures and score changes
+first. **Show all checks** includes unchanged checks. **View scorecard** returns to the
+selected report. Studio warns when the evidence digest or evaluator version differs or
+cannot be verified. **Technical details** shows the recorded identifiers.
+
+The evaluation API accepts `generation_id` for the main scorecard
 and adds `policy_scenario_id` for a separate comparison. The
 [evaluation guide](evaluation.md#compare-two-policies-on-the-same-evidence) includes the
 equivalent CLI command and explains fingerprints.
@@ -1100,9 +1133,9 @@ Product release preparation and installer publication are documented separately 
 
 Schema-5 bundles show five equally weighted pillars (20% each). Ground Truth Agreement is
 required at 95% by default. Its saved policy gives the effective role and minimum.
-Ground truth appears below the pillar scores beside the other
-expandable report sections. Its header shows the score to two decimal places, a colored verdict,
-unique defective checks and diagnostic-message counts. Expand it for a brief list of categories,
+Expand **Ground Truth Agreement** once to see its decision, minimum and diagnostic
+categories together. The pillar shows the score to two decimal places and distinguishes
+unique defective checks from diagnostic messages. The categories appear below the totals,
 each initially collapsed with its colored icon, description, counts and help visible. Expand
 a category for its defective checks, then expand a check for related messages, evidence and
 timing details. A single search box matches category names, actions, occurrences, sources, rules

@@ -182,12 +182,14 @@ test.each([false, true])("run actions explicitly queue captured vs current draft
 test("saved comparison exposes its main score, changed checks, native units and provenance", async () => {
   const api = { request: vi.fn(async (path: string) => report(path.includes("comparison"))) } as unknown as StudioApi;
   render(<ScorecardPanel api={api} jobId="comparison" originalJobId="report" />);
+  await userEvent.click(await screen.findByRole("button", { name: "Compare results" }));
   const region = await screen.findByRole("region", { name: "Compare saved evaluations" });
   expect(within(region).getByText(/77.63\/100/)).toBeVisible();
   expect(within(region).getByText(/95.38\/100/)).toBeVisible();
-  await userEvent.click(screen.getByText("Changed checks · 1"));
+  expect(screen.getByText("Changed checks · 1")).toBeVisible();
   expect(within(region).getByText("200:1 full credit")).toBeVisible();
   expect(within(region).getByText("Observed · 9.4375:1 · 5,285 background ÷ 560 campaign")).toBeVisible();
+  await userEvent.click(screen.getByRole("button", { name: "View scorecard" }));
   await userEvent.click(screen.getByText("Timing"));
   expect(screen.getByText("9.4375:1")).toBeVisible();
   expect(screen.getByText("5,285 background ÷ 560 campaign")).toBeVisible();
@@ -199,7 +201,8 @@ test("a comparison keeps different measurements beside their own scores", async 
   main.pillars[0].sub_scores[0].measurement = { background_records: 8000, campaign_records: 1000, background_per_campaign: 8 };
   const api = { request: vi.fn(async (path: string) => path.includes("/comparison/") ? report(true) : main) } as unknown as StudioApi;
   render(<ScorecardPanel api={api} jobId="comparison" originalJobId="main" />);
-  await userEvent.click(await screen.findByText("Changed checks · 1"));
+  await userEvent.click(await screen.findByRole("button", { name: "Compare results" }));
+  await screen.findByText("Changed checks · 1");
   const region = screen.getByRole("region", { name: "Compare saved evaluations" });
   expect(within(region).getByText("Observed · 8:1 · 8,000 background ÷ 1,000 campaign").parentElement).toHaveTextContent("Main evaluation");
   expect(within(region).getByText("Observed · 9.4375:1 · 5,285 background ÷ 560 campaign").parentElement).toHaveTextContent("Comparison");
@@ -259,6 +262,7 @@ test("a changed evaluator version prevents attributing the difference entirely t
   const api = { request: vi.fn(async (path: string) => path.includes("/comparison/") ? report(true) :
     { ...report(), evaluator_version: "older" }) } as unknown as StudioApi;
   render(<ScorecardPanel api={api} jobId="comparison" originalJobId="main" />);
+  await userEvent.click(await screen.findByRole("button", { name: "Compare results" }));
   expect(await screen.findByText(/Score differences may have other causes/)).toBeVisible();
 });
 
@@ -276,4 +280,64 @@ test("native cutoffs respect curve direction and per-population interpretation",
   expect(nativeThresholds({ ...base, reference: { divergence_tolerance: 0.25 } })[0]).toContain("0.15 divergence per population");
   expect(nativeThresholds({ ...base, reference: { minimum_percent: 1, maximum_percent: 5 } })[0]).toContain("0.7–6.5% anomalous");
   expect(measurementLines({ measurement: { mean_cv: 2, streams: 5, starts: 50 } } as Measure)).toContain("5 streams · 50 starts");
+});
+
+test("findings link directly to a check, filters retain the recorded totals and restore expansion", async () => {
+  const saved = report();
+  const volume = saved.pillars[0].sub_scores[0];
+  const result = { ...saved, acceptance_passed: false,
+    flags: ["[ADVISORY] timing.volume_adequacy: 0/100 (minimum 70)", "Earlier report note"],
+    pillars: [{ name: "Timing", score: 42, sub_scores: [
+      { ...volume, name: "Cadence", check_id: "cadence", score: 90, rating: "passed" }, volume,
+      { ...volume, name: "Missing", check_id: "missing", missing_evidence: true, score: null, settings: { ...base, role: "required" } }
+    ] }, { name: "Plausibility", score: 100, sub_scores: [] }] };
+  const api = { request: vi.fn(async () => result) } as unknown as StudioApi;
+  const { container } = render(<ScorecardPanel api={api} jobId="test" />);
+  const user = userEvent.setup();
+  await user.click(await screen.findByText("Plausibility"));
+  await user.click(screen.getByRole("button", { name: "Required" }));
+  expect(screen.getByText("Plausibility")).not.toBeVisible();
+  expect(screen.getByText("42.00/100")).toBeVisible();
+  expect(screen.getByText("Missing evidence")).toBeVisible();
+  expect(screen.queryByText("Cadence")).toBeNull();
+  await user.click(screen.getByRole("button", { name: "Needs attention" }));
+  expect(screen.getByText("Below target")).toBeVisible();
+  expect(screen.queryByText("Cadence")).toBeNull();
+  await user.click(screen.getByRole("button", { name: "Volume adequacy" }));
+  expect(screen.getByRole("button", { name: "All checks" })).toHaveAttribute("aria-pressed", "true");
+  expect(container.querySelectorAll(".scorecard-pillar[open]")).toHaveLength(2);
+  const checks = container.querySelectorAll(".scorecard-check");
+  expect(checks[0]).toHaveTextContent("Missing evidence");
+  expect(checks[1]).toHaveFocus();
+  expect(checks[1]).toHaveTextContent("9.4375:1");
+  expect(checks[2]).toHaveTextContent("Cadence");
+  expect(screen.getByText("Additional findings · 1")).toBeVisible();
+  expect(screen.getByText("Earlier report note")).toBeInTheDocument();
+  expect(screen.queryByText(/\[ADVISORY\]/)).toBeNull();
+  expect(api.request).toHaveBeenCalledTimes(1);
+});
+
+test("changes include measurement-only differences, with score changes first and an all-checks view", async () => {
+  const make = (compare: boolean) => {
+    const saved = report(compare);
+    const volume = saved.pillars[0].sub_scores[0];
+    const stable = { ...volume, name: "Stable", check_id: "stable", settings: base, rating: "passed", score: 100 };
+    const difference = { ...stable, check_id: "measured", name: "Measured", measurement: { users: compare ? 8 : 15 } };
+    return { ...saved, total_records: compare ? 90 : 100, source_counts: { web_access: compare ? 90 : 100 },
+      pillars: [{ ...saved.pillars[0], sub_scores: [stable, difference, volume] }] };
+  };
+  const api = { request: vi.fn(async (path: string) => make(path.includes("comparison"))) } as unknown as StudioApi;
+  render(<ScorecardPanel api={api} jobId="comparison" originalJobId="main" />);
+  await userEvent.click(await screen.findByRole("button", { name: "Compare results" }));
+  const region = await screen.findByRole("region", { name: "Compare saved evaluations" });
+  expect(within(region).getByText("Changed checks · 2")).toBeVisible();
+  expect(region.querySelector(".comparison-check")).toHaveTextContent("Volume adequacy");
+  expect(within(region).queryByText("Stable")).toBeNull();
+  expect(within(region).getByText(/Users · 8/)).toBeVisible();
+  expect(within(region).getByText(/Users · 15/)).toBeVisible();
+  await userEvent.click(within(region).getByText("Records by source"));
+  expect(within(region).getByRole("table")).toHaveTextContent("Web access10090");
+  await userEvent.click(within(region).getByRole("button", { name: "Show all checks" }));
+  expect(within(region).getByText("Stable")).toBeVisible();
+  expect(api.request).toHaveBeenCalledTimes(2);
 });

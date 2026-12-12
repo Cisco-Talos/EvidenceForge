@@ -19,20 +19,21 @@ const findings = [
 const agreement: GroundTruthSummary = { score: 99.29, correct: 97, incorrect: 3, actions_count: 20, zero_check_actions: 2, expected_absences: 3, coverage_gaps: 4, total_findings: 5, findings };
 
 function show(value: GroundTruthSummary = agreement, extra = {}) {
-  const api = { request: vi.fn(async () => ({ ...report, ground_truth_agreement: value, ...extra })) } as unknown as StudioApi;
+  const api = { request: vi.fn(async () => ({ ...report, pillars: [{ ...report.pillars[0], score: value.score }], acceptance_criteria: [{ ...report.acceptance_criteria[0], actual: value.score }], ground_truth_agreement: value, ...extra })) } as unknown as StudioApi;
   return render(<ScorecardPanel jobId="saved" api={api} />);
 }
 
 async function openGroundTruth() {
-  await userEvent.click(await screen.findByText("Ground truth"));
+  await userEvent.click(await screen.findByText("Ground Truth Agreement", { selector: "summary strong" }));
 }
 
-test("ground truth follows scores with precise score, distinct counts and colored verdict", async () => {
+test("one agreement pillar contains the saved score, distinct counts, decision and diagnostics", async () => {
   const { container } = show();
-  const heading = await screen.findByText("Ground truth");
-  expect(container.querySelector(".scorecard-pillars")!.compareDocumentPosition(heading) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  const heading = await screen.findByText("Ground Truth Agreement", { selector: "summary strong" });
+  expect(container.querySelector(".scorecard-pillars")).toContainElement(heading);
+  expect(screen.queryByText("Ground truth")).toBeNull();
   expect(screen.getByText("99.29/100")).toBeInTheDocument();
-  expect(screen.getByText("99.29/100 · Pass")).toHaveClass("subscore-marginal");
+  expect(screen.getByText("Passed").closest(".status-pill")).toHaveClass("tone-ok");
   expect(screen.getByText("3 defective checks · 5 diagnostic messages")).toBeVisible();
   await openGroundTruth();
   expect(screen.getByText(/97 correct \/ 100 checks across 20 equally weighted actions/)).toBeVisible();
@@ -136,13 +137,15 @@ test("existing help icon explains scoring on keyboard focus", async () => {
 test("complete agreement and saved custom minimum get appropriate verdicts", async () => {
   show({ ...agreement, score: 100, incorrect: 0, findings: [], total_findings: 0 });
   await openGroundTruth();
-  expect(screen.getByText("100.00/100 · Pass")).toHaveClass("subscore-passed");
+  expect(screen.getByText("100.00/100")).toBeVisible();
+  expect(screen.getByText("Passed").closest(".status-pill")).toHaveClass("tone-ok");
   expect(screen.getByText("No ground-truth disagreements were reported.")).toBeVisible();
   cleanup();
   show({ ...agreement, score: 94.99 }, { acceptance_criteria: [{ name: "ground_truth.ground_truth_agreement", threshold: 96, level: "hard", passed: false, actual: 94.99 }] });
   await openGroundTruth();
-  expect(screen.getByText("94.99/100 · Below minimum")).toHaveClass("subscore-failed");
-  expect(screen.getByText(/^Minimum 96\/100/)).toBeVisible();
+  expect(screen.getByText("94.99/100")).toBeVisible();
+  expect(screen.getByText("Failed").closest(".status-pill")).toHaveClass("tone-err");
+  expect(screen.getByText(/^Min 96\/100/)).toBeVisible();
 });
 
 test("legacy scorecard states missing agreement coverage", async () => {
@@ -162,10 +165,12 @@ test("a saved pass distinguishes advisory misses, off checks and unknown histori
   await screen.findByText(/Comparison criteria · Saved separately/);
   expect(screen.getByText("Acceptance passed")).toBeVisible();
   await userEvent.click(screen.getByText("Timing"));
-  expect(screen.getByText("Volume")).toBeVisible();
+  expect(screen.getByText("Volume", { selector: "strong" })).toBeVisible();
   expect(screen.getByText("Below target")).toBeVisible();
   expect(screen.getByText("Burstiness")).toBeVisible();
   expect(screen.getByText("Campaign requests · 560")).toBeVisible();
   expect(screen.getByText("200:1 full credit")).toBeVisible();
-  expect(screen.getByText("99.29/100 · Historical minimum unavailable")).toBeInTheDocument();
+  expect(screen.getByText("99.29/100")).toBeVisible();
+  await openGroundTruth();
+  expect(screen.queryByText(/Min 95/)).toBeNull();
 });
