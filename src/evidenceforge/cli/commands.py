@@ -3197,19 +3197,23 @@ def eval_cmd(
             )
             report = engine.run()
 
+        # Studio captures stdout as a binary UTF-8 report. A redirected Windows
+        # text stream may otherwise encode it using the local ANSI code page.
+        if destination is not None or output_format == "json":
+            report_bytes = (format_json_report(report) + "\n").encode("utf-8")
         if destination is not None:
             from evidenceforge.utils.paths import write_exclusive_child_bytes
 
             write_exclusive_child_bytes(
                 destination.parent,
                 destination.name,
-                (format_json_report(report) + "\n").encode("utf-8"),
+                report_bytes,
                 label="evaluation report",
             )
             status_console.print(f"Saved evaluation report to {destination}", markup=False)
         # Output report
         if output_format == "json":
-            print(format_json_report(report))
+            typer.echo(report_bytes, nl=False)
         else:
             format_text_report(report, console, verbose=verbose)
 

@@ -1,5 +1,6 @@
 """Exact spill, ordering, identity and ownership contracts for evaluation."""
 
+import math
 import pickle
 from collections.abc import Callable, Iterable, Iterator, Sequence
 from datetime import UTC, datetime, timedelta
@@ -357,7 +358,7 @@ def test_report_matches_reviewed_validator_repairs_snapshot(tmp_path: Path, budg
 
     root = Path(__file__).parents[1] / "fixtures"
     scenario = Scenario(**load_yaml(root / "scenarios/retail-store-ftp-attack.yaml"))
-    expected = json.loads((root / "eval/reference-example-validation-fixes.json").read_text())
+    expected = json.loads((root / "eval/reference-example-validation-fixes.json").read_bytes())
     actual = (
         EvaluationEngine(
             root / "eval/good", scenario, memory_budget_bytes=budget, scratch_dir=tmp_path
@@ -369,6 +370,14 @@ def test_report_matches_reviewed_validator_repairs_snapshot(tmp_path: Path, budg
 
     assert actual["evaluation_policy"].pop("evaluator_version") == __version__
     actual["supplementary"].pop("evaluation_resources")
+    # Platform log implementations differ by two ULPs in the measured divergence.
+    # Keep the scores, decisions and all other fields exact.
+    for pillar in expected["pillars"]:
+        for sub in pillar["sub_scores"]:
+            if sub["key"] == "distribution_fit":
+                for row in sub["measurement"]["populations"]:
+                    value = row["divergence"]
+                    row["divergence"] = pytest.approx(value, rel=0, abs=2 * math.ulp(value))
     assert actual == expected
 
 

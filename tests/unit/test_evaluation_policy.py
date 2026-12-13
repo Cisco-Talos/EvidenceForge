@@ -271,7 +271,7 @@ def test_rescore_only_changes_policy_on_identical_evidence(
             args += ["--policy-from", str(policy)]
         result = runner.invoke(app, args)
         assert result.exit_code == 0, result.output
-        assert json.loads(result.stdout) == json.loads(output.read_text())
+        assert result.stdout_bytes == output.read_bytes()
         return json.loads(result.stdout)
 
     first = run(None, original)
@@ -397,9 +397,10 @@ def test_queued_comparison_uses_frozen_policy_even_after_author_edit(tmp_path: P
 
         def finish(job: EvaluationJob) -> None:
             args = job.command[job.command.index("eval") :]
-            result = CliRunner().invoke(app, args)
+            # Studio captures the raw CLI pipe, even on a Windows legacy code page.
+            result = CliRunner(charset="cp1252").invoke(app, args)
             assert result.exit_code == 0, result.output
-            job.result_file.write_text(result.stdout)
+            job.result_file.write_bytes(result.stdout_bytes)
             _finish_evaluation(job, jobs)
             assert job.status == "completed", job.status_message
             jobs.save_evaluation(job)
@@ -412,7 +413,7 @@ def test_queued_comparison_uses_frozen_policy_even_after_author_edit(tmp_path: P
         source.unlink()
         finish(compare)
         assert (
-            json.loads(compare.result_file.read_text())["evaluation_policy"]["checks"][VOLUME][
+            json.loads(compare.result_file.read_bytes())["evaluation_policy"]["checks"][VOLUME][
                 "minimum"
             ]
             == 75

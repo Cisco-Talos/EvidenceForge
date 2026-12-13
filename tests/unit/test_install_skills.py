@@ -853,13 +853,13 @@ def test_installed_evaluation_policy_workflow_and_reference_links(tmp_path: Path
         "config",
     ):
         skill = codex / f"eforge-{name}"
-        assert reference in (skill / "SKILL.md").read_text()
+        assert reference in (skill / "SKILL.md").read_text(encoding="utf-8")
         assert (skill / reference).is_file()
-        assert (
-            "/eforge:references:evaluation-policy" in (claude / "eforge" / f"{name}.md").read_text()
-        )
+        assert "/eforge:references:evaluation-policy" in (
+            claude / "eforge" / f"{name}.md"
+        ).read_text(encoding="utf-8")
     for form in [claude_ref, codex / "eforge-evaluate" / reference]:
-        content = form.read_text()
+        content = form.read_text(encoding="utf-8")
         for step in (
             "eforge schema evaluation --json",
             "eforge validate",
