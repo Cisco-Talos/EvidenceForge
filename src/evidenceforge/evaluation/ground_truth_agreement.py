@@ -43,6 +43,7 @@ from evidenceforge.events.ground_truth_occurrence import (
     GroundTruthSourceExpectation,
     read_ground_truth_occurrences,
 )
+from evidenceforge.events.proxy import proxy_tunnel_id
 from evidenceforge.events.source_catalog import DEFAULT_SOURCE_CATALOG, SourceOwnerKind
 from evidenceforge.generation.activity.timing_profiles import load_timing_profiles
 from evidenceforge.generation.collection_deployment import SourceInstanceDeployment
@@ -51,11 +52,16 @@ from evidenceforge.generation.source_deployment_compiler import compile_scenario
 from evidenceforge.models import Scenario
 from evidenceforge.models.exceptions import EvaluationError, EvidenceForgeError
 from evidenceforge.models.scenario import (
+    BeaconEventSpec,
+    ConnectionEventSpec,
     EmailDistributionGroup,
     EmailMessageEventSpec,
     NetworkConfig,
     NetworkSensor,
+    System,
 )
+from evidenceforge.output_targets import read_output_target_marker
+from evidenceforge.utils.rng import generation_seed_scope
 
 from ._shared import NATIVE_HOST_FIELDS
 from .dns_answers import dns_answer_values
@@ -118,6 +124,7 @@ class GroundTruthAgreementResult(BaseModel):
     displayed_findings: int = 0
     findings_truncated: bool = False
     verification_limitations: list[str] = Field(default_factory=list)
+    uncertain_http_intents: list[str] = Field(default_factory=list)
 
 
 class _RecordIndex:
@@ -202,6 +209,9 @@ class _RecordIndex:
             if current_workspace() is None:
                 self.timestamps[record_identity(record)] = timestamp
         append_group(self.buckets, (fmt, host), record, sort=sort_time)
+        if fmt == "proxy_access" and record.fields.get("method") == "CONNECT":
+            if tunnel := record.fields.get("tunnel_id"):
+                append_group(self.ids, (fmt, host, "tunnel_id", tunnel), record, sort=sort_time)
         if (
             fmt in _PORT_INDEX_FORMATS
             and (port := _integer_field(record.fields.get("src_port"))) is not None
@@ -276,6 +286,13 @@ class _RecordIndex:
         ):
             return datetime.fromisoformat(render_time)
         anchor = expectation.expected_time or row.time
+        proxy = row.facts.get("proxy") or {}
+        if expectation.format == "proxy_access" and selector and proxy:
+            if selector.get("method") == "CONNECT" and proxy.get("method") != "CONNECT":
+                if setup_at := _proxy_clock(proxy.get("setup_at")):
+                    return setup_at
+            elif request_at := _proxy_clock(proxy.get("request_at")):
+                return request_at
         view = row.source_views.get(expectation.source_instance)
         if (
             timing == "transport_close"
@@ -293,6 +310,7 @@ class _RecordIndex:
         timing: str,
         *,
         source_port: int | None = None,
+        output_target: str = "default",
     ) -> Sequence[ParsedRecord]:
         """Return the original time window or its exact source-port subset."""
         fmt, host = expectation.format, self.host(expectation.source_host)
@@ -306,6 +324,12 @@ class _RecordIndex:
         for field in ("uid", "fuid"):
             if selector.get(field):
                 return self.ids.get((fmt, host, field, str(selector[field])), [])
+        if (
+            fmt == "proxy_access"
+            and selector.get("method") == "CONNECT"
+            and selector.get("tunnel_id")
+        ):
+            return self.ids.get((fmt, host, "tunnel_id", selector["tunnel_id"]), ())
         anchor = self.anchor(row, expectation, timing, selector)
         tolerance = (
             0.001
@@ -322,6 +346,12 @@ class _RecordIndex:
         )
         if fmt in {"bash_history", "zsh_history", "web_access", "proxy_access"}:
             quantum = 1_000_000
+        if (
+            fmt == "proxy_access"
+            and output_target == "splunk"
+            and (row.facts.get("proxy") or {}).get("access_version") == 2
+        ):
+            quantum = 1
         security_point = (
             fmt == "windows_event_security"
             and row.kind in {"ntlm_validation", "kerberos_service"}
@@ -346,6 +376,22 @@ class _RecordIndex:
         elif quantum and timing == "point":
             start = (round(anchor.timestamp() * 1_000_000) // quantum) * quantum / 1_000_000
             end = ((round(anchor.timestamp() * 1_000_000) // quantum) + 1) * quantum / 1_000_000
+            proxy = row.facts.get("proxy") or {}
+            if (
+                fmt == "proxy_access"
+                and selector.get("method") == "CONNECT"
+                and proxy.get("method") != "CONNECT"
+                and not proxy.get("access_version")
+            ):
+                # Earlier ledgers stored only the request clock. The physical
+                # setup must occur between transport open and the child request.
+                network = row.facts.get("network") or {}
+                opened = (
+                    datetime.fromisoformat(network["started_at"])
+                    if network.get("started_at")
+                    else row.time
+                )
+                start = min(start, opened.replace(microsecond=0).timestamp())
         if timing == "interval":
             network = row.facts.get("network") or {}
             if network.get("closed_at"):
@@ -523,6 +569,22 @@ def _collect_pivot_fields(
                 for record in records
             )
     route = PROCESS_ACCOUNT_PIVOTS.get(source.format)
+    if source.format == "proxy_access":
+        proxy = occurrence.facts.get("proxy") or {}
+        if not proxy.get("access_version"):
+            # Older receipts omitted the principal. A bound native row can still
+            # witness an authored actor, without promising an unobserved account.
+            for record in matched:
+                principal = record.fields.get("username")
+                if principal and principal != "-":
+                    pivots[(*prefix, "username", str(principal))] = True
+        for field in ("client_ip", "host", "username"):
+            expected = requirement.required.get(field) or proxy.get(field)
+            if not expected or expected == "-":
+                continue
+            key = (*prefix, field, str(expected))
+            if not pivots.get(key):
+                pivots[key] = any(_fields_match(record, {field: expected}) for record in matched)
     if (
         route
         and occurrence.kind in {"process_create", "system_process_create"}
@@ -534,6 +596,8 @@ def _collect_pivot_fields(
             if not pivots.get(key):
                 pivots[key] = route.witnessed((record.fields for record in matched), account)
     for aliases, expected in (requirement.selector | requirement.required).items():
+        if source.format == "proxy_access" and aliases in {"client_ip", "host", "username"}:
+            continue
         values = expected if isinstance(expected, list) else [expected]
         for field in aliases.split("|"):
             if not pivot_namespace(source.format, field):
@@ -553,15 +617,164 @@ def _collect_pivot_fields(
                         break
 
 
+def _has_authored_http(spec: object) -> bool:
+    return isinstance(spec, (ConnectionEventSpec, BeaconEventSpec)) and bool(
+        spec.method
+        or spec.uri
+        or spec.status_code is not None
+        or getattr(spec, "http_sequence", ())
+    )
+
+
+def _authored_http_error(
+    spec: ConnectionEventSpec | BeaconEventSpec,
+    http: dict,
+    ordinal: int,
+    proxied: bool,
+    system: System | None,
+    prevented: bool,
+) -> str | None:
+    """Verify the logical request on its client leg before checking native evidence."""
+    sequence = spec.http_sequence if isinstance(spec, BeaconEventSpec) else ()
+    entry = sequence[ordinal % len(sequence)] if sequence else None
+    method = (entry.method if entry else None) or spec.method
+    if proxied and http.get("method") == "CONNECT" and method != "CONNECT":
+        # An opaque tunnel does not expose an application request or origin status.
+        return None
+    uri = (entry.uri if entry else None) or spec.uri
+    if uri and "{" in uri and isinstance(spec, BeaconEventSpec) and system:
+        from evidenceforge.generation.engine.storyline_helpers.periodic import (
+            _render_beacon_template,
+        )
+
+        uri = _render_beacon_template(uri, spec=spec, system=system, tick_index=ordinal)
+    expected_status = (
+        entry.status_code if entry and entry.status_code is not None else spec.status_code
+    )
+    actual = http.get("url" if proxied else "uri") or ""
+    if "://" in actual:
+        parts = urlsplit(actual)
+        actual = (parts.path or "/") + ("?" + parts.query if parts.query else "")
+    if (method and method != http.get("method")) or (uri and uri.partition("#")[0] != actual):
+        return "authored_http_request_disagreement"
+    if (
+        proxied
+        and prevented
+        and http.get("cache_result") in {"DENIED", "AUTH_REQUIRED", "GATEWAY_ERROR"}
+    ):
+        return None
+    if expected_status is not None and http.get("status_code") != expected_status:
+        return "authored_http_status_disagreement"
+    return None
+
+
+def _proxy_time_matches(
+    actual: datetime | None,
+    anchor: datetime,
+    facts: dict,
+    selector: dict,
+    output_target: str,
+) -> bool:
+    if actual is None:
+        return False
+    proxy = facts.get("proxy") or {}
+    setup = selector.get("method") == "CONNECT" and proxy.get("method") != "CONNECT"
+    earliest = anchor
+    if setup and not proxy.get("setup_at"):
+        if proxy.get("access_phase") == "reused_request":
+            # The reused request carries a logical start, not the first child's
+            # open time. The native tunnel ID identifies the physical setup.
+            request = _proxy_clock(proxy.get("request_at")) or anchor
+            return actual <= request
+        network = facts.get("network") or {}
+        if opened := _proxy_clock(network.get("started_at")):
+            earliest = min(anchor, opened)
+        if request_at := _proxy_clock(proxy.get("request_at")):
+            anchor = request_at
+    if output_target != "splunk":
+        earliest = earliest.replace(microsecond=0)
+        anchor = anchor.replace(microsecond=0)
+    return earliest <= actual <= anchor
+
+
+def _proxy_clock(value: object) -> datetime | None:
+    if not isinstance(value, str):
+        return None
+    try:
+        clock = datetime.fromisoformat(value)
+    except ValueError:
+        return None
+    return clock if clock.tzinfo else None
+
+
+def _valid_proxy_receipt(facts: dict) -> bool:
+    """Cross-check new projection facts against the captured physical transport."""
+    proxy = facts.get("proxy") or {}
+    if "access_version" not in proxy:
+        return True
+    phase = proxy.get("access_phase")
+    if proxy["access_version"] != 2 or phase not in {
+        "connect",
+        "forward",
+        "setup_and_request",
+        "reused_request",
+    }:
+        return False
+    network = facts.get("network") or {}
+    inspected = proxy.get("method") != "CONNECT" and (
+        str(proxy.get("url", "")).lower().startswith("https://") or network.get("dst_port") == 443
+    )
+    if (phase == "connect") != (proxy.get("method") == "CONNECT") or inspected != (
+        phase in {"setup_and_request", "reused_request"}
+    ):
+        return False
+    tunnel = proxy.get("tunnel_id")
+    if bool(tunnel) != inspected or (
+        tunnel
+        and network.get("zeek_uid")
+        and tunnel != proxy_tunnel_id(proxy.get("proxy_fqdn", ""), network["zeek_uid"])
+    ):
+        return False
+    request, setup = _proxy_clock(proxy.get("request_at")), _proxy_clock(proxy.get("setup_at"))
+    if ("request_at" in proxy and request is None) or ("setup_at" in proxy and setup is None):
+        return False
+    if setup is not None and (
+        request is None or setup > request or phase not in {"connect", "setup_and_request"}
+    ):
+        return False
+    return phase != "forward" or proxy.get("tunnel_status_code") is None
+
+
 def _exclusive_web_request(
     source: GroundTruthSourceExpectation, requirement: NativeEvidenceRequirement
 ) -> bool:
     return (
-        source.format == "web_access"
+        source.format in {"web_access", "proxy_access"}
+        and not (
+            source.format == "proxy_access"
+            and "tunnel_id" in requirement.selector
+            and requirement.selector.get("method") == "CONNECT"
+        )
         and source.expected == requirement.expected == "present"
         and requirement.timing == "point"
         and requirement.minimum == requirement.maximum == 1
     )
+
+
+def _proxy_setup_key(
+    facts: dict, source: GroundTruthSourceExpectation, requirement: NativeEvidenceRequirement
+) -> tuple[str, str] | None:
+    """Identify the physical setup even when the export omits the tunnel ID."""
+    proxy = facts.get("proxy") or {}
+    if (
+        source.format != "proxy_access"
+        or source.expected != "present"
+        or requirement.selector.get("method") != "CONNECT"
+        or proxy.get("method") == "CONNECT"
+    ):
+        return None
+    identifier = proxy.get("tunnel_id") or (facts.get("network") or {}).get("zeek_uid")
+    return (source.source_instance, identifier) if identifier else None
 
 
 def _web_fact_errors(
@@ -571,8 +784,27 @@ def _web_fact_errors(
         not _fields_match(record, {key: value}) for key, value in requirement.required.items()
     )
     body_size = (facts.get("http") or {}).get("response_body_len")
-    if body_size is not None and record.fields.get("bytes_sent") is not None:
+    if (
+        record.source_format == "web_access"
+        and body_size is not None
+        and record.fields.get("bytes_sent") is not None
+    ):
         errors += not _fields_match(record, {"bytes_sent": body_size})
+    if record.source_format == "proxy_access":
+        proxy = facts.get("proxy") or {}
+        body_size = proxy.get("response_body_bytes")
+        status = proxy.get("status_code") or 0
+        if body_size is not None and requirement.selector.get("method") == proxy.get("method"):
+            if (
+                proxy.get("method") == "HEAD"
+                or status in {204, 205, 304}
+                or 100 <= status < 200
+                or proxy.get("method") == "CONNECT"
+                and status < 400
+            ):
+                errors += record.fields.get("sc_bytes", 0) != 0
+            elif body_size > 0:
+                errors += not _fields_match(record, {"sc_bytes": body_size})
     return errors + sum(value not in record.raw for value in requirement.contains)
 
 
@@ -1267,7 +1499,22 @@ def evaluate_ground_truth(
     pivot_fields: PivotFields | None = None,
 ) -> tuple[GroundTruthAgreementResult, RecordCorpus]:
     """Verify all three contracts and score each authored action with equal weight."""
+    # Authored identities are fixed before seeded generation. Physical identities
+    # in the resulting observations must be reproduced in the bundle's namespace.
     authored = AuthoredIntentLedger.from_scenario(scenario)
+    with generation_seed_scope(scenario.generation_seed):
+        return _verify_observations(root, document, scenario, records, authored, pivot_fields)
+
+
+def _verify_observations(
+    root: Path,
+    document: GroundTruthDocument,
+    scenario: Scenario,
+    records: RecordCorpus,
+    authored: AuthoredIntentLedger,
+    pivot_fields: PivotFields | None,
+) -> tuple[GroundTruthAgreementResult, RecordCorpus]:
+    output_target = read_output_target_marker(root).value
     actions = {
         intent.intent_id: ActionAgreement(intent_id=intent.intent_id, storyline_id=intent.step_id)
         for intent in authored.intents
@@ -1294,8 +1541,13 @@ def evaluate_ground_truth(
     seen_by_intent: dict[str, set[str]] = defaultdict(set)
     specs = {}
     intent_inputs = {intent.intent_id: intent for intent in authored.intents}
+    systems = {host.hostname.casefold(): host for host in scenario.environment.systems}
     root_matches: set[str] = set()
     root_connection_counts: Counter[str] = Counter()
+    http_request_counts: Counter[str] = Counter()
+    legacy_proxy_intents: set[str] = set()
+    other_http_destinations: set[str] = set()
+    prevented_transports: set[str] = set()
     process_network_matches: set[str] = set()
     seen_facts: dict[str, set[str]] = defaultdict(set)
     semantic_errors: dict[str, set[str]] = defaultdict(set)
@@ -1304,6 +1556,8 @@ def evaluate_ground_truth(
 
     timing_points = TimingPoints()
     owned_records = bounded_set()
+    setup_owners = bounded_map()
+    verified_proxy_setups = bounded_map()
     exclusive_claims = bounded_groups()
     assigned_rows = bounded_map()
     history_clears: dict[tuple[str, str], list[tuple[datetime, str]]] = defaultdict(list)
@@ -1326,6 +1580,7 @@ def evaluate_ground_truth(
                             else None
                         ),
                         scenario.generation_seed,
+                        output_target=output_target,
                         source_view=point.source_views[source.source_instance].model_dump(
                             mode="json"
                         )
@@ -1338,6 +1593,11 @@ def evaluate_ground_truth(
                 for ordinal, requirement in enumerate(requirements):
                     if requirement.expected != "present":
                         continue
+                    owned_setup = _proxy_setup_key(point.facts, source, requirement)
+                    if owned_setup:
+                        if owned_setup in setup_owners:
+                            continue
+                        setup_owners[owned_setup] = point.occurrence_id
                     selected = bounded_list(
                         record
                         for record in index.candidates(
@@ -1346,6 +1606,7 @@ def evaluate_ground_truth(
                             requirement.selector,
                             requirement.timing,
                             source_port=_selector_source_port(source.format, requirement.selector),
+                            output_target=output_target,
                         )
                         if _fields_match(
                             record,
@@ -1368,6 +1629,18 @@ def evaluate_ground_truth(
                             source.format,
                             anchor.replace(microsecond=0),
                         )
+                        if (
+                            source.format == "proxy_access"
+                            and requirement.selector.get("method") == "CONNECT"
+                            and not (point.facts.get("proxy") or {}).get("access_version")
+                        ):
+                            # Historical control windows can overlap adjacent request seconds.
+                            bucket = (
+                                source.source_instance,
+                                source.format,
+                                requirement.selector.get("client_ip"),
+                                requirement.selector.get("url|path"),
+                            )
                         claim = Claim(
                             (point.occurrence_id, source.expectation_id, ordinal),
                             tuple(
@@ -1614,6 +1887,8 @@ def evaluate_ground_truth(
         if row.facts.get("smb"):
             smb_results[row.intent_id].add(str(row.facts["smb"].get("result")))
         seen_facts[row.intent_id].update(row.facts)
+        if not _valid_proxy_receipt(row.facts):
+            semantic_errors[row.intent_id].add("invalid_proxy_transaction_receipt")
         seen_by_intent[row.intent_id].add(row.kind)
         spec = specs.get(row.intent_id)
         intent = intent_inputs.get(row.intent_id)
@@ -1727,10 +2002,45 @@ def evaluate_ground_truth(
                 nat.get("mapped_dst_port") or network.get("dst_port"),
             )
             destination_matches = (spec.dst_ip, spec.dst_port) in {addressed, served}
+            if proxy and not proxy.get("access_version"):
+                legacy_proxy_intents.add(row.intent_id)
+            if (
+                (proxy or row.facts.get("http"))
+                and not destination_matches
+                and proxy.get("host") != (spec.hostname or spec.dst_ip)
+            ):
+                other_http_destinations.add(row.intent_id)
+            if destination_matches and (row.facts.get("firewall") or {}).get("action") == "deny":
+                prevented_transports.add(row.intent_id)
             if destination_matches and not proxy:
                 root_connection_counts[row.intent_id] += 1
             if destination_matches or proxy.get("host") == (spec.hostname or spec.dst_ip):
                 root_matches.add(row.intent_id)
+            if _has_authored_http(spec):
+                http = proxy or row.facts.get("http") or {}
+                source = proxy.get("client_ip") or network.get("src_ip")
+                originating_system = systems.get(intent.system.casefold())
+                expected_client = spec.source_ip or (
+                    originating_system.ip if originating_system else None
+                )
+                client_leg = not expected_client or source == expected_client
+                if (
+                    http
+                    and client_leg
+                    and (destination_matches or proxy.get("host") == (spec.hostname or spec.dst_ip))
+                ):
+                    ordinal = http_request_counts[row.intent_id]
+                    http_request_counts[row.intent_id] += 1
+                    error = _authored_http_error(
+                        spec,
+                        http,
+                        ordinal,
+                        bool(proxy),
+                        originating_system,
+                        row.outcome.result in {"prevented", "failed"},
+                    )
+                    if error:
+                        semantic_errors[row.intent_id].add(error)
             if (
                 getattr(spec, "action", "allow") == "deny"
                 and (row.facts.get("firewall") or {}).get("action") != "deny"
@@ -1802,25 +2112,6 @@ def evaluate_ground_truth(
             if any(fmt == gap.format for _, fmt, _ in expected_pairs):
                 action.incorrect += 1
                 fail(action, "fabricated_coverage_gap", row, details=gap.model_dump())
-        if row.facts.get("http") and not any(
-            item.format in {"zeek_http", "web_access", "proxy_access"}
-            and item.expected == "present"
-            for item in row.source_expectations
-        ):
-            sequence = getattr(spec, "http_sequence", [])
-            entry = next(
-                (item for item in sequence if item.uri == row.facts["http"].get("uri")), None
-            )
-            authored_status = (
-                entry.status_code
-                if entry and entry.status_code is not None
-                else getattr(spec, "status_code", None)
-            )
-            if (
-                authored_status is not None
-                and row.facts["http"].get("status_code") != authored_status
-            ):
-                semantic_errors[row.intent_id].add("authored_http_status_disagreement")
         for expectation in row.source_expectations:
             if (
                 expectation.format == "ecar"
@@ -1883,31 +2174,6 @@ def evaluate_ground_truth(
                 expectation.role,
             ) not in expected_pairs:
                 errors.append("unexpected_source_expectation")
-            if (
-                (
-                    getattr(spec, "status_code", None) is not None
-                    or getattr(spec, "http_sequence", [])
-                )
-                and expectation.expected == "present"
-                and expectation.format in {"zeek_http", "web_access", "proxy_access"}
-                and row.facts.get("http")
-                and row.kind == "connection"
-                and not row.facts.get("proxy")
-            ):
-                sequence = getattr(spec, "http_sequence", [])
-                entry = next(
-                    (item for item in sequence if item.uri == row.facts["http"].get("uri")), None
-                )
-                expected_status = (
-                    entry.status_code
-                    if entry and entry.status_code is not None
-                    else getattr(spec, "status_code", None)
-                )
-                if (
-                    expected_status is not None
-                    and row.facts["http"].get("status_code") != expected_status
-                ):
-                    errors.append("authored_http_status_disagreement")
             try:
                 args = (
                     expectation.format,
@@ -1923,9 +2189,22 @@ def evaluate_ground_truth(
                     if expectation.source_instance in row.source_views
                     else None
                 )
-                requirements = native_requirements(*args, source_view=source_view)
+                requirements = native_requirements(
+                    *args, source_view=source_view, output_target=output_target
+                )
                 expected_requirements = [item.model_dump(mode="json") for item in requirements]
                 legacy_requirements = json.loads(json.dumps(expected_requirements))
+                if expectation.format == "proxy_access" and not (row.facts.get("proxy") or {}).get(
+                    "access_version"
+                ):
+                    legacy_requirements = [
+                        item.model_dump(mode="json")
+                        for item in native_requirements(*args, legacy_proxy=True)
+                    ]
+                    if expectation.expected == "present":
+                        limitations.add(
+                            "Historical proxy receipts verify available transport identities and setup intervals; exact setup clocks and authenticated principals require a new bundle."
+                        )
                 if expectation.requirements != expected_requirements and (
                     expectation.format == "web_access"
                     or (
@@ -1981,6 +2260,44 @@ def evaluate_ground_truth(
                 fail(action, "unsupported_evidence_contract", row, expectation, str(exc))
             if not requirements and expectation.expected == "present":
                 errors.append("empty_evidence_contract")
+            proxy = row.facts.get("proxy") or {}
+            if (
+                proxy.get("access_phase") == "reused_request"
+                and expectation.format == "proxy_access"
+                and expectation.expected == "present"
+            ):
+                setup = verified_proxy_setups.get(
+                    (expectation.source_instance, proxy.get("tunnel_id"))
+                )
+                if setup and setup > (_proxy_clock(proxy.get("request_at")) or row.time):
+                    errors.append("proxy_request_precedes_setup")
+                if output_target == "sof-elk":
+                    limitations.add(
+                        "SOF-ELK combined proxy logs omit tunnel IDs; reused requests verify their native client, target, principal, status and request clock."
+                    )
+            if (
+                expectation.format == "proxy_access"
+                and expectation.expected == "present"
+                and proxy.get("access_phase") == "reused_request"
+                and output_target != "sof-elk"
+                and proxy.get("tunnel_id")
+                and requirements
+                and (expectation.source_instance, proxy["tunnel_id"]) not in verified_proxy_setups
+            ):
+                # Even when a background request opened this tunnel, the native
+                # setup must exist exactly once on the same proxy and transport.
+                child = requirements[-1]
+                requirements = [
+                    *requirements,
+                    NativeEvidenceRequirement(
+                        selector={
+                            **child.selector,
+                            "method": "CONNECT",
+                            "url|path": f"{proxy['host']}:443",
+                        },
+                        required={"status|status_code": proxy.get("tunnel_status_code") or 200},
+                    ),
+                ]
             found = bounded_list()
             facts_ok = True
             time_ok = True
@@ -2013,6 +2330,14 @@ def evaluate_ground_truth(
             )
             action.policy_only_checks += int(policy_only)
             for ordinal, requirement in enumerate(requirements):
+                tunnel = requirement.selector.get("tunnel_id")
+                setup_key = (expectation.source_instance, tunnel)
+                owned_setup = _proxy_setup_key(row.facts, expectation, requirement)
+                if (
+                    owned_setup
+                    and setup_owners.get(owned_setup, row.occurrence_id) != row.occurrence_id
+                ):
+                    continue
                 if (
                     policy_verified
                     and (
@@ -2024,7 +2349,11 @@ def evaluate_ground_truth(
                 ):
                     continue
                 candidates = index.candidates(
-                    row, expectation, requirement.selector, requirement.timing
+                    row,
+                    expectation,
+                    requirement.selector,
+                    requirement.timing,
+                    output_target=output_target,
                 )
                 source_port = _selector_source_port(expectation.format, requirement.selector)
                 # Count the original window for diagnostics. Load only records that
@@ -2038,6 +2367,7 @@ def evaluate_ground_truth(
                         requirement.selector,
                         requirement.timing,
                         source_port=source_port,
+                        output_target=output_target,
                     )
                 )
                 selected = bounded_list(
@@ -2171,7 +2501,29 @@ def evaluate_ground_truth(
                     and requirement.timing in {"point", "transport_close"}
                     and expectation.expected_time
                 ):
-                    if any(
+                    if expectation.format == "proxy_access":
+                        anchor = index.anchor(
+                            row, expectation, requirement.timing, requirement.selector
+                        )
+                        correct_time = all(
+                            _proxy_time_matches(
+                                index.time(record),
+                                anchor,
+                                row.facts,
+                                requirement.selector,
+                                output_target,
+                            )
+                            for record in matched
+                        )
+                        time_ok &= correct_time
+                        if (
+                            tunnel
+                            and requirement.selector.get("method") == "CONNECT"
+                            and correct_time
+                            and len(matched) == len(selected) == 1
+                        ):
+                            verified_proxy_setups[setup_key] = index.time(matched[0])
+                    elif any(
                         index.time(record) is None
                         or abs(
                             (
@@ -2409,7 +2761,11 @@ def evaluate_ground_truth(
         )
         if root_required and action.occurrences and identity not in root_matches:
             semantic_errors[identity].add("authored_typed_facts_disagreement")
-        if spec.type == "beacon" and spec.count is not None and "proxy" not in seen_facts[identity]:
+        if (
+            spec.type == "beacon"
+            and spec.count is not None
+            and ("proxy" not in seen_facts[identity] or _has_authored_http(spec))
+        ):
             from evidenceforge.utils.time import parse_duration, resolve_time_window
 
             start, end = resolve_time_window(scenario.time_window)
@@ -2420,14 +2776,18 @@ def evaluate_ground_truth(
                     + parse_duration(authored_time[1:])
                     + parse_duration(spec.interval) * max(0, spec.count - 1) * (1 + spec.jitter)
                 )
-                if latest < end and root_connection_counts[identity] != spec.count:
+                requests = (
+                    http_request_counts[identity]
+                    if "proxy" in seen_facts[identity]
+                    else root_connection_counts[identity]
+                )
+                if latest < end and requests != spec.count and identity not in prevented_transports:
                     semantic_errors[identity].add("authored_sequence_cardinality_disagreement")
         if (
-            (getattr(spec, "status_code", None) is not None or getattr(spec, "http_sequence", []))
+            _has_authored_http(spec)
             and action.occurrences
-            and "http" not in seen_facts[identity]
-            and "firewall" not in seen_facts[identity]
-            and "proxy" not in seen_facts[identity]
+            and not http_request_counts[identity]
+            and identity not in prevented_transports
         ):
             semantic_errors[identity].add("missing_authored_http_consequence")
         if (
@@ -2468,6 +2828,11 @@ def evaluate_ground_truth(
             )
     values = list(actions.values())
     findings = samples.examples()
+    uncertain = sorted(legacy_proxy_intents & other_http_destinations)
+    if uncertain:
+        limitations.add(
+            f"{len(uncertain)} historical HTTP intents contain transactions to other destinations. Their native records can be verified, but the older ledger does not establish whether those transactions were caused by the authored action."
+        )
     result = GroundTruthAgreementResult(
         score=sum(a.score for a in values) / len(values) if values else 100,
         actions=values,
@@ -2481,5 +2846,6 @@ def evaluate_ground_truth(
         displayed_findings=len(findings),
         findings_truncated=sum(counts.values()) > len(findings),
         verification_limitations=sorted(limitations),
+        uncertain_http_intents=uncertain,
     )
     return result, bindings

@@ -50,9 +50,10 @@ def create_app(paths: StudioPaths, token: str, *, shutdown: Callable[[], None]) 
     return build_app(paths, token, shutdown=shutdown)
 
 
-def _startup_timeout() -> float:
-    # Cold starts after an update or under load can exceed the old 12 s/60 s bounds.
-    return 120.0 if sys.platform == "win32" else 24.0
+def _startup_timeout(*, verified: bool = False) -> float:
+    # After discovery a verified helper may still be indexing a large workspace.
+    # Keep the shorter POSIX limit for a launcher that never publishes a helper.
+    return 120.0 if verified or sys.platform == "win32" else 24.0
 
 
 class ServiceDescriptor(BaseModel):
@@ -217,8 +218,7 @@ def connect_or_start(paths: StudioPaths | None = None) -> ServiceDescriptor:
 def _connect_or_start(app_paths: StudioPaths, selected_runtime: str) -> ServiceDescriptor:
     lock_path = app_paths.state / "service-start.lock"
     lock = StateLock(lock_path)
-    timeout = _startup_timeout()
-    ownership_deadline = time.monotonic() + timeout
+    waiting_since = time.monotonic()
     startup_phase("waiting_launch_lock")
     while True:
         try:
@@ -226,10 +226,13 @@ def _connect_or_start(app_paths: StudioPaths, selected_runtime: str) -> ServiceD
             break
         except StudioStateError:
             descriptor = _read_descriptor(app_paths.service_file)
-            if descriptor and descriptor.runtime_id == selected_runtime and _is_live(descriptor):
-                startup_phase("ready")
-                return descriptor
-            if time.monotonic() >= ownership_deadline:
+            verified_start = False
+            if descriptor and descriptor.runtime_id == selected_runtime:
+                if _is_live(descriptor):
+                    startup_phase("ready")
+                    return descriptor
+                verified_start = _verified_process(descriptor) is not None
+            if time.monotonic() - waiting_since >= _startup_timeout(verified=verified_start):
                 raise RuntimeError(
                     "Another Studio launch is preparing the helper; retry shortly"
                 ) from None
@@ -256,8 +259,8 @@ def _connect_or_start(app_paths: StudioPaths, selected_runtime: str) -> ServiceD
             startup_phase("launching_helper")
             launched = start_background_service(app_paths)
         startup_phase("waiting_readiness")
-        deadline = time.monotonic() + timeout
-        while time.monotonic() < deadline:
+        waiting_since = time.monotonic()
+        while time.monotonic() - waiting_since < _startup_timeout(verified=observed is not None):
             descriptor = _read_descriptor(app_paths.service_file)
             if descriptor and descriptor.runtime_id == selected_runtime and _is_live(descriptor):
                 startup_phase("ready")
@@ -285,7 +288,9 @@ def _connect_or_start(app_paths: StudioPaths, selected_runtime: str) -> ServiceD
                         f"Studio service exited before becoming ready (exit code {exit_code}); "
                         f"see {app_paths.logs / 'service.log'}"
                     )
-            time.sleep(0.1)
+            # During indexing the listener exists but cannot accept yet. Avoid
+            # filling its socket backlog with repeated short health probes.
+            time.sleep(1.0 if observed and time.monotonic() - waiting_since >= 10 else 0.1)
     startup_phase("readiness_timeout")
     raise RuntimeError(f"Studio service did not become ready; see {app_paths.logs / 'service.log'}")
 

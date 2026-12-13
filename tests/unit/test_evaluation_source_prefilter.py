@@ -50,7 +50,15 @@ def test_anomaly_scans_only_sources_used_by_each_pass(monkeypatch: pytest.Monkey
     records: dict[str, Sequence[ParsedRecord]] = {
         "zeek_conn": connection,
         "zeek_dns": unrelated,
-        "windows_event_sysmon": [excluded],
+        "windows_event_sysmon": [
+            excluded,
+            ParsedRecord(
+                source_format="windows_event_sysmon",
+                raw="missing image and user",
+                source_host="workstation",
+                fields={"EventID": 1},
+            ),
+        ],
         "windows_event_security": [
             ParsedRecord(
                 source_format="windows_event_security",
@@ -74,6 +82,18 @@ def test_anomaly_scans_only_sources_used_by_each_pass(monkeypatch: pytest.Monkey
         "web_access": [
             ParsedRecord(source_format="web_access", raw="web", fields={"status_code": 200})
         ],
+        "syslog": [
+            ParsedRecord(
+                source_format="syslog",
+                raw="service heartbeat",
+                fields={"app_name": "systemd", "message": "Started periodic timer"},
+            ),
+            ParsedRecord(
+                source_format="syslog",
+                raw="failed login",
+                fields={"app_name": "sshd", "message": "Failed password for operator"},
+            ),
+        ],
     }
     sample_records = anomaly._stable_record_sample
     observed: list[str] = []
@@ -90,9 +110,9 @@ def test_anomaly_scans_only_sources_used_by_each_pass(monkeypatch: pytest.Monkey
     result = anomaly.detect_anomalies(
         records, scenario, excluded_record_ids={record_identity(excluded)}, diagnostics=diagnostics
     )
-    assert result == (2, 4)
-    assert observed == ["unexpected port", "security process", "session", "web"]
-    assert diagnostics == {"eligible": 4}
+    assert result == (3, 4)
+    assert observed == ["unexpected port", "security process", "web", "failed login"]
+    assert diagnostics["eligible"] == 4
     assert (connection.iterations, unrelated.iterations) == (1, 0)
 
 

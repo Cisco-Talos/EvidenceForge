@@ -14,6 +14,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from evidenceforge import __version__
 from evidenceforge.artifacts.comparison import ParentComparison, compare_parent
+from evidenceforge.artifacts.criteria import CriteriaEdit, edit_criteria_sources, inspect_criteria
 from evidenceforge.artifacts.lifecycle import (
     ArtifactError,
     _capture_sources,
@@ -183,7 +184,13 @@ def remember_validation(
 
 
 def edit_metadata(
-    source: Path, edit: MetadataEdit, *, project_root: Path, expected_digest: str
+    source: Path,
+    edit: MetadataEdit,
+    *,
+    project_root: Path,
+    expected_digest: str,
+    criteria: CriteriaEdit | None = None,
+    context: Path | None = None,
 ) -> None:
     """Save a reviewed draft's metadata together, preserving comments and include ownership."""
     with _publication_lock(project_root):
@@ -198,6 +205,9 @@ def edit_metadata(
             source, "scenario" if current["kind"] == "scenario" else "pack"
         )
         edited = _edit_envelope(files, entry, graph, base, edit.model_dump(exclude_unset=True))
+        if criteria is not None:
+            inspect_criteria(source, project_root=project_root, context=context, edit=criteria)
+            edit_criteria_sources(edited, graph, base, criteria.local)
         staged: dict[Path, Path] = {}
         backups: dict[Path, Path] = {}
         replaced: list[Path] = []

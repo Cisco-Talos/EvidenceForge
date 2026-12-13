@@ -64,7 +64,86 @@ suppression is checked against exact sensor/signature counts and the ordered ale
 Typed process references supply causal timing constraints; unrelated adjacent storyline steps
 do not imply a deadline. Service cadence requires enough starts of the same identified task,
 and distribution references apply only to their declared host populations. Organic anomaly
-rates use eligible background observations and exclude matched authored injections.
+rates use eligible background observations and exclude matched authored injections. Proxy
+diagnostics distinguish policy and gateway failures, origin errors, and authentication challenges.
+The numeric comparison weights independent source-specific office controls for the scenario's
+suspicious-noise setting. Where a source lacks sufficient reference data, the report gives the
+observed counts and explains the missing comparison.
+
+Volume adequacy compares distinct campaign records with background records on the same source
+instances and formats, with red-herring counts reported separately. Historical HTTP receipts
+with unresolved ownership limit that comparison. Diurnal diagnostics use one active minute per
+modeled user, local work schedules and interactive evidence. The report includes the contributing
+sources and busiest local hours for the lowest-scoring users.
+
+### Scenario-specific acceptance
+
+The required-check verdict answers whether the evidence meets the effective requirements.
+A required check below its minimum or missing required evidence fails acceptance. An advisory
+miss is **below target**. An inapplicable check has no score. An off check identifies who disabled
+it and receives zero weight. The overall score averages the active pillar scores. Aspirational
+targets are informational. A score of 31 on an advisory pillar can accompany a passing verdict.
+
+Authors can set `evaluation.checks` on the scenario, industry manifest or organization manifest.
+Studio exposes the same fields under [Properties → Evaluation criteria](studio.md#edit-evaluation-criteria).
+A [single-check preview](studio.md#preview-using-saved-measurements) can use a saved report
+without scanning logs. A full comparison evaluates the original evidence.
+The installed inventory and bounds are available through `eforge schema evaluation --json`.
+An example for a quiet web scenario follows.
+
+```yaml
+evaluation:
+  checks:
+    timing.volume_adequacy:
+      role: required
+      minimum: 70
+      reference:
+        full_credit_ratio: 10
+```
+
+Every field inherits independently from defaults through industry packs and the organization
+to the scenario. Peer industries must agree when they declare the same field. Use
+`eforge resolve scenario.yaml --explain-composition --json` to inspect the effective targets
+and their origins. A narrower scope can restore an off check with `role: advisory` or
+`role: required`. Both parseability checks always require 100. The deterministic evaluator
+controls source matching, record contracts and sample eligibility.
+
+Required workflow occurrences and follow-ons come from the original scenario and its
+recorded lifecycle. They must all meet their requirements for acceptance. The evaluator
+reports these as separate checks with no pillar weight. Changing `evaluation.checks` in
+a comparison leaves those workflow requirements intact.
+
+**Why did this pass?** Lab 1.1's captured evidence has 5,285 background web requests and
+560 campaign requests, or 9.4375:1. Its default 200:1 volume reference yields 0/100. Volume
+is advisory, and all required checks passed, so its overall 77.63 passes. Promoting volume to
+required at minimum 70 fails on the same evidence. Using the example's 10:1 reference gives
+88.75/100 for volume, since the existing curve rises linearly between 5:1 and 10:1.
+A scenario author's target states an expectation. The anomaly scorer identifies separately
+when its reference comes from independent calibration data.
+
+### Compare two policies on the same evidence
+
+In Studio, save the draft, choose **Re-evaluate** on the run, then **Compare with
+current draft criteria**. **Re-evaluate with captured criteria** continues to use the
+bundle's settings. The CLI provides both operations as well.
+
+```sh
+eforge eval retained-bundle --format json --report-file captured.json
+eforge eval retained-bundle --policy-from proposed.yaml --format json --report-file comparison.json
+```
+
+`--policy-from` accepts authored or resolved input. Only evaluation declarations and their
+origins are taken from it. The captured run supplies its scenario, baseline intensity, actors,
+collection times, logs and ground truth. Without an explicit path a comparison saves a unique file in the
+working directory (beside the bundle if invoked inside it). `--report-file -` selects stdout
+only. Report paths must be new and outside the evidence bundle.
+
+Compare `evaluation_policy.evidence_digest` (verified file inventory), `evaluator_version`,
+`mode`, and `fingerprint`. Identical fingerprints denote identical effective settings,
+independent of authorship. For calibrated references inspect each scored population's
+`applied_reference` alongside its `measurement`. Legacy evidence without a manifest has
+no verified evidence digest. An earlier Studio report retains its saved verdict and may lack
+the fingerprint or per-check policy. Re-score to obtain a contemporary comparison.
 
 ## Verification
 
@@ -75,6 +154,8 @@ scenario. That historical report is retained. The reviewed replacement,
 applicability, anomaly-population and unmeasured-timing corrections described in the
 [example validation worklog](worklog/2026-11-16-example-validation-fixes.md).
 The [pivot and host inventory changes](worklog/2026-12-08-studio-validation-runtime.md#process-account-pivots-and-host-inventory) update that report for source-qualified links and grouped Windows collection.
+The [Studio lab evaluation](worklog/2026-12-10-proxy-lab-evaluation.md) records changes to human
+activity, calibrated anomaly rates and comparable campaign-record counts.
 Tests compare both memory and forced-spill paths against the replacement report, excluding
 only `evaluated_at` and resource diagnostics.
 

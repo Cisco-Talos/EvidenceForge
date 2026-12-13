@@ -1,6 +1,7 @@
 import type { ReactElement } from "react";
 import { Check, LoaderCircle, Network, TriangleAlert, X } from "lucide-react";
 import type { OperationState } from "./ScenarioStates";
+import { summaryScore } from "./evaluationCriteria";
 import { ActionShortcut, type ObjectAction } from "./ObjectActions";
 
 export type StepTone = "ok" | "warn" | "err" | "info" | "todo" | "neutral";
@@ -15,10 +16,6 @@ function endedLabel(detail: string): string {
   return /\bstopped\b/.test(detail) ? "Stopped" : /\bcancelled\b/.test(detail) ? "Cancelled" : "Failed";
 }
 
-function score(detail: string): string | undefined {
-  return detail.match(/·\s*(\d+)\/100/)?.[1];
-}
-
 /**
  * Translate the existing operation states into readiness steps and include the diagram review.
  */
@@ -28,7 +25,7 @@ export function readinessSteps({ starter, conversations, authoring, environment,
   const [validation, generation, evaluation] = states;
   const warnings = Number(validation.detail.match(/with (\d+) warning/)?.[1] || 0);
   const errors = Number(validation.detail.match(/^(\d+) validation error/)?.[1] || 0);
-  const evaluationScore = score(evaluation.detail);
+  const evaluationScore = summaryScore(evaluation.detail);
   const author: PipelineStep = starter
     ? { id: "author", label: "Author", tone: "todo", status: "Not started", detail: "Continue the conversation to write this scenario." }
     : authoring ? { id: "author", label: "Author", tone: "info", status: "Codex working", detail: "An authoring turn is in progress." }
@@ -37,7 +34,7 @@ export function readinessSteps({ starter, conversations, authoring, environment,
     environment: { ok: "Ready", warn: "Check", err: "Needs attention", info: "Checking…", todo: "Not checked" },
     validate: { ok: "Valid", warn: validation.state === "stale" ? "Stale" : warnings ? `${warnings} ${warnings === 1 ? "warning" : "warnings"}` : "Warnings", err: errors ? `${errors} ${errors === 1 ? "error" : "errors"}` : "Invalid", info: "Validating…", todo: "Not validated" },
     generate: { ok: "Generated", warn: generation.state === "stale" ? "Stale" : "Inputs unverified", err: endedLabel(generation.detail), info: "Generating…", todo: "Not run" },
-    evaluate: { ok: evaluationScore ? `Passed · ${evaluationScore}` : "Passed", warn: evaluation.state === "stale" ? "Stale" : evaluationScore ? `Evaluated · ${evaluationScore}` : "Evaluated", err: evaluation.detail.startsWith("Failed acceptance") ? "Failed acceptance" : endedLabel(evaluation.detail), info: "Evaluating…", todo: "Not run" },
+    evaluate: { ok: evaluationScore ? `Passed · ${evaluationScore}` : "Passed", warn: evaluation.criteriaChanged ? "Criteria changed" : evaluation.state === "stale" ? "Stale" : evaluationScore ? `Evaluated · ${evaluationScore}` : "Evaluated", err: evaluation.detail.startsWith("Failed acceptance") ? "Failed acceptance" : endedLabel(evaluation.detail), info: "Evaluating…", todo: "Not run" },
   };
   const step = (id: keyof typeof statusFor, label: string, state: OperationState): PipelineStep => {
     const tone = tones[state.state];
@@ -71,7 +68,7 @@ export function nextStep(steps: PipelineStep[], actions: NextStepActions, hasFin
   if (validate.tone === "todo" || validate.status === "Stale") return actions.validate;
   if (!diagramOpened && (generate.tone === "todo" || generate.status === "Stale")) return actions.visualize;
   if (generate.tone !== "ok") return actions.generate;
-  if (evaluate.tone === "todo" || evaluate.status === "Stale") return actions.evaluate;
+  if (evaluate.tone === "todo" || evaluate.status === "Stale" || evaluate.status === "Criteria changed") return actions.evaluate;
   // A failed acceptance is a real result: re-running gives the same answer, so show the scorecard.
   if (evaluate.tone === "err" && evaluate.status !== "Failed acceptance") return actions.reevaluate;
   if (evaluate.tone !== "ok") return actions.viewRun;

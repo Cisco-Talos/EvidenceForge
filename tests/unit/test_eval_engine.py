@@ -81,8 +81,10 @@ class TestEvaluationEngine:
                 assert c.actual is None
                 assert c.passed is None
                 continue
-            assert c.actual is not None
-            assert c.passed is not None
+            if c.actual is None:
+                assert c.passed is False
+            else:
+                assert c.passed == (c.actual >= c.threshold)
 
     def test_aspirational_counts(self, retail_scenario):
         """Engine should compute aspirational_met and aspirational_total."""

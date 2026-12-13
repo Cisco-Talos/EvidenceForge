@@ -268,7 +268,9 @@ test("path controls copy the complete path even when the label is shortened", as
     await user.click(screen.getByRole("button", { name: "Close properties" }));
 
     await user.click(screen.getByRole("button", { name: "Generate & Evaluate", exact: true }));
-    await user.click(container.querySelector("#workspace-run-job-1 > summary")!);
+    await user.click(container.querySelector("#workspace-run-job-1 .run-open")!);
+    await user.click(screen.getByRole("tab", { name: "Run Details" }));
+    await user.click(screen.getByText("Technical details", { selector: ".run-technical summary" }));
     await user.click(screen.getByRole("button", { name: "Copy bundle path" }));
     expect(writeText).toHaveBeenCalledWith(snapshot.jobs[0].output_root);
   } finally {
@@ -304,21 +306,24 @@ test("a saved evaluation scorecard stays visible on the scenario and run", async
     const { container } = await renderExpandedApp();
     const user = userEvent.setup();
     await user.click(screen.getByRole("button", { name: "Open scenario Alpha" }));
-    expect(await screen.findByText(/89\/100 · Passed/)).toBeTruthy();
+    expect(await screen.findByText(/Passed · 89\.4\/100/)).toBeTruthy();
     expect(screen.getByText(/12,345 records/)).toBeTruthy();
     await user.click(screen.getByRole("button", { name: "Generate & Evaluate", exact: true }));
-    const row = container.querySelector("#workspace-run-job-1") as HTMLDetailsElement;
-    await user.click(row.querySelector("summary")!);
-    await waitFor(() => expect(screen.getByRole("region", { name: "Saved scorecard" })).toBeTruthy());
-    expect(row).toHaveAttribute("open");
-    expect(screen.getByText("Parseability")).toBeTruthy();
-    await user.click(screen.getByText("Acceptance checks"));
-    expect(screen.getByText("Schema gate")).toBeTruthy();
+    const row = container.querySelector("#workspace-run-job-1")!;
+    await user.click(row.querySelector(".run-open")!);
+    const panel = await screen.findByRole("region", { name: "Saved scorecard" });
+    expect(panel).toBeVisible();
+    expect(panel.querySelector("details > summary")).toHaveTextContent("Records by source");
+    expect(screen.getByText("Parseability")).toBeVisible();
+    await user.click(screen.getByText("Other recorded checks"));
+    expect(screen.getByText("Schema gate")).toBeVisible();
     await user.click(screen.getByText("Records by source"));
-    expect(screen.getByText("zeek_conn")).toBeTruthy();
-    await user.click(row.querySelector("summary")!);
+    expect(screen.getByText("Zeek · conn")).toHaveAttribute("title", "zeek_conn");
+    expect(screen.getByRole("button", { name: "Generate & Evaluate", exact: true })).toBeVisible();
+    expect(row.querySelector(".run-open")).toHaveAttribute("aria-expanded", "true");
+    await user.click(row.querySelector(".run-open")!);
     expect(screen.queryByRole("region", { name: "Saved scorecard" })).toBeNull();
-    await user.click(row.querySelector("summary")!);
+    await user.click(row.querySelector(".run-open")!);
     expect(await screen.findByRole("region", { name: "Saved scorecard" })).toBeVisible();
   } finally {
     snapshot.jobs = originalJobs;
@@ -755,7 +760,7 @@ test("scenario workspace combines run setup and exact-run scoring", async () => 
     await user.click(within(runs).getByRole("button", { name: "Generate", exact: true }));
     expect(useStudio().api!.request).toHaveBeenCalledWith("/v1/jobs/generations", "POST", { scenario_id: "alpha" });
     const older = container.querySelector("#workspace-run-older-alpha") as HTMLElement;
-    await user.click(older.querySelector("summary")!);
+    await user.click(older.querySelector(".run-open")!);
     await user.click(within(older).getByRole("button", { name: "Evaluate", exact: true }));
     expect(useStudio().api!.request).toHaveBeenCalledWith("/v1/jobs/evaluations", "POST", { generation_id: "older-alpha" });
     expect(screen.queryByRole("combobox", { name: "Generated run to evaluate" })).toBeNull();
@@ -1351,7 +1356,7 @@ test("bundle library groups runs by scenario and filters their status", async ()
     await user.selectOptions(screen.getByRole("combobox", { name: "Bundle status" }), "complete");
     await user.keyboard("{Escape}");
     expect(container.querySelectorAll(".bundle-group")).toHaveLength(1);
-    expect(screen.getByText("Run #complete")).toBeTruthy();
+    expect(container.querySelector("#job-completed-run .job-row-title strong")).toHaveAttribute("title", "completed-run");
     expect(screen.getByText("2.0 MB", { selector: ".bundle-size" })).toBeTruthy();
     await user.type(screen.getByRole("textbox", { name: "Search bundles" }), "not-here");
     expect(screen.getByText("No matching bundles")).toBeTruthy();
@@ -1695,7 +1700,7 @@ test.each([false, true])("View YAML uses the built-in viewer in browser and nati
 });
 
 test.each([
-  { scorecard: { overall_score: 92.3, acceptance_passed: false }, expected: "error", detail: "Failed acceptance · 92/100" },
+  { scorecard: { overall_score: 92.3, acceptance_passed: false }, expected: "error", detail: "Failed acceptance · 92.3/100" },
   { scorecard: { overall_score: 61, acceptance_passed: true }, expected: "success", detail: "Passed acceptance · 61/100" },
   { scorecard: { overall_score: 99, acceptance_passed: null }, expected: "warning", detail: "indeterminate" },
   { scorecard: undefined, expected: "warning", detail: "unavailable" },
@@ -1720,9 +1725,9 @@ test("library and workspace show a failed evaluation even with a high overall sc
     await renderExpandedApp();
     const row = screen.getByRole("button", { name: "Open scenario Alpha" }).closest(".scenario-row") as HTMLElement;
     expect(within(row).getByText("Failed acceptance").closest(".status-pill")).toHaveClass("tone-err");
-    expect(within(row).getByLabelText(/Evaluation: Failed acceptance · 92\/100/)).toBeTruthy();
+    expect(within(row).getByLabelText(/Evaluation: Failed acceptance · 92\.3\/100/)).toBeTruthy();
     await userEvent.setup().click(screen.getByRole("button", { name: "Open scenario Alpha" }));
-    expect(screen.getByLabelText(/Evaluation: Failed acceptance · 92\/100/).classList.contains("tone-err")).toBe(true);
+    expect(screen.getByLabelText(/Evaluation: Failed acceptance · 92\.3\/100/).classList.contains("tone-err")).toBe(true);
     expect(scenarioStates({ ...snapshot.items[0], source_sha256: "new-revision" }, snapshot)[2].state).toBe("stale");
   } finally { snapshot.jobs = originalJobs; }
 });
@@ -1846,7 +1851,7 @@ test("scorecards start with pillar scores, explain failed acceptance, and expose
   const report = {
     scenario_name: "Alpha", evaluated_at: "2026-10-01T16:00:00Z", total_records: 100, overall_score: 92.3, acceptance_passed: false,
     source_counts: { windows: 100 }, flags: ["Required check below threshold"],
-    pillars: [{ name: "Causality", score: 91, sub_scores: [{ name: "Event presence", score: 75, skipped: false, details: "3 of 4 expected events found" }] }],
+    pillars: [{ name: "Causality", score: 91, sub_scores: [{ name: "Event presence", check_id: "causality.event_presence", score: 75, skipped: false, details: "3 of 4 expected events found" }] }],
     acceptance_criteria: [
       { name: "causality.event_presence", actual: 75, threshold: 85, level: "hard", passed: false, applicable: true },
       { name: "Not applicable", actual: null, threshold: 85, level: "hard", passed: false, applicable: false },
@@ -1857,19 +1862,19 @@ test("scorecards start with pillar scores, explain failed acceptance, and expose
   const download = vi.fn(async () => ({ status: "browser" }));
   const { container } = render(<ScorecardPanel jobId="eval" api={{ request, readTextPreview, download } as unknown as StudioApi} />);
   expect(await screen.findByText("Acceptance failed")).toBeTruthy();
-  expect(screen.getByText(/1 required check failed. The overall score/)).toBeTruthy();
+  expect(screen.getByText(/1 required check failed/)).toBeTruthy();
   const pillar = container.querySelector(".scorecard-pillar") as HTMLDetailsElement;
   expect(pillar.open).toBe(false);
   const user = userEvent.setup();
   await user.click(within(pillar).getByText("Causality"));
   expect(pillar.open).toBe(true);
-  expect(screen.getByText("Event presence")).toBeTruthy();
+  expect(within(pillar).getByText("Event presence")).toBeTruthy();
   expect(screen.getByText("3 of 4 expected events found")).toBeTruthy();
-  const checks = container.querySelector(".scorecard-criteria") as HTMLDetailsElement;
-  expect(checks.open).toBe(false);
-  await user.click(screen.getByText("Acceptance checks"));
-  expect(checks.open).toBe(true);
-  expect(screen.getByText("75 / 85 threshold · Required")).toBeTruthy();
+  expect(screen.queryByText("Acceptance checks")).toBeNull();
+  expect(within(pillar).getByText("75.00/100")).toBeVisible();
+  expect(within(pillar).getByText("Min 85/100")).toBeVisible();
+  expect(within(pillar).getByText("Required")).toBeVisible();
+  expect(within(pillar).getByText("Failed")).toBeVisible();
   expect(readTextPreview).not.toHaveBeenCalled();
   await user.click(screen.getByRole("button", { name: "View raw report" }));
   await waitFor(() => expect(container.querySelector(".language-json")).toBeTruthy());
@@ -1899,7 +1904,7 @@ test("Packs search includes YAML content from both pack types", async () => {
   } finally { snapshot.items = originalItems; }
 });
 
-test("subscore icons encode passed, failed, marginal, and skipped states with accessible explanations", async () => {
+test("subscore decisions encode passed, failed, marginal, and skipped states with accessible explanations", async () => {
   vi.stubGlobal("ResizeObserver", class {
     observe() {}
     unobserve() {}
@@ -1916,11 +1921,12 @@ test("subscore icons encode passed, failed, marginal, and skipped states with ac
   await screen.findByText("Causality");
   const user = userEvent.setup();
   await user.click(screen.getByText("Causality"));
-  expect(screen.getByLabelText(/Good: Passed/).classList.contains("subscore-passed")).toBe(true);
-  expect(screen.getByLabelText(/Bad: Failed/).classList.contains("subscore-failed")).toBe(true);
-  const marginal = screen.getByLabelText(/Near target: Marginal/);
-  expect(marginal.classList.contains("subscore-marginal")).toBe(true);
-  expect(screen.getByLabelText(/Not applicable: Skipped/).classList.contains("subscore-unrated")).toBe(true);
+  const status = (name: string) => within(screen.getByLabelText(name)).getByText(/^(Passed|Failed|Minimum met|Skipped)$/).closest<HTMLElement>(".status-pill")!;
+  expect(status("Good")).toHaveClass("tone-ok");
+  expect(status("Bad")).toHaveClass("tone-err");
+  const marginal = status("Near target");
+  expect(marginal).toHaveTextContent("Minimum met");
+  expect(status("Not applicable")).toHaveClass("tone-neutral");
   marginal.focus();
   expect((await screen.findByRole("tooltip")).textContent).toContain("Minimum 85. Aspirational target 95. Current reference thresholds");
   expect(screen.queryByRole("button", { name: "View raw report" })).toBeNull();
@@ -2284,8 +2290,8 @@ test("collapsed Generation shows every live progress stream and retains progress
     snapshot.jobs = [{ ...snapshot.jobs[0], progress: { ...snapshot.jobs[0].progress!, completed_hours: 3 } }, snapshot.jobs[1]];
     view.rerender(<App />);
     expect(within(generation).getAllByRole("progressbar").map((bar) => bar.getAttribute("aria-valuenow"))).toEqual(["75", "38"]);
-    await user.click(within(generation).getByRole("button", { name: /Run #job-2/ }));
-    await waitFor(() => expect(view.container.querySelector("#workspace-run-job-2")).toHaveAttribute("open"));
+    await user.click(within(generation).getByRole("button", { name: /Run 2/ }));
+    await waitFor(() => expect(view.container.querySelector("#workspace-run-job-2 .run-inspection")).toBeVisible());
   } finally { snapshot.jobs = original; }
 });
 
@@ -2305,14 +2311,14 @@ test("folded Runs summarizes the latest generation and only its evaluation", asy
     expect(within(runs).getByRole("button", { name: "Generate & Evaluate", exact: true })).toHaveAttribute("aria-expanded", "false");
     expect(runs.querySelector("header")).toHaveTextContent("Queued");
     expect(runs.querySelector("header .summary-score")).toHaveTextContent("Score · Not evaluated");
-    expect(runs.querySelector("header")).toHaveTextContent("Latest run #new-run");
+    expect(runs.querySelector("header")).toHaveTextContent("Latest run ·");
     expect(runs.querySelector("header")).toHaveTextContent("2 runs · 1 queued");
     expect(runs.querySelector("header")).not.toHaveTextContent("98/100");
     expect(request.mock.calls.some(([path]) => path.endsWith("/scorecard"))).toBe(false);
     snapshot.jobs = [...snapshot.jobs.slice(0, 2), { ...snapshot.jobs[2], status: "completed" },
       { ...snapshot.jobs[1], id: "new-eval", generation_id: "new-run", created_at: 300, scorecard: { overall_score: 92, acceptance_passed: false, total_records: 2000 } }];
     view.rerender(<App />);
-    expect(runs.querySelector("header")).toHaveTextContent("92/100 · Failed · 2,000 records");
+    expect(runs.querySelector("header")).toHaveTextContent("Failed · 92/100 · 2,000 records");
     expect(runs.querySelector("header .summary-score")).toHaveClass("score-error");
     expect(within(runs).getByLabelText(/Failed acceptance · 92\/100/)).toHaveClass("tone-err");
     expect(within(runs).getByLabelText(/Generation: Generation completed/)).toHaveClass("tone-ok");
@@ -2352,7 +2358,7 @@ test("workspace has one row per owned or imported run and keeps the global Bundl
     expect(screen.queryByRole("region", { name: "Bundles", exact: true })).toBeNull();
     expect(screen.queryByRole("region", { name: "Scoring", exact: true })).toBeNull();
     await user.click(screen.getByRole("button", { name: "Generate & Evaluate", exact: true }));
-    expect(container.querySelectorAll(".scenario-runs > .job-row")).toHaveLength(2);
+    expect(container.querySelectorAll(".scenario-runs .library-table-body > li")).toHaveLength(2);
     expect(container.querySelector("#workspace-run-job-1")).toBeTruthy();
     expect(container.querySelector("#bundle-imported")).toBeTruthy();
     const ids = [...container.querySelectorAll("[id]")].map((element) => element.id);
@@ -2677,8 +2683,8 @@ test("workspace status marks unverified legacy inputs as a warning and keeps the
     expect(within(scoring).getByLabelText(/Evaluation: Failed acceptance · 96\/100/)).toHaveClass("tone-err");
     expect(generation.querySelector("header")).toHaveTextContent("Inputs unverified");
     expect(generation.querySelector("header .summary-review .summary-inputs")).toHaveTextContent("Inputs unverified");
-    expect(scoring.querySelector("header")).toHaveTextContent("96/100 · Failed");
-    expect(scoring.querySelector("header .summary-score")).toHaveTextContent("Score · 96/100 · Failed");
+    expect(scoring.querySelector("header")).toHaveTextContent("Failed · 96/100");
+    expect(scoring.querySelector("header .summary-score")).toHaveTextContent("Score · Failed · 96/100");
     expect(scoring.querySelector("header .summary-score")).toHaveClass("score-error");
     expect(within(scoring).getByText("Inputs unverified")).toHaveAttribute("title", expect.stringContaining("no dependency fingerprint"));
     expect(within(generation).queryByText("Inputs changed")).toBeNull();
@@ -2690,11 +2696,11 @@ test("workspace status marks unverified legacy inputs as a warning and keeps the
     // After an edit, the pills match the readiness strip: both results are stale for this revision.
     expect(within(generation).getByLabelText(/Generation: Generation was completed for an older scenario revision/)).toHaveClass("tone-warn");
     expect(within(scoring).getByLabelText(/Evaluation: Evaluation was completed for an older scenario revision/)).toHaveClass("tone-warn");
-    expect(scoring.querySelector("header .summary-score")).toHaveTextContent("Score · 96/100 · Failed");
+    expect(scoring.querySelector("header .summary-score")).toHaveTextContent("Score · Failed · 96/100");
     await userEvent.setup().click(within(generation).getByRole("button", { name: "Generate & Evaluate", exact: true }));
     expect(generation.querySelector("header .summary-inputs")).toHaveTextContent("Inputs changed");
     const row = view.container.querySelector("#workspace-run-job-1")!;
-    expect(row.querySelector(".run-score-summary")).toHaveTextContent("96/100 · Failed");
+    expect(row.querySelector(".run-score-summary")).toHaveTextContent("Failed · 96/100");
     expect(row.querySelector(".summary-inputs")).toHaveTextContent("Inputs changed");
   } finally { snapshot.jobs = originalJobs; snapshot.dependencies = originalDependencies; snapshot.items = originalItems; }
 });

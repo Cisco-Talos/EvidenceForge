@@ -32,7 +32,7 @@ test("direct property edits preserve identifier and require reviewed save; escap
   expect(screen.getByText("Discard unsaved property changes?")).toBeVisible();
   await user.click(screen.getByRole("button", { name: "Keep editing" }));
   await user.click(screen.getByRole("button", { name: "Save properties" }));
-  expect(request).toHaveBeenCalledWith("/v1/items/draft/properties", "PATCH", { display_name: "Manual title", description: "Overview", release_notes: "Current notes", expected_digest: "captured" });
+  expect(request).toHaveBeenCalledWith("/v1/items/draft/properties", "PATCH", { display_name: "Manual title", description: "Overview", release_notes: "Current notes", expected_digest: "captured" }, 120000);
   expect(request.mock.calls.some(([, method]) => method === "POST")).toBe(false);
 });
 

@@ -33,6 +33,7 @@ def prepare_ground_truth_agreement(
 class GroundTruthAgreementScorer(DimensionScorer):
     """Compare validated source expectations with independently parsed evidence."""
 
+    group = "ground_truth"
     number = 5
     name = "Ground Truth Agreement"
     weight = 0.20
@@ -44,6 +45,18 @@ class GroundTruthAgreementScorer(DimensionScorer):
         context: EvaluationContext | None = None,
         progress: ProgressCallback = _noop_callback,
     ) -> PillarScore:
+        if self.disabled("ground_truth_agreement"):
+            sub = SubScore(
+                name=self.name,
+                key="ground_truth_agreement",
+                weight=0,
+                skipped=True,
+                disabled=True,
+                details="Disabled by the effective evaluation settings.",
+            )
+            return PillarScore(
+                number=self.number, name=self.name, weight=self.weight, score=None, sub_scores=[sub]
+            )
         if context is None:
             raise EvaluationError("Ground-truth agreement requires its captured run context")
         result = prepare_ground_truth_agreement(context, records, scenario)
@@ -58,6 +71,11 @@ class GroundTruthAgreementScorer(DimensionScorer):
             key="ground_truth_agreement",
             weight=1,
             score=result.score,
+            measurement={
+                "correct": result.correct,
+                "checks": result.correct + result.incorrect,
+                "actions": len(result.actions),
+            },
             details=details,
             sample_failures=[
                 f"{finding['intent_id']}: {finding['rule']} in {finding.get('source_instance') or 'canonical truth'}"

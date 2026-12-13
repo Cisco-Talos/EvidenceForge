@@ -110,6 +110,37 @@ def test_second_windows_launch_waits_for_the_same_slow_helper(
     launch.assert_not_called()
 
 
+@pytest.mark.parametrize("locked", [False, True])
+@pytest.mark.parametrize("delay", [40, 130])
+def test_verified_helper_can_finish_slow_indexing_with_a_bounded_wait(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, locked: bool, delay: int
+) -> None:
+    clock = _clock(monkeypatch)
+    selected = bootstrap.ServiceDescriptor(
+        pid=42, created_at=100, port=1234, token="private", runtime_id="selected"
+    )
+    monkeypatch.setattr(bootstrap, "sys", SimpleNamespace(platform="darwin"))
+    monkeypatch.setattr(bootstrap, "runtime_id", lambda: "selected")
+    monkeypatch.setattr(bootstrap, "_read_descriptor", lambda path: selected)
+    monkeypatch.setattr(bootstrap, "_verified_process", lambda descriptor: object())
+    monkeypatch.setattr(bootstrap, "_is_live", lambda descriptor: clock["now"] >= delay)
+    if locked:
+        monkeypatch.setattr(
+            bootstrap.StateLock, "acquire", Mock(side_effect=StudioStateError("launching"))
+        )
+    start = Mock()
+    monkeypatch.setattr(bootstrap, "start_background_service", start)
+    paths = _paths(tmp_path)
+    if delay < 120:
+        assert bootstrap.connect_or_start(paths) == selected
+        assert delay <= clock["now"] < delay + 1.1
+    else:
+        with pytest.raises(RuntimeError, match="preparing the helper|did not become ready"):
+            bootstrap.connect_or_start(paths)
+        assert 120 <= clock["now"] < 121.1
+    start.assert_not_called()
+
+
 def test_exited_new_helper_fails_promptly_without_waiting_or_relaunching(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

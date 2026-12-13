@@ -47,6 +47,7 @@ from urllib.parse import urlsplit
 
 from evidenceforge.evaluation._shared import (
     NATIVE_HOST_FIELDS,
+    ScenarioPrincipals,
     _condition_matches,
     _extract_hostname,
     _normalize_ts,
@@ -120,6 +121,7 @@ class _CausalPair:
 
 
 class CausalityScorer(DimensionScorer):
+    group = "causality"
     number = 3
     name = "Causality"
     weight = 0.20
@@ -318,37 +320,95 @@ class CausalityScorer(DimensionScorer):
                 )
         vis = self._visibility
 
-        progress("sub_score_start", {"name": "Causal Ordering", "step": 1, "total": 8})
-        s1 = self._score_causal_ordering(records, scenario)
-        progress("sub_score_done", {"name": "Causal Ordering", "score": s1.score})
+        s1 = self.measure(
+            "causal_ordering",
+            "Causal Ordering",
+            1,
+            8,
+            progress,
+            self._score_causal_ordering,
+            records,
+            scenario,
+        )
 
-        progress("sub_score_start", {"name": "Event Presence", "step": 2, "total": 8})
-        s2 = self._score_event_presence(resolved, context)
-        progress("sub_score_done", {"name": "Event Presence", "score": s2.score})
+        s2 = self.measure(
+            "event_presence",
+            "Event Presence",
+            2,
+            8,
+            progress,
+            self._score_event_presence,
+            resolved,
+            context,
+        )
 
-        progress("sub_score_start", {"name": "Indicator Accuracy", "step": 3, "total": 8})
-        s3 = self._score_indicator_accuracy(resolved)
-        progress("sub_score_done", {"name": "Indicator Accuracy", "score": s3.score})
+        s3 = self.measure(
+            "indicator_accuracy",
+            "Indicator Accuracy",
+            3,
+            8,
+            progress,
+            self._score_indicator_accuracy,
+            resolved,
+        )
 
-        progress("sub_score_start", {"name": "Pivot Linkability", "step": 4, "total": 8})
-        s4 = self._score_pivot_linkability(resolved, context, scenario)
-        progress("sub_score_done", {"name": "Pivot Linkability", "score": s4.score})
+        s4 = self.measure(
+            "pivot_linkability",
+            "Pivot Linkability",
+            4,
+            8,
+            progress,
+            self._score_pivot_linkability,
+            resolved,
+            context,
+            scenario,
+        )
 
-        progress("sub_score_start", {"name": "Temporal Integrity", "step": 5, "total": 8})
-        s5 = self._score_temporal_integrity(resolved, context)
-        progress("sub_score_done", {"name": "Temporal Integrity", "score": s5.score})
+        s5 = self.measure(
+            "temporal_integrity",
+            "Temporal Integrity",
+            5,
+            8,
+            progress,
+            self._score_temporal_integrity,
+            resolved,
+            context,
+        )
 
-        progress("sub_score_start", {"name": "Storyline Trace Coverage", "step": 6, "total": 8})
-        s6 = self._score_storyline_trace_coverage(resolved, vis, host_time_index, context)
-        progress("sub_score_done", {"name": "Storyline Trace Coverage", "score": s6.score})
+        s6 = self.measure(
+            "storyline_trace_coverage",
+            "Storyline Trace Coverage",
+            6,
+            8,
+            progress,
+            self._score_storyline_trace_coverage,
+            resolved,
+            vis,
+            host_time_index,
+            context,
+        )
 
-        progress("sub_score_start", {"name": "Intent Reconciliation", "step": 7, "total": 8})
-        s7 = self._score_intent_reconciliation(scenario, context, records)
-        progress("sub_score_done", {"name": "Intent Reconciliation", "score": s7.score})
+        s7 = self.measure(
+            "intent_reconciliation",
+            "Intent Reconciliation",
+            7,
+            8,
+            progress,
+            self._score_intent_reconciliation,
+            scenario,
+            context,
+            records,
+        )
 
-        progress("sub_score_start", {"name": "Effect Reconciliation", "step": 8, "total": 8})
-        s8 = self._score_effect_reconciliation(context)
-        progress("sub_score_done", {"name": "Effect Reconciliation", "score": s8.score})
+        s8 = self.measure(
+            "effect_reconciliation",
+            "Effect Reconciliation",
+            8,
+            8,
+            progress,
+            self._score_effect_reconciliation,
+            context,
+        )
 
         sub_scores = [s1, s2, s3, s4, s5, s6, s7, s8]
         dim_score = aggregate_sub_scores(sub_scores)
@@ -393,6 +453,7 @@ class CausalityScorer(DimensionScorer):
                 key="intent_reconciliation",
                 weight=0.0,
                 score=0.0,
+                missing_evidence=True,
                 details="Canonical ground truth has no authored-intent reconciliation",
                 sample_failures=["GROUND_TRUTH.json is missing the intent_reconciliation contract"],
             )
@@ -501,6 +562,7 @@ class CausalityScorer(DimensionScorer):
             name="Intent Reconciliation",
             key="intent_reconciliation",
             weight=0.0,
+            measurement={"correct": correct, "assertions": total_assertions},
             score=score,
             details=(
                 f"{correct}/{total_assertions} authored/planner reconciliation assertions pass; "
@@ -578,6 +640,11 @@ class CausalityScorer(DimensionScorer):
             name="Effect Reconciliation",
             key="effect_reconciliation",
             weight=0.0,
+            measurement={
+                "effect_plans": reconciliation.plan_count,
+                "owned_plans": reconciliation.owned_effect_plan_count,
+                "planned_nodes": reconciliation.planned_node_count,
+            },
             score=score,
             details=(
                 f"{reconciliation.plan_count} effect plans, "
@@ -2636,6 +2703,7 @@ class CausalityScorer(DimensionScorer):
             name="Causal Ordering",
             key="causal_ordering",
             weight=0.25,
+            measurement={"correctly_ordered": correct_pairs, "causal_pairs": total_pairs},
             score=score,
             details=f"{correct_pairs}/{total_pairs} causal pairs correctly ordered",
             sample_failures=failures,
@@ -2870,6 +2938,7 @@ class CausalityScorer(DimensionScorer):
             name="Event Presence",
             key="event_presence",
             weight=0.20,
+            measurement={"found": found, "expected_events": total, "excluded": excluded},
             score=score,
             raw_score=raw_score if excluded else None,
             adjusted=excluded > 0,
@@ -2888,6 +2957,7 @@ class CausalityScorer(DimensionScorer):
                 name="Indicator Accuracy",
                 key="indicator_accuracy",
                 weight=0.15,
+                measurement={"correct": total - wrong, "source_projections": total},
                 score=100 * (total - wrong) / total if total else 100,
                 details=f"{total - wrong}/{total} canonical source projections agree on required facts; expected gaps excluded",
             )
@@ -2932,6 +3002,7 @@ class CausalityScorer(DimensionScorer):
             name="Indicator Accuracy",
             key="indicator_accuracy",
             weight=0.15,
+            measurement={"correct": correct_checks, "indicator_checks": total_checks},
             score=score,
             details=f"{correct_checks}/{total_checks} indicator checks correct",
             sample_failures=sorted(failures)[:10],
@@ -3161,6 +3232,8 @@ class CausalityScorer(DimensionScorer):
         authored = {
             event.storyline_id: self._expected_indicator_values(event) for event in expected_visible
         }
+        steps = {event.storyline_id: event for event in expected_visible}
+        principals = ScenarioPrincipals.from_scenario(scenario)
         fields = context.ground_truth_agreement.get("pivot_fields")
         if fields is None:
             fields = self._legacy_pivot_fields(expected_visible, scenario, self._visibility)
@@ -3177,6 +3250,14 @@ class CausalityScorer(DimensionScorer):
                 namespace = "ip" if self._normalize_pivot_ip(value) else "domain"
             indicators: set[str] = set()
             if namespace == "user":
+                if fmt == "proxy_access" and field == "username":
+                    # An authenticated proxy request makes its authored actor
+                    # observable even when all other collection is network-only.
+                    event = steps[step]
+                    value = principals.resolve(value.casefold())
+                    if value not in principals.users:
+                        continue
+                    self._add_expected_actor(authored[step], event.actor, event.system)
                 self._add_expected_actor(indicators, value, host)
             else:
                 self._add_pivot_value(indicators, namespace, value)
@@ -3233,6 +3314,7 @@ class CausalityScorer(DimensionScorer):
             name="Pivot Linkability",
             key="pivot_linkability",
             weight=0.15,
+            measurement={"linkable": linkable, "expected_edges": total_pairs, "excluded": excluded},
             score=score,
             adjusted=excluded > 0,
             details=(
@@ -3602,6 +3684,7 @@ class CausalityScorer(DimensionScorer):
                 name="Temporal Integrity",
                 key="temporal_integrity",
                 weight=0.15,
+                measurement={"correct": total - wrong, "source_projections": total},
                 score=100 * (total - wrong) / total if total else 100,
                 details=f"{total - wrong}/{total} source projections respect canonical source timing; expected gaps excluded",
             )
@@ -3689,6 +3772,7 @@ class CausalityScorer(DimensionScorer):
             name="Temporal Integrity",
             key="temporal_integrity",
             weight=0.15,
+            measurement={"correct": correct, "expected_events": total, "excluded": excluded},
             score=score,
             raw_score=raw_score if excluded else None,
             adjusted=excluded > 0,
@@ -3719,6 +3803,7 @@ class CausalityScorer(DimensionScorer):
                 name="Storyline Trace Coverage",
                 key="storyline_trace_coverage",
                 weight=0.10,
+                measurement={"found": found, "expected_projections": total},
                 score=100 * found / total if total else None,
                 skipped=total == 0,
                 details=(
@@ -3833,6 +3918,7 @@ class CausalityScorer(DimensionScorer):
             name="Storyline Trace Coverage",
             key="storyline_trace_coverage",
             weight=0.10,
+            measurement={"found": found, "expected_traces": total_expected, "excluded": excluded},
             score=score,
             raw_score=raw_score if excluded else None,
             adjusted=excluded > 0,

@@ -183,6 +183,15 @@ over automatic public-site redirect defaults. When no status is authored, the ex
 policy can still choose a redirect. Actual proxy enforcement remains authoritative for its leg.
 Markdown distinguishes authored narrative from these deterministic factual outcomes.
 
+Proxy receipts identify the client and authority, physical tunnel, setup time, and logical
+request time observed by the proxy. A plaintext request expects one forwarded request.
+Inspected requests share a single setup and each needs its own matching child row. A refused
+setup expects only the refusal. Evaluation checks source-native timestamp precision and uses
+the fields each output target preserves. A browser process can serve several independent
+transactions. An authored HTTP status applies to the corresponding request or sequence entry.
+For older receipts, evaluation can recover a tunnel from native evidence and reports when
+historical attribution leaves the campaign/background split uncertain.
+
 ## Ground Truth Agreement (schema 5)
 
 Evaluation verifies three layers without running a renderer: typed authored actions and their

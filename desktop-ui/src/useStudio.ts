@@ -203,6 +203,9 @@ export function useStudio(): StudioState {
         observedOperation.current = null;
         acceptedOperations.current.clear();
         await client.request("/v1/session/open", "POST");
+        if (disposed) return;
+        setError(null);
+        setStartup({ title: "Opening workspace", detail: "Loading the scenario library and saved run history…", percent: null });
         const initial = await client.request<StudioSnapshot>("/v1/bootstrap");
         if (disposed) return;
         apiRef.current = client;

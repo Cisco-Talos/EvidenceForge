@@ -820,7 +820,7 @@ class TestScenarioValidator:
         )
 
         validator = ScenarioValidator(scenario)
-        issues = validator.validate()
+        issues = [issue for issue in validator.validate() if issue.severity != "info"]
 
         assert len(issues) == 1
         assert issues[0].severity == "error"
@@ -866,7 +866,7 @@ class TestScenarioValidator:
         )
 
         validator = ScenarioValidator(scenario)
-        issues = validator.validate()
+        issues = [issue for issue in validator.validate() if issue.severity != "info"]
 
         # "attacker" is not in the users list, so it should be flagged
         assert len(issues) == 1
@@ -911,7 +911,7 @@ class TestScenarioValidator:
         )
 
         validator = ScenarioValidator(scenario)
-        issues = validator.validate()
+        issues = [issue for issue in validator.validate() if issue.severity != "info"]
 
         assert len(issues) == 1
         assert issues[0].severity == "error"
@@ -1482,7 +1482,9 @@ class TestScenarioValidator:
         validator = ScenarioValidator(scenario)
         issues = validator.validate()
         assert all(issue.severity == "info" for issue in issues)
-        assert all(issue.field_path.startswith("storyline.") for issue in issues)
+        assert all(
+            issue.field_path.startswith(("storyline.", "evaluation.checks.")) for issue in issues
+        )
 
     @pytest.mark.parametrize(
         "actor_name", ["SYSTEM", "root", "NT AUTHORITY\\SYSTEM", "LOCAL SERVICE"]
@@ -2626,8 +2628,8 @@ class TestStorylineActorWorkHours:
 class TestNoiseFeasibility:
     """Tests for _validate_noise_feasibility."""
 
-    def test_low_intensity_many_events_warning(self):
-        """Low intensity with 51+ storyline events should warn."""
+    def test_low_intensity_explains_full_credit_in_generated_records(self):
+        """Storyline length is not a generated record count."""
         events = [
             StorylineEvent(
                 id=f"evt-val-011-{i}",
@@ -2660,8 +2662,10 @@ class TestNoiseFeasibility:
         validator = ScenarioValidator(scenario)
         issues = validator.validate()
 
-        warnings = [i for i in issues if "noise-to-signal" in i.message.lower()]
-        assert len(warnings) == 1
+        notes = [i for i in issues if i.field_path == "evaluation.checks.timing.volume_adequacy"]
+        assert len(notes) == 1
+        assert notes[0].severity == "info"
+        assert "200 background records per campaign record" in notes[0].message
 
     def test_high_intensity_many_events_no_warning(self):
         """High intensity with many events should not warn about noise."""

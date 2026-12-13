@@ -14,6 +14,7 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 from starlette.background import BackgroundTask
 
 from evidenceforge._windows_cleanup import remove_owned_tree
+from evidenceforge.artifacts.criteria import CriteriaEdit, CriteriaReview, inspect_criteria
 from evidenceforge.artifacts.lifecycle import (
     ArtifactError,
     create_draft,
@@ -118,6 +119,7 @@ class PropertiesEdit(MetadataEdit):
     """A metadata save requires the exact source reviewed in the popup."""
 
     expected_digest: str = Field(min_length=1)
+    criteria: CriteriaEdit | None = None
 
 
 class DisplayNameRequest(BaseModel):
@@ -170,10 +172,33 @@ def register_artifact_routes(
         except (EvidenceForgeError, OSError, ValueError) as exc:
             raise HTTPException(status_code=409, detail=str(exc)) from exc
 
+    @app.get("/v1/items/{item_id}/evaluation")
+    async def evaluation_settings(
+        item_id: str, studio: Any = Depends(authorized)
+    ) -> CriteriaReview:
+        from evidenceforge.studio.contexts import context_path
+
+        item = catalog_source(item_id, studio)
+        try:
+            return await read_draft_files(
+                item.path,
+                item.workspace,
+                partial(
+                    inspect_criteria,
+                    item.path,
+                    project_root=item.workspace,
+                    context=context_path(item.path, item.workspace),
+                ),
+            )
+        except (EvidenceForgeError, OSError, ValueError) as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
+
     @app.patch("/v1/items/{item_id}/properties")
     async def save_properties(
         item_id: str, request: PropertiesEdit, studio: Any = Depends(authorized)
     ) -> ArtifactImported:
+        from evidenceforge.studio.contexts import context_path
+
         item = catalog_source(item_id, studio)
         async with studio.asset_lock:
             try:
@@ -181,10 +206,14 @@ def register_artifact_routes(
                     edit_metadata,
                     item.path,
                     MetadataEdit.model_validate(
-                        request.model_dump(exclude={"expected_digest"}, exclude_unset=True)
+                        request.model_dump(
+                            exclude={"expected_digest", "criteria"}, exclude_unset=True
+                        )
                     ),
                     project_root=item.workspace,
                     expected_digest=request.expected_digest,
+                    criteria=request.criteria,
+                    context=context_path(item.path, item.workspace) if request.criteria else None,
                 )
                 await studio.scan()
                 await studio.emit(item.id, "artifact.updated", {"path": str(item.path)})

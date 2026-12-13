@@ -26,10 +26,10 @@ When checking domain identity, compare a Windows domain user's short account pre
 `environment.netbios_domain` or its first-DNS-label default. Compare host suffixes and
 Kerberos realms with `environment.domain`. These fields can legitimately differ for one account.
 
-Rules and thresholds are package-owned developer interfaces. They cannot be overridden in scenario
-YAML, `.eforge/config`, pack catalogs, or environment variables. Supported Scenario 1.0/2.0, overlay
-syntax and merge precedence, pack/release schemas, and project-root resolution are unchanged.
-Do not add a threshold override or weaken a rule to make a dataset pass.
+Record predicates, parsers, matching, source visibility and eligibility are engine-owned.
+Scenario YAML and pack manifests can set the supported roles, scores and native references
+listed by `eforge schema evaluation --json`. Both parseability checks always require 100%.
+
 
 
 ## Validation coverage and execution failures
@@ -71,7 +71,7 @@ present in raw Snare is not necessarily indexed by SOF-ELK. Historical repeated 
 retained without inventing subject/target scope. Inspect `unavailable_check_count` and
 `sample_unavailable_findings` for historical coverage limits; do not describe those checks as passed.
 Malformed fields and contradictory aliases still fail exact acceptance. Projection definitions,
-like rules and thresholds, are package-owned and are not configuration overlays. Temporal-integrity
+like record predicates, are package-owned and are not configuration overlays. Temporal-integrity
 findings remain independent of representation/schema results.
 The frozen upstream parsers do not index zero ports or the preserved ParentImage/CurrentDirectory
 paths; do not infer absence of those facts from missing indexed fields. Supplied Sysmon UtcTime

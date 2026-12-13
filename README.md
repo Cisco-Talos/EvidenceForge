@@ -296,9 +296,9 @@ For scripted or non-interactive use:
 | `eforge resources predict <scenario.yaml> [--destination <dir>] [--checkpoint-hours N] [--json]` | Predict generated-data size, peak memory, and disk requirements without generating output or running validation |
 | `eforge resolve <scenario.yaml> -o <resolved.yaml> [--explain-composition]` | Compile an authoritative, self-contained scenario without generating logs |
 | `eforge pack <command>` | Discover, author, lock, validate, package, inspect, import, or hydrate industry and organization packs |
-| `eforge eval <output_dir> [-s <scenario.yaml>] [--memory-budget-mib 256] [--scratch-dir <directory>]` | Evaluate quality; new bundles use their adjacent resolved scenario, while legacy bundles require `--scenario` |
+| `eforge eval <output_dir> [-s <scenario.yaml>] [--policy-from <scenario.yaml>] [--memory-budget-mib 256] [--scratch-dir <directory>]` | Evaluate quality; new bundles use their adjacent resolved scenario, while legacy bundles require `--scenario` |
 | `eforge info [field]` | Show installation info, config paths, and data inventories. Pass a dot-path field for a specific value (e.g., `eforge info personas`). Use `--fields` to list available fields, `--json` for machine output. |
-| `eforge schema <selector> [--json]` | Show one focused installed-version authored-scenario contract, such as `environment.network_identities` or `event.email_read`. |
+| `eforge schema <selector> [--json]` | Show one focused installed-version authored-scenario contract, such as `evaluation`, `environment.network_identities` or `event.email_read`. |
 | `eforge validate-config` | Validate config files for cross-reference integrity. Use `--json` for machine output. |
 | `eforge install-skills [--agent all\|claude\|chatgpt\|codex] [--global]` | Install project-local or user-wide agent skills; defaults to all agents (`codex` aliases `chatgpt`) |
 | `eforge version` | Show version |
@@ -387,6 +387,13 @@ turning every shortfall into a failure. Measures that do not apply to a dataset 
 unavailable rather than receiving an automatic perfect score. Ground Truth Agreement explicitly
 scores legitimate zero-check actions at 100%, with scope and counts. Legacy schema-3/4 bundles
 retain four-pillar evaluation and original weighting. See [ground-truth contracts](docs/reference/ground-truth.md).
+
+Volume adequacy compares distinct campaign and background records on the same sources and
+reports red-herring records separately. The diurnal diagnostic uses one active minute per
+modeled user and reports the contributing sources, local hours and off-shift minutes.
+Anomaly rate reports detections by source and proxy outcome. A numeric anomaly score requires
+an independently measured reference for the observed source mix and suspicious-noise setting.
+Historical bundles with ambiguous HTTP ownership report raw counts and the attribution limit.
 
 ```bash
 uv run eforge eval ./output

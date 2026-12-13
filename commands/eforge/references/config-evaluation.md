@@ -1,22 +1,12 @@
-# Evaluation configuration (developer-only)
+# Evaluation rules and authored settings
 
-This is not a project-overlay authoring reference. Evaluation rules and scoring policy are
-engine-owned. `.eforge/config/evaluation`, pack catalogs, scenario YAML, and environment variables
-cannot replace them.
+The installed engine owns record rules, parsing, source visibility, matching, sample eligibility
+and the scoring curves. Packaged defaults live in `src/evidenceforge/config/evaluation/`.
+An engine rule change requires a developer change to its owning evaluator and regression tests.
 
-Packaged rule files live under `src/evidenceforge/config/evaluation/` and include thresholds,
-distributions, causal/timing checks, and cross-source rules. They must remain aligned
-with typed record rules in `config/formats/`, evaluator code, parsers, ground-truth contracts, observation semantics, and format definitions.
+Authors can configure the documented numeric references and score thresholds in the
+`evaluation.checks` section of a scenario or pack manifest. Discover the supported inventory
+with `eforge schema evaluation --json`. The two parseability checks always require 100%.
+Read `/eforge:references:evaluation-policy` for scope, examples and re-scoring.
 
-Use the evaluate skill to run or interpret `eforge eval`. A request to change scoring policy is a
-source-code development task, not an `eforge-config` overlay task. For an authorized developer
-change:
-
-1. Identify the evaluator and parser that consumes the rule.
-2. Edit the packaged rule and owning evaluator together when their contract changes.
-3. Add focused evaluator tests for passing, failing, legacy, and observation-aware cases.
-4. Run the project lint and test gates.
-
-Do not copy packaged evaluation YAML into `.eforge/config`, invent
-`EFORGE_EVAL_CONFIG_DIR`, or claim a project can tune acceptance thresholds independently of the
-engine version.
+Project config overlays and environment variables cannot replace the packaged rule files.

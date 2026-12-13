@@ -1,7 +1,7 @@
 import { generationInputs, generationIsCurrent } from "../src/ScenarioStates";
 import { expect, test } from "vitest";
 import type { CatalogItem, ImportedBundle, StudioJob, StudioSnapshot } from "../src/api";
-import { bundleSummary, generationSummary, latestJob, latestRunState, orderedBundles, runsSummary, scoringSummary, validationSummary } from "../src/workspaceSummaries";
+import { bundleSummary, generationSummary, latestJob, latestRunState, latestSavedEvaluation, orderedBundles, runsSummary, scoringSummary, validationSummary } from "../src/workspaceSummaries";
 
 const item = { id: "scenario", path: "/workspace/scenario.yaml", source_sha256: "current" } as CatalogItem;
 const snapshot = { dependencies: { scenario: { fingerprint: "packs", changed_at: 10 } } } as StudioSnapshot;
@@ -12,7 +12,7 @@ test("latest submission stays the summary target when an older run resumes later
   expect(latestJob([newer, run])?.id).toBe("new-run");
   const summary = generationSummary(latestJob([newer, run]), item, snapshot, 1024);
   expect(summary.headline).toBe("Failed · Partial data 1.0 KB");
-  expect(summary.detail).toContain("Latest run #new-run");
+  expect(summary.detail).toContain("Latest run ·");
 });
 
 test("equal timestamps and missing legacy dates use the same tie order for rows and header", () => {
@@ -30,10 +30,10 @@ test("merged runs summary keeps generation, score, counts and input freshness to
   const imported = { id: "imported", created_at: 30, size_bytes: 2048 } as ImportedBundle;
   const summary = runsSummary([run, older], [imported], [evaluation], item, snapshot, { "old-run": 1024 });
   expect(summary.headline).toBe("Completed · Generated data 1.0 KB");
-  expect(summary.score?.headline).toBe("96/100 · Failed");
+  expect(summary.score?.headline).toBe("Failed · 96/100");
   expect(summary.score?.status.state).toBe("error");
   expect(summary.detail).toContain("3 runs · 1 paused · 1 imported");
-  expect(summary.detail).toContain("Latest run #old-run");
+  expect(summary.detail).toContain("Latest run ·");
   expect(summary.inputs?.state).toBe("current");
   expect(runsSummary([{ ...run, id: "new", submitted_at: 40 }], [], [evaluation], item, snapshot, {}).score?.headline).toBe("Not evaluated");
   expect(runsSummary([], [imported], [], item, snapshot, {}).headline).toBe("Completed · 2.0 KB · Imported");
@@ -46,7 +46,7 @@ test.each([
 ])("the latest run's score and $label remain together in its header summary", ({ generation, state, label }) => {
   const evaluation: StudioJob = { ...run, id: "score", kind: "evaluation", generation_id: generation.id, created_at: 25, scorecard: { overall_score: 96, acceptance_passed: false, total_records: 121793 } };
   const summary = runsSummary([generation], [], [evaluation], item, snapshot, {});
-  expect(summary.score?.headline).toBe("96/100 · Failed · 121,793 records");
+  expect(summary.score?.headline).toBe("Failed · 96/100 · 121,793 records");
   expect(summary.score?.status.state).toBe("error");
   expect(summary.inputs).toMatchObject({ state, label });
 });
@@ -55,12 +55,12 @@ test.each(["running", "failed", "completed"])("a %s retry without a readable rep
   const saved: StudioJob = { ...run, kind: "evaluation", id: "saved", generation_id: run.id, created_at: 21, scorecard: { overall_score: 96, acceptance_passed: false } };
   const retry = { ...saved, id: "retry", submitted_at: undefined, created_at: 30, status, scorecard: status === "completed" ? { error: "Unreadable report" } : undefined };
   const summary = runsSummary([run], [], [saved, retry], item, snapshot, {});
-  expect(summary.score?.headline).toBe("96/100 · Failed");
+  expect(summary.score?.headline).toBe("Failed · 96/100");
   expect(summary.score?.attempt).toContain("Showing the previous saved score");
   expect(summary.score?.attempt).toContain(status === "completed" ? "Score report unavailable" : `Evaluation ${status}`);
   const replacement = { ...retry, status: "completed", scorecard: { overall_score: 91, acceptance_passed: false } };
   const replaced = runsSummary([run], [], [saved, replacement], item, snapshot, {});
-  expect(replaced.score?.headline).toBe("91/100 · Failed");
+  expect(replaced.score?.headline).toBe("Failed · 91/100");
   expect(replaced.score?.attempt).toBeUndefined();
 });
 
@@ -82,8 +82,8 @@ test.each([
   { status: "queued", scorecard: undefined, headline: "Evaluation queued" },
   { status: "running", scorecard: undefined, headline: "Evaluation running" },
   { status: "failed", scorecard: undefined, headline: "Evaluation failed" },
-  { status: "completed", scorecard: { overall_score: 92, acceptance_passed: false }, headline: "92/100 · Failed" },
-  { status: "completed", scorecard: { overall_score: 90, acceptance_passed: null }, headline: "90/100 · Indeterminate" },
+  { status: "completed", scorecard: { overall_score: 92, acceptance_passed: false }, headline: "Failed · 92/100" },
+  { status: "completed", scorecard: { overall_score: 90, acceptance_passed: null }, headline: "Indeterminate · 90/100" },
   { status: "completed", scorecard: { error: "Unreadable report" }, headline: "Score report unavailable" },
 ])("evaluation summary describes $headline", ({ status, scorecard, headline }) => {
   const evaluation: StudioJob = { ...run, id: "score", kind: "evaluation", generation_id: run.id, status, scorecard };
@@ -144,4 +144,11 @@ test("an evaluation process failure shows the failure cause instead of a missing
   const summary = scoringSummary(run, evaluation, item, snapshot);
   expect(summary.headline).toBe("Evaluation failed");
   expect(summary.detail).toContain(reason);
+});
+
+test("a later policy comparison leaves the captured score in the run summary", () => {
+  const original = { ...run, kind: "evaluation", id: "original", generation_id: run.id, created_at: 25, scorecard: { overall_score: 77.63, acceptance_passed: true } } as StudioJob;
+  const comparison = { ...original, id: "comparison", created_at: 26, is_comparison: true, scorecard: { overall_score: 77.63, acceptance_passed: false } };
+  expect(latestSavedEvaluation([comparison, original])?.id).toBe(original.id);
+  expect(runsSummary([run], [], [comparison, original], item, snapshot, {}).score?.headline).toBe("Passed · 77.63/100");
 });

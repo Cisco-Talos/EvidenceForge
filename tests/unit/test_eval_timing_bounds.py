@@ -210,6 +210,56 @@ class TestDiurnalPattern:
         assert result.skipped is True
         assert result.score is None
 
+    def test_diurnal_diagnostics_count_human_minutes_in_client_local_time(self) -> None:
+        from evidenceforge.models.scenario import Timezone
+
+        scenario = _make_scenario()
+        scenario.time_window.duration = "24h"
+        scenario.environment.timezone = Timezone(
+            default="UTC", systems={"WS-*": "America/Los_Angeles"}
+        )
+        navigation = {
+            "username": "jsmith",
+            "method": "GET",
+            "url": "https://portal.example/home",
+            "status_code": 200,
+            "user_agent": "Mozilla/5.0",
+            "client_ip": "10.0.10.50",
+        }
+        proxy = [
+            _rec("proxy_access", navigation, T0 + timedelta(minutes=minute, seconds=second))
+            for minute in range(15)
+            for second in (0, 7)
+        ]
+        login = [
+            _rec(
+                "windows_event_security",
+                {"EventID": 4624, "LogonType": 2, "TargetUserName": "jsmith"},
+                T0 + timedelta(hours=7, minutes=minute),
+            )
+            for minute in range(20)
+        ]
+        audit = _rec("windows_event_security", {"EventID": 4634, "TargetUserName": "jsmith"}, T0)
+        records = {"proxy_access": proxy, "windows_event_security": [*login, audit]}
+        result = TemporalRealismScorer().score(records, scenario)
+        detail = next(sub.details for sub in result.sub_scores if sub.key == "diurnal_pattern")
+        assert "jsmith scored" in detail and "15/35 active minutes off shift" in detail
+        assert "Mon 09:00 America/Los_Angeles" in detail
+        assert "proxy_access (30), windows_event_security (20)" in detail
+        report = result.supplementary["diurnal_pattern"]
+        assert report["modeled_users"] == 1 and report["below_minimum"] == 0
+        (actor,) = report["lowest_scoring_users"]
+        assert (actor["user"], actor["timezone"]) == ("jsmith", "America/Los_Angeles")
+        assert (actor["active_minutes"], actor["off_shift_minutes"]) == (35, 15)
+        assert actor["source_observations"] == {"proxy_access": 30, "windows_event_security": 20}
+        assert actor["busiest_local_hours"] == [
+            {"weekday": "Mon", "hour": 9, "active_minutes": 20, "on_shift": True},
+            {"weekday": "Mon", "hour": 2, "active_minutes": 15, "on_shift": False},
+        ]
+        from evidenceforge.evaluation.anomaly import detect_anomalies
+
+        assert detect_anomalies({"proxy_access": proxy}, scenario) == (30, 30)
+
     @pytest.mark.parametrize("has_personas", [True, False])
     def test_missing_population_is_unmeasured(self, has_personas: bool) -> None:
         scenario = _make_scenario(personas=has_personas)
@@ -247,8 +297,51 @@ def test_diurnal_reference_uses_local_shift_start_day(monkeypatch: pytest.Monkey
         return 0.0
 
     monkeypatch.setattr("evidenceforge.evaluation.pillars.timing._jensen_shannon_2d", capture)
-    events = [start + timedelta(hours=5, seconds=index) for index in range(40)]
+    events = [start + timedelta(hours=5, minutes=index) for index in range(40)]
     score = TemporalRealismScorer()._score_diurnal_pattern({"jsmith": events}, scenario)
     assert score.score == 100
     assert probabilities[5, 2] == probabilities[4, 23]
     assert probabilities[5, 2] > probabilities[6, 2]
+
+
+def test_policy_shift_reference_and_divergence_endpoints(monkeypatch: pytest.MonkeyPatch) -> None:
+    from evidenceforge.evaluation.policy import PolicySource, resolve_policy
+    from evidenceforge.models.evaluation_policy import EvaluationSettings
+
+    scenario = _make_scenario(personas=True, work_hours="9am-5pm")
+    scenario.time_window.start = T0.replace(hour=0)
+    scenario.time_window.duration = "168h"
+    start, _ = resolve_time_window(scenario.time_window)
+    work = set(scenario.personas[0].work_hours_parsed["hours"])
+    events = [start + timedelta(minutes=minute) for minute in range(40)]
+    observed = {}
+
+    def divergence(observation: dict, reference: dict) -> float:
+        observed.update(reference)
+        return 0.125
+
+    monkeypatch.setattr("evidenceforge.evaluation.pillars.timing._jensen_shannon_2d", divergence)
+    scorer = TemporalRealismScorer()
+    for percent, tolerance, expected in ((0, 0.125, 0), (50, 0.25, 50), (100, 1, 87.5)):
+        scorer.policy = resolve_policy(
+            PolicySource(
+                settings=EvaluationSettings.model_validate(
+                    {
+                        "checks": {
+                            "timing.diurnal_pattern": {
+                                "reference": {
+                                    "on_shift_percent": percent,
+                                    "zero_credit_divergence": tolerance,
+                                }
+                            }
+                        }
+                    }
+                )
+            ),
+            "low",
+        )
+        actual = scorer._score_diurnal_pattern({"jsmith": events}, scenario)
+        assert actual.score == pytest.approx(expected)
+        assert sum(
+            weight for (day, hour), weight in observed.items() if day < 5 and hour in work
+        ) == pytest.approx(percent / 100)

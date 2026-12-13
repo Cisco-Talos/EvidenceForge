@@ -125,3 +125,5 @@ not a reliable substitute for inspection.
 
 Validate after every material edit. Fix errors and actionable warnings at their owning authored
 field; do not weaken containment, safety, resource, or authorization checks.
+
+For authored `evaluation.checks`, use `eforge schema evaluation --json`. The evaluator owns record rules, matching and sample eligibility.

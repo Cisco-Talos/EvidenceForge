@@ -365,6 +365,9 @@ def test_report_matches_reviewed_validator_repairs_snapshot(tmp_path: Path, budg
         .run()
         .model_dump(mode="json", exclude={"evaluated_at"})
     )
+    from evidenceforge import __version__
+
+    assert actual["evaluation_policy"].pop("evaluator_version") == __version__
     actual["supplementary"].pop("evaluation_resources")
     assert actual == expected
 

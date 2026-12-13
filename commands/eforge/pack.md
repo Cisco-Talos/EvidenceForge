@@ -26,6 +26,9 @@ section in `/eforge:references:artifact-lifecycle` for rules, title operations a
 If the user wants a suggestion, propose an editable title from known descriptions; apply it
 only after their choice. See the lifecycle reference for optional AI naming assistance.
 
+Read or compare `evaluation.checks` in each manifest. Explain conflicting peer industries and show the effective settings after composition. Use `eforge schema evaluation --json` and read
+`/eforge:references:evaluation-policy` for units, inheritance and comparison examples.
+
 ## Establish the execution boundary
 
 1. Read `/eforge:references:project-context`. Use the current working directory and omit

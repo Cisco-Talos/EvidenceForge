@@ -9,9 +9,11 @@ import subprocess
 import sys
 import time
 import zipfile
+from concurrent.futures import ThreadPoolExecutor
 from hashlib import sha256
 from pathlib import Path
 from threading import Event
+from typing import Any
 
 import psutil
 import pytest
@@ -22,7 +24,6 @@ from evidenceforge.desktop.job_store import ControlIntent
 from evidenceforge.desktop.jobs import _eforge_command, resume_generation
 from evidenceforge.desktop.state import AppSettings, EvaluationJob, GenerationJob
 from evidenceforge.evaluation.models import AcceptanceCriterion, QualityReport, SubScore
-from evidenceforge.evaluation.thresholds import load_thresholds
 from evidenceforge.studio.codex import (
     CodexClient,
     CodexDisconnectedError,
@@ -629,6 +630,97 @@ def test_resume_reports_only_current_attempt(
     assert progress["phase"] == "Failure Cleanup"
     assert progress["completed_hours"] == 1
     assert original.read_text(encoding="utf-8") == previous_attempt
+
+
+def test_cold_snapshot_shares_compilation_and_replays_concurrent_events(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    workspace = tmp_path / "workspace"
+    scenario = _scenario(workspace, "alpha")
+    monkeypatch.setenv("EFORGE_STUDIO_DEFAULT_WORKSPACE", str(workspace))
+    app = create_app(_paths(tmp_path / "private"), "local-secret")
+    headers = {"X-EForge-Token": "local-secret"}
+    studio = app.state.studio
+    studio.jobs.save_generation(
+        GenerationJob(
+            id="complete",
+            scenario=scenario,
+            output_root=workspace / "runs" / "complete",
+            progress_file=tmp_path / "complete.jsonl",
+            log_file=tmp_path / "complete.log",
+            started_at=1,
+            status="completed",
+            workspace=workspace,
+            source_sha256="different",
+        )
+    )
+    started, release = Event(), Event()
+    calls: list[Path] = []
+
+    def compile_once(source: Path) -> tuple[str, str]:
+        calls.append(source)
+        started.set()
+        assert release.wait(5)
+        return "current", "generation"
+
+    monkeypatch.setattr(studio, "_compile_content_identity", compile_once)
+    with TestClient(app) as client, ThreadPoolExecutor(max_workers=2) as pool:
+        assert "complete" in studio._progress_signatures
+        first = pool.submit(client.get, "/v1/bootstrap", headers=headers)
+        try:
+            assert started.wait(5)
+            retry = pool.submit(client.get, "/v1/bootstrap", headers=headers)
+            assert client.get("/v1/health", headers=headers).json()["ready"] == "true"
+            assert client.post("/v1/session/heartbeat", headers=headers).status_code == 200
+            event = studio.store.publish("test", "test.updated", {})
+        finally:
+            release.set()
+        initial = first.result(timeout=5).json()
+        refreshed = retry.result(timeout=5).json()
+        assert initial["seq"] < event.seq <= refreshed["seq"]
+        assert initial["content_identities"] == refreshed["content_identities"]
+        assert calls == [scenario]
+        assert [entry["id"] for entry in initial["jobs"]] == ["complete"]
+        events = client.get("/v1/events", headers=headers).json()
+        assert not any(e["kind"] == "job.updated" and e["entity_id"] == "complete" for e in events)
+
+
+def test_slow_background_progress_read_keeps_helper_responsive(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    workspace = tmp_path / "workspace"
+    scenario = _scenario(workspace, "alpha")
+    monkeypatch.setenv("EFORGE_STUDIO_DEFAULT_WORKSPACE", str(workspace))
+    app = create_app(_paths(tmp_path / "private"), "local-secret")
+    headers = {"X-EForge-Token": "local-secret"}
+    started, release, timed_out = Event(), Event(), Event()
+
+    def slow_read(payload: dict[str, Any]) -> dict[str, Any]:
+        started.set()
+        if not release.wait(5):
+            timed_out.set()
+        return job_summary(payload)
+
+    monkeypatch.setattr("evidenceforge.studio.service.job_summary", slow_read)
+    with TestClient(app) as client:
+        app.state.studio.jobs.save_generation(
+            GenerationJob(
+                id="paused",
+                scenario=scenario,
+                output_root=workspace / "runs" / "paused",
+                progress_file=tmp_path / "paused.jsonl",
+                log_file=tmp_path / "paused.log",
+                started_at=1,
+                status="paused",
+                workspace=workspace,
+            )
+        )
+        try:
+            assert started.wait(5)
+            assert client.post("/v1/session/heartbeat", headers=headers).status_code == 200
+            assert not timed_out.is_set()
+        finally:
+            release.set()
 
 
 def test_progress_append_emits_job_update_without_status_change(
@@ -3149,7 +3241,7 @@ def test_subscore_icons_use_saved_thresholds_and_preserve_missing_or_skipped_res
         applicable=not skipped,
         meets_aspirational=aspirational_met,
     )
-    projection = _scorecard_subscore(sub, [criterion], load_thresholds())
+    projection = _scorecard_subscore(sub, [criterion], None)
     assert projection.rating == expected
     if expected != "unrated":
         assert "Minimum 70" in projection.rating_detail
@@ -3157,24 +3249,12 @@ def test_subscore_icons_use_saved_thresholds_and_preserve_missing_or_skipped_res
         assert "Saved required check" in projection.rating_detail
 
 
-@pytest.mark.parametrize(
-    ("key", "value", "expected"),
-    [
-        ("distribution_fit", 90, "passed"),
-        ("distribution_fit", 75, "marginal"),
-        ("anomaly_rate", 44, "failed"),
-        ("new_measure", 92, "unrated"),
-    ],
-)
-def test_diagnostic_colors_identify_current_reference_thresholds(
-    key: str, value: float, expected: str
-) -> None:
-    sub = SubScore(name="Diagnostic", key=key, weight=1, score=value)
-    projection = _scorecard_subscore(sub, [], load_thresholds())
-    assert projection.rating == expected
-    if expected != "unrated":
-        assert "Current reference thresholds" in projection.rating_detail
-        assert "does not change saved acceptance" in projection.rating_detail
+@pytest.mark.parametrize("key", ["distribution_fit", "anomaly_rate", "new_measure"])
+def test_historical_diagnostic_without_saved_threshold_stays_unrated(key: str) -> None:
+    sub = SubScore(name="Diagnostic", key=key, weight=1, score=44)
+    projection = _scorecard_subscore(sub, [], None)
+    assert projection.rating == "unrated"
+    assert "Historical threshold" in projection.rating_detail
 
 
 def test_source_yaml_view_is_authorized_exact_file_and_workspace_scoped(

@@ -541,6 +541,111 @@ def test_proxy_denial_reconciles_connect_request_and_prevents_origin(
     assert result.score == 100, result.findings
 
 
+@pytest.mark.parametrize(
+    ("target", "seed"), [("default", 42), ("default", 11), ("splunk", 29), ("sof-elk", 47)]
+)
+def test_proxy_transaction_phases_and_native_evidence(
+    tmp_path: Path, target: str, seed: int
+) -> None:
+    from evidenceforge.models.scenario import NetworkSegment, ProxyConfig
+
+    http = {**_download(), "dst_port": 80, "hostname": "portal.example.org", "status_code": 200}
+    https = {
+        **http,
+        "dst_port": 443,
+        "service": "ssl",
+        "type": "beacon",
+        "interval": "2s",
+        "count": 3,
+        "jitter": 0,
+        "http_sequence": [
+            {"method": "GET", "uri": "/first", "status_code": 200},
+            {"method": "POST", "uri": "/second", "status_code": 201},
+        ],
+    }
+    scenario = _scenario(
+        tmp_path, [http, {**http, "method": "POST"}, https], formats=["proxy_access"]
+    )
+    scenario.generation_seed = seed
+    scenario.environment.proxy = ProxyConfig(mode="explicit")
+    scenario.environment.systems.append(
+        System(
+            hostname="PROXY",
+            ip="10.0.20.10",
+            os="Ubuntu 24.04",
+            type="server",
+            roles=["forward_proxy"],
+        )
+    )
+    scenario.environment.network.segments.append(
+        NetworkSegment(name="proxy", cidr="10.0.20.0/24", exposure="internal", systems=["PROXY"])
+    )
+    GenerationEngine(scenario, tmp_path, output_target=target).generate()
+    document, occurrences = _truth(tmp_path)
+    records, _ = EvaluationEngine(tmp_path, scenario)._parse_all_logs()
+    proxy_facts = [row.facts["proxy"] for row in occurrences if row.facts.get("proxy")]
+    forwarded = [facts for facts in proxy_facts if facts["access_phase"] == "forward"]
+    assert {facts["method"] for facts in forwarded} == {"GET", "POST"}
+    assert all(
+        facts["tunnel_status_code"] is None and not facts["tunnel_id"] for facts in forwarded
+    )
+    inspected = [facts for facts in proxy_facts if facts["access_phase"] == "setup_and_request"]
+    assert inspected and all(
+        facts.get("setup_at") and facts.get("request_at") for facts in inspected
+    )
+
+    pivots = {}
+    result, _ = evaluate_ground_truth(tmp_path, document, scenario, records, pivot_fields=pivots)
+    assert result.score == 100, result.findings
+    assert any(
+        field == "host" and value == "portal.example.org" and seen
+        for (_, _, _, field, value), seen in pivots.items()
+    )
+    rows = records["proxy_access"]
+    control = next(
+        rec
+        for rec in rows
+        if rec.fields.get("method") == "CONNECT" and rec.fields.get("host") == "portal.example.org"
+    )
+    wrong = control.model_copy(update={"fields": {**control.fields, "client_ip": "192.0.2.199"}})
+    for replacement in ([], [wrong], [control, control.model_copy(deep=True)]):
+        damaged = dict(records, proxy_access=[r for r in rows if r is not control] + replacement)
+        result, _ = evaluate_ground_truth(tmp_path, document, scenario, damaged)
+        assert result.failure_counts.get("missing_or_duplicate_evidence"), result.findings
+    if target != "sof-elk":
+        child = next(
+            rec
+            for rec in rows
+            if rec.fields.get("tunnel_id") == control.fields["tunnel_id"]
+            and rec.fields.get("method") != "CONNECT"
+        )
+        neighbors = [
+            control.model_copy(
+                update={
+                    "fields": {
+                        **control.fields,
+                        "tunnel_id": f"neighbor-{port}",
+                        "client_src_port": port,
+                    }
+                }
+            )
+            for port in range(62000, 62004)
+        ]
+        crowded = dict(records, proxy_access=[*rows, *neighbors])
+        result, _ = evaluate_ground_truth(tmp_path, document, scenario, crowded)
+        assert result.score == 100, result.findings
+        wrong = child.model_copy(update={"fields": {**child.fields, "tunnel_id": "other"}})
+        damaged = dict(records, proxy_access=[wrong if rec is child else rec for rec in rows])
+        result, _ = evaluate_ground_truth(tmp_path, document, scenario, damaged)
+        assert result.failure_counts.get("missing_or_duplicate_evidence"), result.findings
+        changed_status = child.model_copy(update={"fields": {**child.fields, "status_code": 304}})
+        damaged = dict(
+            records, proxy_access=[changed_status if rec is child else rec for rec in rows]
+        )
+        result, _ = evaluate_ground_truth(tmp_path, document, scenario, damaged)
+        assert result.failure_counts.get("factual_disagreement"), result.findings
+
+
 def test_simultaneous_restrictions_remain_separate_and_exact(tmp_path: Path) -> None:
     from evidenceforge.models.scenario import NetworkSegment, SourceObservationOverride
 

@@ -108,7 +108,7 @@ coarse volume/distribution—not authorization or topology. Keep multipliers/ran
 Deep-merges named `profiles`; `complete` must remain. Source-level missingness/delay stays coherent
 for each local process/session/same-UID lifecycle group. Scenarios select `observation_profile`.
 
-Do not embed evaluator rules here. Evaluation policy remains engine-owned.
+Do not embed evaluator rules here. Configure supported scoring targets in scenario or pack manifests.
 
 ### `timing_profiles.yaml`
 

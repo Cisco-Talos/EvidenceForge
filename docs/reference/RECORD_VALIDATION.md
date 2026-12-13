@@ -17,10 +17,10 @@ observations, and unusual certificate validity intervals can be legitimate evide
 lifecycle, collection-visibility, cryptographic, and cross-record evaluators retain their ownership;
 partial observation does not excuse contradictions within a visible record.
 
-Rules and thresholds are package-owned developer interfaces. They cannot be overridden in scenario
-YAML, `.eforge/config`, pack catalogs, or environment variables. Supported Scenario 1.0/2.0, overlay
-syntax and merge precedence, pack/release schemas, and project-root resolution are unchanged.
-Do not add a threshold override or weaken a rule to make a dataset pass.
+Record predicates, parsers, matching, source visibility and eligibility are engine-owned.
+Scenario YAML and pack manifests can set the supported roles, scores and native references
+listed by `eforge schema evaluation --json`. Both parseability checks always require 100%.
+
 
 ## Developer contract
 

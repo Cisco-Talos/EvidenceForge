@@ -52,6 +52,7 @@ from pydantic import (
 
 from evidenceforge.config.compatibility import warn_legacy_config
 from evidenceforge.config.work_schedule import WEEKDAYS, PersonaScheduleFields
+from evidenceforge.models.evaluation_policy import EvaluationSettings
 from evidenceforge.models.http import HttpMultipartEntitySpec
 from evidenceforge.models.ids import IdsAlertAttachmentSpec
 from evidenceforge.models.routing import LinkTap, RoutingTopology
@@ -4079,6 +4080,7 @@ class Scenario(BaseModel):
     """
 
     version: str = Field(default="1.0")
+    evaluation: EvaluationSettings | None = Field(default=None, exclude_if=lambda v: v is None)
     generation_seed: int = Field(
         default=42,
         ge=0,

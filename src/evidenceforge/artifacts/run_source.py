@@ -11,12 +11,15 @@ from typing import Literal
 import yaml
 from pydantic import BaseModel, ConfigDict
 
-from evidenceforge.composition.artifacts import content_identity
+from evidenceforge.composition.artifacts import content_identities
 from evidenceforge.composition.models import GenerationManifestDocument
 from evidenceforge.config.provider import _register_trusted_derived_cache
 
 logger = logging.getLogger(__name__)
 _SourceStamp = tuple[int, int, int, int, str]
+# A single library can contain many multi-megabyte snapshots. Use the safe
+# libyaml implementation when present, with the same safe Python fallback.
+_SOURCE_LOADER = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
 
 
 class CapturedScenario(BaseModel):
@@ -33,6 +36,8 @@ class CapturedScenario(BaseModel):
     # Digest of what the run generated from, independent of lifecycle metadata and pack
     # provenance (see `composition.artifacts.content_identity`). Absent for manifest-only sources.
     content_identity: str | None = None
+    generation_identity: str | None = None
+    baseline_intensity: str | None = None
 
 
 def _stamp(path: Path, limit: int) -> _SourceStamp:
@@ -60,13 +65,15 @@ def _read_source(path: Path, expected: str, stamp: _SourceStamp) -> CapturedScen
         content = path.read_bytes()
         if len(content) > 64 * 1024**2 or hashlib.sha256(content).hexdigest() != expected:
             return None
-        document = yaml.safe_load(content)
+        document = yaml.load(content, Loader=_SOURCE_LOADER)
         if not isinstance(document, dict) or not isinstance(document.get("scenario"), dict):
             return None
         scenario = document["scenario"]
         provenance = document.get("provenance", {})
         artifact = provenance.get("artifact") if isinstance(provenance, dict) else None
-        identity = content_identity(document)
+        identity, generation = content_identities(document)
+        baseline = scenario.get("baseline_activity")
+        intensity = baseline.get("intensity") if isinstance(baseline, dict) else None
         if isinstance(artifact, dict) and artifact.get("kind") == "scenario":
             return CapturedScenario(
                 name=artifact["name"],
@@ -76,8 +83,16 @@ def _read_source(path: Path, expected: str, stamp: _SourceStamp) -> CapturedScen
                 draft_id=artifact.get("draft_id"),
                 status=artifact.get("status", "unknown"),
                 content_identity=identity,
+                generation_identity=generation,
+                baseline_intensity=intensity,
             )
-        return CapturedScenario(name=scenario["name"], status="legacy", content_identity=identity)
+        return CapturedScenario(
+            name=scenario["name"],
+            status="legacy",
+            content_identity=identity,
+            generation_identity=generation,
+            baseline_intensity=intensity,
+        )
     except (OSError, ValueError, KeyError, yaml.YAMLError) as error:
         logger.debug("Cannot inspect captured source (%s)", type(error).__name__)
         return None

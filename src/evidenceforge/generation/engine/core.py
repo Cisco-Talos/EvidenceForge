@@ -1124,6 +1124,7 @@ class GenerationEngine(EmitterSetupMixin, BaselineMixin, StorylineMixin):
                 self.scenario,
                 self.source_deployment_compilation.deployment,
                 ObservationPolicy(self.scenario.observation_profile),
+                self.output_target.value,
             )
         from evidenceforge.generation.macos_process_coverage import validate_complete_collection
 

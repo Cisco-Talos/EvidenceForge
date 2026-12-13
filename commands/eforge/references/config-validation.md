@@ -86,4 +86,6 @@ network mappings. Generic fallbacks and intentionally sparse configuration are v
 6. If a supplied scenario depends on the overlay, validate it from the same working directory after
    config validation passes.
 
-Never weaken engine-owned safety, evaluation, resource, runtime, or OOB policy to silence an error.
+Never weaken engine-owned safety, record-validation rules, resource, runtime, or OOB policy to silence an error.
+
+For authored `evaluation.checks`, use `eforge schema evaluation --json`. The evaluator owns record rules, matching and sample eligibility.

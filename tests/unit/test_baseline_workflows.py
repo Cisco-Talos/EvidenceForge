@@ -526,6 +526,8 @@ def test_required_reports_share_a_start_window_and_complete(tmp_path: Path) -> N
     report = _evaluate(compiled, output)
     completion = report.supplementary["workflow_completion"]
     assert report.acceptance_passed and completion["failed_requirements"] == 0
+    gate = next(c for c in report.acceptance_criteria if c.name == "workflow.required_occurrences")
+    assert gate.decision == "passed" and gate.actual == gate.threshold == 100
     assert completion["deferral_reasons"] == lifecycle.deferral_reasons
 
 
@@ -1041,6 +1043,14 @@ def test_unavailable_exact_attachment_blocks_follow_on(
     assert result["failed_requirements"] == result["failed_follow_ons"] == 1
     assert result["follow_ons"][0]["outcome"] == "blocked_by_missing_milestone"
     assert not report.acceptance_passed
+    gates = [c for c in report.acceptance_criteria if c.pillar == "workflow"]
+    assert {c.name for c in gates} == {
+        "workflow.required_occurrences",
+        "workflow.required_follow_ons",
+    }
+    for gate in gates:
+        assert gate.decision == "failed" and gate.level == "hard"
+        assert any(flag.startswith(f"[REQUIRED] {gate.name}:") for flag in report.flags)
 
 
 @pytest.mark.parametrize("opened", [False, True])

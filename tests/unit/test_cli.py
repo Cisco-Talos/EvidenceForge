@@ -787,6 +787,8 @@ class TestEvalCommand:
             "compiled_sha256": compiled.digests["compiled_sha256"],
             "generation_seed": compiled.scenario.generation_seed,
             "formats": ["windows", "zeek"],
+            "evidence_digest": "b" * 64,
+            "files": {},
         }
 
         with (
@@ -824,6 +826,8 @@ class TestEvalCommand:
             "compiled_sha256": compiled.digests["compiled_sha256"],
             "generation_seed": compiled.scenario.generation_seed,
             "formats": ["windows", "zeek"],
+            "evidence_digest": "b" * 64,
+            "files": {},
         }
         with (
             patch(

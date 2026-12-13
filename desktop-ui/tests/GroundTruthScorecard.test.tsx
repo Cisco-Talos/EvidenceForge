@@ -8,7 +8,7 @@ import type { StudioApi } from "../src/api";
 
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
 
-const report = { scenario_name: "Source agreement", evaluated_at: "2026-11-10T13:00:00Z", overall_score: 99, acceptance_passed: true, total_records: 100, pillars: [{ name: "Ground Truth Agreement", score: 99.29, sub_scores: [] }], flags: [], acceptance_criteria: [], source_counts: {} };
+const report = { scenario_name: "Source agreement", evaluated_at: "2026-11-10T13:00:00Z", overall_score: 99, acceptance_passed: true, total_records: 100, pillars: [{ name: "Ground Truth Agreement", score: 99.29, sub_scores: [] }], flags: [], acceptance_criteria: [{ name: "ground_truth.ground_truth_agreement", threshold: 95, level: "hard", passed: true, actual: 99.29 }], source_counts: {} };
 const findings = [
   { check_id: "timing-check", intent_id: "action-1", storyline_id: "discovery", occurrence_id: "process-exec", source_instance: "ecar:mac-02", format: "ecar", rule: "missing_process_timing_provenance", details: { expected: "timing proof" } },
   { check_id: "timing-check", intent_id: "action-1", storyline_id: "discovery", occurrence_id: "process-exec", source_instance: "ecar:mac-02", format: "ecar", rule: "unjustified_source_time", details: { expected: "bounded delay" } },
@@ -19,20 +19,57 @@ const findings = [
 const agreement: GroundTruthSummary = { score: 99.29, correct: 97, incorrect: 3, actions_count: 20, zero_check_actions: 2, expected_absences: 3, coverage_gaps: 4, total_findings: 5, findings };
 
 function show(value: GroundTruthSummary = agreement, extra = {}) {
-  const api = { request: vi.fn(async () => ({ ...report, ground_truth_agreement: value, ...extra })) } as unknown as StudioApi;
+  const api = { request: vi.fn(async () => ({ ...report, pillars: [{ ...report.pillars[0], score: value.score }], acceptance_criteria: [{ ...report.acceptance_criteria[0], actual: value.score }], ground_truth_agreement: value, ...extra })) } as unknown as StudioApi;
   return render(<ScorecardPanel jobId="saved" api={api} />);
 }
 
 async function openGroundTruth() {
-  await userEvent.click(await screen.findByText("Ground truth"));
+  await userEvent.click(await screen.findByText("Ground Truth Agreement", { selector: "summary strong" }));
 }
 
-test("ground truth follows scores with precise score, distinct counts and colored verdict", async () => {
+test("workflow misses link to the recorded gates and diagnostics without duplicating the checks", async () => {
+  const user = userEvent.setup();
+  const { container } = show(agreement, {
+    acceptance_passed: false, source_counts: { ecar: 100 },
+    acceptance_criteria: [
+      ...report.acceptance_criteria,
+      { name: "workflow.required_occurrences", threshold: 100, level: "hard", passed: false, actual: 50 },
+      { name: "workflow.required_follow_ons", threshold: 100, level: "hard", decision: "failed", passed: false, actual: 0 },
+    ],
+    flags: ["[REQUIRED] workflow.required_occurrences: 50/100 (minimum 100)"],
+    workflow_completion: {
+      counts: { handover: { completed: 1, abandoned: 1 } },
+      deferral_reasons: { handover: { waiting_for_work: 3 } },
+      abandonment_reasons: { handover: { editor_closed: 1 } },
+      requirements: [{ assignment: "report", passed: true, missing_milestones: [] },
+        { assignment: "handover", passed: false, missed_start: true, missing_milestones: ["pickup"] }],
+      follow_ons: [{ id: "notify", passed: false, outcome: "blocked_by_missing_milestone" }],
+      failed_requirements: 1, failed_follow_ons: 1,
+    },
+  });
+  const heading = await screen.findByText("Workflow completion");
+  const group = heading.closest("details")!;
+  expect(container.querySelector("details > summary")).toHaveTextContent("Records by source");
+  expect(group.querySelector("summary")).toHaveTextContent("2 unmet");
+  expect(screen.queryByText("Other recorded checks")).toBeNull();
+  expect(screen.queryByText(/Additional findings/)).toBeNull();
+  await user.click(screen.getByRole("button", { name: "Required occurrences" }));
+  expect(within(group).getByText("50.00/100")).toBeVisible();
+  expect(within(group).getByText("1 of 2 met")).toBeVisible();
+  expect(within(group).getByText("0 of 1 met")).toBeVisible();
+  expect(group).toHaveTextContent("Missed start · Missed pickup");
+  expect(group).toHaveTextContent("Blocked by missing milestone");
+  expect(group).toHaveTextContent("Deferrals · Waiting for work 3");
+  expect(group).toHaveTextContent("Abandonments · Editor closed 1");
+});
+
+test("one agreement pillar contains the saved score, distinct counts, decision and diagnostics", async () => {
   const { container } = show();
-  const heading = await screen.findByText("Ground truth");
-  expect(container.querySelector(".scorecard-pillars")!.compareDocumentPosition(heading) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  const heading = await screen.findByText("Ground Truth Agreement", { selector: "summary strong" });
+  expect(container.querySelector(".scorecard-pillars")).toContainElement(heading);
+  expect(screen.queryByText("Ground truth")).toBeNull();
   expect(screen.getByText("99.29/100")).toBeInTheDocument();
-  expect(screen.getByText("99.29% · Pass")).toHaveClass("subscore-marginal");
+  expect(screen.getByText("Passed").closest(".status-pill")).toHaveClass("tone-ok");
   expect(screen.getByText("3 defective checks · 5 diagnostic messages")).toBeVisible();
   await openGroundTruth();
   expect(screen.getByText(/97 correct \/ 100 checks across 20 equally weighted actions/)).toBeVisible();
@@ -136,13 +173,15 @@ test("existing help icon explains scoring on keyboard focus", async () => {
 test("complete agreement and saved custom minimum get appropriate verdicts", async () => {
   show({ ...agreement, score: 100, incorrect: 0, findings: [], total_findings: 0 });
   await openGroundTruth();
-  expect(screen.getByText("100.00% · Pass")).toHaveClass("subscore-passed");
+  expect(screen.getByText("100.00/100")).toBeVisible();
+  expect(screen.getByText("Passed").closest(".status-pill")).toHaveClass("tone-ok");
   expect(screen.getByText("No ground-truth disagreements were reported.")).toBeVisible();
   cleanup();
   show({ ...agreement, score: 94.99 }, { acceptance_criteria: [{ name: "ground_truth.ground_truth_agreement", threshold: 96, level: "hard", passed: false, actual: 94.99 }] });
   await openGroundTruth();
-  expect(screen.getByText("94.99% · Below minimum")).toHaveClass("subscore-failed");
-  expect(screen.getByText(/Minimum 96%/)).toBeVisible();
+  expect(screen.getByText("94.99/100")).toBeVisible();
+  expect(screen.getByText("Failed").closest(".status-pill")).toHaveClass("tone-err");
+  expect(screen.getByText(/^Min 96\/100/)).toBeVisible();
 });
 
 test("legacy scorecard states missing agreement coverage", async () => {
@@ -150,4 +189,24 @@ test("legacy scorecard states missing agreement coverage", async () => {
   render(<ScorecardPanel jobId="legacy" api={api} />);
   expect(await screen.findByText(/Legacy ground-truth coverage: source expectations are unavailable/)).toBeVisible();
   expect(screen.queryByText("Ground truth")).not.toBeInTheDocument();
+});
+
+test("a saved pass distinguishes advisory misses, off checks and unknown historical targets", async () => {
+  const settings = { role: "advisory", minimum: 70, aspirational: 85, reference: { full_credit_ratio: 200 }, origins: { role: "organization", minimum: "scenario", aspirational: "engine default", "reference.full_credit_ratio": "engine default" } };
+  show(agreement, { policy_mode: "comparison", policy_fingerprint: "policy-hash", evaluator_version: "3.1.0", acceptance_criteria: [],
+    pillars: [{ name: "Timing", score: 0, sub_scores: [
+      { name: "Volume", score: 0, skipped: false, details: "", rating: "below_target", settings, measurement: { campaign_requests: 560 } },
+      { name: "Burstiness", score: null, skipped: true, details: "", rating: "unrated", settings: { ...settings, role: "off", reference: {} } }
+    ] }] });
+  await screen.findByText(/Comparison criteria · Saved separately/);
+  expect(screen.getByText("Acceptance passed")).toBeVisible();
+  await userEvent.click(screen.getByText("Timing"));
+  expect(screen.getByText("Volume", { selector: "strong" })).toBeVisible();
+  expect(screen.getByText("Below target")).toBeVisible();
+  expect(screen.getByText("Burstiness")).toBeVisible();
+  expect(screen.getByText("Campaign requests · 560")).toBeVisible();
+  expect(screen.getByText("200:1 full credit")).toBeVisible();
+  expect(screen.getByText("99.29/100")).toBeVisible();
+  await openGroundTruth();
+  expect(screen.queryByText(/Min 95/)).toBeNull();
 });

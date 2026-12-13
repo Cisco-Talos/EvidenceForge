@@ -5,6 +5,31 @@ import { useStudio } from "../src/useStudio";
 
 vi.mock("../src/api", () => ({ connectStudio: vi.fn() }));
 
+test("a slow first workspace load keeps the lease alive and attaches once", async () => {
+  vi.useFakeTimers();
+  let finish!: (snapshot: StudioSnapshot) => void;
+  const request = vi.fn(async (path: string) => {
+    if (path === "/v1/state/status") return { state: "ready" };
+    if (path === "/v1/bootstrap") return new Promise<StudioSnapshot>(resolve => { finish = resolve; });
+    return {};
+  });
+  const subscribe = vi.fn(() => ({ close: vi.fn() }));
+  vi.mocked(connectStudio).mockResolvedValue({ request, subscribe } as unknown as StudioApi);
+  const hook = renderHook(useStudio);
+  try {
+    await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+    expect(hook.result.current.startup?.title).toBe("Opening workspace");
+    await act(async () => { await vi.advanceTimersByTimeAsync(40000); });
+    expect(request.mock.calls.filter(([path]) => path === "/v1/session/heartbeat")).toHaveLength(3);
+    expect(request.mock.calls.filter(([path]) => path === "/v1/bootstrap")).toHaveLength(1);
+    expect(hook.result.current.error).toBeNull();
+    expect(subscribe).not.toHaveBeenCalled();
+    await act(async () => { finish({ seq: 4 } as StudioSnapshot); });
+    expect(hook.result.current.snapshot?.seq).toBe(4);
+    expect(subscribe).toHaveBeenCalledTimes(1);
+  } finally { hook.unmount(); vi.useRealTimers(); }
+});
+
 test("example installation refreshes grouping and ignores an older overlapping refresh", async () => {
   const initial = { seq: 1, items: [{ id: "talus", project_id: null }], projects: [] } as unknown as StudioSnapshot;
   const installed = { ...initial, seq: 3, items: [{ id: "talus", project_id: "examples" }],

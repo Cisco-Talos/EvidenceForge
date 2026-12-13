@@ -1,6 +1,7 @@
 import { Tooltip } from "radix-ui";
 import { CheckCircle2, CircleMinus, Clock3, LoaderCircle, TriangleAlert, XCircle } from "lucide-react";
 import type { OperationState } from "./ScenarioStates";
+import { summaryScore } from "./evaluationCriteria";
 
 export type StatusTone = "ok" | "warn" | "err" | "info" | "neutral";
 
@@ -50,7 +51,8 @@ export function summarizeStates(states: OperationState[]): { tone: StatusTone; l
     if (ended !== "failed") return { tone: "neutral", label, detail };
     return { tone: "err", label, detail };
   }
-  const score = evaluation?.detail.match(/·\s*(\d+)\/100/)?.[1];
+  if (evaluation?.criteriaChanged) return { tone: "warn", label: "Criteria changed", detail };
+  const score = summaryScore(evaluation?.detail);
   if (evaluation?.state === "success") return { tone: "ok", label: score ? `Passed · ${score}` : "Passed", detail };
   if (evaluation?.state === "warning") return { tone: "warn", label: score ? `Evaluated · ${score}` : "Evaluated", detail };
   if (generation?.state === "success") return { tone: "ok", label: "Generated", detail };

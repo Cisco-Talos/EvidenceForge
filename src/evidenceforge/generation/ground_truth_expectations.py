@@ -56,10 +56,12 @@ class GroundTruthExpectationPlanner:
         scenario: Scenario,
         deployment: CompiledCollectionDeployment,
         policy: ObservationPolicy,
+        output_target: str = "default",
     ) -> None:
         from evidenceforge.config.sysmon_filters import load_sysmon_filters
         from evidenceforge.generation.activity.timing_profiles import load_timing_profiles
 
+        self.output_target = output_target
         self.source_rules = load_sysmon_filters()
         self.capture_rules = load_timing_profiles().get("network_sensor_observation", {})
         self.scenario = scenario
@@ -576,6 +578,7 @@ class GroundTruthExpectationPlanner:
                                 role,
                                 self.source_rules,
                                 current_generation_seed(),
+                                output_target=self.output_target,
                                 source_view=views[source_id].model_dump(mode="json")
                                 if source_id in views
                                 else None,

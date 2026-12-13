@@ -33,7 +33,7 @@ from evidenceforge.events.base import CanonicalOccurrence
 from evidenceforge.generation.activity.web_session_profiles import escape_log_control_chars
 from evidenceforge.generation.emitters.host_base import HostMultiplexEmitter
 from evidenceforge.output_targets import OutputTarget
-from evidenceforge.utils.rng import _stable_seed, stable_hex_digest
+from evidenceforge.utils.rng import _stable_seed
 
 # CONNECT tunnel inactivity timeout (seconds).  A new CONNECT is emitted
 # only when no tunnel exists for this (proxy_fqdn, client_ip, host, port)
@@ -111,12 +111,6 @@ def _combined_log_quoted(value: Any) -> str:
     if value is None or value == "" or value == "-":
         return "-"
     return _combined_log_value(value).replace("\\", "\\\\").replace('"', r"\"")
-
-
-def _is_https_request(px: Any, net: Any) -> bool:
-    """Return True when a proxy request represents inspected HTTPS traffic."""
-    url = str(getattr(px, "url", "") or "")
-    return url.lower().startswith("https://") or (net is not None and net.dst_port == 443)
 
 
 def _proxy_action(px: Any, *, setup: bool = False) -> str:
@@ -443,18 +437,8 @@ class ProxyEmitter(HostMultiplexEmitter):
 
         # For HTTPS: retain one CONNECT summary until all visible requests assigned to
         # that canonical tunnel UID have contributed to its byte and duration totals.
-        if _is_https_request(px, net) and px.method != "CONNECT":
-            canonical_uid = str(getattr(net, "zeek_uid", "") or "")
-            fallback_identity = (
-                f"{px.client_ip}:{getattr(net, 'src_port', 0)}:{px.host}:{request_time.isoformat()}"
-            )
-            identity = canonical_uid or fallback_identity
-            tunnel_id = "PT-" + stable_hex_digest(
-                "proxy-tunnel",
-                px.proxy_fqdn,
-                identity,
-                length=16,
-            )
+        tunnel_id = px.tunnel_id
+        if tunnel_id:
             tunnel_key = (
                 px.proxy_fqdn,
                 tunnel_id,
@@ -501,8 +485,6 @@ class ProxyEmitter(HostMultiplexEmitter):
                     sc_bytes=max(0, int(px.sc_bytes or 0)),
                 )
             )
-        else:
-            tunnel_id = ""
 
         # Emit the actual request
         event_data = {

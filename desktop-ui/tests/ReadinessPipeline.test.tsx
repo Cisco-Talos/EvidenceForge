@@ -24,7 +24,7 @@ test("readiness steps label each stage from the existing operation states", () =
   expect(steps({ starter: true })[0]).toMatchObject({ tone: "todo", status: "Not started" });
   expect(steps({ states: [op("Validation", "success"), op("Generation", "error", "Generation stopped."), op("Evaluation", "error", "Evaluation failed: crashed")] }).map((entry) => entry.status).slice(-2)).toEqual(["Stopped", "Failed"]);
   expect(steps({ states: [op("Validation", "error", "3 validation errors in the current revision."), op("Generation", "none"), op("Evaluation", "success", "Passed acceptance · 91/100 for this scenario revision.")] }).map((entry) => entry.status).slice(2))
-    .toEqual(["3 errors", "Review diagram", "Not run", "Passed · 91"]);
+    .toEqual(["3 errors", "Review diagram", "Not run", "Passed · 91/100"]);
 });
 
 test("the next step follows the pipeline in order and skips work in progress", () => {
@@ -45,6 +45,13 @@ test("the next step follows the pipeline in order and skips work in progress", (
   expect(nextStep(steps({ states: [op("Validation", "success"), op("Generation", "success"), op("Evaluation", "error", "Failed acceptance · 92/100.")] }), actions, false)?.id).toBe("view-run");
   expect(nextStep(steps({ states: [op("Validation", "success"), op("Generation", "success"), op("Evaluation", "working")] }), actions, false)?.id).toBe("view-run");
   expect(nextStep(steps({ states: [op("Validation", "success"), op("Generation", "success"), op("Evaluation", "success")] }), actions, false)?.id).toBe("export");
+});
+
+test("changing criteria keeps the generation and offers comparison", () => {
+  const result = steps({ states: [op("Validation", "success"), op("Generation", "success"),
+    { ...op("Evaluation", "stale"), criteriaChanged: true }] });
+  expect(result.at(-1)?.status).toBe("Criteria changed");
+  expect(nextStep(result, actions, false)).toBe(actions.evaluate);
 });
 
 test("the readiness strip names every step and runs the next action", async () => {

@@ -24,6 +24,7 @@ from evidenceforge.evaluation.email_artifact_agreement import check_email_artifa
 from evidenceforge.evaluation.parsers import ParsedRecord, discover_log_files, get_parser
 from evidenceforge.evaluation.pillars.causality import CausalityScorer
 from evidenceforge.evaluation.pillars.plausibility import PlausibilityScorer
+from evidenceforge.evaluation.policy import PolicySource, resolve_policy
 from evidenceforge.events.artifacts_manifest import ARTIFACTS_MANIFEST_FILENAME
 from evidenceforge.events.contexts import DnsContext, EmailContext, SmtpContext, SslContext
 from evidenceforge.events.dispatcher import FORMAT_GROUPS, expand_formats
@@ -649,9 +650,21 @@ def test_shared_mail_agreement_checks_literal_attachment_without_workflows(tmp_p
     path.write_bytes(
         path.read_bytes().replace(b64encode(b"First draft"), b64encode(b"Other draft"))
     )
-    failed = scorer._score_field_agreement(records, bundle_root=tmp_path)
+    scenario = _email_scenario()
+    evaluation = EvaluationContext(ground_truth_root=tmp_path)
+    scorer.policy = resolve_policy(PolicySource(), scenario.baseline_activity.intensity)
+    pillar = scorer.score(records, scenario, evaluation)
+    failed = next(sub for sub in pillar.sub_scores if sub.key == "field_agreement")
     assert failed.score == 0
     assert failed.sample_failures == ["Email attachment disagrees with manifest row 1"]
+
+    disabled = PolicySource.model_validate(
+        {"settings": {"checks": {"plausibility.field_agreement": {"role": "off"}}}}
+    )
+    scorer.policy = resolve_policy(disabled, scenario.baseline_activity.intensity)
+    pillar = scorer.score(records, scenario, evaluation)
+    skipped = next(sub for sub in pillar.sub_scores if sub.key == "field_agreement")
+    assert skipped.disabled and skipped.weight == 0 and skipped.score is None
 
 
 def test_email_artifact_base64_is_emitted_in_bounded_chunks() -> None:
