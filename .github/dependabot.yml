@@ -12,3 +12,8 @@ updates:
     schedule:
       interval: "weekly"
     open-pull-requests-limit: 5
+    ignore:
+      # Release recovery for pre-sharding snapshots needs these exact workflow pins.
+      - dependency-name: "Cisco-Talos/EvidenceForge/.github/workflows/ci.yml"
+      - dependency-name: "Cisco-Talos/EvidenceForge/.github/workflows/installers.yml"
+      - dependency-name: "Cisco-Talos/EvidenceForge/.github/workflows/release-slow.yml"
