@@ -3448,6 +3448,57 @@ class TestChronologicalOutput:
         assert emitted[0]["outcome"] == "failure"
         assert emitted[0]["connection_state"] == "S0"
 
+    @pytest.mark.parametrize(
+        ("state", "history", "outcome"),
+        [
+            ("RSTO", "ShAR", "success"),
+            ("RSTR", "ShADadr", "success"),
+            ("RSTR", "ShrA", "failure"),
+            ("RSTOS0", "SR", "failure"),
+            ("REJ", "Sr", "failure"),
+            ("S0", "S", "failure"),
+            ("S1", "Sh", "failure"),
+            ("SF", "ShAFf", "success"),
+            ("OTH", "DAd", None),
+        ],
+    )
+    def test_tcp_flow_serializes_connect_outcome_and_disposition(
+        self,
+        emitter: EcarEmitter,
+        monkeypatch: pytest.MonkeyPatch,
+        ts: datetime,
+        state: str,
+        history: str,
+        outcome: str | None,
+    ) -> None:
+        emitted: list[dict] = []
+        monkeypatch.setattr(emitter, "emit_event", emitted.append)
+        client = HostContext("CLIENT", "10.0.0.10", "Windows 11", "windows", "workstation")
+        server = HostContext("SERVER", "10.0.0.22", "Ubuntu 22.04", "linux", "server")
+        event = OccurrenceBuilder(
+            timestamp=ts,
+            event_type="connection",
+            src_host=client,
+            dst_host=server,
+            network=network_plan(
+                src_ip=client.ip,
+                src_port=62552,
+                dst_ip=server.ip,
+                dst_port=445,
+                protocol="tcp",
+                conn_state=state,
+                history=history,
+            ),
+        )
+
+        emitter._render_connection(event)
+
+        properties = [json.loads(emitter._render_event(row))["properties"] for row in emitted]
+        assert {item["direction"] for item in properties} == {"OUTBOUND", "INBOUND"}
+        for item in properties:
+            assert item["connection_state"] == state
+            assert item.get("outcome") == outcome
+
     def test_outbound_flow_with_pid_only_renders_after_process_create(
         self, emitter, monkeypatch, ts
     ):

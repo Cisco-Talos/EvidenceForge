@@ -1,7 +1,7 @@
 schema_version: '1.0'
-current_revision: 674
+current_revision: 677
 history_start_revision: 1
-behavior_surface_sha256: 75052c6979f4e1b79b09f4ced9252a50438dbc008a5ff99a29447815e51de36c
+behavior_surface_sha256: 76b28ad4c9ed94253742506bc866fe164bbee3f8d8717270f17c3f3e5b8c5922
 changes:
 - revision: 1
   id: initial-generation-behavior-contract
@@ -7707,3 +7707,36 @@ changes:
   formats: []
   summary: Compute Studio display identities from the resolved document in memory.
     Serialization, integrity checks and generation outputs stay unchanged.
+- revision: 675
+  id: canonical-tcp-establishment-outcome
+  impact: localized
+  domains:
+  - network-transport
+  - ecar-flow
+  formats:
+  - ecar
+  summary: Project the canonical TCP establishment result and connection disposition
+    separately in eCAR, including successful handshakes followed by resets.
+- revision: 676
+  id: windows-shared-client-id-lifetimes
+  impact: material
+  domains:
+  - windows-client-id
+  - process-thread-lifecycle
+  formats:
+  - ecar
+  - windows_event_security
+  - windows_event_sysmon
+  summary: Reserve live and overlapping Windows process and thread IDs in one host
+    namespace, including staged starts and IDs reconstructed from checkpoints.
+- revision: 677
+  id: admit-inferred-connection-process-owner
+  impact: localized
+  domains:
+  - network-process-attribution
+  - runtime-content-identity
+  formats:
+  - ecar
+  - windows_event_sysmon
+  summary: Keep modeled transport evidence when an inferred client executable
+    cannot be materialized for an interactive principal with no matching host profile.

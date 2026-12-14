@@ -8249,6 +8249,57 @@ class TestActivityGenerator:
             is not None
         )
 
+    def test_inferred_smb_client_without_runtime_profile_keeps_unattributed_transport(
+        self,
+        activity_gen: ActivityGenerator,
+        test_user: User,
+        state_manager: StateManager,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        at = datetime(2024, 3, 18, 14, 20, tzinfo=UTC)
+        host = System(
+            hostname="LT-SMBCLIENT-01",
+            ip="10.10.1.61",
+            os="Ubuntu 24.04",
+            type="workstation",
+            services=["smbclient"],
+        )
+        state_manager.set_current_time(at - timedelta(minutes=1))
+        state_manager.create_session(
+            username=test_user.username,
+            system=host.hostname,
+            logon_type=10,
+            source_ip="10.10.1.10",
+            session_kind="ssh",
+        )
+        state_manager.set_current_time(at)
+        deployment = Mock()
+        deployment.user_profile_for.return_value = None
+        deployment.resolve_binary.return_value = None
+        monkeypatch.setattr(activity_gen.dispatcher, "deployment_registry", deployment)
+        monkeypatch.setattr(
+            activity_gen, "_runtime_content_manager", Mock(infer_process_artifacts=True)
+        )
+        launch = Mock(side_effect=AssertionError("No admissible SMB client owner"))
+        monkeypatch.setattr(activity_gen, "generate_process", launch)
+
+        plan = activity_gen.ensure_smb_client_process(
+            client_system=host,
+            actor=test_user,
+            server="SAMBA-01",
+            share="Engineering",
+            path="Reports/Q1.csv",
+            client_path="/tmp/Q1.csv",
+            operation="read",
+            time=at,
+        )
+
+        assert plan.actor_pid == plan.transport_pid == -1
+        deployment.user_profile_for.assert_called_once_with(
+            host.hostname, test_user.username, "linux"
+        )
+        launch.assert_not_called()
+
     def test_smbclient_remote_presentation_never_becomes_local_get_operand(
         self, activity_gen, test_user, state_manager
     ) -> None:

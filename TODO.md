@@ -1050,6 +1050,15 @@ further per-loop or per-PR details in worklogs or PR descriptions.
   endpoint attribution is unavailable.
   Closed November 17: FLOW rows project only the canonical host-local actor and omit
   PID/TID/principal together when none exists (`286cf8bb`, PR #358).
+- [ ] **P2 — Separate eCAR TCP connect outcomes from teardown:** Preserve successful
+  establishment when an established connection later resets. The EDR-only benchmark
+  labeled confirmed handshakes as failed connects in both scan and ordinary application
+  traffic. Verify refused and unanswered attempts alongside established resets and
+  keep terminal transport disposition available separately.
+- [ ] **P2 — Prevent live Windows PID/TID collisions:** Check shared per-host
+  identifier allocation and eCAR attribution across process and thread lifetimes.
+  The EDR-only benchmark assigned a live Explorer PID to a thread in a different
+  process on the same host. Verify the published identifiers after projection.
 - [x] **P2** Enforce Zeek file/connection timing contracts so `files.log` rows
   referencing a connection UID land inside that visible connection interval, or
   the connection timing expands to cover the file observation.

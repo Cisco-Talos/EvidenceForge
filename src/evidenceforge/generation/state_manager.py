@@ -4260,8 +4260,8 @@ class ActionCohortMaterializationBuilder(MaterializationBatchBuilder):
             tid, thread_counter, _ = self._manager._preview_primary_thread(
                 system=normalized.hostname,
                 os_category="macos",
-                object_id=normalized.object_id,
                 pid=normalized.pid,
+                start_time=timestamp,
                 counter_override=self._thread_counters.get(normalized.hostname),
                 extra_used_tids=self._planned_tids.get(normalized.hostname),
             )
@@ -5783,6 +5783,7 @@ class StateManager:
             IndexedEntityStore(
                 system=lambda thread: thread.hostname,
                 process_object_id=lambda thread: thread.process_object_id,
+                client_id=lambda thread: (thread.hostname, thread.tid),
             )
         )
         self.state.running_threads = self._running_threads
@@ -5911,7 +5912,9 @@ class StateManager:
             ExpiringIndex()
         )
         self._ended_processes_by_object_id: ExpiringIndex[str, RunningProcess] = ExpiringIndex()
-        self._ended_threads: ExpiringIndex[tuple[str, str, int], RunningThread] = ExpiringIndex()
+        self._ended_threads: ExpiringIndex[tuple[str, str, int], RunningThread] = ExpiringIndex(
+            client_id=lambda thread: (thread.hostname, thread.tid),
+        )
         self._smb_file_overlay: dict[str, SmbFileState] = {}
         self._smb_file_by_share_path: dict[tuple[str, str], str] = {}
         self._smb_file_mutation_journals: dict[
@@ -11183,7 +11186,7 @@ class StateManager:
             position,
         )
         tid, thread_counter, thread_rng = self._preview_primary_thread(
-            system=host, os_category="macos", object_id=target.object_id, pid=0
+            system=host, os_category="macos", pid=0, start_time=at
         )
         assert thread_rng is None
         return MacosPolicyRefusalAllocation(
@@ -11242,20 +11245,27 @@ class StateManager:
         next_logical = logical_position + (_WINDOWS_PID_STEP * gap)
         planned = set(sysmon_provider_ids(system).reserved)
         planned.update(extra_reserved_pids or ())
-        occupied = self._reserved_pid_count(system) + len(planned)
+        occupied = (
+            self._reserved_pid_count(system)
+            + len(planned)
+            + len(self._running_threads)
+            + len(self._ended_threads)
+        )
+        slots = (
+            _WINDOWS_PID_MAX - min(logical_position, _WINDOWS_PID_MIN)
+        ) // _WINDOWS_PID_STEP + 1
         candidates = 0
-        for _probe in range(occupied + 1):
+        for _probe in range(min(occupied + 1, slots)):
             candidates += 1
             pid = (
                 logical_position
                 if logical_position <= _WINDOWS_PID_MAX
                 else self._normalize_windows_pid(logical_position)
             )
-            if pid not in planned and not self._pid_is_reserved(
+            if pid not in planned and not self._windows_client_id_is_occupied(
                 system,
                 pid,
                 current_time,
-                None,
             ):
                 return (
                     pid,
@@ -11443,8 +11453,8 @@ class StateManager:
         *,
         system: str,
         os_category: str,
-        object_id: str,
         pid: int,
+        start_time: datetime,
         counter_override: int | None = None,
         rng_state_override: object | None = None,
         extra_used_tids: set[int] | None = None,
@@ -11480,11 +11490,18 @@ class StateManager:
             if retained_rng is not None
             else random.Random(_stable_seed(f"windows_tid_alloc:{system}")).getstate()
         )
-        used = {thread.tid for thread in self._running_threads.find("system", system)}
+        used = {pid, *sysmon_provider_ids(system).reserved}
         used.update(extra_used_tids or ())
-        used.update(sysmon_provider_ids(system).reserved)
         candidate = counter - (counter % 4)
-        while candidate in used or candidate <= 0:
+        while (
+            candidate <= 0
+            or candidate in used
+            or self._windows_client_id_is_occupied(
+                system,
+                candidate,
+                start_time,
+            )
+        ):
             candidate += 4
         next_counter = candidate + (4 * rng.randint(1, 17))
         return candidate, (system, next_counter), (system, rng.getstate())
@@ -11893,13 +11910,11 @@ class StateManager:
             candidate_delta = 0
             allocation_delta = 0
             if fixed_pid is not None:
-                if (
-                    fixed_pid < 0
-                    or (
-                        os_category == "windows"
-                        and fixed_pid in sysmon_provider_ids(system).reserved
-                    )
-                    or self._pid_is_reserved(system, fixed_pid, effective_start, None)
+                if fixed_pid < 0 or self._fixed_process_pid_is_reserved(
+                    system,
+                    os_category,
+                    fixed_pid,
+                    effective_start,
                 ):
                     raise StateError(
                         f"Cannot plan fixed process: PID {fixed_pid} is reserved on {system}"
@@ -11959,14 +11974,11 @@ class StateManager:
                 parent_lifecycle_group_id,
                 owning_session,
             )
-            thread_os_category = (
-                os_category if allocator_new else self._pid_os.get(system, "windows")
-            )
             primary_tid, thread_counter, thread_rng_state = self._preview_primary_thread(
                 system=system,
-                os_category=thread_os_category,
-                object_id=object_id,
+                os_category=os_category,
                 pid=pid,
+                start_time=effective_start,
             )
             thread_object_id = stable_uuid(
                 "thread",
@@ -12403,6 +12415,10 @@ class StateManager:
             counter = builder._pid_counters[system]
             pid_rng = _random_from_state(builder._pid_rng_states[system])
             planned_pids = builder._planned_pids.setdefault(system, set())
+            planned_tids = builder._planned_tids.setdefault(system, set())
+            planned_pid_exclusions = (
+                planned_pids | planned_tids if os_category == "windows" else planned_pids
+            )
 
             pid_epoch_patch: tuple[str, datetime] | None = None
             prefix_patch: tuple[str, tuple[int, ...]] | None = None
@@ -12414,12 +12430,13 @@ class StateManager:
             if fixed_pid is not None:
                 if (
                     fixed_pid < 0
-                    or fixed_pid in planned_pids
-                    or (
-                        os_category == "windows"
-                        and fixed_pid in sysmon_provider_ids(system).reserved
+                    or fixed_pid in planned_pid_exclusions
+                    or self._fixed_process_pid_is_reserved(
+                        system,
+                        os_category,
+                        fixed_pid,
+                        effective_start,
                     )
-                    or self._pid_is_reserved(system, fixed_pid, effective_start, None)
                 ):
                     raise StateError(
                         f"Cannot plan fixed process: PID {fixed_pid} is reserved on {system}"
@@ -12435,7 +12452,7 @@ class StateManager:
                     counter=counter,
                     rng=pid_rng,
                     current_time=effective_start,
-                    extra_reserved_pids=planned_pids,
+                    extra_reserved_pids=planned_pid_exclusions,
                 )
                 allocation_delta = 1
             else:
@@ -12520,15 +12537,16 @@ class StateManager:
                     owning_session,
                 )
 
-            thread_os_category = builder._pid_os[system]
             primary_tid, thread_counter, thread_rng_state = self._preview_primary_thread(
                 system=system,
-                os_category=thread_os_category,
-                object_id=object_id,
+                os_category=os_category,
                 pid=pid,
+                start_time=effective_start,
                 counter_override=builder._thread_counters.get(system),
                 rng_state_override=builder._thread_rng_states.get(system),
-                extra_used_tids=builder._planned_tids.setdefault(system, set()),
+                extra_used_tids=planned_pid_exclusions
+                if os_category == "windows"
+                else planned_tids,
             )
             thread_object_id = stable_uuid(
                 "thread",
@@ -12658,7 +12676,7 @@ class StateManager:
             if allocator_patch.pid_os is not None:
                 builder._pid_namespace_patch_emitted.add(system)
             planned_pids.add(pid)
-            builder._planned_tids.setdefault(system, set()).add(primary_tid)
+            planned_tids.add(primary_tid)
             if thread_counter is not None:
                 builder._thread_counters[system] = thread_counter[1]
             if thread_rng_state is not None:
@@ -13174,6 +13192,7 @@ class StateManager:
                 raise StateError("Action cohort materialization plan is stale")
             if self.state.current_time != plan._expected_state_time:
                 raise StateError("Action cohort materialization State time changed")
+            self._validate_windows_process_reservations(plan.processes)
 
             sessions: dict[str, SessionMaterializationPlan] = {}
             session_logons: set[str] = set()
@@ -15386,7 +15405,7 @@ class StateManager:
         index._high_water_mark = savepoint.high_water_mark
         index._protected_high_water_mark = savepoint.protected_high_water_mark
         if not index._items:
-            index._items = {}
+            index._items.clear()
             index._deadlines = {}
             index._orders = {}
             index._versions = {}
@@ -16673,6 +16692,7 @@ class StateManager:
                 raise StateError("Materialization batch state-time fence changed before commit")
             if not self._materialization_batch_admission_epoch_matches(plan):
                 raise StateError("Materialization batch crossed its State admission fence")
+            self._validate_windows_process_reservations(plan.processes)
             session = plan.session
             if session is not None:
                 identity = session.identity
@@ -17228,6 +17248,7 @@ class StateManager:
                 raise StateError("Anonymous GUI launcher requires its authenticated exec cohort")
             if plan.expected_version != self._materialization_version:
                 raise StateError("Process materialization plan became stale before commit")
+            self._validate_windows_process_reservations((plan,))
             identity = plan.identity
             primary_thread = identity.primary_thread
             if primary_thread is None:
@@ -17585,6 +17606,75 @@ class StateManager:
             if start_time <= reserved_end and reserved_start <= candidate_end:
                 return True
         return False
+
+    def _windows_client_id_is_occupied(
+        self,
+        system: str,
+        client_id: int,
+        start_time: datetime,
+    ) -> bool:
+        """Check live and overlapping retained process and thread lifetimes on one host."""
+
+        if self._pid_is_reserved(system, client_id, start_time, None):
+            return True
+        key = (system, client_id)
+        if self._running_threads.find_keys("client_id", key):
+            return True
+        return any(
+            thread.end_time is not None and thread.end_time >= start_time
+            for thread in self._ended_threads.find_iter("client_id", key)
+        )
+
+    def _fixed_process_pid_is_reserved(
+        self,
+        system: str,
+        os_category: str,
+        pid: int,
+        start_time: datetime,
+    ) -> bool:
+        if os_category == "windows":
+            return pid in sysmon_provider_ids(
+                system
+            ).reserved or self._windows_client_id_is_occupied(
+                system,
+                pid,
+                start_time,
+            )
+        return self._pid_is_reserved(system, pid, start_time, None)
+
+    def _validate_windows_process_reservations(
+        self,
+        plans: tuple[ProcessMaterializationPlan, ...],
+    ) -> None:
+        """Recheck the common Windows namespace at process publication."""
+
+        namespaces = dict(
+            plan._allocator_patch.pid_os
+            for plan in plans
+            if plan._allocator_patch.pid_os is not None
+        )
+        staged: dict[str, set[int]] = {}
+        for plan in plans:
+            identity = plan.identity
+            host = identity.hostname
+            if namespaces.get(host, self._pid_os.get(host, "windows")) != "windows":
+                continue
+            primary = identity.primary_thread
+            if primary is None:
+                raise StateError("Windows process plan has no primary thread")
+            reserved = staged.get(host)
+            if reserved is None:
+                reserved = staged[host] = set(sysmon_provider_ids(host).reserved)
+            for client_id in (identity.pid, primary.tid):
+                if client_id in reserved or self._windows_client_id_is_occupied(
+                    host,
+                    client_id,
+                    identity.started_at,
+                ):
+                    raise StateError(
+                        f"Cannot publish Windows process: ID {client_id} is reserved on {host}"
+                    )
+                reserved.add(client_id)
 
     def _reserved_pid_count(self, system: str) -> int:
         """Return an upper bound on occupied rendered PIDs for bounded probing."""
@@ -17993,7 +18083,13 @@ class StateManager:
             return owning_session.parent_lifecycle_group_id
         return owning_session.lifecycle_group_id
 
-    def _allocate_thread_id(self, system: str, process_object_id: str, pid: int) -> int:
+    def _allocate_thread_id(
+        self,
+        system: str,
+        process_object_id: str,
+        pid: int,
+        start_time: datetime,
+    ) -> int:
         """Allocate a deterministic host-native TID for an explicitly modeled thread."""
 
         os_category = self._pid_os.get(system, "windows")
@@ -18007,29 +18103,17 @@ class StateManager:
                 candidate += 1
             return candidate
 
-        if os_category == "macos":
-            tid, counter_update, _ = self._preview_primary_thread(
-                system=system, os_category=os_category, object_id=process_object_id, pid=pid
-            )
-            if counter_update is not None:
-                self._thread_id_counters[system] = counter_update[1]
-            return tid
-
-        counter = self._thread_id_counters.get(
-            system,
-            2000 + (4 * (_stable_seed(f"windows_tid_initial:{system}") % 5000)),
+        tid, counter_update, rng_update = self._preview_primary_thread(
+            system=system,
+            os_category=os_category,
+            pid=pid,
+            start_time=start_time,
         )
-        rng = self._thread_id_rngs.setdefault(
-            system,
-            random.Random(_stable_seed(f"windows_tid_alloc:{system}")),
-        )
-        used = {thread.tid for thread in self._running_threads.find("system", system)}
-        used.update(sysmon_provider_ids(system).reserved)
-        candidate = counter - (counter % 4)
-        while candidate in used or candidate <= 0:
-            candidate += 4
-        self._thread_id_counters[system] = candidate + (4 * rng.randint(1, 17))
-        return candidate
+        if counter_update is not None:
+            self._thread_id_counters[system] = counter_update[1]
+        if rng_update is not None:
+            self._thread_id_rngs[system] = _random_from_state(rng_update[1])
+        return tid
 
     def _register_thread(
         self,
@@ -18092,28 +18176,36 @@ class StateManager:
                 raise StateError(
                     f"Cannot create thread: owning process object is not live on {system}"
                 )
-            thread_id = tid
-            if thread_id is None:
-                thread_id = self._allocate_thread_id(system, process_object_id, process.pid)
-            if thread_id < 0:
-                raise StateError("Cannot create thread: TID must be non-negative")
-            if self._pid_os.get(system, "windows") == "windows" and thread_id in (
-                sysmon_provider_ids(system).reserved
-            ):
-                raise StateError(f"Cannot create thread: TID {thread_id} is reserved on {system}")
             effective_start = start_time or self.state.current_time
             if effective_start is None:
                 raise StateError("Cannot create thread: current_time not set")
-            thread_key = (system, process_object_id, thread_id)
-            was_live = thread_key in self.state.running_threads
+            effective_start = ensure_utc(effective_start)
+            if tid is not None:
+                if tid < 0:
+                    raise StateError("Cannot create thread: TID must be non-negative")
+                existing = self.state.running_threads.get((system, process_object_id, tid))
+                if existing is not None:
+                    return self._thread_identity(existing)
+                if self._pid_os.get(system, "windows") == "windows" and (
+                    tid in sysmon_provider_ids(system).reserved
+                    or self._windows_client_id_is_occupied(system, tid, effective_start)
+                ):
+                    raise StateError(f"Cannot create thread: TID {tid} is reserved on {system}")
+                thread_id = tid
+            else:
+                thread_id = self._allocate_thread_id(
+                    system,
+                    process_object_id,
+                    process.pid,
+                    effective_start,
+                )
             thread = self._register_thread(
                 process,
                 tid=thread_id,
                 kind=kind,
                 start_time=effective_start,
             )
-            if not was_live:
-                self._materialization_version += 1
+            self._materialization_version += 1
             return self._thread_identity(thread)
 
     @staticmethod
@@ -18176,6 +18268,7 @@ class StateManager:
                 deadline = (thread.end_time + _ENDED_IDENTITY_RETENTION).timestamp()
                 self._ended_threads.set(key, thread, deadline)
                 self._trim_retained_thread_identities()
+            self._materialization_version += 1
             return True
 
     def get_process_identity(self, system: str, pid: int) -> ProcessIdentity | None:

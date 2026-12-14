@@ -158,6 +158,11 @@ fields:
     constraints:
       allowed_values: [INBOUND, OUTBOUND]
 
+  - name: connection_state
+    type: string
+    required: false
+    description: "TCP connection disposition for FLOW/CONNECT events, including how the flow ended"
+
   - name: md5
     type: string
     required: false
@@ -186,7 +191,7 @@ fields:
   - name: outcome
     type: string
     required: false
-    description: "Logon outcome for USER_SESSION/LOGIN events (success or failure)"
+    description: "Logon outcome for USER_SESSION/LOGIN or TCP establishment outcome for FLOW/CONNECT"
     constraints:
       allowed_values: [success, failure]
 

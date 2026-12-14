@@ -533,6 +533,35 @@ class NetworkTransactionPlan:
             raise ValueError("Network transaction duration requires a close timestamp")
 
     @property
+    def tcp_connect_outcome(self) -> Literal["success", "failure"] | None:
+        """Resolve establishment from the canonical opening, independent of teardown."""
+
+        if self.protocol.lower() != "tcp":
+            return None
+        if self.outcome == "denied" or self.conn_state in {"S0", "REJ", "RSTOS0", "SH"}:
+            return "failure"
+        if self.conn_state == "OTH":
+            return None
+        if self.conn_state in {"SF", "S2", "S3"}:
+            return "success"
+
+        teardown = next(
+            (index for index, flag in enumerate(self.history) if flag in "FfRr"),
+            len(self.history),
+        )
+        opening = self.history[:teardown]
+        syn = opening.find("S")
+        if syn < 0:
+            return None
+        syn_ack = opening.find("h", syn + 1)
+        if syn_ack >= 0 and "A" in opening[syn_ack + 1 :]:
+            return "success"
+        # The planner's handshake-only S1 records contain SYN/SYN-ACK and no final ACK.
+        if teardown < len(self.history) or self.conn_state == "S1":
+            return "failure"
+        return None
+
+    @property
     def icmp_echo_reference(self) -> int:
         """Return the 16-bit echo reference owned by this modeled transaction."""
 

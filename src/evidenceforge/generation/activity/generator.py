@@ -47,7 +47,7 @@ from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from threading import Lock
-from typing import TYPE_CHECKING, Any, Literal, Optional
+from typing import TYPE_CHECKING, Any, Literal, Optional, cast
 from urllib.parse import urlsplit
 
 from evidenceforge.generation.actions.process_support import policy as process_policy
@@ -99,6 +99,7 @@ from evidenceforge.events.base import OccurrenceBuilder
 from evidenceforge.events.command_derivation import CommandDerivation
 from evidenceforge.events.content_identity import (
     LocalArtifactVersionRecord,
+    Platform,
     UnresolvedBinaryIdentity,
 )
 from evidenceforge.events.contexts import (
@@ -8817,6 +8818,31 @@ class ActivityGenerator:
             return None
         return max(candidates, key=lambda session: ensure_utc(session.start_time))
 
+    def _inferred_connection_owner_needs_profile(
+        self,
+        *,
+        hostname: str,
+        username: str,
+        image: str,
+        platform: Platform,
+    ) -> bool:
+        """Identify inferred clients that cannot publish an unresolved executable."""
+
+        deployment = self.dispatcher.deployment_registry
+        runtime = self._runtime_content_manager
+        return (
+            runtime is not None
+            and runtime.infer_process_artifacts
+            and deployment is not None
+            and deployment.user_profile_for(hostname, username, platform) is None
+            and isinstance(
+                self.dispatcher.resolve_process_binary_identity(
+                    hostname, username, image, platform
+                ),
+                UnresolvedBinaryIdentity,
+            )
+        )
+
     def _ensure_user_connection_owner_process(
         self,
         *,
@@ -8928,6 +8954,17 @@ class ActivityGenerator:
                 time,
             )
             return proc.pid, proc.image
+
+        platform = cast(Platform, os_category)
+        if _runtime_artifact_owner_kind(
+            platform, user.username, session.logon_id
+        ) == "user" and self._inferred_connection_owner_needs_profile(
+            hostname=source_system.hostname,
+            username=user.username,
+            image=image,
+            platform=platform,
+        ):
+            return -1, None
 
         singleton_claim: (
             tuple[
@@ -11095,23 +11132,12 @@ class ActivityGenerator:
             )
             return proc.pid, proc.image
 
-        deployment = self.dispatcher.deployment_registry
-        runtime = self._runtime_content_manager
-        if (
-            runtime is not None
-            and runtime.infer_process_artifacts
-            and deployment is not None
-            and deployment.user_profile_for(source_system.hostname, user.username, "windows")
-            is None
-            and isinstance(
-                self.dispatcher.resolve_process_binary_identity(
-                    source_system.hostname, user.username, image, "windows"
-                ),
-                UnresolvedBinaryIdentity,
-            )
+        if self._inferred_connection_owner_needs_profile(
+            hostname=source_system.hostname,
+            username=user.username,
+            image=image,
+            platform="windows",
         ):
-            # An inferred socket owner cannot publish a browser executable for
-            # an interactive principal without an exact deployment profile.
             return -1, None
 
         if not self._browser_target_allows_top_level_launch(http.host, http.uri):

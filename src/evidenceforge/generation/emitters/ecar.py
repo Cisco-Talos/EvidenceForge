@@ -1057,6 +1057,11 @@ class EcarEmitter(HostMultiplexEmitter):
         For internal-to-external, emits only the OUTBOUND on src_host.
         """
         net = event.network
+        transport_properties: dict[str, str] = {}
+        if net.protocol.lower() == "tcp" and net.conn_state:
+            transport_properties["connection_state"] = net.conn_state
+        if (outcome := net.tcp_connect_outcome) is not None:
+            transport_properties["outcome"] = outcome
         envelope = event._projection_envelope
         render_source = envelope is None or envelope.role in {
             ProjectionRole.HOST,
@@ -1121,10 +1126,8 @@ class EcarEmitter(HostMultiplexEmitter):
                 "pid": rendered_pid,
                 "_host_fqdn": self._host_fqdn(event.src_host),
                 **_ecar_flow_endpoint_properties(net, direction="OUTBOUND"),
+                **transport_properties,
             }
-            if self._flow_connection_failed(net):
-                event_data["outcome"] = "failure"
-                event_data["connection_state"] = net.conn_state
             principal = str(
                 getattr(rendered_source_proc, "principal", "")
                 or getattr(rendered_source_proc, "username", "")
@@ -1173,10 +1176,8 @@ class EcarEmitter(HostMultiplexEmitter):
                 "pid": inbound_pid,
                 "_host_fqdn": self._host_fqdn(event.dst_host),
                 **_ecar_flow_endpoint_properties(net, dst_ip=dst_ip, direction="INBOUND"),
+                **transport_properties,
             }
-            if self._flow_connection_failed(net):
-                event_data["outcome"] = "failure"
-                event_data["connection_state"] = net.conn_state
             if listener_observed and inbound_proc is not None:
                 event_ts, process_identity_safe = self._flow_source_time(
                     event,
@@ -1243,15 +1244,6 @@ class EcarEmitter(HostMultiplexEmitter):
         """Return the stateless legacy SSH identity bound for direct callers."""
 
         return compatibility_ecar_flow_identity_deadline(event)
-
-    @staticmethod
-    def _flow_connection_failed(net: NetworkTransactionPlan | None) -> bool:
-        """Return whether source-native FLOW should expose a failed connection outcome."""
-        if net is None:
-            return False
-        if net.protocol.lower() != "tcp":
-            return False
-        return net.conn_state in {"S0", "REJ", "RSTO", "RSTR", "SH", "SHR", "OTH"}
 
     @staticmethod
     def _inbound_listener_observed(event: CanonicalOccurrence) -> bool:
@@ -1554,6 +1546,7 @@ class EcarEmitter(HostMultiplexEmitter):
         "icmp_type",
         "icmp_code",
         "direction",
+        "connection_state",
         "md5",
         "sha256",
         "registry_key",
