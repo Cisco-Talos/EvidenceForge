@@ -27,6 +27,7 @@ from evidenceforge.generation.workflow_bindings import (
     WorkflowActor,
     WorkflowParticipant,
     workflow_participants,
+    workflow_shared_file,
 )
 from evidenceforge.generation.workflow_calendar import (
     FOREGROUND_TICK,
@@ -41,6 +42,8 @@ from evidenceforge.generation.workflow_routines import execute_routine
 from evidenceforge.generation.workflow_timing import sample_workflow_seconds
 from evidenceforge.models.workflows import (
     DEFAULT_RESPONSE_DELAY_SECONDS,
+    SERVER_DATABASE_ACTIONS,
+    SERVER_DIRECTORY_ACTIONS,
     EditDocumentStep,
     MailConversationStep,
     OpenDocumentStep,
@@ -140,7 +143,7 @@ def _occurrence(
         generator = engine.activity_generator
         assert generator is not None
         workspace = workflow_workspace_path(generator, participant, assignment.workspace.name)
-        source = workspace / assignment.workspace.source
+        source = workspace / assignment.workspace.source_for(participant.platform)
         rounds = _random(seed, f"{occurrence_id}:workspace-rounds").randint(*step.iterations)
         return WorkflowOccurrence(
             occurrence_id=occurrence_id,
@@ -175,7 +178,11 @@ def _occurrence(
         name = assignment.attachment_fixture.partition(":")[2]
         document_assignment = assignment.model_copy(update={"documents": {name: fixture}})
     document = select_workflow_document(
-        document_assignment, user.username, work_date, _random(seed, f"{occurrence_id}:document")
+        document_assignment,
+        user.username,
+        work_date,
+        _random(seed, f"{occurrence_id}:document"),
+        persona=user.persona,
     )
     return WorkflowOccurrence(
         occurrence_id=occurrence_id,
@@ -204,6 +211,8 @@ def _stock_starts(
     key: str,
     hour: datetime,
     end: datetime,
+    *,
+    participation: float,
 ) -> list[tuple[datetime, str, str]]:
     cadence = assignment.cadence
     assert cadence is not None
@@ -214,7 +223,15 @@ def _stock_starts(
         or engine.scenario.environment.timezone.default
     )
     local_day = hour.astimezone(zone).date()
-    start_hour = time.fromisoformat(cadence.local_time)
+    shift = persona.effective_work_hours if persona else None
+    if cadence.local_time == "shift":
+        if not shift:
+            return []
+        anchor = time.min
+        shift_offset = timedelta(hours=shift["start"])
+    else:
+        anchor = time.fromisoformat(cadence.local_time)
+        shift_offset = timedelta()
     result: list[tuple[datetime, str, str]] = []
     for day in (local_day - timedelta(days=1), local_day, end.astimezone(zone).date()):
         date_key = day.isoformat()
@@ -222,7 +239,7 @@ def _stock_starts(
             continue
         occurrence_id = f"{key}:{participant.user.username}:{date_key}"
         rng = _random(engine.scenario.generation_seed, occurrence_id)
-        when = datetime.combine(day, start_hour, tzinfo=zone).astimezone(UTC)
+        when = (datetime.combine(day, anchor, tzinfo=zone) + shift_offset).astimezone(UTC)
         when += timedelta(
             seconds=sample_workflow_seconds(
                 engine.timing_runtime,
@@ -234,7 +251,7 @@ def _stock_starts(
         )
         if (
             hour <= when < end
-            and rng.random() < assignment.participation
+            and rng.random() < participation
             and (persona is None or persona.shift_active_at(when.astimezone(zone)))
         ):
             item = (when, date_key, occurrence_id)
@@ -348,7 +365,7 @@ def _advance_shared_file_step(
     logon_id: str,
 ) -> tuple[WorkflowOccurrence, datetime]:
     assignment = plan.assignments[occurrence.assignment]
-    binding = assignment.shared_file
+    binding = workflow_shared_file(assignment, engine.storage_world)
     assert binding is not None
     seed = engine.storage_world.seed_files_by_ref[
         binding.share.casefold(), binding.file_ref.casefold()
@@ -453,7 +470,14 @@ def _advance_routine(
                 "active_seconds": row.active_seconds + elapsed,
             }
         ), boundary
-    action_margin = 55 if step.action == "remote_diagnostic" else 8
+    if step.action in {"remote_diagnostic", "web_service_status", "mail_queue_status"}:
+        action_margin = 55
+    elif step.action in SERVER_DIRECTORY_ACTIONS:
+        action_margin = 18
+    elif step.action in SERVER_DATABASE_ACTIONS:
+        action_margin = 14
+    else:
+        action_margin = 8
     if step.action != "commitment" and finish + timedelta(seconds=action_margin) >= boundary:
         return row.model_copy(
             update={
@@ -478,6 +502,15 @@ def _advance_routine(
             for node in plan.definitions[plan.assignments[row.assignment].template].steps.values()
         ),
     )
+    if result.retry_at is not None:
+        return row.model_copy(
+            update={
+                "ready_at": max(result.retry_at, result.at + _NEXT_TICK),
+                "remaining_seconds": 0.0,
+                "active_seconds": row.active_seconds + effort,
+                "reason": "waiting_for_routine_window",
+            }
+        ), result.at
     next_step = step.on_completed if result.succeeded else step.on_unavailable
     ready = result.at + _NEXT_TICK
     return row.model_copy(
@@ -696,9 +729,16 @@ def _advance_mail_conversation(
             }
         ), boundary
     turn = len(row.mail_thread)
-    body = step.responses[min(turn - 1, len(step.responses) - 1)] if turn else step.opening
+    subject, opening, responses = assignment.subject, step.opening, step.responses
+    if assignment.mail_topics:
+        topic_rng = _random(engine.scenario.generation_seed, f"{row.occurrence_id}:mail-topic")
+        topic = assignment.mail_topics[topic_rng.choice(sorted(assignment.mail_topics))]
+        if subject == "{topic_subject}":
+            subject = topic.subject
+        opening, responses = topic.opening, topic.responses
+    body = responses[min(turn - 1, len(responses) - 1)] if turn else opening
     delivery = send_workflow_mail(
-        generator, actor, row, assignment.subject, body, finish, delivery_boundary, logon_id
+        generator, actor, row, subject, body, finish, delivery_boundary, logon_id
     )
     updates: dict[str, object] = {
         "active_seconds": row.active_seconds + effort,
@@ -774,7 +814,10 @@ def _advance_step(
         and at > occurrence.start_by
     ):
         return occurrence.model_copy(update={"status": "abandoned", "reason": "missed_start"}), at
-    if isinstance(step, RoutineActivityStep) and step.action == "commitment":
+    if isinstance(step, RoutineActivityStep) and (
+        step.action == "commitment"
+        or (isinstance(participant, WorkflowParticipant) and participant.backup_source is not None)
+    ):
         assert isinstance(participant, WorkflowParticipant)
         return _advance_routine(
             engine, generator, plan, participant, occurrence, step, at, until, ""
@@ -1132,8 +1175,8 @@ def generate_workflow_hour(
     foreground: dict[str, list[tuple[datetime, datetime]]] | None = None,
     *,
     interleave_authored: bool = False,
-) -> set[str]:
-    """Advance selected workflows and return senders using this hour's mail budget."""
+) -> tuple[set[str], set[tuple[str, str]]]:
+    """Advance workflows and return the hour's mail senders and backup transport pairs."""
 
     plan = engine.compiled_scenario.effective_config.workflow_plan
     generator = engine.activity_generator
@@ -1145,10 +1188,10 @@ def generate_workflow_hour(
         or engine.end_time is None
         or end <= engine.start_time
     ):
-        return set()
+        return set(), set()
     hour = max(current_hour, engine.start_time)
     if hour >= end:
-        return set()
+        return set(), set()
     lifecycle = WorkflowLifecycle.model_validate(getattr(engine, "_workflow_state", None) or {})
     active, counts, required, samples = (
         lifecycle.active,
@@ -1158,19 +1201,22 @@ def generate_workflow_hour(
     )
     registry = generator.dispatcher.deployment_registry
     if registry is None:
-        return set()
+        return set(), set()
     by_assignment: dict[tuple[str, str], WorkflowActor] = {}
     by_mailbox: dict[tuple[str, str], WorkflowActor] = {}
     mailboxes = internal_mailbox_ips(engine.scenario.environment)
+    email = engine.scenario.environment.email
     handoffs = any(template.hands_off() for template in plan.definitions.values())
     for key, assignment in sorted(plan.assignments.items()):
+        template = plan.definitions[assignment.template]
         participants = workflow_participants(
             engine.scenario,
             assignment,
             registry,
             mailboxes,
-            template=plan.definitions[assignment.template],
+            template=template,
             storage_world=engine.storage_world,
+            world_model=engine.world_model,
         )
         for participant in participants:
             by_assignment[key, participant.user.username] = participant
@@ -1195,10 +1241,26 @@ def generate_workflow_hour(
                 )
                 _increment(counts, key, "selected")
         else:
+            participation = assignment.participation
+            if (
+                assignment.automatic
+                and email is not None
+                and (
+                    template.uses_plain_mail()
+                    or any(isinstance(step, SendDocumentStep) for step in template.steps.values())
+                )
+            ):
+                participation *= min(1.0, email.background_messages_per_user_per_day / 2)
             for participant in participants:
                 for start, day, occurrence_id in _stock_starts(
-                    engine, assignment, participant, key, hour, end
+                    engine, assignment, participant, key, hour, end, participation=participation
                 ):
+                    if assignment.automatic and template.uses_shared_file():
+                        publisher = _random(
+                            engine.scenario.generation_seed, f"{key}:{day}:publisher"
+                        ).choice(participants)
+                        if participant != publisher:
+                            continue
                     _increment(counts, key, "selected")
                     if len(active) >= _MAX_ACTIVE:
                         _increment(counts, key, "capacity_deferred")
@@ -1209,6 +1271,7 @@ def generate_workflow_hour(
                     )
 
     used_mail: set[str] = set()
+    backup_transfers: set[tuple[str, str]] = set()
     by_actor: dict[str, set[str]] = {}
     for key, occurrence in active.items():
         by_actor.setdefault(occurrence.username, set()).add(key)
@@ -1300,6 +1363,14 @@ def generate_workflow_hour(
             _increment(counts, row.assignment, "started")
         if row.message_id != next_row.message_id:
             used_mail.add(username)
+        if (
+            row.backup_receipt is None
+            and next_row.backup_receipt is not None
+            and isinstance(participant, WorkflowParticipant)
+            and participant.backup_source is not None
+        ):
+            source_server = engine.storage_world.share(participant.backup_source.share).system
+            backup_transfers.add((participant.system.hostname, source_server))
         if row.start_by is not None:
             required[row.assignment] = next_row
         if (
@@ -1334,4 +1405,4 @@ def generate_workflow_hour(
             ids.remove(row.occurrence_id)
 
     engine._workflow_state = lifecycle.model_dump(mode="json")
-    return used_mail
+    return used_mail, backup_transfers

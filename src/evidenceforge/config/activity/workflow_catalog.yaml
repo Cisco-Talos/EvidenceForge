@@ -8,7 +8,33 @@ document_fixtures:
       - [Contents, Plain CSV training fixture]
 
 workflow_catalog:
+  fallback_profile: workstation_background
   definitions:
+    check_linux_web_service:
+      start: inspect
+      steps:
+        inspect: {type: routine_activity, action: web_service_status, on_completed: health}
+        health: {type: routine_activity, action: web_health_probe}
+    verify_file_server_backup:
+      start: copy
+      steps:
+        copy: {type: routine_activity, action: backup_copy, on_completed: verify}
+        verify: {type: routine_activity, action: backup_verify}
+    check_database_replication:
+      start: primary
+      steps:
+        primary: {type: routine_activity, action: database_primary_status, on_completed: replica}
+        replica: {type: routine_activity, action: database_replica_status}
+    check_mail_queue_and_delivery:
+      start: queue
+      steps:
+        queue: {type: routine_activity, action: mail_queue_status, on_completed: delivery}
+        delivery: {type: routine_activity, action: mail_delivery_probe}
+    check_ad_replication:
+      start: controller
+      steps:
+        controller: {type: routine_activity, action: directory_primary_status, on_completed: peer}
+        peer: {type: routine_activity, action: directory_peer_status}
     foreground_commitment:
       start: unavailable
       steps:
@@ -115,6 +141,82 @@ workflow_catalog:
           type: send_document
           think_seconds: 15
   profiles:
+    workstation_background:
+      assignments:
+        routine_replies:
+          template: reply_to_email
+          automatic: true
+          participation: 0.20
+          cadence: {local_time: shift, spread_minutes: 120, weekdays: [0, 1, 2, 3, 4, 5, 6]}
+          subject: "{topic_subject}"
+          mail_topics:
+            handover:
+              subject: Handover notes
+              opening: Could you check the handover notes before the next shift?
+              responses: [I checked the notes and will pass the open items along.]
+            review_time:
+              subject: Time for the review
+              opening: Would the first half of tomorrow's shift work for the review?
+              responses: ["That works for me. I will keep that time clear."]
+            outstanding_items:
+              subject: Open items for today
+              opening: Is the list of open items ready for the team update?
+              responses: ["Yes, I checked it this morning. The status is current."]
+        office_documents:
+          template: create_and_email_document
+          automatic: true
+          participation: 0.15
+          cadence: {local_time: shift, spread_minutes: 120, weekdays: [0, 1, 2, 3, 4, 5, 6]}
+          filename: "{document}_{work_date}.csv"
+          subject: "{document_title}"
+          documents:
+            finance_review:
+              title: Finance review queue
+              personas: [accountant]
+              columns: [Item, Status, Next action]
+              rows:
+                - [Supplier invoice, Awaiting approval, Confirm cost center]
+                - [Travel expense, In review, Check receipt]
+                - [Month-end reconciliation, Done, File the summary]
+            coverage_review:
+              title: Staff coverage notes
+              personas: [hr]
+              columns: [Area, Status, Next action]
+              rows:
+                - [Reception, Covered, Confirm afternoon rotation]
+                - [Onboarding, In progress, Send the schedule]
+                - [Leave coverage, Pending, Check with team leads]
+            project_status:
+              title: Project status update
+              personas: [project_manager]
+              columns: [Work item, Status, Next action]
+              rows:
+                - [Milestone review, Scheduled, Circulate the agenda]
+                - [Open dependencies, In review, Ask owners for updates]
+                - [Next sprint, Draft, Confirm dates]
+        shared_reports:
+          template: publish_and_pick_up_shared_file
+          automatic: true
+          participation: 0.35
+          cadence: {local_time: shift, spread_minutes: 120, weekdays: [0, 1, 2, 3, 4, 5, 6]}
+        local_build:
+          template: edit_build_and_test
+          automatic: true
+          authors: {personas: [developer]}
+          workspace:
+            name: inventory-service
+            source: {windows: Inventory.cs, linux: inventory.c, macos: inventory.c}
+          participation: 0.25
+          cadence: {local_time: shift, spread_minutes: 120, weekdays: [0, 1, 2, 3, 4, 5, 6]}
+        analysis_script:
+          template: edit_and_test_script
+          automatic: true
+          authors: {personas: [data_analyst]}
+          workspace:
+            name: reporting-tools
+            source: {windows: Summary.ps1, linux: summary.py, macos: summary.py}
+          participation: 0.25
+          cadence: {local_time: shift, spread_minutes: 120, weekdays: [0, 1, 2, 3, 4, 5, 6]}
     coordination_background:
       assignments:
         appointments:

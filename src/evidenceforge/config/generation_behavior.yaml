@@ -1,7 +1,7 @@
 schema_version: '1.0'
-current_revision: 677
+current_revision: 679
 history_start_revision: 1
-behavior_surface_sha256: 76b28ad4c9ed94253742506bc866fe164bbee3f8d8717270f17c3f3e5b8c5922
+behavior_surface_sha256: d890c12c243a389d13dc3b240e299b132c7a705c3ada7df7d97b51fefe417d67
 changes:
 - revision: 1
   id: initial-generation-behavior-contract
@@ -7740,3 +7740,30 @@ changes:
   - windows_event_sysmon
   summary: Keep modeled transport evidence when an inferred client executable
     cannot be materialized for an interactive principal with no matching host profile.
+- revision: 678
+  id: workstation-background-workflow-defaults
+  impact: localized
+  domains:
+  - baseline-workflows
+  - mail-evidence
+  - smb-file-lifecycle
+  formats:
+  - ecar
+  - zeek_smtp
+  summary: Select the packaged background workflow profile for authored scenarios
+    without another profile. Admit only eligible modeled participants and use
+    seeded mail content with separate artifact export.
+- revision: 679
+  id: opt-in-server-operations-workflows
+  impact: localized
+  domains:
+  - baseline-workflows
+  - server-operations
+  - smb-file-lifecycle
+  formats:
+  - ecar
+  - syslog
+  - zeek_conn
+  - zeek_smtp
+  summary: Add opt-in web service, file backup, database replica, mail delivery,
+    and directory replication checks with explicit server and actor bindings.

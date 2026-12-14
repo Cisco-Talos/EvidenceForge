@@ -1,4 +1,4 @@
-"""Resolve the opt-in workflow catalog independently of legacy baseline configuration."""
+"""Resolve the workflow catalog and its packaged fallback profile."""
 
 from __future__ import annotations
 
@@ -7,7 +7,9 @@ from typing import Any
 from evidenceforge.config import get_config_directory
 from evidenceforge.models.exceptions import PackError
 from evidenceforge.models.workflows import (
+    SERVER_BACKUP_ACTIONS,
     WORKFLOW_CONFIG_PATH,
+    RoutineActivityStep,
     StoryWorkflowAssignment,
     WorkflowAssignment,
     WorkflowAssignmentPatch,
@@ -34,11 +36,9 @@ def compile_workflows(
     industries: list[tuple[str, str, WorkflowConfig]],
     layers: list[tuple[str, str, WorkflowConfig]],
     stories: dict[str, StoryWorkflowAssignment] | None = None,
-) -> WorkflowPlan | None:
+) -> WorkflowPlan:
     """Select one profile, apply exact named overrides, and freeze referenced graphs."""
 
-    if not industries and not layers and not stories:
-        return None
     builtin_document = WorkflowCatalogDocument.model_validate(
         load_yaml_file(get_config_directory() / WORKFLOW_CONFIG_PATH)
     )
@@ -113,16 +113,47 @@ def compile_workflows(
         namespace = selected.rpartition(":")[0]
         assignments.update({_qualified(namespace, k): v for k, v in profile.assignments.items()})
     assignments.update(explicit_assignments)
+    automatic_ids = {
+        _qualified(ref.rpartition(":")[0], key)
+        for ref, profile in profiles.items()
+        for key, assignment in profile.assignments.items()
+        if assignment.automatic
+    }
+    automatic_selected = {key for key, assignment in assignments.items() if assignment.automatic}
     disabled: set[str] = set()
     for key, patch in patches:
         if key not in assignments:
+            if key in automatic_ids:
+                continue
             raise PackError(f"Workflow assignment override {key!r} has no inherited assignment")
         fields = patch.model_dump(exclude_unset=True, exclude={"enabled"})
         if fields.get("required") is not None and "cadence" not in fields:
             fields["cadence"] = None
         if fields.get("cadence") is not None and "required" not in fields:
             fields["required"] = None
-        assignments[key] = WorkflowAssignment.model_validate(assignments[key].model_dump() | fields)
+        original = assignments[key].model_dump()
+        if key in automatic_selected:
+            structured_fields = (
+                "authors",
+                "recipients",
+                "cadence",
+                "workspace",
+                "shared_file",
+                "resource",
+            )
+            for name in structured_fields:
+                patch_value = fields.get(name)
+                if isinstance(patch_value, dict) and isinstance(original.get(name), dict):
+                    if name == "workspace":
+                        sources = original[name].get("source")
+                        if isinstance(sources, dict) and isinstance(
+                            patch_value.get("source"), dict
+                        ):
+                            patch_value["source"] = sources | patch_value["source"]
+                    fields[name] = original[name] | patch_value
+        if fields.get("required") is not None:
+            fields["automatic"] = False
+        assignments[key] = WorkflowAssignment.model_validate(original | fields)
         if "enabled" in patch.model_fields_set:
             if patch.enabled:
                 disabled.discard(key)
@@ -158,6 +189,10 @@ def compile_workflows(
             raise PackError(
                 f"Workflow assignment {key!r} supplies reply_count without a conversation"
             )
+        if assignment.mail_topics and not template.uses_plain_mail():
+            raise PackError(
+                f"Workflow assignment {key!r} supplies mail topics without a conversation"
+            )
         if template.uses_plain_mail() and assignment.documents:
             raise PackError(f"Workflow assignment {key!r} cannot attach documents to plain mail")
         if assignment.workspace is not None and not template.uses_workspace():
@@ -178,6 +213,15 @@ def compile_workflows(
             )
         if template.uses_routine() and assignment.documents:
             raise PackError(f"Workflow assignment {key!r} cannot bind office document profiles")
+        if (
+            assignment.cadence is not None
+            and assignment.cadence.local_time == "shift"
+            and any(
+                isinstance(step, RoutineActivityStep) and step.action in SERVER_BACKUP_ACTIONS
+                for step in template.steps.values()
+            )
+        ):
+            raise PackError(f"Server backup workflow {key!r} needs a wall-clock cadence")
         required_definitions[assignment.template] = template
     fixtures = {
         assignment.attachment_fixture: builtin_document.document_fixtures[

@@ -364,6 +364,27 @@ Use `/eforge pack` or `eforge-pack` to inspect the available inventory. For the 
 composition and lifecycle contract, see
 [Reusable scenario packs](docs/reference/SCENARIO_PACKS.md).
 
+## Workflow Catalog
+
+EvidenceForge ships 24 deterministic activity templates. A workflow connects
+modeled people, applications, files, and services so the resulting host and
+network records describe the same activity.
+
+| Workflow family | Available activities |
+| --- | --- |
+| Email and documents | Single replies, threaded conversations, CSV creation and delivery, attachment opening, and review-and-return. |
+| Shared folders and local work | SMB reads, updates, and handoffs, plus local build/test and script-test loops. |
+| Web and routine operations | Prepared-file opens, downloads, form submissions, repository and dependency sync, health checks, remote service diagnostics, Linux package maintenance, and foreground commitments. |
+| Server operations | Linux web-service checks, SMB backup and archive verification, PostgreSQL replication diagnostics, Postfix queue and delivery probes, and Windows AD replication diagnostics. |
+| Storyline exercise | An inert CSV attachment open that can trigger a follow-up email. |
+
+The default workstation profile schedules eligible email replies, CSV sends,
+shared-file handoffs, builds, and script tests. Packs and scenarios can select
+another profile, adjust individual assignments, or opt out with `profile: none`.
+Enable the server workflows explicitly through a pack or scenario assignment.
+See the [workflow authoring skill reference](commands/eforge/references/workflow-authoring.md)
+for the catalog, prerequisites, and milestone names.
+
 ## Data Quality Evaluation
 
 Input validation and evidence evaluation are separate. `validate-config`, `validate`, `resolve`,

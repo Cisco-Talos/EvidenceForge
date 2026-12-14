@@ -28257,8 +28257,10 @@ class StateManager:
                 and state.path.casefold() == candidate.path.casefold()
             )
 
-    def smb_current_file(self, seed: CompiledStorageFile) -> CompiledStorageFile | None:
-        """Resolve the committed occupant of a known share path for an SMB action."""
+    def smb_current_file(
+        self, seed: CompiledStorageFile, *, allow_seed: bool = True
+    ) -> CompiledStorageFile | None:
+        """Resolve the committed path occupant, optionally allowing a catalog seed."""
         key = (seed.share.casefold(), seed.path.casefold())
         with self._lock:
             if key in self._smb_file_mutation_owner_by_path:
@@ -28266,7 +28268,7 @@ class StateManager:
             file_id = self._smb_file_by_share_path.get(key, seed.file_id)
             state = self._smb_file_state_for_observation(file_id)
             if state is None:
-                return seed if file_id == seed.file_id else None
+                return seed if allow_seed and file_id == seed.file_id else None
             if state.deleted or (state.share.casefold(), state.path.casefold()) != key:
                 return None
             return CompiledStorageFile(

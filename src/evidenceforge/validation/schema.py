@@ -1748,14 +1748,21 @@ class ScenarioValidator:
                     )
                 )
             return
+        if not self.scenario.workflow_follow_ons and all(
+            assignment.automatic for assignment in plan.assignments.values()
+        ):
+            return
         from evidenceforge.generation.deployment_compiler import compile_deployment_registry
         from evidenceforge.generation.workflow_bindings import workflow_validation_findings
         from evidenceforge.generation.world_model import WorldModel
+        from evidenceforge.utils.rng import generation_seed_scope
 
-        registry = compile_deployment_registry(
-            self.scenario, WorldModel(self.scenario, "validation.invalid")
-        )
-        for severity, path, message in workflow_validation_findings(self.scenario, plan, registry):
+        with generation_seed_scope(self.scenario.generation_seed):
+            registry = compile_deployment_registry(
+                self.scenario, WorldModel(self.scenario, "validation.invalid")
+            )
+            findings = workflow_validation_findings(self.scenario, plan, registry)
+        for severity, path, message in findings:
             self.issues.append(ValidationIssue(severity=severity, field_path=path, message=message))
 
     def _validate_network_identities(self) -> None:

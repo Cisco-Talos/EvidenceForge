@@ -1071,6 +1071,7 @@ GENERATION_ENGINE_CHECKPOINT_FIELDS = _fields(
         "_syslog_transport_routes",
         "_system_service_defaults",
         "_user_time_offsets",
+        "_workflow_scheduling_enabled",
         "activity_generator",
         "allow_large_workload",
         "application_channel_registry",

@@ -4459,10 +4459,8 @@ class BaselineMixin:
                 )
         self.activity_generator.set_proxy_auth_session_deadlines(proxy_auth_deadlines)
 
-        compiled = getattr(self, "compiled_scenario", None)
-        workflow_plan = compiled.effective_config.workflow_plan if compiled is not None else None
         workflow_foreground: dict[str, list[tuple[datetime, datetime]]] | None = (
-            {} if workflow_plan is not None and workflow_plan.assignments else None
+            {} if getattr(self, "_workflow_scheduling_enabled", False) else None
         )
         with BaselineMixin._baseline_profile_span(self, "baseline.user_activity"):
             self._generate_user_activity_for_hour(
@@ -4486,10 +4484,11 @@ class BaselineMixin:
         with BaselineMixin._baseline_profile_span(self, "baseline.system_traffic"):
             self._generate_system_traffic(current_hour, planned_logoffs=planned_logoffs)
         workflow_senders: set[str] | None = None
+        workflow_backup_transfers: set[tuple[str, str]] = set()
         if workflow_foreground is not None:
             from evidenceforge.generation.workflows import generate_workflow_hour
 
-            workflow_senders = generate_workflow_hour(
+            workflow_senders, workflow_backup_transfers = generate_workflow_hour(
                 self,
                 current_hour,
                 self._baseline_pass_end(current_hour),
@@ -4507,7 +4506,12 @@ class BaselineMixin:
         with BaselineMixin._baseline_profile_span(self, "baseline.failed_logons"):
             self._generate_baseline_failed_logons(current_hour)
         with BaselineMixin._baseline_profile_span(self, "baseline.lateral_movement"):
-            self._generate_lateral_movement_noise(current_hour)
+            if workflow_backup_transfers:
+                self._generate_lateral_movement_noise(
+                    current_hour, workflow_backup_transfers=workflow_backup_transfers
+                )
+            else:
+                self._generate_lateral_movement_noise(current_hour)
         with BaselineMixin._baseline_profile_span(self, "baseline.suspicious_noise"):
             self._generate_suspicious_noise(current_hour, interleave_authored=emit_storylines)
         with BaselineMixin._baseline_profile_span(self, "baseline.firewall_denies"):
@@ -6471,7 +6475,12 @@ class BaselineMixin:
                         emit_connection=True,
                     )
 
-    def _generate_lateral_movement_noise(self, current_hour: datetime) -> None:
+    def _generate_lateral_movement_noise(
+        self,
+        current_hour: datetime,
+        *,
+        workflow_backup_transfers: set[tuple[str, str]] | None = None,
+    ) -> None:
         """Generate legitimate service account lateral movement between servers.
 
         Produces realistic inter-server traffic that analysts must distinguish
@@ -6581,6 +6590,11 @@ class BaselineMixin:
             for fs in file_servers:
                 if rng.random() < 0.40:  # 1-3/hour → ~40% per check
                     src = rng.choice([s for s in servers if s != fs] or servers)
+                    if (
+                        workflow_backup_transfers
+                        and (src.hostname, fs.hostname) in workflow_backup_transfers
+                    ):
+                        continue
                     _emit_conn(src, fs, 445, "smb")
 
         # 2. Backup agent → database servers (SQL 1433)

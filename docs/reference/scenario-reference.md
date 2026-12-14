@@ -1268,11 +1268,59 @@ duration, and `conn_state` ranges. Use `traffic_suppression` to down-rank or
 remove matching default baseline traffic for a scoped audience; suppression never
 affects explicit storyline or red-herring events.
 
-### Experimental baseline workflows
+### Baseline workflows
 
 A template defines typed steps. An assignment chooses who runs the template,
 which modeled resources they use, and when they start. The same stock template can
 generate routine background activity and support an authored story milestone.
+
+EvidenceForge uses `builtin:workstation_background` by default when compiling
+any authored scenario, including existing scenarios without workflow settings.
+An explicit profile selected by a pack or scenario takes precedence. Use
+`profile: none` to turn off profile assignments, or `assignment_overrides`
+to change or disable individual assignments. A published release or resolved
+scenario reuses its captured workflow plan.
+
+```yaml
+baseline_activity:
+  workflows:
+    assignment_overrides:
+      builtin:routine_replies:
+        cadence: {spread_minutes: 60}
+      builtin:office_documents:
+        participation: 0.1
+      builtin:shared_reports:
+        enabled: false
+```
+
+The five fallback assignments are:
+
+| Assignment | Eligibility |
+| --- | --- |
+| `builtin:routine_replies` | Positive background mail rate, two modeled coworkers with internal mailboxes and supported mail clients, and IMAPS access for both. |
+| `builtin:office_documents` | Positive background mail rate, a role-matched report, a supported CSV editor and mail client, and a modeled internal recipient. |
+| `builtin:shared_reports` | One eligible seeded file marked with `tags: [background_handoff]`, or an explicit `shared_file` override, plus distinct coworkers with effective write and read access. |
+| `builtin:local_build` | Developer with a modeled workstation and the installed editor and platform build tools. |
+| `builtin:analysis_script` | Data analyst with a modeled workstation and the installed editor and platform test tools. |
+
+Automatic coworker selection uses a shared group or persona unless the assignment
+specifies a recipient audience. The fallback samples starts within the actor's
+local work shift, reduces mail participation at low configured mail rates, and
+selects at most one potential publisher per workday for the shared report.
+A partial override retains the fallback's other settings,
+including omitted fields within `cadence` and `workspace`. Packs and scenarios
+can override `mail_topics` or `documents` with their own content pools.
+
+Mail metadata is generated deterministically from packaged content. A plain reply
+uses a seeded topic with an opening and responses. A document message uses the
+selected report's title, a filename template such as `{document}_{work_date}.csv`,
+and the MIME type `text/csv`. The report rows and dates come from the same
+simulated occurrence as the attachment bytes. Authors can use the packaged defaults
+without supplying prose or attachment material. Background messages emit the SMTP
+and other logs visible under the modeled routing and collection settings. Zeek
+records SMTP transactions over STARTTLS with message headers hidden. Export
+full background messages and their embedded attachments by setting
+`environment.email.artifacts.mode: all` or selecting message artifacts explicitly.
 
 ```yaml
 baseline_activity:
@@ -1300,9 +1348,7 @@ baseline_activity:
         end: "2024-01-15T11:10:00Z"
 ```
 
-The stock profile is opt-in during the experiment. Use `profile: none` to
-clear an inherited profile, and `assignment_overrides.<id>.enabled: false`
-to disable an individual inherited assignment. A profile supplies scheduled
+The other stock profiles are explicitly selectable. A profile supplies scheduled
 assignments. Each assignment declares either `cadence` or `required`.
 Cadence supports local time, weekdays, and a seeded spread. When no recipient
 selector is given, eligible internal recipients who share a persona or group
@@ -1369,6 +1415,32 @@ visibility. This applies equally to installed templates and workflows authored
 in packs, project or named overlays, and scenarios. A template composed from
 supported steps inherits their checks automatically. Add checks for new evidence
 to the shared action or source that owns it, where every producer can use them.
+
+#### Opt-in server operations
+
+Add a recurring assignment under `baseline_activity.workflows.assignments` or
+through an organization pack or a selected pack profile. The automatic
+workstation profile contains none of the server templates. An ineligible
+recurring assignment is skipped. An ineligible required assignment fails
+validation.
+
+| Template | Required binding | Steps and evidence |
+| --- | --- | --- |
+| `builtin:check_linux_web_service` | `resource.system` is a Linux web server with SSH, `systemd`, and a named service in `resource.service`. Set a reachable HTTP `resource.path`. Bind an eligible SSH operator with a modeled workstation and HTTP client. | SSH service-status inspection, then an HTTP health request from the operator's workstation. |
+| `builtin:verify_file_server_backup` | `resource.system` is a Windows SMB client server, or a Linux runner with `smbclient`. Set `resource.service_account` to a declared service account, `resource.backup_source` to a seeded `{share, file_ref}` on a file server, and `resource.archive_share` to an SMB share on a third host. Grant source read and archive write and read access. | A batch job copies the exact source file through the SMB owner, then reads the archive and verifies its recorded object identity, revision, and size. The receipt survives a checkpoint between copy and verification. |
+| `builtin:check_database_replication` | Bind the primary as `resource.system` and a distinct replica as `resource.peer_system`. Both are database servers declaring PostgreSQL. Set `resource.service: postgresql` and select a sysadmin or database administrator with installed `psql`. | Run the read-only PostgreSQL status query appropriate to each peer. The command and matching SQL transport show that each check ran. |
+| `builtin:check_mail_queue_and_delivery` | `resource.system` is a Linux Postfix mail server with SSH and SMTP and a matching `environment.email` server. Bind an eligible SSH operator with an installed mail client and a mailbox on that server. Set `resource.probe_recipient` to a distinct enabled internal mailbox. | Inspect the queue over SSH and send one internal delivery probe using the existing SMTP route. The delivery milestone and Message-ID come from the actual modeled delivery. |
+| `builtin:check_ad_replication` | Bind two distinct Windows DCs as `resource.system` and `resource.peer_system`. Both declare `rpc` or `drsuapi`. Set `resource.rpc_port` to the modeled DRS endpoint port in the range 49152–65535. Use a delegated directory operator or domain or enterprise admin with an explicitly deployed `repadmin_rsat` client. | Run `repadmin /showrepl` against each DC, with process-linked endpoint-mapper and DRS transport observations. |
+
+Interactive checks use the selected operator's workstation session and work
+schedule. Backup jobs use their declared service account and a wall-clock
+cadence in the configured time zone. The PostgreSQL and AD milestones record
+completed diagnostic commands and successful transport. The mail probe follows
+the scenario's normal email artifact policy.
+
+The [server workflow fixture](../../tests/fixtures/scenarios/server-workflows.yaml)
+shows all five bindings as required occurrences. For recurring work, replace
+`required` with a `cadence` mapping in the consuming scenario or pack.
 
 #### Attachment handoff
 

@@ -1326,6 +1326,72 @@ def test_shared_folder_workflow_resumes_once_between_publish_and_pickup(
 
 
 @pytest.mark.slow
+def test_backup_workflow_resumes_after_copy_before_verification(
+    tmp_path: Path, scenarios_dir: Path
+) -> None:
+    raw = yaml.safe_load((scenarios_dir / "server-workflows.yaml").read_text(encoding="utf-8"))
+    workflows = raw["baseline_activity"]["workflows"]
+    backup = workflows["assignments"]["backup"]
+    backup.pop("required")
+    backup.update(
+        template="staggered_backup",
+        cadence={"local_time": "09:50", "weekdays": [0]},
+    )
+    workflows["assignments"] = {"backup": backup}
+    workflows["definitions"] = {
+        "staggered_backup": {
+            "start": "copy",
+            "steps": {
+                "copy": {
+                    "type": "routine_activity",
+                    "action": "backup_copy",
+                    "effort_seconds": [1, 1],
+                    "on_completed": "verify",
+                },
+                "verify": {
+                    "type": "routine_activity",
+                    "action": "backup_verify",
+                    "effort_seconds": [900, 900],
+                },
+            },
+        }
+    }
+    scenario = tmp_path / "backup.yaml"
+    scenario.write_text(yaml.safe_dump(raw), encoding="utf-8")
+    environment = _cli_environment()
+    expected, recovered = tmp_path / "ordinary", tmp_path / "recovered"
+    _run_cli(
+        "generate",
+        str(scenario),
+        "--output",
+        str(expected),
+        "--checkpoint-hours",
+        "1",
+        environment=environment,
+    )
+    _suspend_at_checkpoint(scenario, recovered, after_hour=2, environment=environment)
+    _run_cli(
+        "generate",
+        "--output",
+        str(recovered),
+        "--resume",
+        "--resume-policy",
+        "exact",
+        environment=environment,
+    )
+    truth = json.loads((recovered / "GROUND_TRUTH.json").read_text(encoding="utf-8"))
+    row = truth["workflow_lifecycle"]["samples"]["backup"]
+    fence = datetime(2026, 11, 23, 10, tzinfo=UTC)
+    assert (
+        datetime.fromisoformat(row["milestones"]["copy"])
+        < fence
+        < datetime.fromisoformat(row["milestones"]["verify"])
+    )
+    assert row["backup_receipt"]["size_bytes"] == 32768
+    assert deterministic_bundle_files(expected) == deterministic_bundle_files(recovered)
+
+
+@pytest.mark.slow
 def test_document_handoff_resumes_while_recipient_is_off_shift(
     tmp_path: Path, scenarios_dir: Path
 ) -> None:

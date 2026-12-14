@@ -20,9 +20,11 @@ from evidenceforge.generation.workflow_actions import (
     workflow_workspace_path,
 )
 from evidenceforge.generation.workflow_timing import sample_workflow_seconds
+from evidenceforge.models.workflows import SERVER_ACTIONS
 from evidenceforge.utils.time import ensure_utc
 
 if TYPE_CHECKING:
+    from collections.abc import Mapping
     from datetime import datetime
 
     from evidenceforge.generation.activity.generator import ActivityGenerator
@@ -37,7 +39,8 @@ class RoutineResult:
 
     at: datetime
     succeeded: bool
-    updates: dict[str, str] = field(default_factory=dict)
+    updates: Mapping[str, object] = field(default_factory=dict)
+    retry_at: datetime | None = None
 
 
 def _routine_tool(
@@ -109,9 +112,11 @@ def _remote_diagnostic(
     resource: WorkflowResource,
     at: datetime,
     rng: random.Random,
+    *,
+    queue: bool = False,
 ) -> RoutineResult:
     target = actor.target
-    assert target is not None and resource.service is not None
+    assert target is not None
     _, session_id = generator._execute_ssh_session_bundle(
         actor.user,
         target,
@@ -134,14 +139,15 @@ def _remote_diagnostic(
     close = session.network_close_time
     if close is None or close <= ready + timedelta(seconds=5):
         return RoutineResult(ready, False)
-    image = "/usr/bin/systemctl"
+    image = "/usr/sbin/postqueue" if queue else "/usr/bin/systemctl"
+    command = "postqueue -p" if queue else f"systemctl status {resource.service} --no-pager"
     pid = generator.generate_process(
         actor.user,
         target,
         ready,
         session_id,
         image,
-        f"systemctl status {resource.service} --no-pager",
+        command,
         parent_pid=session.session_shell_pid or 4,
         source_visible_by=close - timedelta(seconds=3),
     )
@@ -172,6 +178,7 @@ def _http_request(
     *,
     post: bool = False,
     download: str = "",
+    health_probe: bool = False,
 ) -> RoutineResult:
     """Return the committed response time and leave native rendering to the HTTP owner."""
     capture = NetworkConnectionIdentityCapture()
@@ -193,7 +200,8 @@ def _http_request(
             method="POST" if post else "GET",
             host=target.hostname,
             uri=path,
-            status_code=200,
+            status_code=204 if health_probe else 200,
+            status_msg="No Content" if health_probe else "OK",
             request_body_len=len("action=confirm&source=workspace") if post else 0,
             request_content_type="application/x-www-form-urlencoded" if post else "",
             response_body_len=len(download.encode()) if download else 0,
@@ -231,8 +239,17 @@ def execute_routine(
         return _open_file(
             generator, actor, resource, row, at, deadline, logon_id, prepared=prepared_file
         )
-    if action == "remote_diagnostic":
-        return _remote_diagnostic(generator, actor, resource, at, rng)
+    if action in {"remote_diagnostic", "web_service_status", "mail_queue_status"}:
+        return _remote_diagnostic(
+            generator, actor, resource, at, rng, queue=action == "mail_queue_status"
+        )
+
+    if action in SERVER_ACTIONS and action != "web_health_probe":
+        from evidenceforge.generation.workflow_server_actions import run_server_workflow_action
+
+        return run_server_workflow_action(
+            generator, actor, action, resource, row, at, deadline, logon_id, rng
+        )
 
     target = actor.target
     path = resource.path
@@ -274,6 +291,7 @@ def execute_routine(
         rng,
         post=action == "submit_form",
         download=payload,
+        health_probe=action == "web_health_probe",
     )
     if not response.succeeded or not payload:
         return response

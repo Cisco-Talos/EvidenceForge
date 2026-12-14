@@ -4779,7 +4779,16 @@ class SmbActivityActionBundle:
         # The dispatcher freezes one blank ID when a planned Zeek projection is suppressed.
         return (zeek_uids[0] if zeek_uids and zeek_uids[0] else canonical_uid,)
 
-    def _execute_composite_transfer(self) -> SmbActivityResult | None:
+    def execute_transfer_before(self, deadline: datetime) -> SmbActivityResult | None:
+        """Commit a share-to-share transfer only when all its legs fit the caller's window."""
+
+        if not self._requires_composite_expansion():
+            raise StateError("Bounded SMB transfer requires a composite activity")
+        return self._execute_composite_transfer(deadline=deadline)
+
+    def _execute_composite_transfer(
+        self, *, deadline: datetime | None = None
+    ) -> SmbActivityResult | None:
         """Expand multi-location copy/move into bounded canonical storage legs."""
 
         spec = self.request.spec
@@ -4922,6 +4931,8 @@ class SmbActivityActionBundle:
                     execution_time=delete_time,
                 )
             )
+        if deadline is not None and any(leg.closed_at >= deadline for leg in preparations):
+            return None
         self._validate_composite_preparations(preparations)
         results = [self._execute_prepared_child(preparation) for preparation in preparations]
         return self._combine_results(results)

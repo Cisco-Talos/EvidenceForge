@@ -30,13 +30,23 @@ def _literal_csv_cell(value: str) -> str:
 
 
 def select_workflow_document(
-    assignment: WorkflowAssignment, username: str, work_date: str, rng: random.Random
+    assignment: WorkflowAssignment,
+    username: str,
+    work_date: str,
+    rng: random.Random,
+    *,
+    persona: str | None = None,
 ) -> SelectedWorkflowDocument:
     """Draw whole report rows so related fields stay together."""
 
-    if not assignment.documents:
+    eligible = sorted(
+        name
+        for name, document in assignment.documents.items()
+        if not document.personas or persona in document.personas
+    )
+    if not eligible:
         return SelectedWorkflowDocument()
-    name = rng.choice(sorted(assignment.documents))
+    name = rng.choice(eligible)
     profile = assignment.documents[name]
     count = rng.randint(*profile.rows_per_document)
     buffer = io.StringIO(newline="")

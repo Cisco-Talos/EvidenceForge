@@ -227,3 +227,33 @@ Instructor ground truth recorded the report firing 12 minutes after the open.
 
 The user accepted this phase of the experiment on December 10, 2026. Future
 benign catalog work can build on the existing pilot contracts.
+
+## Workstation background defaults
+
+The engine selects the workstation fallback for plain replies, office report mail,
+shared-file handoffs, developer builds, and analysis scripts whenever it compiles
+an authored scenario without another selected profile. Resolved inputs and
+published releases use their captured plan. A
+pack or scenario can turn off individual assignments or patch their settings.
+The shared-file fallback uses one seed marked for ordinary handover, with a
+stable daily publisher selection and the existing share-permission checks.
+The mail defaults require a positive background mail rate and use packaged
+topic and report data. The existing email export policy controls full message
+files. SMTP observations and canonical message metadata remain available when
+the fixture leaves full message export at its default.
+
+## Opt-in server operations
+
+The server catalog adds Linux web-service checks, SMB backup and archive
+verification, PostgreSQL replication diagnostics, Postfix queue and delivery
+checks, and Windows AD replication diagnostics. Pack and scenario assignments
+bind concrete services and their required operators, peers, or shares.
+Interactive checks follow the operator's session. An SMB backup uses a
+declared service identity and retains its committed archive receipt across
+passes. Mail probes use the existing SMTP routing and export policy.
+
+The server workflow fixture exercises all five bindings. It checks HTTP health
+responses, process-linked SQL and RPC transport, Postfix delivery by Message-ID,
+and matching SMB archive writes and verification reads. A matching background
+SMTP send or generic SMB backup transport can yield to the workflow in the hour
+that it emits its evidence.

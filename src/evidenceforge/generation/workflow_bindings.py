@@ -47,6 +47,7 @@ from evidenceforge.models.workflows import (
     WorkflowAssignment,
     WorkflowAudience,
     WorkflowPlan,
+    WorkflowSharedFile,
     WorkflowTemplate,
     WorkspaceLoopStep,
 )
@@ -59,6 +60,7 @@ if TYPE_CHECKING:
     from evidenceforge.generation.collection_deployment import CompiledCollectionDeployment
     from evidenceforge.generation.deployment_registry import DeploymentContentRegistry
     from evidenceforge.generation.storage_world import CompiledStorageFile
+    from evidenceforge.generation.world_model import WorldModel
     from evidenceforge.models.scenario import Scenario, System, User, WorkflowMilestoneAnchor
     from evidenceforge.models.workflows import RoutineAction, WorkflowRequirement, WorkflowResource
 
@@ -87,6 +89,7 @@ class WorkflowParticipant(WorkflowActor):
     network_image: str = ""
     target: System | None = None
     dependency_host: System | None = None
+    backup_source: CompiledStorageFile | None = None
 
 
 def workflow_audience(scenario: Scenario, audience: WorkflowAudience) -> list[User]:
@@ -102,6 +105,19 @@ def workflow_audience(scenario: Scenario, audience: WorkflowAudience) -> list[Us
     ]
 
 
+def _automatic_colleagues(assignment: WorkflowAssignment, actor: User, recipient: User) -> bool:
+    """Use a curated recipient audience or a modeled coworker relationship."""
+    audience = assignment.recipients
+    return bool(
+        not assignment.automatic
+        or audience.users
+        or audience.groups
+        or audience.personas
+        or set(actor.groups).intersection(recipient.groups)
+        or (actor.persona and actor.persona == recipient.persona)
+    )
+
+
 def workflow_participants(
     scenario: Scenario,
     assignment: WorkflowAssignment,
@@ -110,12 +126,21 @@ def workflow_participants(
     *,
     template: WorkflowTemplate,
     storage_world: StorageWorldModel | None = None,
+    world_model: WorldModel | None = None,
 ) -> list[WorkflowParticipant]:
     """Resolve installed applications for participating desktop users."""
 
     if template.uses_shared_file():
         return _shared_file_participants(scenario, assignment, storage_world, template)
     if template.uses_routine():
+        if template.uses_server_actions():
+            from evidenceforge.generation.workflow_server_bindings import (
+                server_workflow_participants,
+            )
+
+            return server_workflow_participants(
+                scenario, assignment, registry, mailboxes, template, storage_world, world_model
+            )
         return _routine_participants(scenario, assignment, registry, template)
     if template.uses_workspace():
         return _workspace_participants(scenario, assignment, registry, template)
@@ -123,6 +148,9 @@ def workflow_participants(
         return []
     handoff = template.hands_off()
     plain = template.uses_plain_mail()
+    email = scenario.environment.email
+    if assignment.automatic and (email is None or email.background_messages_per_user_per_day <= 0):
+        return []
     aliases = (
         {item.address.casefold() for item in scenario.environment.email.distribution_groups}
         if plain and scenario.environment.email is not None
@@ -146,6 +174,7 @@ def workflow_participants(
         system = hosts.get(user.primary_system or "") or assigned.get(user.username)
         if (
             system is None
+            or (assignment.automatic and system.type != "workstation")
             or user.email.lower() not in mailboxes
             or user.email.casefold() in aliases
         ):
@@ -170,7 +199,6 @@ def workflow_participants(
             return WorkflowActor(user, system, editor_image, outlook_image, platform)
         return None
 
-    email = scenario.environment.email
     imap_servers = (
         {
             server.name
@@ -196,9 +224,24 @@ def workflow_participants(
             not in imap_servers
         ):
             continue
-        eligible_reviewers = tuple(row for row in reviewers if row.user.username != user.username)
+        if assignment.documents and not any(
+            not document.personas or user.persona in document.personas
+            for document in assignment.documents.values()
+        ):
+            continue
+        eligible_reviewers = tuple(
+            row
+            for row in reviewers
+            if row.user.username != user.username
+            and _automatic_colleagues(assignment, user, row.user)
+        )
         audience = tuple(row.user for row in eligible_reviewers) if handoff else recipients
-        audience = tuple(recipient for recipient in audience if recipient.username != user.username)
+        audience = tuple(
+            recipient
+            for recipient in audience
+            if recipient.username != user.username
+            and _automatic_colleagues(assignment, user, recipient)
+        )
         if audience:
             result.append(
                 WorkflowParticipant(
@@ -372,7 +415,7 @@ def _workspace_participants(
             )
         else:
             continue
-        if not assignment.workspace.source.endswith(suffix):
+        if not assignment.workspace.source_for(platform).endswith(suffix):
             continue
         profile = registry.user_profile_for(host.hostname, user.username, platform)
         if profile is None:
@@ -402,6 +445,23 @@ def _workspace_participants(
     return candidates
 
 
+def workflow_shared_file(
+    assignment: WorkflowAssignment, world: StorageWorldModel | None
+) -> WorkflowSharedFile | None:
+    """Bind the explicitly assigned file or the unique seed marked for routine handovers."""
+    if assignment.shared_file is not None or not assignment.automatic or world is None:
+        return assignment.shared_file
+    candidates = [
+        seed
+        for seed in world.seed_files_by_ref.values()
+        if seed.seed_ref and "background_handoff" in seed.tags
+    ]
+    if len(candidates) != 1:
+        return None
+    seed = candidates[0]
+    return WorkflowSharedFile(share=seed.share, file_ref=seed.seed_ref)
+
+
 def _shared_file_participants(
     scenario: Scenario,
     assignment: WorkflowAssignment,
@@ -409,7 +469,7 @@ def _shared_file_participants(
     template: WorkflowTemplate,
 ) -> list[WorkflowParticipant]:
     """Bind a seeded share file and distinct users with the necessary permissions."""
-    binding = assignment.shared_file
+    binding = workflow_shared_file(assignment, world)
     if world is None or binding is None:
         return []
     share = world.shares_by_ref.get(binding.share.casefold())
@@ -491,7 +551,12 @@ def _shared_file_participants(
         actor = resolve(
             user, write=isinstance(template.steps[template.start], PublishSharedFileStep)
         )
-        eligible = tuple(row for row in reviewers if row.user.username != user.username)
+        eligible = tuple(
+            row
+            for row in reviewers
+            if row.user.username != user.username
+            and _automatic_colleagues(assignment, user, row.user)
+        )
         if actor is not None and (eligible or not needs_reader):
             result.append(
                 WorkflowParticipant(
@@ -877,7 +942,10 @@ def workflow_validation_findings(
     )
     visibility: NetworkVisibilityEngine | None = None
     storage_world: StorageWorldModel | None = None
-    if any(template.uses_shared_file() for template in plan.definitions.values()):
+    if any(
+        template.uses_shared_file() or template.uses_server_actions()
+        for template in plan.definitions.values()
+    ):
         try:
             storage_world = StorageWorldModel.compile(scenario)
         except (KeyError, TypeError, ValueError):
@@ -949,6 +1017,8 @@ def workflow_validation_findings(
             storage_world=storage_world,
         )
         if not candidates:
+            if assignment.automatic:
+                continue
             findings.append(
                 (
                     "error" if required else "info",
@@ -965,6 +1035,8 @@ def workflow_validation_findings(
                         if template.uses_plain_mail()
                         else "Bind a local workspace and a workstation with matching installed editor and build or test tools."
                         if template.uses_workspace()
+                        else "Server workflow prerequisites are unavailable. Check the declared server roles, services, peer or share, installed tools, and operator or service account."
+                        if template.uses_server_actions()
                         else "Bind an eligible workstation, applications, and the action's modeled resource."
                         if template.uses_routine()
                         else "No eligible sender and reviewer with installed editor, mail client, and internal "
@@ -994,7 +1066,7 @@ def workflow_validation_findings(
                     "Required start falls outside the author's available work in its start window.",
                 )
             )
-        elif earliest >= final_pass:
+        elif earliest >= final_pass and candidates[0].backup_source is None:
             platform_name = {"windows": "Windows", "linux": "Linux", "macos": "macOS"}[
                 candidates[0].platform
             ]

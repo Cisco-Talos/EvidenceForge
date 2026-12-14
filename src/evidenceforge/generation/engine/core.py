@@ -266,6 +266,7 @@ class GenerationEngine(EmitterSetupMixin, BaselineMixin, StorylineMixin):
         self.start_time: datetime | None = None
         self.end_time: datetime | None = None
         self._workflow_state: dict[str, object]
+        self._workflow_scheduling_enabled = False
         self.malicious_events: list[dict] = []  # Track for GROUND_TRUTH.md
         self.red_herring_events: list[dict] = []  # Track for Red Herrings section
         # Independent pre-planning oracle plus execution-side reconciliation evidence. Rendered
@@ -1018,6 +1019,31 @@ class GenerationEngine(EmitterSetupMixin, BaselineMixin, StorylineMixin):
         pass_start = self.start_time + pass_offset * timedelta(hours=1)
         return int(pass_start.timestamp())
 
+    def _has_workflow_participants(self) -> bool:
+        """Admit the packaged defaults only when an assignment has a modeled binding."""
+        plan = self.compiled_scenario.effective_config.workflow_plan
+        if plan is None or not plan.assignments:
+            return False
+        if any(not assignment.automatic for assignment in plan.assignments.values()):
+            return True
+
+        from evidenceforge.generation.actions.email import internal_mailbox_ips
+        from evidenceforge.generation.workflow_bindings import workflow_participants
+
+        mailboxes = internal_mailbox_ips(self.scenario.environment)
+        return any(
+            workflow_participants(
+                self.scenario,
+                assignment,
+                self.deployment_registry,
+                mailboxes,
+                template=plan.definitions[assignment.template],
+                storage_world=self.storage_world,
+                world_model=self.world_model,
+            )
+            for assignment in plan.assignments.values()
+        )
+
     def _initialize(self) -> None:
         """Initialize state manager, emitters, and validate scenario.
 
@@ -1226,8 +1252,21 @@ class GenerationEngine(EmitterSetupMixin, BaselineMixin, StorylineMixin):
             for field in ("request_multipart", "response_multipart")
             if (entity := getattr(entry, field, None)) is not None
         )
-        workflow_plan = self.compiled_scenario.effective_config.workflow_plan
-        needs_workflow_artifacts = bool(workflow_plan and workflow_plan.assignments)
+        from evidenceforge.generation.deployment_compiler import compile_native_deployment_registry
+        from evidenceforge.generation.storage_world import StorageWorldModel
+
+        self._ad_domain = self._resolve_ad_domain()
+        self._netbios_domain = (
+            self.scenario.environment.netbios_domain or self._ad_domain.split(".")[0].upper()
+        )
+        self.world_model = WorldModel(self.scenario, self._ad_domain)
+        self.storage_world = StorageWorldModel.compile(self.scenario)
+        self.deployment_registry = compile_native_deployment_registry(
+            self.scenario, self.world_model, storage_world=self.storage_world
+        )
+        self.dispatcher.bind_deployment_registry(self.deployment_registry)
+
+        self._workflow_scheduling_enabled = self._has_workflow_participants()
         needs_process_artifacts = (
             self.dispatcher.local_artifact_registry is not None
             or needs_filesystem
@@ -1239,13 +1278,13 @@ class GenerationEngine(EmitterSetupMixin, BaselineMixin, StorylineMixin):
             )
         )
         if self.dispatcher.local_artifact_registry is None and (
-            needs_process_artifacts or needs_workflow_artifacts
+            needs_process_artifacts or self._workflow_scheduling_enabled
         ):
             from evidenceforge.generation.deployment_registry import LocalArtifactVersionRegistry
 
             self.dispatcher.bind_local_artifact_registry(LocalArtifactVersionRegistry())
         runtime_content_manager = None
-        if needs_workflow_artifacts and not needs_process_artifacts:
+        if self._workflow_scheduling_enabled and not needs_process_artifacts:
             from evidenceforge.generation.runtime_content import RuntimeContentIdentityManager
 
             registry = self.dispatcher.local_artifact_registry
@@ -1299,26 +1338,14 @@ class GenerationEngine(EmitterSetupMixin, BaselineMixin, StorylineMixin):
             except (KeyError, ValueError):
                 pass
 
-        # Phase 6.3: Resolve AD domain for FQDNs and domain name fields
-        self._ad_domain = self._resolve_ad_domain()
-        self._netbios_domain = (
-            self.scenario.environment.netbios_domain or self._ad_domain.split(".")[0].upper()
-        )
         self.activity_generator._ad_domain = self._ad_domain
         self.activity_generator._netbios_domain = self._netbios_domain
         self.activity_generator._users_by_username = {
             user.username: user for user in self.scenario.environment.users
         }
-        self.world_model = WorldModel(self.scenario, self._ad_domain)
         self.activity_generator._world_model = self.world_model
         self.activity_generator._ip_to_system = dict(self.world_model.systems_by_ip)
-        from evidenceforge.generation.storage_world import StorageWorldModel
-
-        self.storage_world = StorageWorldModel.compile(self.scenario)
         self.activity_generator._storage_world = self.storage_world
-        from evidenceforge.generation.deployment_compiler import (
-            compile_native_deployment_registry,
-        )
 
         # Per-host kernel boot uptime: deterministic offset (seconds since boot at scenario start)
         self._kernel_boot_uptimes: dict[str, float] = {}
@@ -1333,12 +1360,6 @@ class GenerationEngine(EmitterSetupMixin, BaselineMixin, StorylineMixin):
                 _stable_seed(f"audit_serial_{system.hostname}") % 5000
             ) + 1000
 
-        self.deployment_registry = compile_native_deployment_registry(
-            self.scenario,
-            self.world_model,
-            storage_world=self.storage_world,
-        )
-        self.dispatcher.bind_deployment_registry(self.deployment_registry)
         self.activity_generator.macos_execution_metadata = self.macos_execution_metadata
         if (
             self.macos_execution_metadata is not None
@@ -2302,7 +2323,10 @@ class GenerationEngine(EmitterSetupMixin, BaselineMixin, StorylineMixin):
         )
 
         document = generator.build_document()
-        if self.compiled_scenario.effective_config.workflow_plan is not None:
+        workflow_plan = self.compiled_scenario.effective_config.workflow_plan
+        if workflow_plan is not None and (
+            self._workflow_scheduling_enabled or not workflow_plan.assignments
+        ):
             from evidenceforge.models.workflows import WorkflowLifecycle
 
             document = document.model_copy(

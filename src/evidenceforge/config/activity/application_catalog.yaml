@@ -3144,6 +3144,24 @@ applications:
     personas: [sysadmin]
     system_types: [domain_controller]
 
+  - id: repadmin_rsat
+    display_name: "RSAT AD Replication Admin"
+    platforms:
+      windows:
+        image_path: 'C:\Windows\System32\repadmin.exe'
+        deployment:
+          kind: catalog
+          release_policy: pe_metadata
+          scope: machine
+          architectures: [x64, arm64]
+          fleet_prevalence: 0
+        pe_metadata: {description: "NT5DS Replication Diagnostics", product: "Microsoft Windows", company: "Microsoft Corporation", original_filename: "repadmin.exe", file_version: "10.0.26100.1"}
+        command_templates:
+          - 'repadmin.exe /showrepl'
+    categories: [query]
+    personas: [sysadmin]
+    system_types: [workstation]
+
   - id: ntdsutil
     display_name: "NTDS Utility"
     selection_weight: 1

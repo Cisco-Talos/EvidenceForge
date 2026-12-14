@@ -16,6 +16,8 @@ import yaml
 from pydantic import ValidationError
 
 from evidenceforge.composition import compile_scenario
+from evidenceforge.composition.artifacts import minimal_compiled_scenario, write_resolved_scenario
+from evidenceforge.composition.compiler import with_runtime_scenario
 from evidenceforge.composition.models import CompiledScenario, PackReference
 from evidenceforge.composition.packs import PackRepository
 from evidenceforge.composition.workflows import compile_workflows
@@ -32,6 +34,7 @@ from evidenceforge.generation.engine.core import GenerationEngine
 from evidenceforge.generation.workflow_bindings import WorkflowActor, WorkflowParticipant
 from evidenceforge.models.exceptions import PackError
 from evidenceforge.models.workflows import (
+    DEFAULT_WORKFLOW_PROFILE,
     WorkflowConfig,
     WorkflowLifecycle,
     WorkflowOccurrence,
@@ -77,6 +80,91 @@ def test_workflow_profile_conflict_requires_explicit_choice() -> None:
     assert plan is not None
     assert plan.profile_origin == "scenario"
     assert set(plan.assignments) == {"builtin:office_documents"}
+
+
+def test_workstation_defaults_compose_partial_pack_and_scenario_overrides() -> None:
+    industry = WorkflowConfig.model_validate(
+        {"assignment_overrides": {"builtin:routine_replies": {"participation": 0.1}}}
+    )
+    organization = WorkflowConfig.model_validate(
+        {
+            "assignment_overrides": {
+                "builtin:office_documents": {"enabled": False},
+                "builtin:routine_replies": {"cadence": {"spread_minutes": 40}},
+            }
+        }
+    )
+    scenario = WorkflowConfig.model_validate(
+        {
+            "assignment_overrides": {
+                "builtin:shared_reports": {"enabled": False},
+                "builtin:routine_replies": {"cadence": {"weekdays": [0, 2, 4]}},
+                "builtin:local_build": {"workspace": {"source": {"windows": "Team.cs"}}},
+            },
+        }
+    )
+    plan = compile_workflows(
+        industries=[("example/industry", "industry", industry)],
+        layers=[("example/organization", "organization", organization), ("", "scenario", scenario)],
+    )
+    assert plan is not None
+    assert plan.profile == DEFAULT_WORKFLOW_PROFILE
+    assert set(plan.assignments) == {
+        "builtin:routine_replies",
+        "builtin:local_build",
+        "builtin:analysis_script",
+    }
+    replies = plan.assignments["builtin:routine_replies"]
+    assert replies.participation == 0.1
+    assert replies.cadence is not None
+    assert (
+        replies.cadence.local_time,
+        replies.cadence.spread_minutes,
+        replies.cadence.weekdays,
+    ) == (
+        "shift",
+        40,
+        [0, 2, 4],
+    )
+    workspace = plan.assignments["builtin:local_build"].workspace
+    assert workspace is not None
+    assert workspace.name == "inventory-service"
+    assert workspace.source_for("linux") == "inventory.c"
+    assert workspace.source_for("windows") == "Team.cs"
+
+    opt_out = compile_workflows(
+        industries=[("example/industry", "industry", industry)],
+        layers=[("", "scenario", scenario.model_copy(update={"profile": "none"}))],
+    )
+    assert opt_out is not None and not opt_out.assignments
+
+
+def test_existing_authored_scenario_gets_defaults_and_preexisting_snapshot_keeps_its_plan(
+    tmp_path: Path,
+) -> None:
+    raw = _payload()
+    raw["baseline_activity"].pop("workflows")
+    compiled = compile_scenario(_write(tmp_path / "existing.yaml", raw))
+    for plan in (
+        compiled.effective_config.workflow_plan,
+        minimal_compiled_scenario(compiled.scenario).effective_config.workflow_plan,
+    ):
+        assert plan is not None
+        assert plan.profile == DEFAULT_WORKFLOW_PROFILE
+        assert set(plan.assignments) == {
+            "builtin:routine_replies",
+            "builtin:office_documents",
+            "builtin:shared_reports",
+            "builtin:local_build",
+            "builtin:analysis_script",
+        }
+
+    prior_effective = compiled.effective_config.model_copy(update={"workflow_plan": None})
+    prior = with_runtime_scenario(
+        compiled.model_copy(update={"effective_config": prior_effective}), compiled.scenario
+    )
+    resolved = write_resolved_scenario(prior, tmp_path / "previous-bundle")
+    assert compile_scenario(resolved).effective_config.workflow_plan is None
 
 
 def test_industry_and_organization_catalogs_compose_and_freeze(tmp_path: Path) -> None:
@@ -242,6 +330,43 @@ def _evaluate(compiled: CompiledScenario, output: Path) -> QualityReport:
     return EvaluationEngine(
         output / "data", compiled.scenario, effective_config=compiled.effective_config
     ).run()
+
+
+def test_default_shared_handoff_picks_up_the_tagged_report(tmp_path: Path) -> None:
+    raw = yaml.safe_load(_SHARED_FOLDER.read_text(encoding="utf-8"))
+    seeds = raw["environment"]["storage"]["servers"][0]["shares"][0]["seed_files"]
+    seeds[0]["tags"] = ["background_handoff"]
+    raw["baseline_activity"]["workflows"] = {
+        "assignment_overrides": {
+            "builtin:shared_reports": {
+                "participation": 1,
+                "cadence": {"local_time": "16:35", "spread_minutes": 0, "weekdays": [0]},
+                "response_delay_seconds": [3600, 3600],
+            }
+        },
+    }
+    compiled = compile_scenario(_write(tmp_path / "scenario.yaml", raw))
+    output = tmp_path / "bundle"
+    row = _generate(compiled, output).samples["builtin:shared_reports"]
+    assert row.status == "completed"
+    assert row.username == "bob"
+    assert row.shared_publication is not None and row.shared_pickup is not None
+    assert row.shared_publication.path.endswith("daily_report.csv")
+    assert row.shared_publication.file_id == row.shared_pickup.file_id
+
+
+def test_default_workspaces_bind_role_and_platform_tools(tmp_path: Path) -> None:
+    raw = yaml.safe_load(_FIXTURE.with_name("workspace-workflow.yaml").read_text())
+    raw["baseline_activity"].pop("workflows")
+    raw["generation_seed"] = 148
+    compiled = compile_scenario(_write(tmp_path / "scenario.yaml", raw))
+    lifecycle = _generate(compiled, tmp_path / "bundle")
+    assert set(lifecycle.samples) == {"builtin:local_build", "builtin:analysis_script"}
+    build = lifecycle.samples["builtin:local_build"]
+    script = lifecycle.samples["builtin:analysis_script"]
+    assert build.status == script.status == "completed"
+    assert build.username == "devon" and build.file_path.endswith("/inventory-service/inventory.c")
+    assert script.username == "riley" and script.file_path.endswith("/reporting-tools/summary.py")
 
 
 @pytest.mark.slow
@@ -713,6 +838,81 @@ def test_shared_workflow_source_checks_respect_disabled_endpoint_coverage(tmp_pa
     assert action["correct"] and action["incorrect"] == 0
     assert report.supplementary["workflow_completion"]["failed_requirements"] == 0
     assert not list((output / "data").rglob("ecar.json"))
+
+
+@pytest.mark.parametrize("export_eml", [False, True])
+def test_default_mail_workflows_emit_smtp_with_optional_eml(
+    tmp_path: Path, export_eml: bool
+) -> None:
+    raw = _payload()
+    email = raw["environment"]["email"]
+    email["background_messages_per_user_per_day"] = 4
+    email.pop("artifacts")
+    if export_eml:
+        email["artifacts"] = {"mode": "all"}
+    workflows = raw["baseline_activity"]["workflows"] = {
+        "assignment_overrides": {
+            "builtin:routine_replies": {
+                "authors": {"users": ["alice"]},
+                "participation": 1,
+                "cadence": {"local_time": "10:54", "spread_minutes": 0},
+                "response_delay_seconds": [0, 0],
+            },
+            "builtin:office_documents": {
+                "authors": {"users": ["bob"]},
+                "participation": 1,
+                "cadence": {"local_time": "11:25", "spread_minutes": 0},
+            },
+        },
+    }
+    compiled = compile_scenario(_write(tmp_path / "scenario.yaml", raw))
+    output = tmp_path / "bundle"
+    lifecycle = _generate(compiled, output)
+    reply = lifecycle.samples["builtin:routine_replies"]
+    document = lifecycle.samples["builtin:office_documents"]
+    assert reply.status == document.status == "completed"
+    assert len(reply.mail_thread) == 2
+    assert document.filename == "finance_review_2024-01-15.csv"
+    assert document.attachment_sha256
+    smtp = [
+        json.loads(line)
+        for path in (output / "data").rglob("smtp.json")
+        for line in path.read_text().splitlines()
+    ]
+    tls_submissions = [row for row in smtp if row["tls"] and row["id.resp_h"] == "10.18.0.15"]
+    assert len(tls_submissions) >= 3
+    assert all(not row.get("subject") for row in tls_submissions)
+    manifest = json.loads((output / "ARTIFACTS_MANIFEST.json").read_text())
+    subjects = {row["message_id"]: row["subject"] for row in manifest["email"]["messages"]}
+    assert subjects[document.message_id] == "Finance review queue"
+    opening = subjects[reply.mail_thread[0]]
+    assert opening in {"Handover notes", "Time for the review", "Open items for today"}
+    assert subjects[reply.mail_thread[1]] == f"Re: {opening}"
+    exported = [
+        BytesParser(policy=policy.default).parsebytes(path.read_bytes())
+        for path in (output / "artifacts").rglob("*.eml")
+    ]
+    if export_eml:
+        message = next(item for item in exported if item["Message-ID"] == document.message_id)
+        attachment = next(message.iter_attachments())
+        assert attachment.get_content_type() == "text/csv"
+        assert attachment.get_filename() == document.filename
+    else:
+        assert not any(path.is_file() for path in (output / "artifacts").rglob("*"))
+
+    email["background_messages_per_user_per_day"] = 0
+    workflows["assignment_overrides"]["builtin:shared_reports"] = {"enabled": False}
+    quiet = compile_scenario(_write(tmp_path / "quiet.yaml", raw))
+    quiet_output = tmp_path / "quiet"
+    GenerationEngine(
+        quiet.scenario,
+        compiled_scenario=quiet,
+        output_dir=quiet_output / "data",
+        ground_truth_dir=quiet_output,
+        artifact_dir=quiet_output / "artifacts",
+    ).generate()
+    quiet_truth = json.loads((quiet_output / "GROUND_TRUTH.json").read_text())
+    assert quiet_truth.get("workflow_lifecycle") is None
 
 
 def test_windows_workflow_saves_and_attaches_one_exact_revision(tmp_path: Path) -> None:

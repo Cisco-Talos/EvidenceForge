@@ -352,8 +352,19 @@ def verify_generation_bundle(output_root: Path) -> dict[str, Any]:
 def minimal_compiled_scenario(scenario: Any) -> CompiledScenario:
     """Build a self-contained compiled wrapper for direct GenerationEngine callers."""
 
+    from evidenceforge.composition.workflows import compile_workflows
+
     scenario_payload = scenario.model_dump(mode="json")
-    effective = EffectiveConfig(project_root=".", ambient_overlay_compat=True)
+    config = scenario.baseline_activity.workflows
+    effective = EffectiveConfig(
+        project_root=".",
+        ambient_overlay_compat=True,
+        workflow_plan=compile_workflows(
+            industries=[],
+            layers=[("", "scenario", config)] if config is not None else [],
+            stories=scenario.story_workflows,
+        ),
+    )
     scenario_hash = hashlib.sha256(_canonical_json_bytes(scenario_payload)).hexdigest()
     effective_hash = hashlib.sha256(
         _canonical_json_bytes(effective.model_dump(mode="json"))

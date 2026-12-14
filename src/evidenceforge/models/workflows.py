@@ -13,6 +13,7 @@ WorkflowId = Annotated[str, Field(pattern=r"^[a-z][a-z0-9_-]{0,63}$")]
 WorkflowRef = Annotated[str, Field(pattern=r"^(?:[a-z0-9][a-z0-9_/-]*:)?[a-z][a-z0-9_-]{0,63}$")]
 AwareTime = Annotated[datetime, Field()]
 WORKFLOW_CONFIG_PATH = "activity/workflow_catalog.yaml"
+DEFAULT_WORKFLOW_PROFILE = "builtin:workstation_background"
 
 
 class WorkflowModel(BaseModel):
@@ -118,13 +119,27 @@ class WorkspaceLoopStep(WorkflowModel):
         return self
 
 
+WorkspaceName = Annotated[
+    str, Field(min_length=1, max_length=64, pattern=r"^[a-zA-Z0-9][a-zA-Z0-9_-]*$")
+]
+WorkspaceSource = Annotated[
+    str, Field(min_length=3, max_length=80, pattern=r"^[a-zA-Z0-9][a-zA-Z0-9_-]*\.(c|py|cs|ps1)$")
+]
+WorkflowPlatform = Literal["windows", "linux", "macos"]
+WorkspaceSources = WorkspaceSource | dict[WorkflowPlatform, WorkspaceSource]
+
+
 class WorkflowWorkspace(WorkflowModel):
     """A bounded project and source file under the participant's simulated home."""
 
-    name: str = Field(min_length=1, max_length=64, pattern=r"^[a-zA-Z0-9][a-zA-Z0-9_-]*$")
-    source: str = Field(
-        min_length=3, max_length=80, pattern=r"^[a-zA-Z0-9][a-zA-Z0-9_-]*\.(c|py|cs|ps1)$"
-    )
+    name: WorkspaceName
+    source: WorkspaceSources
+
+    def source_for(self, platform: str) -> str:
+        """Select the filename for a modeled workstation platform."""
+        if isinstance(self.source, str):
+            return self.source
+        return next((source for name, source in self.source.items() if name == platform), "")
 
 
 RoutineAction = Literal[
@@ -137,7 +152,31 @@ RoutineAction = Literal[
     "service_health",
     "remote_diagnostic",
     "package_refresh",
+    "web_service_status",
+    "web_health_probe",
+    "backup_copy",
+    "backup_verify",
+    "database_primary_status",
+    "database_replica_status",
+    "mail_queue_status",
+    "mail_delivery_probe",
+    "directory_primary_status",
+    "directory_peer_status",
 ]
+
+SERVER_BACKUP_ACTIONS = frozenset({"backup_copy", "backup_verify"})
+SERVER_DATABASE_ACTIONS = frozenset({"database_primary_status", "database_replica_status"})
+SERVER_MAIL_ACTIONS = frozenset({"mail_queue_status", "mail_delivery_probe"})
+SERVER_DIRECTORY_ACTIONS = frozenset({"directory_primary_status", "directory_peer_status"})
+SERVER_WEB_ACTIONS = frozenset({"web_service_status", "web_health_probe"})
+SERVER_FAMILIES = (
+    SERVER_BACKUP_ACTIONS,
+    SERVER_DATABASE_ACTIONS,
+    SERVER_MAIL_ACTIONS,
+    SERVER_DIRECTORY_ACTIONS,
+    SERVER_WEB_ACTIONS,
+)
+SERVER_ACTIONS = frozenset.union(*SERVER_FAMILIES)
 
 
 class RoutineActivityStep(WorkflowModel):
@@ -159,6 +198,19 @@ class RoutineActivityStep(WorkflowModel):
         return value
 
 
+WorkflowShareRef = Annotated[
+    str, Field(min_length=3, max_length=256, pattern=r"^[^\s/\\]+\.[^\s/\\]+$")
+]
+WorkflowSeedRef = Annotated[str, Field(max_length=128, pattern=r"^[A-Za-z0-9][A-Za-z0-9_-]*$")]
+
+
+class WorkflowBackupSource(WorkflowModel):
+    """An exact seeded file that a backup job is allowed to copy."""
+
+    share: WorkflowShareRef
+    file_ref: WorkflowSeedRef
+
+
 class WorkflowResource(WorkflowModel):
     """Bind a routine to modeled hosts, request paths, and an inert local filename."""
 
@@ -171,6 +223,26 @@ class WorkflowResource(WorkflowModel):
     workspace: WorkflowId | None = None
     file: str | None = Field(default=None, pattern=r"^[a-zA-Z0-9][a-zA-Z0-9_-]{0,96}\.csv$")
     service: str | None = Field(default=None, pattern=r"^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,63}$")
+    peer_system: str | None = Field(
+        default=None, pattern=r"^[a-zA-Z0-9][a-zA-Z0-9.-]{0,127}$", exclude_if=lambda v: v is None
+    )
+    probe_recipient: str | None = Field(
+        default=None,
+        min_length=3,
+        max_length=254,
+        pattern=r"^[^\s@]+@[^\s@]+\.[^\s@]+$",
+        exclude_if=lambda v: v is None,
+    )
+    service_account: str | None = Field(
+        default=None,
+        min_length=1,
+        max_length=80,
+        pattern=r"^[A-Za-z0-9._$-]+$",
+        exclude_if=lambda v: v is None,
+    )
+    backup_source: WorkflowBackupSource | None = Field(default=None, exclude_if=lambda v: v is None)
+    archive_share: WorkflowShareRef | None = Field(default=None, exclude_if=lambda v: v is None)
+    rpc_port: int | None = Field(default=None, ge=49152, le=65535, exclude_if=lambda v: v is None)
 
     @model_validator(mode="after")
     def safe_paths(self) -> WorkflowResource:
@@ -209,6 +281,34 @@ class WorkflowTemplate(WorkflowModel):
         default=None, exclude_if=lambda v: v is None
     )
     steps: dict[WorkflowId, WorkflowStep] = Field(min_length=1, max_length=12)
+
+    @model_validator(mode="after")
+    def validate_server_actions(self) -> WorkflowTemplate:
+        """Keep each server graph on one binding and guard verification prerequisites."""
+        routine = {
+            key: step for key, step in self.steps.items() if isinstance(step, RoutineActivityStep)
+        }
+        actions = {step.action for step in routine.values()}
+        if not actions & SERVER_ACTIONS:
+            return self
+        if not any(actions <= family for family in SERVER_FAMILIES):
+            raise ValueError("server workflow steps must use a single server operation family")
+        for successor, prerequisite in (
+            ("backup_verify", "backup_copy"),
+            ("mail_delivery_probe", "mail_queue_status"),
+        ):
+            for key, step in routine.items():
+                if step.action != successor:
+                    continue
+                parents = [node for node in routine.values() if node.on_completed == key]
+                if (
+                    key == self.start
+                    or not parents
+                    or any(node.action != prerequisite for node in parents)
+                    or any(node.on_unavailable == key for node in routine.values())
+                ):
+                    raise ValueError(f"{successor} requires a successful {prerequisite} step")
+        return self
 
     @model_validator(mode="after")
     def validate_graph(self) -> WorkflowTemplate:
@@ -309,6 +409,13 @@ class WorkflowTemplate(WorkflowModel):
 
         return any(isinstance(step, RoutineActivityStep) for step in self.steps.values())
 
+    def uses_server_actions(self) -> bool:
+        """Return whether the graph needs a modeled server binding."""
+        return any(
+            isinstance(step, RoutineActivityStep) and step.action in SERVER_ACTIONS
+            for step in self.steps.values()
+        )
+
     def uses_workspace(self) -> bool:
         """Whether the workflow owns one participant's local project."""
 
@@ -330,10 +437,13 @@ class WorkflowAudience(WorkflowModel):
     personas: list[str] = Field(default_factory=list, max_length=32)
 
 
+WorkflowLocalTime = Annotated[str, Field(pattern=r"^(?:shift|(?:[01][0-9]|2[0-3]):[0-5][0-9])$")]
+
+
 class WorkflowCadence(WorkflowModel):
     """Daily local scheduling with an optional deterministic spread."""
 
-    local_time: str = Field(pattern=r"^(?:[01][0-9]|2[0-3]):[0-5][0-9]$")
+    local_time: WorkflowLocalTime
     timezone: str | None = None
     spread_minutes: int = Field(default=0, ge=0, le=120)
     weekdays: list[int] = Field(default_factory=lambda: [0, 1, 2, 3, 4], max_length=7)
@@ -384,6 +494,7 @@ class WorkflowDocumentProfile(WorkflowModel):
     )
     rows: list[list[Annotated[str, Field(max_length=160)]]] = Field(min_length=1, max_length=48)
     rows_per_document: tuple[int, int] = (2, 3)
+    personas: list[str] = Field(default_factory=list, max_length=32, exclude_if=lambda v: not v)
 
     @model_validator(mode="after")
     def check_rows(self) -> WorkflowDocumentProfile:
@@ -401,9 +512,22 @@ class WorkflowDocumentProfile(WorkflowModel):
 class WorkflowSharedFile(WorkflowModel):
     """Bind a seeded file on one modeled share and choose the pickup policy."""
 
-    share: Annotated[str, Field(min_length=3, max_length=256, pattern=r"^[^\s/\\]+\.[^\s/\\]+$")]
-    file_ref: Annotated[str, Field(max_length=128, pattern=r"^[A-Za-z0-9][A-Za-z0-9_-]*$")]
+    share: WorkflowShareRef
+    file_ref: WorkflowSeedRef
     revision: Literal["current", "published"] = "current"
+
+
+WorkflowSubject = Annotated[str, Field(min_length=1, max_length=160, pattern=r"^[^\r\n]+$")]
+
+
+class WorkflowMailTopic(WorkflowModel):
+    """A coherent opening message and its replies."""
+
+    subject: WorkflowSubject
+    opening: str = Field(min_length=1, max_length=1000)
+    responses: tuple[Annotated[str, Field(min_length=1, max_length=1000)], ...] = Field(
+        min_length=1, max_length=5
+    )
 
 
 class WorkflowAssignment(WorkflowModel):
@@ -413,10 +537,14 @@ class WorkflowAssignment(WorkflowModel):
     authors: WorkflowAudience = Field(default_factory=WorkflowAudience)
     recipients: WorkflowAudience = Field(default_factory=WorkflowAudience)
     filename: str = "office_report_{work_date}.csv"
-    subject: str = Field(default="Team update", min_length=1, max_length=160, pattern=r"^[^\r\n]+$")
+    subject: WorkflowSubject = "Team update"
     cadence: WorkflowCadence | None = None
     required: WorkflowRequirement | None = None
     participation: float = Field(default=1.0, gt=0, le=1)
+    automatic: bool = Field(default=False, exclude_if=lambda v: not v)
+    mail_topics: dict[WorkflowId, WorkflowMailTopic] = Field(
+        default_factory=dict, max_length=12, exclude_if=lambda v: not v
+    )
     attachment_fixture: Literal["builtin:inert_training_csv"] | None = Field(
         default=None, exclude_if=lambda v: v is None
     )
@@ -459,6 +587,8 @@ class WorkflowAssignment(WorkflowModel):
 
     @model_validator(mode="after")
     def one_schedule(self) -> WorkflowAssignment:
+        if self.subject == "{topic_subject}" and not self.mail_topics:
+            raise ValueError("topic subject requires at least one mail topic")
         if self.attachment_fixture is not None and self.documents:
             raise ValueError("choose either an attachment fixture or authored documents")
         if "{document}" in self.filename or "{document_title}" in self.subject:
@@ -474,6 +604,8 @@ class WorkflowAssignment(WorkflowModel):
                     )
         if (self.cadence is None) == (self.required is None):
             raise ValueError("specify exactly one of cadence or required")
+        if self.automatic and self.required is not None:
+            raise ValueError("automatic workflow assignments require a cadence")
         return self
 
 
@@ -484,15 +616,35 @@ class StoryWorkflowAssignment(WorkflowAssignment):
     attachment_fixture: Literal["builtin:inert_training_csv"]
 
 
+class WorkflowCadencePatch(WorkflowCadence):
+    """Replace selected fields of an inherited schedule."""
+
+    local_time: WorkflowLocalTime | None = None
+
+
+class WorkflowWorkspacePatch(WorkflowWorkspace):
+    """Replace selected fields of an inherited workspace."""
+
+    name: WorkspaceName | None = None
+    source: WorkspaceSources | None = None
+
+
+class WorkflowSharedFilePatch(WorkflowSharedFile):
+    """Replace selected fields of an inherited share binding."""
+
+    share: WorkflowShareRef | None = None
+    file_ref: WorkflowSeedRef | None = None
+
+
 class WorkflowAssignmentPatch(WorkflowModel):
-    """Replace specified assignment fields or disable an inherited assignment."""
+    """Override named assignment settings or disable an inherited assignment."""
 
     enabled: bool = True
     authors: WorkflowAudience | None = None
     recipients: WorkflowAudience | None = None
     filename: str | None = None
     subject: str | None = None
-    cadence: WorkflowCadence | None = None
+    cadence: WorkflowCadencePatch | None = None
     required: WorkflowRequirement | None = None
     participation: float | None = Field(default=None, gt=0, le=1)
     response_delay_seconds: ResponseDelay | None = Field(
@@ -501,10 +653,13 @@ class WorkflowAssignmentPatch(WorkflowModel):
     documents: dict[WorkflowId, WorkflowDocumentProfile] | None = Field(
         default=None, max_length=12, exclude_if=lambda value: value is None
     )
-    shared_file: WorkflowSharedFile | None = Field(default=None, exclude_if=lambda v: v is None)
+    shared_file: WorkflowSharedFilePatch | None = Field(
+        default=None, exclude_if=lambda v: v is None
+    )
     reply_count: int | None = Field(default=None, ge=1, le=5, exclude_if=lambda v: v is None)
-    workspace: WorkflowWorkspace | None = Field(default=None, exclude_if=lambda v: v is None)
+    workspace: WorkflowWorkspacePatch | None = Field(default=None, exclude_if=lambda v: v is None)
     resource: WorkflowResource | None = Field(default=None, exclude_if=lambda v: v is None)
+    mail_topics: dict[WorkflowId, WorkflowMailTopic] | None = Field(default=None, max_length=12)
     template: WorkflowRef | None = None
 
 
@@ -573,6 +728,13 @@ class SharedFileRevision(WorkflowModel):
     version: int = Field(ge=1)
 
 
+class WorkflowBackupReceipt(WorkflowModel):
+    """Committed archive identity and size to check on the verification pass."""
+
+    archive: SharedFileRevision
+    size_bytes: int = Field(ge=0)
+
+
 class WorkspaceProgress(WorkflowModel):
     """The next uncommitted stage of a bounded workspace loop."""
 
@@ -620,6 +782,9 @@ class WorkflowOccurrence(WorkflowModel):
         default=None, exclude_if=lambda v: v is None
     )
     shared_pickup: SharedFileRevision | None = Field(default=None, exclude_if=lambda v: v is None)
+    backup_receipt: WorkflowBackupReceipt | None = Field(
+        default=None, exclude_if=lambda v: v is None
+    )
     workspace_progress: WorkspaceProgress | None = Field(
         default=None, exclude_if=lambda v: v is None
     )
