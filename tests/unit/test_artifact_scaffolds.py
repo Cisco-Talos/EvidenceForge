@@ -17,6 +17,7 @@ def test_new_scaffold_marker_ignores_metadata_but_detects_authoring(
     source = create_new_draft("scenario", "starter", description="", project_root=tmp_path)
     data = yaml.safe_load(source.read_bytes())
     assert data["baseline_activity"]["description"] == ""
+    assert "workflows" not in data["baseline_activity"]
     assert is_starter_draft(source)
     data.update(name="renamed", display_name="New title", release_notes="Draft notes")
     source.write_text(yaml.safe_dump(data))

@@ -1,7 +1,7 @@
 # Copyright (c) 2026 Cisco Systems, Inc. and its affiliates
 # SPDX-License-Identifier: MIT
 
-"""Historical checkpoint compatibility gate; supply the retained baseline interpreter."""
+"""Historical checkpoint refusal gate using the retained baseline interpreter."""
 
 import hashlib
 import json
@@ -96,61 +96,43 @@ def test_baseline_checkpoint_upgrade(tmp_path: Path) -> None:
     preserved = tmp_path / "preserved"
     shutil.copytree(output, preserved)
     original = _snapshot(output)
-    exact = run(
-        sys.executable, "generate", "--output", str(output), "--resume", "--resume-policy", "exact"
-    )
-    assert exact.returncode != 0
-    assert "exact" in (exact.stdout + exact.stderr).lower()
-    assert _snapshot(output) == original
+    for policy in ("exact", "compatible", "attempt"):
+        refused = run(
+            sys.executable,
+            "generate",
+            "--output",
+            str(output),
+            "--resume",
+            "--resume-policy",
+            policy,
+        )
+        assert refused.returncode == 1
+        normalized = " ".join(refused.stdout.split())
+        assert "generation fingerprint" in normalized
+        assert "regenerate into a new output folder" in normalized
+        assert _snapshot(output) == original
     status = run(sys.executable, "checkpoint", "status", str(output), "--json")
-    assert status.returncode == 0, status.stderr
-    assert "not-guaranteed" in status.stdout
-    verify = run(sys.executable, "checkpoint", "verify", str(output))
-    assert verify.returncode == 0, verify.stderr
+    assert status.returncode == 1, status.stderr
+    assert json.loads(status.stdout)["compatibility_level"] == "incompatible"
+    verify = run(sys.executable, "checkpoint", "verify", str(output), "--json")
+    assert verify.returncode == 1, verify.stderr
+    assert "generation fingerprint" in json.loads(verify.stdout)["error"]
     assert _snapshot(output) == original
-    resumed = run(sys.executable, "generate", "--output", str(output), "--resume")
+
+    resumed = run(baseline, "generate", "--output", str(output), "--resume")
     assert resumed.returncode == 0, resumed.stderr
     assert _snapshot(preserved) == original
-    controls = []
-    for label, exe in (("baseline", baseline), ("candidate", sys.executable)):
-        control = tmp_path / label
-        result = run(
-            exe,
-            "generate",
-            str(scenario),
-            "--output",
-            str(control),
-            "--seed",
-            "42",
-            "--checkpoint-hours",
-            "0",
-        )
-        assert result.returncode == 0, result.stderr
-        controls.append(control)
-
-    def evidence(root: Path) -> dict[str, bytes]:
-        return {
-            name: value
-            for name, value in deterministic_bundle_files(root).items()
-            if name != "RESOLVED_SCENARIO.yaml"
-        }
-
-    assert evidence(output) == evidence(controls[0]) == evidence(controls[1])
-    manifest = json.loads((output / "GENERATION_MANIFEST.json").read_text())
-    text = json.dumps(manifest)
-    assert '"accepted_policy": "compatible"' in text
-    assert '"migration_count": 1' in text
-    assert "json-logic-qubit" in text
-    (tmp_path / "upgrade-evidence.json").write_text(
-        json.dumps(
-            {
-                "exact_exit": exact.returncode,
-                "checkpoint_unchanged": True,
-                "status": json.loads(status.stdout),
-                "resume_exit": resumed.returncode,
-                "evidence_files": len(evidence(output)),
-                "manifest": manifest,
-            },
-            indent=2,
-        )
+    control = tmp_path / "baseline"
+    generated = run(
+        baseline,
+        "generate",
+        str(scenario),
+        "--output",
+        str(control),
+        "--seed",
+        "42",
+        "--checkpoint-hours",
+        "0",
     )
+    assert generated.returncode == 0, generated.stderr
+    assert deterministic_bundle_files(output) == deterministic_bundle_files(control)

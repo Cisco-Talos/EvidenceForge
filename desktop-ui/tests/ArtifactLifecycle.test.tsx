@@ -233,3 +233,16 @@ for (const kind of ["scenario", "industry_pack", "organization_pack"] as const) 
     await waitFor(() => expect(onOpen).toHaveBeenCalledWith("/workspace/release/source/pack.yaml"));
   });
 }
+
+test("retry rechecks the same draft and clears the inspection error", async () => {
+  let finish!: (value: object) => void;
+  const request = vi.fn().mockRejectedValueOnce(new Error("Artifact member is still linked"))
+    .mockImplementationOnce(() => new Promise((resolve) => { finish = resolve; }));
+  render(<ArtifactLifecycle item={item} api={{ request } as unknown as StudioApi} onChanged={async () => undefined} />);
+  await userEvent.click(await screen.findByRole("button", { name: "Retry" }));
+  expect(screen.getByText("Checking files…")).toBeVisible();
+  expect(screen.queryByRole("alert")).toBeNull();
+  await act(async () => finish({ lifecycle, digest: "current", versions: [] }));
+  expect(screen.getByRole("button", { name: "Publish locally…" })).toBeEnabled();
+  expect(request).toHaveBeenCalledTimes(2);
+});

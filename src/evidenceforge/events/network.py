@@ -84,15 +84,41 @@ def normalize_zeek_history(conn_state: str, history: str) -> str:
     return history
 
 
-def tcp_history_packet_minima(history: str) -> tuple[int, int]:
+_TCP_EXCLUSIVE_PACKET_MARKERS = frozenset("SHADFRIQ")
+
+
+def _separate_observed_retransmission(history: str) -> bool:
+    """Recognize a retransmission separated from the first data and later FIN."""
+    data_position = history.find("D")
+    retransmit_position = history.find("T", data_position + 1)
+    return (
+        data_position >= 0
+        and retransmit_position > data_position
+        and "F" in history[retransmit_position + 1 :]
+        and any(
+            marker.islower() and marker.upper() in _TCP_EXCLUSIVE_PACKET_MARKERS
+            for marker in history[data_position + 1 : retransmit_position]
+        )
+    )
+
+
+def tcp_history_packet_minima(
+    history: str, *, ordered_retransmits: bool = False
+) -> tuple[int, int]:
     """Return conservative directional packet bounds from observed TCP history.
 
     Zeek's SYN/SYNACK, FIN, RST, multi-flag, data and empty-ACK branches
-    are exclusive. Ancillary checksum/retransmission/gap annotations can
-    describe the same packet, so they do not add to this lower bound.
+    are exclusive. Ancillary markers can describe the same packet.
+    With ordered retransmits, a demonstrated separate packet consumes
+    its own position in the captured packet budget.
     """
-    observed = frozenset(history)
-    return len(observed & frozenset("SHADFRIQ")), len(observed & frozenset("shadfriq"))
+    reverse = history.swapcase()
+    orig = len(_TCP_EXCLUSIVE_PACKET_MARKERS.intersection(history))
+    resp = len(_TCP_EXCLUSIVE_PACKET_MARKERS.intersection(reverse))
+    if ordered_retransmits:
+        orig += _separate_observed_retransmission(history)
+        resp += _separate_observed_retransmission(reverse)
+    return orig, resp
 
 
 def validate_tcp_history_packets(history: str, orig_packets: int, resp_packets: int) -> None:
@@ -531,6 +557,35 @@ class NetworkTransactionPlan:
                 raise ValueError("Network transaction duration does not match its interval")
         elif self.duration is not None:
             raise ValueError("Network transaction duration requires a close timestamp")
+
+    @property
+    def tcp_connect_outcome(self) -> Literal["success", "failure"] | None:
+        """Resolve establishment from the canonical opening, independent of teardown."""
+
+        if self.protocol.lower() != "tcp":
+            return None
+        if self.outcome == "denied" or self.conn_state in {"S0", "REJ", "RSTOS0", "SH"}:
+            return "failure"
+        if self.conn_state == "OTH":
+            return None
+        if self.conn_state in {"SF", "S2", "S3"}:
+            return "success"
+
+        teardown = next(
+            (index for index, flag in enumerate(self.history) if flag in "FfRr"),
+            len(self.history),
+        )
+        opening = self.history[:teardown]
+        syn = opening.find("S")
+        if syn < 0:
+            return None
+        syn_ack = opening.find("h", syn + 1)
+        if syn_ack >= 0 and "A" in opening[syn_ack + 1 :]:
+            return "success"
+        # The planner's handshake-only S1 records contain SYN/SYN-ACK and no final ACK.
+        if teardown < len(self.history) or self.conn_state == "S1":
+            return "failure"
+        return None
 
     @property
     def icmp_echo_reference(self) -> int:

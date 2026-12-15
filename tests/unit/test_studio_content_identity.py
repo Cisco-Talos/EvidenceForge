@@ -8,14 +8,19 @@ import shutil
 from pathlib import Path
 
 import pytest
+import yaml
 from fastapi.testclient import TestClient
 
 from evidenceforge.artifacts.lifecycle import create_draft, publish
 from evidenceforge.artifacts.run_source import captured_scenario
-from evidenceforge.composition import compile_scenario
+from evidenceforge.composition import artifacts, compile_scenario
 from evidenceforge.composition.artifacts import (
+    build_resolved_document,
+    compiled_content_identities,
     compiled_content_identity,
+    content_identities,
     content_identity,
+    serialize_resolved_document,
     write_resolved_scenario,
 )
 from evidenceforge.composition.publisher import PublisherIdentity, set_publisher
@@ -87,6 +92,22 @@ def test_content_identity_ignores_pack_provenance_but_not_content() -> None:
     assert content_identity(document) == content_identity(relocated)
     assert content_identity(document) != content_identity(edited)
     assert content_identity({"scenario": "not a mapping"}) is None
+
+
+def test_display_hashes_match_saved_yaml_without_serializing_again(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    draft = _draft(tmp_path)
+    with draft.open("a", encoding="utf-8") as stream:
+        stream.write("\nevaluation:\n  checks:\n    timing.volume_adequacy: {minimum: 60}\n")
+    compiled = compile_scenario(draft, project_root=tmp_path)
+    saved = serialize_resolved_document(build_resolved_document(compiled))
+    expected = content_identities(yaml.safe_load(saved))
+    assert expected[0] and expected[1] and expected[0] != expected[1]
+    monkeypatch.setattr(
+        artifacts, "serialize_resolved_document", lambda _: pytest.fail("Redundant YAML write")
+    )
+    assert compiled_content_identities(compiled) == expected
 
 
 def test_snapshot_reports_current_identity_only_for_runs_with_other_files(

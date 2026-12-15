@@ -118,9 +118,6 @@ _LINUX_EVENT_TYPES = {"ssh_session"}
 _WINDOWS_COMMAND_INDICATORS = {"powershell.exe", "cmd.exe", "reg.exe", "net.exe"}
 _LINUX_PATH_PREFIXES = ("/usr/", "/bin/", "/etc/", "/opt/", "/var/")
 
-# Eval volume targets by baseline intensity (noise-to-signal ratio)
-_VOLUME_TARGETS: dict[str, int] = {"low": 500, "medium": 5000, "high": 10000}
-
 
 def _get_os_category(os_string: str) -> str:
     """Return the canonical modeled platform for an OS label."""
@@ -250,6 +247,7 @@ class ScenarioValidator:
         self._validate_user_primary_system_references()
         self._validate_group_member_references()
         self._validate_storyline_references()
+        self._validate_workflows()
         self._validate_action_capabilities()
         self._validate_ids_alert_attachments()
         self._validate_uniqueness()
@@ -1734,6 +1732,38 @@ class ScenarioValidator:
                     suggestion="Use full lossless ES process collection, or declare partial coverage explicitly.",
                 )
             )
+
+    def _validate_workflows(self) -> None:
+        from evidenceforge.config.provider import current_effective_config
+
+        config = current_effective_config()
+        plan = getattr(config, "workflow_plan", None)
+        if plan is None or not plan.assignments:
+            for index, entry in enumerate(self.scenario.workflow_follow_ons):
+                self.issues.append(
+                    ValidationIssue(
+                        severity="error",
+                        field_path=f"workflow_follow_ons.{index}.after_workflow.assignment",
+                        message=f"Undefined story workflow assignment {entry.after_workflow.assignment!r}.",
+                    )
+                )
+            return
+        if not self.scenario.workflow_follow_ons and all(
+            assignment.automatic for assignment in plan.assignments.values()
+        ):
+            return
+        from evidenceforge.generation.deployment_compiler import compile_deployment_registry
+        from evidenceforge.generation.workflow_bindings import workflow_validation_findings
+        from evidenceforge.generation.world_model import WorldModel
+        from evidenceforge.utils.rng import generation_seed_scope
+
+        with generation_seed_scope(self.scenario.generation_seed):
+            registry = compile_deployment_registry(
+                self.scenario, WorldModel(self.scenario, "validation.invalid")
+            )
+            findings = workflow_validation_findings(self.scenario, plan, registry)
+        for severity, path, message in findings:
+            self.issues.append(ValidationIssue(severity=severity, field_path=path, message=message))
 
     def _validate_network_identities(self) -> None:
         """Validate scenario-local network identity consistency and public host coverage."""
@@ -3375,44 +3405,28 @@ class ScenarioValidator:
                 )
 
     def _validate_noise_feasibility(self) -> None:
-        """Check that noise-to-signal ratio is feasible for baseline intensity."""
+        """Explain the effective volume reference using the evaluator's counting units."""
         if not self.scenario.storyline:
             return
+        from evidenceforge.evaluation.policy import PolicySource, resolve_policy
+        from evidenceforge.models.evaluation_policy import EvaluationSettings
 
-        signal_count = len(self.scenario.storyline)
-        intensity = self.scenario.baseline_activity.intensity
-        target_ratio = _VOLUME_TARGETS.get(intensity, 5000)
-
-        # With very many storyline events and low intensity, the ratio can't
-        # be met. Warn if signal > 10% of target total volume.
-        signal_count * target_ratio
-        # A rough check: if the time window can't support this volume
-        # we warn. Simpler: just warn if signal count is very high for low
-        # intensity.
-        if intensity == "low" and signal_count > 50:
+        source = PolicySource(settings=self.scenario.evaluation or EvaluationSettings())
+        try:
+            policy = resolve_policy(source, self.scenario.baseline_activity.intensity)
+        except ValueError as error:
+            self.issues.append(ValidationIssue("error", "evaluation.checks", str(error)))
+            return
+        volume = policy.checks["timing.volume_adequacy"]
+        if volume.role != "off":
+            ratio = volume.reference["full_credit_ratio"]
             self.issues.append(
                 ValidationIssue(
-                    severity="warning",
-                    field_path="baseline_activity.intensity",
-                    message=(
-                        f"Baseline intensity is 'low' but storyline has "
-                        f"{signal_count} events — noise-to-signal ratio "
-                        f"target ({target_ratio}:1) may be unreachable"
-                    ),
-                    suggestion="Consider increasing intensity to 'medium' or 'high'",
-                )
-            )
-        elif intensity == "medium" and signal_count > 200:
-            self.issues.append(
-                ValidationIssue(
-                    severity="warning",
-                    field_path="baseline_activity.intensity",
-                    message=(
-                        f"Baseline intensity is 'medium' but storyline has "
-                        f"{signal_count} events — noise-to-signal ratio "
-                        f"target ({target_ratio}:1) may be unreachable"
-                    ),
-                    suggestion="Consider increasing intensity to 'high'",
+                    "info",
+                    "evaluation.checks.timing.volume_adequacy",
+                    f"Volume adequacy is {volume.role}, with a minimum score of {volume.minimum:g} "
+                    f"and full credit at {ratio:g} background records per campaign record. "
+                    "Feasibility depends on generated record counts in campaign source instances and formats, excluding red herrings.",
                 )
             )
 

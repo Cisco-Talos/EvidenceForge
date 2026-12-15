@@ -1402,7 +1402,22 @@ class RdpSessionActionBundle:
             self._executor.rdp_session_manager
         )
         open_time = ensure_utc(self._request.time)
+        requested_duration = duration
+        if source_system is not None and source_pid > 0:
+            source_end = self._executor.state_manager.process_network_activity_deadline(
+                source_system.hostname,
+                source_pid,
+            )
+            if source_end is not None:
+                # Settle the close before freezing target State and terminal intent.
+                # Leave room for the network owner's maximum close-gap sample.
+                latest_close = ensure_utc(source_end.canonical_end) - timedelta(
+                    milliseconds=RDP_EXPLICIT_END_CLOSE_GAP_MAX_MILLISECONDS,
+                )
+                duration = min(duration, (latest_close - open_time).total_seconds())
         transport_close = open_time + timedelta(seconds=duration)
+        if duration != requested_duration and self._request.session_end_plan is None:
+            effective_end_plan = self._effective_rdp_end_plan(transport_close)
         prepared = self._prepare_exact_initial_session(
             user=user,
             source_ip=source_ip,

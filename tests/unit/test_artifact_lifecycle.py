@@ -161,7 +161,14 @@ def test_anonymous_pack_draft_and_published_pack(project: Path, kind: str) -> No
         kind, "example", "1.0.0", publisher="testing", publisher_display_name="Tests"
     )
     draft = create_draft(source / "pack.yaml", project_root=project)
-    draft.write_bytes(update_top_level(draft.read_bytes(), {}, remove={"publisher"}))
+    evaluation = {
+        "checks": {
+            "timing.volume_adequacy": {"role": "off", "reference": {"full_credit_ratio": 10}}
+        }
+    }
+    draft.write_bytes(
+        update_top_level(draft.read_bytes(), {"evaluation": evaluation}, remove={"publisher"})
+    )
     reference, pack_type = parse_pack_cli_reference(str(draft))
     assert reference.source == "draft" and reference.publisher is None and reference.version is None
     pack = repository.resolve(reference, expected_type=pack_type)
@@ -170,8 +177,10 @@ def test_anonymous_pack_draft_and_published_pack(project: Path, kind: str) -> No
     loaded_reference, loaded_type = parse_pack_cli_reference(str(release))
     loaded = repository.resolve(loaded_reference, expected_type=loaded_type)
     assert loaded.manifest.status == "published"
+    assert loaded.manifest.evaluation.model_dump() == evaluation
     archive = export_release(release, project / f"{kind}.efpack")
     imported = import_release(archive, project_root=project / "elsewhere")
+    assert yaml.safe_load(imported.read_text())["evaluation"] == evaluation
     assert verify_release(imported.parent.parent).digest == inspect_artifact(release)["digest"]
 
 

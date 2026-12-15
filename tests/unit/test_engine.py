@@ -675,15 +675,39 @@ class TestGenerationEngine:
         }
         resolver_rng = random.Random(42)
         assert (
-            restored._render_systemd_resolved_message(entry, "TEST-01", ["10.0.0.53"], resolver_rng)
+            restored._render_systemd_resolved_message(
+                entry, "TEST-01", ["10.0.0.53"], resolver_rng, timestamp=moment
+            )
+            is None
+        )
+        assert (
+            restored._render_systemd_resolved_message(
+                entry,
+                "TEST-01",
+                ["10.0.0.53"],
+                resolver_rng,
+                timestamp=moment + timedelta(minutes=6),
+            )
             == "Recovered 10.0.0.2"
         )
         assert (
-            restored._render_systemd_resolved_message(entry, "TEST-01", ["10.0.0.53"], resolver_rng)
+            restored._render_systemd_resolved_message(
+                entry,
+                "TEST-01",
+                ["10.0.0.53"],
+                resolver_rng,
+                timestamp=moment + timedelta(minutes=7),
+            )
             == "Degraded 10.0.0.53"
         )
         assert (
-            restored._render_systemd_resolved_message(entry, "TEST-01", ["10.0.0.53"], resolver_rng)
+            restored._render_systemd_resolved_message(
+                entry,
+                "TEST-01",
+                ["10.0.0.53"],
+                resolver_rng,
+                timestamp=moment + timedelta(minutes=13),
+            )
             == "Recovered 10.0.0.53"
         )
         assert engine._linux_resolved_feature_states == {"TEST-01": ("degraded", "10.0.0.2")}

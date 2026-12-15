@@ -1,0 +1,111 @@
+scenario_version: "2.0"
+name: server-workflows
+description: Routine checks on explicitly modeled server services.
+generation_seed: 42
+time_window: {start: "2026-11-23T09:00:00Z", duration: 90m, warmup: 1h}
+environment:
+  description: Small mixed fleet with a backup runner and separate archive server
+  domain: example.test
+  service_accounts: [svc_backup]
+  users:
+    - {username: admin, full_name: Alex Morgan, email: admin@example.test, persona: sysadmin, primary_system: ADMIN-WS, groups: [Domain Admins]}
+    - {username: probe, full_name: Probe Mailbox, email: probe@example.test}
+  systems:
+    - {hostname: ADMIN-WS, ip: 10.21.0.10, os: Windows 11, type: workstation, assigned_user: admin}
+    - {hostname: WEB-01, ip: 10.21.0.11, os: Ubuntu 24.04, type: server, roles: [web_server], services: [nginx, http, ssh, systemd]}
+    - {hostname: MAIL-01, ip: 10.21.0.12, os: Ubuntu 24.04, type: server, roles: [mail_server], services: [postfix, smtp, imaps, ssh]}
+    - {hostname: DB-01, ip: 10.21.0.13, os: Ubuntu 24.04, type: server, roles: [database], services: [postgresql]}
+    - {hostname: DB-02, ip: 10.21.0.14, os: Ubuntu 24.04, type: server, roles: [database], services: [postgresql]}
+    - {hostname: DC-01, ip: 10.21.0.15, os: Windows Server 2022, type: domain_controller, services: [ldap, kerberos, rpc]}
+    - {hostname: DC-02, ip: 10.21.0.16, os: Windows Server 2022, type: domain_controller, services: [ldap, kerberos, rpc]}
+    - {hostname: BACKUP-01, ip: 10.21.0.17, os: Windows Server 2022, type: server, roles: [backup_server]}
+    - {hostname: FS-01, ip: 10.21.0.18, os: Windows Server 2022, type: server, roles: [file_server], services: [smb]}
+    - {hostname: ARCHIVE-01, ip: 10.21.0.19, os: Windows Server 2022, type: server, roles: [file_server], services: [smb]}
+  deployment_overrides:
+    - system: ADMIN-WS
+      applications: &admin_apps [firefox, outlook, psql, repadmin_rsat, mstsc]
+      user_applications:
+        - {user: admin, applications: *admin_apps}
+  email:
+    accepted_domains: [example.test]
+    mail_servers:
+      - {name: office, hostname: mail.example.test, system: MAIL-01, platform: generic_smtp}
+    default_mailbox_servers: [office]
+  network:
+    segments:
+      - name: office
+        cidr: 10.21.0.0/24
+        exposure: internal
+        systems: [ADMIN-WS, WEB-01, MAIL-01, DB-01, DB-02, DC-01, DC-02, BACKUP-01, FS-01, ARCHIVE-01]
+    sensors:
+      - {name: office-zeek, type: network, monitoring_segments: [office], direction: bidirectional, placement: span, log_formats: [zeek]}
+  storage:
+    population: small
+    activity: low
+    servers:
+      - system: FS-01
+        presets: []
+        audit: high
+        default_volume: data
+        volumes: [{id: data, mount: 'D:/', filesystem: ntfs}]
+        shares:
+          - id: reports
+            name: Reports
+            volume: data
+            root: Reports
+            access: {read: [svc_backup], modify: [svc_backup]}
+            seed_files:
+              - {ref: report, path: monthly_report.csv, size_bytes: 32768}
+      - system: ARCHIVE-01
+        presets: []
+        audit: high
+        default_volume: data
+        volumes: [{id: data, mount: 'E:/', filesystem: ntfs}]
+        shares:
+          - {id: backup, name: Backup, volume: data, root: Backup, access: {read: [svc_backup], modify: [svc_backup]}}
+baseline_activity:
+  description: Low background load around the server operations
+  intensity: low
+  variation: low
+  suspicious_noise: low
+  workflows:
+    profile: none
+    assignments:
+      web:
+        template: builtin:check_linux_web_service
+        authors: {users: [admin]}
+        resource: {system: WEB-01, service: nginx, path: /health}
+        required: {start_at: "2026-11-23T09:15:00Z", start_by: "2026-11-23T09:20:00Z", milestones: {health: null}}
+      backup:
+        template: builtin:verify_file_server_backup
+        resource:
+          system: BACKUP-01
+          service_account: svc_backup
+          backup_source: {share: FS-01.reports, file_ref: report}
+          archive_share: ARCHIVE-01.backup
+        required: {start_at: "2026-11-23T09:20:00Z", start_by: "2026-11-23T09:25:00Z", milestones: {verify: null}}
+      database:
+        template: builtin:check_database_replication
+        authors: {users: [admin]}
+        resource: {system: DB-01, peer_system: DB-02, service: postgresql}
+        required: {start_at: "2026-11-23T09:25:00Z", start_by: "2026-11-23T09:30:00Z", milestones: {replica: null}}
+      mail:
+        template: builtin:check_mail_queue_and_delivery
+        authors: {users: [admin]}
+        resource: {system: MAIL-01, probe_recipient: probe@example.test}
+        required: {start_at: "2026-11-23T09:35:00Z", start_by: "2026-11-23T09:40:00Z", milestones: {delivery: null}}
+      directory:
+        template: builtin:check_ad_replication
+        authors: {users: [admin]}
+        resource: {system: DC-01, peer_system: DC-02, rpc_port: 53221}
+        required: {start_at: "2026-11-23T09:45:00Z", start_by: "2026-11-23T09:50:00Z", milestones: {peer: null}}
+storyline:
+  - id: admin-start
+    actor: admin
+    system: ADMIN-WS
+    time: "+5m"
+    activity: Start the admin shift
+    events: [{type: logon, logon_type: 2}]
+output:
+  logs: [{format: ecar}, {format: windows_event_security}, {format: syslog}, {format: zeek}]
+  destination: ./output

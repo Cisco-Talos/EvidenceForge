@@ -311,16 +311,17 @@ programs:
     roles: [database]
     weight: 1
     params:
-      device:
+      component_path:
         - sda
         - sdb
-        - dm-0
+      map_alias:
+        - mpatha
       active_paths:
         - "1"
         - "2"
     messages:
-      - "{device}: add missing path"
-      - "{device}: remaining active paths: {active_paths}"
+      - "{component_path}: add missing path"
+      - "{map_alias}: remaining active paths: {active_paths}"
 
   - app: accounts-daemon
     system_types: [workstation]
@@ -485,7 +486,6 @@ programs:
         - UDP+EDNS0
       degraded_feature_set:
         - UDP
-        - TCP
       scope:
         - global
         - eth0
@@ -520,6 +520,8 @@ programs:
 
   - app: irqbalance
     weight: 1
+    max_per_host_window: 8
+    window_occurrence_probability: 0.5
     parameter_profiles:
       - {irq: "16", device: ahci, cpu: "0"}
       - {irq: "24", device: ens160, cpu: "1"}

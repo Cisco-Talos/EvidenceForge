@@ -23,7 +23,7 @@
 """Lightweight statistical anomaly detection for background events.
 
 Flags events that are anomalous-but-benign (realistic noise for hunters).
-Used by Dimension 3 (Background Noise Realism) to score Organic Anomaly Rate.
+The plausibility pillar compares eligible background observations with its measured reference.
 """
 
 from collections import Counter
@@ -31,7 +31,11 @@ from collections.abc import Iterable, Iterator, Set
 from datetime import UTC
 from zoneinfo import ZoneInfo
 
-from evidenceforge.evaluation._shared import _extract_username
+from evidenceforge.evaluation._shared import (
+    ScenarioPrincipals,
+    _extract_username,
+    human_activity_source,
+)
 from evidenceforge.evaluation.parsers import ParsedRecord, RecordCorpus
 from evidenceforge.evaluation.storage import (
     bounded_counter,
@@ -42,6 +46,7 @@ from evidenceforge.evaluation.storage import (
 )
 from evidenceforge.models.scenario import Persona, Scenario
 from evidenceforge.utils.rng import _stable_seed
+from evidenceforge.utils.time import get_system_timezone
 
 # Failed operation indicators
 _FAILED_EVENT_IDS = {4625}  # Failed logon (flagged only in burst context)
@@ -137,6 +142,7 @@ def detect_anomalies(
     """
     # Build context
     persona_hours = _build_persona_hours(scenario)
+    principals = ScenarioPrincipals.from_scenario(scenario)
     service_ports = _build_service_ports(scenario)
     process_freq = bounded_counter()
     failed_counts = bounded_counter()
@@ -159,7 +165,9 @@ def detect_anomalies(
         for record in rows:
             if record.parse_errors or record_identity(record) in excluded_record_ids:
                 continue
-            if _is_process_start(record, fmt):
+            if _is_process_start(record, fmt) and _anomaly_eligible(
+                record, fmt, persona_hours, principals
+            ):
                 host = str(
                     record.source_host
                     or record.fields.get("hostname")
@@ -175,7 +183,7 @@ def detect_anomalies(
             for record in rows:
                 if record.parse_errors or record_identity(record) in excluded_record_ids:
                     continue
-                if not _anomaly_eligible(record, fmt):
+                if not _anomaly_eligible(record, fmt, persona_hours, principals):
                     continue
                 host = str(
                     record.source_host
@@ -214,13 +222,14 @@ def detect_anomalies(
     canonical_hosts = {
         host.hostname.casefold(): host.hostname for host in scenario.environment.systems
     }
+    clients = {host.ip: host.hostname for host in scenario.environment.systems}
 
     for format_name, record in sample:
-        from evidenceforge.utils.time import get_system_timezone
-
         hostname = record.source_host or str(
             record.fields.get("hostname") or record.fields.get("Computer") or ""
         )
+        if format_name == "proxy_access":
+            hostname = clients.get(record.fields.get("client_ip"), "")
         short_host = hostname.split(".")[0]
         local_zone = (
             ZoneInfo(
@@ -232,13 +241,26 @@ def detect_anomalies(
             else scenario_tz
         )
         is_anomalous = (
-            _is_off_hours(record, persona_hours, local_zone)
+            (format_name != "proxy_access" or human_activity_source(record) is not None)
+            and _is_off_hours(record, persona_hours, local_zone, principals)
             or _is_failed_operation(record, format_name, failed_logon_bursts)
             or _is_rare_process(record, format_name, process_freq)
             or _is_unexpected_port(record, format_name, service_ports)
         )
         if is_anomalous:
             anomalous += 1
+        if diagnostics is not None:
+            key = f"sample:{format_name}"
+            diagnostics[key] = diagnostics.get(key, 0) + 1
+            key = f"anomalous:{format_name}"
+            diagnostics[key] = diagnostics.get(key, 0) + int(is_anomalous)
+            if format_name == "proxy_access":
+                key = f"proxy:{_proxy_outcome(record)}"
+                diagnostics[key] = diagnostics.get(key, 0) + 1
+                if not record.fields.get("proxy_action"):
+                    diagnostics["unclassified_proxy_decision"] = (
+                        diagnostics.get("unclassified_proxy_decision", 0) + 1
+                    )
 
     return anomalous, total
 
@@ -256,17 +278,73 @@ def _is_process_start(record: ParsedRecord, fmt: str) -> bool:
     )
 
 
-def _anomaly_eligible(record: ParsedRecord, fmt: str) -> bool:
+def _proxy_outcome(record: ParsedRecord) -> str | None:
+    """Use the native decision when available. A 407 challenge is an auth exchange."""
+    fields = record.fields
+    status = fields.get("status_code")
+    if not isinstance(status, int) or not 100 <= status < 600:
+        return None
+    action = fields.get("proxy_action")
+    if status == 407 or action == "auth-required":
+        return "challenge"
+    if action == "deny":
+        return "policy_denial"
+    if action == "gateway-error":
+        return "gateway_failure"
+    if status >= 400:
+        if fields.get("method") == "CONNECT":
+            return "tunnel_failure"
+        return "origin_failure" if action in {"forward", "ssl-inspect"} else "unattributed_failure"
+    if action == "tunnel-setup":
+        return None
+    return "tunnel" if fields.get("method") == "CONNECT" else "served"
+
+
+def _anomaly_eligible(
+    record: ParsedRecord, fmt: str, personas: dict[str, Persona], principals: ScenarioPrincipals
+) -> bool:
     """Require observable facts consumed by at least one anomaly detector."""
     if _is_process_start(record, fmt):
-        return True
+        return bool(
+            _extract_process_key(record, fmt)
+            or record.timestamp
+            and _extract_username(record, principals) in personas
+        )
     if fmt == "windows_event_security":
-        return record.fields.get("EventID") in {4624, 4625}
+        if record.fields.get("EventID") == 4625:
+            return bool(
+                record.timestamp and record.fields.get("TargetUserName") not in ("", "-", None)
+            )
+        return (
+            record.fields.get("EventID") == 4624
+            and record.timestamp is not None
+            and _extract_username(record, principals) in personas
+        )
     if fmt == "ecar":
         return (
-            record.fields.get("object") == "USER_SESSION" and record.fields.get("action") == "LOGIN"
+            record.fields.get("object") == "USER_SESSION"
+            and record.fields.get("action") == "LOGIN"
+            and record.timestamp is not None
+            and _extract_username(record, principals) in personas
         )
-    return fmt in _ANOMALY_FORMATS_WITHOUT_EVENT_FILTER
+    if fmt == "proxy_access":
+        return _proxy_outcome(record) is not None
+    if fmt == "web_access":
+        status = record.fields.get("status_code")
+        return isinstance(status, int) and 100 <= status < 600
+    if fmt == "zeek_conn":
+        return isinstance(record.fields.get("id.resp_p"), int)
+    if fmt in {"bash_history", "zsh_history"}:
+        return bool(_extract_process_key(record, fmt))
+    if fmt == "syslog":
+        message = str(record.fields.get("message") or "").lower()
+        return bool(message) and (
+            record.fields.get("app_name") in {"sshd", "login", "sudo", "su"}
+            or any(pattern in message for pattern in _FAILED_SYSLOG_PATTERNS)
+            or record.timestamp is not None
+            and _extract_username(record, principals) in personas
+        )
+    return False
 
 
 def _stable_record_sample(
@@ -361,7 +439,10 @@ def _extract_process_key(record: ParsedRecord, fmt: str) -> str | None:
 
 
 def _is_off_hours(
-    record: ParsedRecord, persona_hours: dict[str, Persona], scenario_tz=None
+    record: ParsedRecord,
+    persona_hours: dict[str, Persona],
+    scenario_tz=None,
+    principals: ScenarioPrincipals | None = None,
 ) -> bool:
     """Check if event is in deep off-hours for the user.
 
@@ -373,7 +454,7 @@ def _is_off_hours(
     """
     if not record.timestamp:
         return False
-    user = _extract_username(record)
+    user = _extract_username(record, principals)
     if not user or user not in persona_hours:
         return False
     persona = persona_hours[user]
@@ -413,6 +494,14 @@ def _is_failed_operation(
     if fmt == "web_access":
         code = f.get("status_code")
         return isinstance(code, int) and code in _FAILED_HTTP_CODES
+    if fmt == "proxy_access":
+        return _proxy_outcome(record) in {
+            "policy_denial",
+            "gateway_failure",
+            "tunnel_failure",
+            "origin_failure",
+            "unattributed_failure",
+        }
     if fmt == "syslog":
         msg = f.get("message", "").lower()
         return any(pattern in msg for pattern in _FAILED_SYSLOG_PATTERNS)

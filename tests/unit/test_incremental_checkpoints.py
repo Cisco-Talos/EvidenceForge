@@ -1568,7 +1568,8 @@ def test_cryptographic_material_rejects_prepared_overlay() -> None:
     assert preparation.cancel()
 
 
-def test_http_channel_head_round_trips_open_transport_and_reuses_it() -> None:
+@pytest.mark.parametrize("ordered_response", [False, True])
+def test_http_channel_head_round_trips_open_transport_and_reuses_it(ordered_response: bool) -> None:
     """HTTP hydration should rebuild packed sidecar indexes against shared authority."""
 
     started = datetime(2026, 1, 1, tzinfo=UTC)
@@ -1587,7 +1588,8 @@ def test_http_channel_head_round_trips_open_transport_and_reuses_it() -> None:
         user_agent="Mozilla/5.0",
         transport_security="tls",
     )
-    transport = manager.open_transport(
+    initial_frontier = started + timedelta(seconds=20) if ordered_response else None
+    prepared = manager.prepare_open_transport(
         affinity,
         transport_id="checkpoint-http-transport",
         zeek_uid="CHECKPOINT-UID",
@@ -1598,8 +1600,12 @@ def test_http_channel_head_round_trips_open_transport_and_reuses_it() -> None:
         initial_request_time=started + timedelta(seconds=1),
         orig_budget=1_000,
         resp_budget=10_000,
+        initial_response_available_at=initial_frontier,
     )
-    assert transport is not None
+    assert prepared is not None
+    with manager.prepared_admission(prepared) as admission:
+        transport = admission.commit_no_fail().result
+    del admission
     application_seal = ApplicationChannelRegistryParticipant(registry).prepare_checkpoint(0)
     http_seal = HttpApplicationChannelParticipant(manager).prepare_checkpoint(0)
     assert not http_seal.segments
@@ -1617,14 +1623,19 @@ def test_http_channel_head_round_trips_open_transport_and_reuses_it() -> None:
     HttpApplicationChannelParticipant(restored).restore_checkpoint(http_seal.head.payload, ())
 
     assert restored.get_transport(transport.channel_id) == transport
-    reused = restored.reserve_reuse(
+    reuse = restored.prepare_reuse(
         affinity,
         requested_at=started + timedelta(seconds=10),
         request_body_bytes=20,
         response_body_bytes=200,
+        response_span=timedelta(milliseconds=50) if ordered_response else None,
     )
-    assert reused is not None
+    assert reuse is not None
+    with restored.prepared_admission(reuse) as admission:
+        reused = admission.commit_no_fail().result
     assert reused.channel_id == transport.channel_id
+    if initial_frontier is not None:
+        assert reused.canonical_request_time < initial_frontier < reused.canonical_response_time
     shard = next(iter(restored._shards.values()))
     assert_complete_owner_inventory(
         shard,
@@ -4193,6 +4204,7 @@ def test_controller_commits_only_due_transactional_participants(tmp_path: Path) 
 
 def test_resume_compatibility_allows_build_and_runtime_differences() -> None:
     current = {
+        "behavior_surface_sha256": "d" * 64,
         "checkpoint_schema": "2.0",
         "evidenceforge_build_sha256": "b" * 64,
         "evidenceforge_version": "2.0.0rc2",
@@ -4209,23 +4221,24 @@ def test_resume_compatibility_allows_build_and_runtime_differences() -> None:
         stored_components=stored,
         current_components=current,
     )
-    hard_changed = dict(stored)
-    hard_changed["python"] = "3.12.8"
+    changed_runtime = {**stored, "python": "3.12.8"}
     runtime_drift = classify_resume_compatibility(
         stored_fingerprint="1" * 64,
         current_fingerprint="2" * 64,
-        stored_components=hard_changed,
+        stored_components=changed_runtime,
         current_components=current,
     )
 
     assert compatible.level == "load-compatible"
     assert compatible.output_equivalence == "not-guaranteed"
     assert not compatible.hard_mismatches
+    assert not compatible.confirmation_required
     assert runtime_drift.level == "load-compatible"
     assert runtime_drift.runtime_differences == {
         "python": {"stored": "3.12.8", "current": "3.12.9"}
     }
     assert not runtime_drift.hard_mismatches
+    assert runtime_drift.confirmation_required
 
 
 @pytest.mark.parametrize(
@@ -4240,6 +4253,7 @@ def test_resume_compatibility_allows_build_and_runtime_differences() -> None:
 )
 def test_resume_compatibility_rejects_every_hard_component(hard_field: str) -> None:
     current: dict[str, object] = {
+        "behavior_surface_sha256": "d" * 64,
         "checkpoint_schema": "2.0",
         "dependencies": {"pydantic": "2.13.5"},
         "evidenceforge_build_sha256": "b" * 64,
@@ -4285,6 +4299,7 @@ def test_resume_compatibility_rejects_every_hard_component(hard_field: str) -> N
 )
 def test_resume_compatibility_attempts_every_runtime_component(runtime_field: str) -> None:
     current: dict[str, object] = {
+        "behavior_surface_sha256": "d" * 64,
         "checkpoint_schema": "2.0",
         "dependencies": {"pydantic": "2.13.5"},
         "evidenceforge_build_sha256": "b" * 64,
@@ -4313,6 +4328,7 @@ def test_resume_compatibility_attempts_every_runtime_component(runtime_field: st
 
     assert compatibility.level == "load-compatible"
     assert runtime_field in compatibility.runtime_differences
+    assert compatibility.confirmation_required
     assert not compatibility.hard_mismatches
 
 

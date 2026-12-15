@@ -76,6 +76,11 @@ class EvaluationJob(BaseModel):
     status: Literal["queued", "running", "completed", "paused", "failed", "cancelled"] = "queued"
     status_message: str = ""
 
+    @property
+    def is_comparison(self) -> bool:
+        """Whether the queued command uses a separate evaluation policy."""
+        return "--policy-from" in self.command
+
 
 class AppSettings(BaseModel):
     """Persistent desktop preferences with safe defaults for existing state."""

@@ -28,6 +28,8 @@ missing, respecting a user's refusal. See the artifact lifecycle reference for t
 - New scenarios use `schema_version: "3.0"`, `status: draft`, and a CLI-created `draft_id`.
   Read `/eforge:references:artifact-lifecycle` for publication, notes and linked upgrades.
   Drafts omit `scenario_version`; published releases use it for their exact X.Y.Z content label.
+  The engine selects eligible background workflows and their mail content automatically.
+  Add workflow settings when the author requests different background behavior.
 - Scenario 2.0 remains supported with `scenario_version: "2.0"`.
 - Existing Scenario 1.0 documents use `version: "1.0"`. Preserve that version unless the user asks
   to migrate; never place both version keys in one document.
@@ -125,3 +127,5 @@ not a reliable substitute for inspection.
 
 Validate after every material edit. Fix errors and actionable warnings at their owning authored
 field; do not weaken containment, safety, resource, or authorization checks.
+
+For authored `evaluation.checks`, use `eforge schema evaluation --json`. The evaluator owns record rules, matching and sample eligibility.

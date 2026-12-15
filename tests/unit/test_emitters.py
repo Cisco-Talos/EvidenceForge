@@ -81,6 +81,21 @@ def _compatibility_timing_delta(
     )
 
 
+def test_windows_smb_audit_handle_rounds_legacy_id_to_tag_free_alignment() -> None:
+    from evidenceforge.events.evidence_source_rules import windows_smb_handle_id
+
+    smb = {"handle_id": "smb-handle-test"}
+    sample = [
+        (
+            int(windows_smb_handle_id(smb, seed, legacy_unaligned=True), 16),
+            int(windows_smb_handle_id(smb, seed), 16),
+        )
+        for seed in range(16)
+    ]
+    assert any(legacy & 0b11 for legacy, _ in sample)
+    assert all(native == ((legacy & ~0b11) or 4) for legacy, native in sample)
+
+
 class TestWindowsEventEmitter:
     """Tests for Windows Event Log emitter."""
 

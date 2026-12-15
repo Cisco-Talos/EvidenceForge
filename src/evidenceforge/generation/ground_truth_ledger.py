@@ -27,6 +27,7 @@ from pydantic import JsonValue
 from evidenceforge._sqlite_files import connect_sqlite
 from evidenceforge._windows_cleanup import remove_owned_tree
 from evidenceforge.events.ground_truth_occurrence import (
+    BASELINE_EVIDENCE_ID,
     GROUND_TRUTH_EVENTS_FILENAME,
     GroundTruthCoverageGap,
     GroundTruthEventStream,
@@ -180,6 +181,9 @@ _CONTEXT_FIELDS: dict[str, tuple[str, ...]] = {
         "cache_result",
         "proxy_fqdn",
         "tunnel_status_code",
+        "tunnel_id",
+        "username",
+        "response_body_bytes",
     ),
     "ssl": ("server_name", "version", "established"),
 }
@@ -220,6 +224,35 @@ def _facts(event: CanonicalOccurrence) -> dict[str, JsonValue]:
                 for field in names
                 if hasattr(context, field)
             }
+    if event.email is not None and event.email.local_attachment_version:
+        email_facts = result["email"]
+        assert isinstance(email_facts, dict)
+        email_facts["local_attachment_version"] = event.email.local_attachment_version
+    if event.file is not None and event.file.track_source_evidence:
+        file_facts = result["file"]
+        assert isinstance(file_facts, dict)
+        if event.file.artifact_identity is not None:
+            file_facts["artifact_version"] = event.file.artifact_identity.artifact_version_id
+        if event.identity_plan is not None:
+            file_facts["object_id"] = event.identity_plan.object_id
+    proxy = event.protocol.proxy
+    if proxy is not None:
+        transaction = proxy.transaction
+        receipt = result["proxy"]
+        receipt["access_version"] = 2
+        if proxy.method == "CONNECT":
+            phase = "connect"
+        elif not proxy.tunnel_id:
+            phase = "forward"
+        elif transaction and transaction.reused_transport:
+            phase = "reused_request"
+        else:
+            phase = "setup_and_request"
+        receipt["access_phase"] = phase
+        if transaction is not None:
+            receipt["request_at"] = transaction.request_at.isoformat()
+            if transaction.tunnel_request_at:
+                receipt["setup_at"] = transaction.tunnel_request_at.isoformat()
     derivation = event.process.command_derivation if event.process is not None else None
     if derivation is not None and isinstance(result.get("process"), dict):
         result["process"]["command_derivation"] = _json_value(derivation.to_facts())
@@ -600,11 +633,14 @@ class GroundTruthLedger:
         scenario: Scenario,
         deployment: CompiledCollectionDeployment,
         policy: ObservationPolicy,
+        output_target: str = "default",
     ) -> None:
         """Bind immutable run inputs once; checkpoint metadata owns the durable snapshot."""
         from evidenceforge.generation.ground_truth_expectations import GroundTruthExpectationPlanner
 
-        self._expectation_planner = GroundTruthExpectationPlanner(scenario, deployment, policy)
+        self._expectation_planner = GroundTruthExpectationPlanner(
+            scenario, deployment, policy, output_target
+        )
         self._db.execute(
             "INSERT OR REPLACE INTO metadata VALUES (?,?)",
             (
@@ -835,11 +871,17 @@ class GroundTruthLedger:
                 intent_id = owner[0] if owner else None
             if intent_id is None and not independent_mail:
                 previous = self._db.execute(
-                    "SELECT intent FROM occurrences WHERE action=? LIMIT 1", (key.action_id,)
+                    "SELECT intent FROM occurrences WHERE action=? AND intent!=? LIMIT 1",
+                    (key.action_id, BASELINE_EVIDENCE_ID),
                 ).fetchone()
                 intent_id = previous[0] if previous else None
             if intent_id is None and not independent_mail:
                 for entity in entities:
+                    # A new transport can use a browser previously launched by an authored
+                    # action. Its PID establishes process ownership, not request causation.
+                    # Action, lifecycle, and transport identities still bind its true siblings.
+                    if event.network is not None and entity.startswith("process:"):
+                        continue
                     owner = self._db.execute(
                         "SELECT intent FROM ownership WHERE entity=?", (entity,)
                     ).fetchone()
@@ -856,6 +898,35 @@ class GroundTruthLedger:
                         "INSERT INTO background_counts VALUES (?,1) ON CONFLICT(kind) "
                         "DO UPDATE SET count=count+1",
                         (str(event.event_type),),
+                    )
+                tracked_file = event.file is not None and event.file.track_source_evidence
+                tracked_mail = bool(
+                    event.smtp is not None
+                    and event.email is not None
+                    and event.email.local_attachment_version
+                )
+                if tracked_file or tracked_mail:
+                    facts = _facts(event)
+                    row = GroundTruthOccurrence(
+                        occurrence_id=event.occurrence_id,
+                        action_id=key.action_id,
+                        intent_id=BASELINE_EVIDENCE_ID,
+                        storyline_id="",
+                        section="baseline",
+                        kind=str(event.event_type),
+                        time=event.timestamp,
+                        facts=facts,
+                        outcome=_outcome(facts),
+                    )
+                    self._db.execute(
+                        "INSERT OR IGNORE INTO occurrences VALUES (?,?,?,?,?)",
+                        (
+                            row.occurrence_id,
+                            row.intent_id,
+                            row.action_id,
+                            row.time.isoformat(),
+                            row.model_dump_json(),
+                        ),
                     )
                 return
             intent = self._intents.get(intent_id)

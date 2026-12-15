@@ -9,7 +9,6 @@ import hashlib
 import math
 import random
 import secrets
-import string
 from collections.abc import Collection, Mapping
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, timedelta
@@ -67,19 +66,31 @@ if TYPE_CHECKING:
     from evidenceforge.models.scenario import NetworkSensor
 
 
+_ZEEK_UID_DIGITS = "0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ"
+
+
+def _zeek_uid_block(value: int) -> str:
+    """Encode one unpadded Zeek UID block, least significant digit first."""
+    digits: list[str] = []
+    while True:
+        value, digit = divmod(value, 62)
+        digits.append(_ZEEK_UID_DIGITS[digit])
+        if not value:
+            return "".join(digits)
+
+
 def derive_sensor_identifier(canonical_id: str, sensor_identity: str) -> str:
-    """Return a stable source-local Zeek-style identifier."""
+    """Project a canonical identity as a default-width Zeek sensor UID."""
 
     if not canonical_id:
         return canonical_id
-    base62 = string.ascii_uppercase + string.ascii_lowercase + string.digits
-    prefix = canonical_id[0]
-    target_len = max(0, len(canonical_id) - 1)
     candidate = canonical_id
     for counter in range(16):
         suffix = "" if counter == 0 else f":{counter}"
         digest = hashlib.sha256(f"{canonical_id}:{sensor_identity}{suffix}".encode()).digest()
-        candidate = prefix + "".join(base62[byte % 62] for byte in digest[:target_len])
+        first_block = int.from_bytes(digest[:4], "big")
+        second_block = int.from_bytes(digest[4:12], "big")
+        candidate = canonical_id[0] + _zeek_uid_block(first_block) + _zeek_uid_block(second_block)
         if not _has_synthetic_marker(candidate):
             return candidate
     return candidate
@@ -3606,6 +3617,11 @@ class NetworkObservationPlanner:
         previous_file_time: datetime | None = None
         for ordinal, transfer in enumerate(transfers):
             anchor = observed_start
+            canonical_response = (
+                http.canonical_response_time
+                if http is not None and transfer.fuid in http.resp_fuids[:1]
+                else None
+            )
             if http_time is not None and transfer.fuid in (*http.orig_fuids, *http.resp_fuids):
                 anchor = http_time
             elif ssl_time is not None and transfer.source.upper() == "SSL":
@@ -3652,16 +3668,26 @@ class NetworkObservationPlanner:
                 minimum_us = 0
             else:
                 minimum_us = file_window.min_ms * 1_000
-            file_time = cls._sample_file_stage_within(
-                anchor,
-                file_upper,
-                minimum_us=minimum_us,
-                maximum_us=file_window.max_ms * 1_000,
-                relationship_key="source.zeek_file_analyzer",
-                scope=scope,
-                sample_key=f"file:{ordinal}:{transfer.fuid}",
-                runtime=runtime,
-            )
+            if canonical_response is not None:
+                file_time = cls._project_phase_time(
+                    canonical_response,
+                    canonical_start=canonical_start,
+                    observed_start=observed_start,
+                    clock=clock,
+                    runtime=runtime,
+                )
+                anchor = max(anchor, file_time)
+            else:
+                file_time = cls._sample_file_stage_within(
+                    anchor,
+                    file_upper,
+                    minimum_us=minimum_us,
+                    maximum_us=file_window.max_ms * 1_000,
+                    relationship_key="source.zeek_file_analyzer",
+                    scope=scope,
+                    sample_key=f"file:{ordinal}:{transfer.fuid}",
+                    runtime=runtime,
+                )
             file_time, duration = cls._file_analysis_span(
                 file_time,
                 not_before=anchor,
@@ -3990,7 +4016,7 @@ class NetworkObservationPlanner:
         else:
             lose_orig = has_orig
             lose_resp = has_resp
-        minimum_orig, minimum_resp = tcp_history_packet_minima(history)
+        minimum_orig, minimum_resp = tcp_history_packet_minima(history, ordered_retransmits=True)
         if lose_orig:
             orig, missed_orig = cls._lose_direction(
                 canonical.orig, timing, rng, minimum_packets=max(1, minimum_orig)

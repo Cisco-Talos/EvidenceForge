@@ -1,6 +1,8 @@
+import { logTypeLabel } from "./logTypeLabel";
 import { useEffect, useRef, useState, type ReactNode } from "react";
+import { CriteriaEditor, useCriteria } from "./CriteriaEditor";
 import { Modal } from "./Modal";
-import { FileText, GitBranch, Info, Layers3, LoaderCircle, Pencil, Sparkles, X, FolderOpen } from "lucide-react";
+import { SlidersHorizontal, FileText, GitBranch, Info, Layers3, LoaderCircle, Pencil, Sparkles, X, FolderOpen } from "lucide-react";
 import type { CatalogItem, StudioApi, StudioSnapshot } from "./api";
 import type { components } from "./generated/studio";
 import { artifactTitle, suggestedIdentifier, artifactNameError } from "./artifactNaming";
@@ -12,23 +14,11 @@ import { ErrorBanner } from "./Feedback";
 import { canReveal, revealLabel, revealPath } from "./RevealInFinder";
 import { CopyPathButton } from "./CopyPathButton";
 
-export type PropertiesSection = "general" | "versions" | "dependencies" | "technical";
+export type PropertiesSection = "general" | "evaluation" | "versions" | "dependencies" | "technical";
 type Properties = components["schemas"]["ArtifactProperties"];
 type BundleInfo = components["schemas"]["BundleProperties"];
 type Info = components["schemas"]["ArtifactInfo"];
-const tabs = [{ id: "general", label: "General", icon: FileText }, { id: "versions", label: "Versions & publication", icon: GitBranch }, { id: "dependencies", label: "Dependencies", icon: Layers3 }, { id: "technical", label: "Technical details", icon: Info }] as const;
-
-function logTypeLabel(format: string): string {
-  if (format === "windows") return "Windows (Security & Sysmon)";
-  if (format === "windows_event_security") return "Windows Security events";
-  if (format === "windows_event_sysmon" || format === "sysmon") return "Sysmon";
-  if (format === "ecar") return "EDR (eCAR)";
-  if (format === "macos_unified_log") return "macOS Unified Log";
-  if (format === "macos_endpoint_security") return "macOS Endpoint Security";
-  if (format === "zeek") return "Zeek";
-  if (format.startsWith("zeek_")) return `Zeek · ${format.slice(5).replace(/_/g, " ")}`;
-  return format.replace(/_/g, " ");
-}
+const tabs = [{ id: "general", label: "General", icon: FileText }, { id: "evaluation", label: "Evaluation criteria", icon: SlidersHorizontal }, { id: "versions", label: "Versions & publication", icon: GitBranch }, { id: "dependencies", label: "Dependencies", icon: Layers3 }, { id: "technical", label: "Technical details", icon: Info }] as const;
 
 function PropertiesShell({ title, section, onSection, onClose, children, footer, dirty = false, busy = false, bundle = false }: {
   title: string; section: PropertiesSection; onSection: (section: PropertiesSection) => void;
@@ -38,7 +28,7 @@ function PropertiesShell({ title, section, onSection, onClose, children, footer,
   function close() { if (busy) return; if (dirty) setDiscard(true); else onClose(); }
   return <Modal title={title} hideTitle size="xl" className="properties-dialog" busy={busy} onClose={close}>
     <header className="properties-heading"><div><span className="properties-kicker">Properties</span><h2 className="modal-title" title={title}>{title}</h2></div><button className="icon-button" aria-label="Close properties" disabled={busy} onClick={close}><X size={19} /></button></header>
-    <div className="settings-layout properties-layout"><nav className="settings-nav" aria-label="Properties sections">{tabs.filter((tab) => !bundle || tab.id !== "versions").map((tab) => <button key={tab.id} className={section === tab.id ? "active" : ""} aria-current={section === tab.id ? "page" : undefined} onClick={() => onSection(tab.id)}><tab.icon size={17} /><span>{bundle && tab.id === "dependencies" ? "Captured inputs" : tab.label}</span></button>)}</nav><div className="properties-content">{children}</div></div>
+    <div className="settings-layout properties-layout"><nav className="settings-nav" aria-label="Properties sections">{tabs.filter((tab) => !bundle || (tab.id !== "versions" && tab.id !== "evaluation")).map((tab) => <button key={tab.id} className={section === tab.id ? "active" : ""} aria-current={section === tab.id ? "page" : undefined} onClick={() => onSection(tab.id)}><tab.icon size={17} /><span>{bundle && tab.id === "dependencies" ? "Captured inputs" : tab.label}</span></button>)}</nav><div className="properties-content">{children}</div></div>
     <footer className="properties-footer">{discard ? <><span>Discard unsaved property changes?</span><button className="button-quiet" onClick={() => setDiscard(false)}>Keep editing</button><button className="button-danger" onClick={onClose}>Discard changes</button></> : <>{footer}<button className="button-quiet" disabled={busy} onClick={close}>Close</button></>}</footer>
   </Modal>;
 }
@@ -87,16 +77,21 @@ export function ArtifactPropertiesDialog({ item, initialSection = "general", sna
   const [publisher, setPublisher] = useState(item.publisher);
   const [review, setReview] = useState<Info | null>(null);
   const editable = properties?.lifecycle?.status === "draft";
-  const dirty = !!properties && (displayName !== (properties.display_name || "") || description !== properties.description || notes !== (properties.lifecycle?.release_notes || ""));
+  const criteria = useCriteria(api, item.id, properties?.digest, section === "evaluation");
+  const metadataDirty = !!properties && (displayName !== (properties.display_name || "") || description !== properties.description || notes !== (properties.lifecycle?.release_notes || ""));
+  const dirty = metadataDirty || criteria.dirty;
   useEffect(() => {
     let live = true;
     void api.request<Properties>(`/v1/items/${item.id}/properties`).then((value) => { if (live) { setProperties(value); setDisplayName(value.display_name || ""); setDescription(value.description); setNotes(value.lifecycle?.release_notes || ""); setError(""); } }).catch((failure) => { if (live) setError(String(failure)); });
     return () => { live = false; };
   }, [api, item.id, refresh]);
   async function save() {
-    if (!properties) return;
+    if (!properties || criteria.invalid || !editable || busy) return;
     setBusy(true); setError(""); setStatus("");
-    try { await api.request(`/v1/items/${item.id}/properties`, "PATCH", { display_name: displayName.trim() || null, description, release_notes: notes, expected_digest: properties.digest }); await onChanged(); const saved = await api.request<Properties>(`/v1/items/${item.id}/properties`); setProperties(saved); setDisplayName(saved.display_name || ""); setDescription(saved.description); setNotes(saved.lifecycle?.release_notes || ""); setStatus("Properties saved."); }
+    try { await api.request(`/v1/items/${item.id}/properties`, "PATCH", {
+      ...(metadataDirty && { display_name: displayName.trim() || null, description, release_notes: notes }),
+      ...criteria.patch, expected_digest: properties.digest,
+    }, 120000); await onChanged(); const saved = await api.request<Properties>(`/v1/items/${item.id}/properties`); setProperties(saved); setDisplayName(saved.display_name || ""); setDescription(saved.description); setNotes(saved.lifecycle?.release_notes || ""); setStatus("Properties saved."); }
     catch (failure) { setError(String(failure)); }
     finally { setBusy(false); }
   }
@@ -125,7 +120,7 @@ export function ArtifactPropertiesDialog({ item, initialSection = "general", sna
     finally { setBusy(false); }
   }
   const open = async (path: string) => { onClose(); await onOpen(path); };
-  return <PropertiesShell title={artifactTitle(item)} section={section} onSection={setSection} onClose={onClose} dirty={dirty} busy={busy} footer={<>{dirty && <span className="muted small">Unsaved changes</span>}{editable && <button className="button-primary" disabled={busy || !dirty} onClick={() => void save()}>Save properties</button>}</>}>
+  return <PropertiesShell title={artifactTitle(item)} section={section} onSection={setSection} onClose={onClose} dirty={dirty} busy={busy} footer={<>{dirty && <span className="muted small">{criteria.invalid ? "Check evaluation criteria" : "Unsaved changes"}</span>}{editable && <button className="button-primary" disabled={busy || !dirty || criteria.invalid} onClick={() => void save()}>Save properties</button>}</>}>
     {error && <ErrorBanner retryLabel="Refresh properties" busy={busy || dirty} onRetry={() => setRefresh((value) => value + 1)}>{error}</ErrorBanner>}{status && <p className="property-status" role="status">{status}</p>}
     {!properties ? <p className="muted">Reading properties…</p> : <>
       {section === "general" && <><h2>General</h2>{!editable && <div className="properties-readonly"><span>{properties.lifecycle?.status === "published" ? "Published release · read-only" : "Legacy source · read-only"}</span><ArtifactLifecycle item={item} api={api} onChanged={onChanged} onOpen={open} compact /></div>}
@@ -136,6 +131,7 @@ export function ArtifactPropertiesDialog({ item, initialSection = "general", sna
         <Property label="Project" help="Optional Studio grouping. Moving a scenario may change its configuration for future checks and runs."><select aria-label="Project" value={item.project_id || ""} onChange={(event) => onProjectChange(event.target.value || null)}><option value="">Ungrouped</option>{snapshot.projects.map((project) => <option value={project.id} key={project.id}>{project.name}</option>)}</select></Property>
         {identity && <div className="identity-editor"><h3>Create draft with changed identity</h3><label>Identifier<div className="identity-input"><input aria-label="New identifier" value={identifier} onChange={(event) => setIdentifier(event.target.value)} /><button type="button" className="icon-button" aria-label="Suggest identifier" title="Suggest identifier from the display name" onClick={() => setIdentifier(suggestedIdentifier(displayName || properties.name))}><Sparkles size={16} /></button></div></label><label>Publisher<input aria-label="New publisher" value={publisher} onChange={(event) => setPublisher(event.target.value)} placeholder="Use inherited or configured publisher" /></label><p className="muted small">Creates a separate draft linked to this exact snapshot. Existing references keep pointing to the original identity.</p>{!!review?.name_consumers?.length && <details><summary>Existing consumers · {review.name_consumers.length}</summary><ul>{review.name_consumers.map((entry, index) => <li key={index}>{entry.name} {entry.version}</li>)}</ul></details>}{!!review?.name_review_problems?.length && <ul>{review.name_review_problems.map((problem) => <li key={problem}>{problem}</li>)}</ul>}<div className="job-actions"><button className="button-quiet" onClick={() => setIdentity(false)}>Cancel</button><button className="button-primary" disabled={busy || !review || (identifier === properties.name && publisher === (properties.lifecycle?.publisher || ""))} onClick={() => void newIdentity()}>Create linked draft</button></div></div>}
       </>}
+      {section === "evaluation" && <CriteriaEditor state={criteria} item={item} api={api} snapshot={snapshot} busy={busy} editable={editable} onEdit={() => { setStatus(""); setError(""); }} />}
       {section === "versions" && <><h2>Versions & publication</h2><ArtifactLifecycle item={item} api={api} onChanged={async () => { await onChanged(); setRefresh((value) => value + 1); }} onOpen={open} compact disabled={dirty} />
         {editable ? <ReleaseNotesField itemId={item.id} revision={properties.digest} value={notes} onChange={setNotes} onReviewed={(reviewed) => { if (reviewed.digest !== properties.digest) throw new Error("Source changed. Refresh Properties before requesting notes."); }} disabled={busy} api={api} help="Changes in this draft or release. Published notes are immutable and included in release integrity." /> : <Property label="Release notes" help="Notes describe this exact release; description is its overall scope."><p className="artifact-notes-text">{notes || "No release notes."}</p></Property>}
         <button className="text-button" onClick={() => setHistory(!history)} aria-expanded={history}>{history ? "Hide full history" : "View full history"}</button>

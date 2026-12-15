@@ -89,7 +89,8 @@ class ZeekSmtpEmitter(SensorMultiplexEmitter):
             "mailfrom": "" if protected else smtp.mailfrom,
             "rcptto": [] if protected else smtp.rcptto,
             "last_reply": smtp.last_reply,
-            "path": [] if protected or not smtp.path else smtp.path,
+            "path": [] if protected else smtp.path or [],
+            "_include_connection_path": True,
             "tls": smtp.tls,
             "date": "" if protected else smtp.date,
             "from": "" if protected else smtp.from_header,
@@ -104,6 +105,12 @@ class ZeekSmtpEmitter(SensorMultiplexEmitter):
         self.emit_event(event_data)
 
     def _render_event(self, event_data: dict[str, Any]) -> str:
+        if event_data.pop("_include_connection_path", False):
+            path = [event_data["id.resp_h"], event_data["id.orig_h"]]
+            for relay in event_data["path"]:
+                if relay != path[-1]:
+                    path.append(relay)
+            event_data["path"] = path
         for field in (
             "mailfrom",
             "rcptto",

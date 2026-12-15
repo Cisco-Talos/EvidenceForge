@@ -15,8 +15,12 @@ dimensions in `evidenceforge.evaluation.dimensions` to score generated output.
 | `co_occurrence.yaml` | Field co-occurrence validation — checks that related fields are consistent (e.g., network logon type 3 requires a valid IP). Structure: per-format rules with `condition`/`checks`. |
 | `cross_source_pairs.yaml` | Canonical cross-source joins and shared-field agreement rules. |
 | `distributions.yaml` | Reference probability distributions for population statistics checks (e.g., EventID distribution, protocol types). Structure: per-format field distributions with reference probabilities. |
-| `thresholds.yaml` | Minimum, aspirational, and hard-gate acceptance policy for every scored contract. |
+| `thresholds.yaml` | Default minimum, aspirational score, and role for every scored contract. |
 | `timing_bounds.yaml` | Source-family and event-family timing bounds used by temporal diagnostics. |
+
+The installed catalog is available through `eforge schema evaluation --json`. Scenarios and
+pack manifests can set supported targets under `evaluation.checks`. Parsers, record rules
+and sample eligibility remain engine-owned. Both parseability checks require 100%.
 
 ## Acceptance Semantics
 

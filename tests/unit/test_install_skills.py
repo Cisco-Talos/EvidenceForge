@@ -133,8 +133,14 @@ EXPECTED_CHATGPT_REFERENCES = {
 EXPECTED_CHATGPT_REFERENCES = {
     name: refs
     | {"references/record-validation.md"}
+    | ({"references/evaluation-policy.md"} if name != "generate" else set())
     | ({"references/evidence-endpoint-macos.md"} if name != "pack" else set())
     | ({"references/artifact-lifecycle.md"} if name != "config" else set())
+    | (
+        {"references/workflow-authoring.md"}
+        if name in {"config", "industry-pack", "organization-pack", "scenario", "validate"}
+        else set()
+    )
     for name, refs in EXPECTED_CHATGPT_REFERENCES.items()
 }
 
@@ -501,12 +507,14 @@ class TestInstallChatGPTSkills:
             set(_CHATGPT_REFERENCES_BY_SKILL["generate"]) == EXPECTED_CHATGPT_REFERENCES["generate"]
         )
         assert set(_CHATGPT_REFERENCES_BY_SKILL["validate"]) == {
+            "references/evaluation-policy.md",
             "references/evidence-endpoint-macos.md",
             "references/artifact-lifecycle.md",
             "references/record-validation.md",
             "references/project-context.md",
             "references/validation-safety.md",
             "references/validation-storage.md",
+            "references/workflow-authoring.md",
         }
         assert not {
             "references/config-evaluation.md",
@@ -824,3 +832,39 @@ class TestInstallSkillsCli:
         assert ".codex/skills" in result.stdout.replace("\n", "").replace("\\", "/")
         assert "These legacy files were not modified" in result.stdout
         assert sentinel.read_text(encoding="utf-8") == "preserve me"
+
+
+def test_installed_evaluation_policy_workflow_and_reference_links(tmp_path: Path) -> None:
+    """Both chat formats route authoring, validation and re-scoring to installed capabilities."""
+    claude = tmp_path / "claude"
+    codex = tmp_path / "codex"
+    install_skills(claude)
+    install_chatgpt_skills(codex)
+    reference = "references/evaluation-policy.md"
+    claude_ref = claude / "eforge" / reference
+    assert claude_ref.is_file()
+    for name in (
+        "scenario",
+        "industry-pack",
+        "organization-pack",
+        "pack",
+        "validate",
+        "evaluate",
+        "config",
+    ):
+        skill = codex / f"eforge-{name}"
+        assert reference in (skill / "SKILL.md").read_text(encoding="utf-8")
+        assert (skill / reference).is_file()
+        assert "/eforge:references:evaluation-policy" in (
+            claude / "eforge" / f"{name}.md"
+        ).read_text(encoding="utf-8")
+    for form in [claude_ref, codex / "eforge-evaluate" / reference]:
+        content = form.read_text(encoding="utf-8")
+        for step in (
+            "eforge schema evaluation --json",
+            "eforge validate",
+            "--explain-composition",
+            "--policy-from",
+            "88.75",
+        ):
+            assert step in content

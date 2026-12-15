@@ -98,6 +98,23 @@ def test_refusal_allocators_and_reservations_survive_exact_state_restore() -> No
     assert targets[0].kernel_thread_id > first.kernel_thread_id
 
 
+def test_refusal_fits_live_execution_before_other_planned_activity() -> None:
+    state, initiator = _state()
+    planned_later = _START + timedelta(seconds=5)
+    refused_at = _START + timedelta(seconds=2)
+    assert state.update_process_activity_time(initiator.hostname, initiator.pid, planned_later)
+
+    builder = state.begin_action_cohort_materialization()
+    allocation = builder.plan_macos_policy_refusal(initiator, image=_IMAGE, refused_at=refused_at)
+    state.materialize_action_cohort(builder.seal())
+
+    assert allocation.target.refused_at == refused_at
+    assert state.validates_macos_policy_refusal(allocation.target)
+    assert state.get_process(initiator.hostname, allocation.target.pid) is None
+    caller = state.get_process(initiator.hostname, initiator.pid)
+    assert caller is not None and caller.last_activity_time == planned_later
+
+
 @pytest.mark.parametrize("fault", ["path", "time", "stale", "namespace"])
 def test_refusal_invalid_inputs_consume_no_allocator_state(fault: str) -> None:
     state, initiator = _state()

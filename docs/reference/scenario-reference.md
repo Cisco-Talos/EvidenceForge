@@ -16,6 +16,16 @@ one change without loading this entire document. `eforge info` reports installat
 project-dependent inventories. Use `eforge schema <selector> --json` for an exact focused
 installed-version contract and executable minimal example.
 
+## Evaluation requirements
+
+The optional top-level `evaluation.checks` maps installed check IDs to sparse settings.
+Authors can supply `role` (required, advisory or off), `minimum` and `aspirational`
+(0–100), and supported numeric `reference` parameters in native units. Pack defaults
+inherit field by field. Use `eforge schema evaluation --json` for the inventory and
+`eforge resolve <scenario> --explain-composition --json` for effective values and
+origins. See the [worked evaluation examples](../evaluation.md#scenario-specific-acceptance).
+
+
 ## Native macOS process completeness
 
 `macos_process_coverage: complete` requires every modeled Mac start and successful image
@@ -1257,6 +1267,303 @@ For non-HTTP hunts, use `kind: connection` with `connection_profile` byte,
 duration, and `conn_state` ranges. Use `traffic_suppression` to down-rank or
 remove matching default baseline traffic for a scoped audience; suppression never
 affects explicit storyline or red-herring events.
+
+### Baseline workflows
+
+A template defines typed steps. An assignment chooses who runs the template,
+which modeled resources they use, and when they start. The same stock template can
+generate routine background activity and support an authored story milestone.
+
+EvidenceForge uses `builtin:workstation_background` by default when compiling
+any authored scenario, including existing scenarios without workflow settings.
+An explicit profile selected by a pack or scenario takes precedence. Use
+`profile: none` to turn off profile assignments, or `assignment_overrides`
+to change or disable individual assignments. A published release or resolved
+scenario reuses its captured workflow plan.
+
+```yaml
+baseline_activity:
+  workflows:
+    assignment_overrides:
+      builtin:routine_replies:
+        cadence: {spread_minutes: 60}
+      builtin:office_documents:
+        participation: 0.1
+      builtin:shared_reports:
+        enabled: false
+```
+
+The five fallback assignments are:
+
+| Assignment | Eligibility |
+| --- | --- |
+| `builtin:routine_replies` | Positive background mail rate, two modeled coworkers with internal mailboxes and supported mail clients, and IMAPS access for both. |
+| `builtin:office_documents` | Positive background mail rate, a role-matched report, a supported CSV editor and mail client, and a modeled internal recipient. |
+| `builtin:shared_reports` | One eligible seeded file marked with `tags: [background_handoff]`, or an explicit `shared_file` override, plus distinct coworkers with effective write and read access. |
+| `builtin:local_build` | Developer with a modeled workstation and the installed editor and platform build tools. |
+| `builtin:analysis_script` | Data analyst with a modeled workstation and the installed editor and platform test tools. |
+
+Automatic coworker selection uses a shared group or persona unless the assignment
+specifies a recipient audience. The fallback samples starts within the actor's
+local work shift, reduces mail participation at low configured mail rates, and
+selects at most one potential publisher per workday for the shared report.
+A partial override retains the fallback's other settings,
+including omitted fields within `cadence` and `workspace`. Packs and scenarios
+can override `mail_topics` or `documents` with their own content pools.
+
+Mail metadata is generated deterministically from packaged content. A plain reply
+uses a seeded topic with an opening and responses. A document message uses the
+selected report's title, a filename template such as `{document}_{work_date}.csv`,
+and the MIME type `text/csv`. The report rows and dates come from the same
+simulated occurrence as the attachment bytes. Authors can use the packaged defaults
+without supplying prose or attachment material. Background messages emit the SMTP
+and other logs visible under the modeled routing and collection settings. Zeek
+records SMTP transactions over STARTTLS with message headers hidden. Export
+full background messages and their embedded attachments by setting
+`environment.email.artifacts.mode: all` or selecting message artifacts explicitly.
+
+```yaml
+baseline_activity:
+  workflows:
+    profile: builtin:office_background
+    assignment_overrides:
+      builtin:office_documents:
+        authors: {groups: [operations]}
+        participation: 0.6
+    assignments:
+      shift_handover:
+        template: builtin:create_and_email_document
+        authors: {users: [alice]}
+        recipients: {users: [bob]}
+        filename: "shift_change_{work_date}.csv"
+        subject: Shift handover
+        required:
+          start_at: "2024-01-15T10:54:00Z"
+          start_by: "2024-01-15T10:55:00Z"
+          milestones:
+            edit: "2024-01-15T11:30:00Z"
+    interruptions:
+      - user: alice
+        start: "2024-01-15T10:56:00Z"
+        end: "2024-01-15T11:10:00Z"
+```
+
+The other stock profiles are explicitly selectable. A profile supplies scheduled
+assignments. Each assignment declares either `cadence` or `required`.
+Cadence supports local time, weekdays, and a seeded spread. When no recipient
+selector is given, eligible internal recipients who share a persona or group
+with the author get a higher selection weight. Author and recipient selectors
+can specify users, groups, and personas.
+
+Document mail binds Excel and Outlook on modeled Windows and macOS workstations,
+or VS Code and Thunderbird on Linux. The user needs an interactive session and
+an internal mail route. The attachment references the exact saved CSV version. The
+edit's sampled effort resumes after foreground interruptions while its
+original editor and session survive. Ongoing foreground activity reserves the
+actor for a brief, sampled interval. The edit consumes effort around those
+intervals, persona shifts and lunch breaks, locks, and authored commitments.
+
+Plain reply and conversation templates bind Outlook or Thunderbird and an
+internal IMAPS mailbox for both participants. Use `reply_count` to override the number of
+replies and `response_delay_seconds` to override the per-turn working-time
+delay. `exchange` completes when the last reply is delivered. Email artifacts
+carry the message and thread headers.
+
+Local development templates bind a workstation with installed tools and a
+`workspace` mapping containing the project `name` and `source` filename.
+Windows uses C# with .NET or PowerShell scripts. Linux and macOS use C with
+Make or Python with pytest.
+They bound the number of edit and test rounds and carry unfinished effort
+through checkpoints. Routine file, web, and service templates use a
+`resource` mapping to bind modeled artifacts or internal hosts. A foreground
+commitment contributes timing only. It may occupy a work window without a
+learner-visible milestone. See the [workflow authoring reference](../../commands/eforge/references/workflow-authoring.md) for the stock IDs and
+their required bindings.
+
+Assignments can supply a `documents` mapping. Each document profile defines a
+title, CSV columns, a pool of coherent rows, and a `rows_per_document` range.
+The assignment can use `{document}` in a filename and `{document_title}` in
+a subject. EvidenceForge selects the profile and rows deterministically for
+each occurrence. Larger documents shift the sampled editing effort toward
+the high end of the step's declared range.
+
+A required occurrence must start between `start_at` and `start_by`.
+Only listed milestones have a completion requirement. Use a null deadline
+to require a step before the exclusive scenario end. The validator reports
+provably infeasible milestones and warns when a declared deadline could be
+missed under the allowed effort and mail timing. Runtime mail admission uses
+the canonical SMTP schedule. A required start in the final collection pass
+depends on an earlier interactive logon, which validation calls out.
+
+Required starts and declared milestones on the same actor share a foreground
+calendar. Validation allows interleaving. It rejects contention when even
+minimum effort cannot fit into the available windows, including two exclusive
+starts pinned to the same instant. It warns when longer effort can miss a
+deadline. Mail transport keeps its own timing after submission. At runtime,
+the scheduler yields foreground work to a more urgent required step and
+resumes from the saved remaining effort.
+
+Evaluation reports aggregate deferral episodes and terminal abandonment reasons
+by assignment, alongside bounded occurrence samples. Repeated checks during a
+single wait contribute one episode.
+
+All workflow definitions use the same evaluation rules. The workflow evaluator
+checks recorded starts, declared milestones, and outcomes against the resolved
+assignment. Each step publishes evidence through the shared action contracts,
+and the existing source checks evaluate that evidence according to source
+visibility. This applies equally to installed templates and workflows authored
+in packs, project or named overlays, and scenarios. A template composed from
+supported steps inherits their checks automatically. Add checks for new evidence
+to the shared action or source that owns it, where every producer can use them.
+
+#### Opt-in server operations
+
+Add a recurring assignment under `baseline_activity.workflows.assignments` or
+through an organization pack or a selected pack profile. The automatic
+workstation profile contains none of the server templates. An ineligible
+recurring assignment is skipped. An ineligible required assignment fails
+validation.
+
+| Template | Required binding | Steps and evidence |
+| --- | --- | --- |
+| `builtin:check_linux_web_service` | `resource.system` is a Linux web server with SSH, `systemd`, and a named service in `resource.service`. Set a reachable HTTP `resource.path`. Bind an eligible SSH operator with a modeled workstation and HTTP client. | SSH service-status inspection, then an HTTP health request from the operator's workstation. |
+| `builtin:verify_file_server_backup` | `resource.system` is a Windows SMB client server, or a Linux runner with `smbclient`. Set `resource.service_account` to a declared service account, `resource.backup_source` to a seeded `{share, file_ref}` on a file server, and `resource.archive_share` to an SMB share on a third host. Grant source read and archive write and read access. | A batch job copies the exact source file through the SMB owner, then reads the archive and verifies its recorded object identity, revision, and size. The receipt survives a checkpoint between copy and verification. |
+| `builtin:check_database_replication` | Bind the primary as `resource.system` and a distinct replica as `resource.peer_system`. Both are database servers declaring PostgreSQL. Set `resource.service: postgresql` and select a sysadmin or database administrator with installed `psql`. | Run the read-only PostgreSQL status query appropriate to each peer. The command and matching SQL transport show that each check ran. |
+| `builtin:check_mail_queue_and_delivery` | `resource.system` is a Linux Postfix mail server with SSH and SMTP and a matching `environment.email` server. Bind an eligible SSH operator with an installed mail client and a mailbox on that server. Set `resource.probe_recipient` to a distinct enabled internal mailbox. | Inspect the queue over SSH and send one internal delivery probe using the existing SMTP route. The delivery milestone and Message-ID come from the actual modeled delivery. |
+| `builtin:check_ad_replication` | Bind two distinct Windows DCs as `resource.system` and `resource.peer_system`. Both declare `rpc` or `drsuapi`. Set `resource.rpc_port` to the modeled DRS endpoint port in the range 49152–65535. Use a delegated directory operator or domain or enterprise admin with an explicitly deployed `repadmin_rsat` client. | Run `repadmin /showrepl` against each DC, with process-linked endpoint-mapper and DRS transport observations. |
+
+Interactive checks use the selected operator's workstation session and work
+schedule. Backup jobs use their declared service account and a wall-clock
+cadence in the configured time zone. The PostgreSQL and AD milestones record
+completed diagnostic commands and successful transport. The mail probe follows
+the scenario's normal email artifact policy.
+
+The [server workflow fixture](../../tests/fixtures/scenarios/server-workflows.yaml)
+shows all five bindings as required occurrences. For recurring work, replace
+`required` with a `cadence` mapping in the consuming scenario or pack.
+
+#### Attachment handoff
+
+Use `builtin:review_and_return_attachment` to send a report, have the recipient
+retrieve and revise it, and return it to the original sender. A custom graph
+can use one `receive_document` step immediately after a successful
+`send_document`. At that step ownership moves to the selected recipient.
+The recipient needs its own supported desktop, Excel and Outlook deployments,
+and access to an internal IMAPS mailbox. The reply carries the original
+Message-ID in its thread headers.
+
+The default wait is 5–120 minutes of the recipient's working time after
+delivery. Nights, weekends, lunch, and authored interruptions follow the
+recipient's calendar. The clock pauses during these intervals. A recipient
+who hasn't logged in waits for an interactive session after the delay. This
+does not reserve the recipient's foreground time. Set
+`response_delay_seconds` on an assignment or assignment override to choose
+a different bounded range. A range of `[0, 0]` makes the message eligible at
+the first working opportunity.
+
+```yaml
+baseline_activity:
+  workflows:
+    assignments:
+      coverage_review:
+        template: builtin:review_and_return_attachment
+        authors: {groups: [operations]}
+        recipients: {groups: [reviewers]}
+        filename: "coverage_roster_{work_date}.csv"
+        response_delay_seconds: [600, 1800]
+        required:
+          start_at: "2026-11-02T16:12:00Z"
+          start_by: "2026-11-02T16:44:00Z"
+          milestones: {reply: "2026-11-03T09:50:00Z"}
+```
+
+See the [create-and-email fixture](../../tests/fixtures/scenarios/windows-workflow.yaml)
+and the [overnight handoff fixture](../../tests/fixtures/scenarios/document-handoff-workflow.yaml).
+
+#### Shared-folder handoff
+
+`builtin:publish_and_pick_up_shared_file` updates an existing seeded file on a
+modeled SMB share and hands the read to a colleague. Bind the exact share and
+seed file through `shared_file.share` and `shared_file.file_ref`. The first
+binding uses interactive Windows workstations and a Windows SMB server.
+The publisher needs modify access, and the reader needs read access.
+
+`revision: current` is the default. `revision: published` requires the file ID
+and revision returned by the committed update. A changed or unavailable file
+leaves the pickup milestone unmet. `response_delay_seconds` counts the
+reader's working time after publication. A required exact pickup milestone
+needs server eCAR file collection to expose the file object and revision.
+Validation checks the possible publication and pickup windows separately. A
+window with no eligible collection is an error. Collection that covers part
+of either window produces a warning.
+
+Select the stock routine assignment and bind it to a modeled share:
+
+```yaml
+baseline_activity:
+  workflows:
+    profile: builtin:shared_folder_background
+    assignment_overrides:
+      builtin:shared_reports:
+        authors: {groups: [report_writers]}
+        recipients: {groups: [report_readers]}
+        shared_file: {share: FS-01.reports, file_ref: daily-report}
+```
+
+For a required shift handover, use an explicit assignment with the stock
+template, `revision: published`, and a `pickup` milestone. This also works
+alongside another selected profile. See the
+[shared-folder qualification scenario](../../tests/fixtures/scenarios/shared-folder-workflow.yaml).
+
+#### Inert attachment storyline
+
+An explicit `story_workflows` assignment can use
+`builtin:inert_attachment_open`. The template uses the ordinary attachment send
+and receive steps with a packaged plain CSV fixture. Its `open_document` step
+records the editor reading the same version the recipient downloaded. The
+recipient uses the same work calendar, 5–120 working-minute default, and
+`response_delay_seconds` override as the baseline handoff.
+
+A storyline entry with `after_workflow` waits for an actual open milestone.
+`participant: recipient` inherits the user and workstation from the actual
+occurrence. The first supported follow-on is one plain `email_message` to an
+internal mailbox. The delay is positive elapsed time measured from the open.
+The scheduler and checkpoint retain the linked occurrence, original message,
+file version, and report receipt. By default, the open must be declared as required and an unavailable open
+leaves both requirements unmet. Use `after_workflow.on_missing: skip` when the
+story allows the open to be absent, and omit the open from the assignment's
+required milestones. The follow-on passes as skipped if the open never occurs.
+An open inside the collection window still requires the report.
+
+```yaml
+story_workflows:
+  attachment_exercise:
+    template: builtin:inert_attachment_open
+    authors: {users: [alice]}
+    recipients: {users: [bob]}
+    attachment_fixture: builtin:inert_training_csv
+    filename: training_attachment.csv
+    subject: Training attachment
+    response_delay_seconds: [6900, 6900]
+    required:
+      start_at: "2026-11-02T16:12:00Z"
+      start_by: "2026-11-02T16:44:00Z"
+      milestones: {open: "2026-11-03T10:00:00Z"}
+
+storyline:
+  - id: report_attachment
+    after_workflow: {assignment: attachment_exercise, milestone: open, delay: 75m}
+    participant: recipient
+    activity: The recipient reports the opened attachment to the exercise help desk.
+    events:
+      - type: email_message
+        to: [helpdesk@example.test]
+        subject: Training attachment report
+        body: I opened the training attachment and am reporting it for review.
+```
+
+See the [runnable inert attachment fixture](../../tests/fixtures/scenarios/inert-attachment-story.yaml)
+for the internal mail configuration and work schedules.
 
 ## Observation Profile
 

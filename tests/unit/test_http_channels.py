@@ -121,6 +121,7 @@ def _prepare_open(
     initial_request_body_bytes: int = 10,
     initial_response_body_bytes: int = 100,
     operation_budget: int | None = None,
+    initial_response_available_at: datetime | None = None,
 ) -> HttpChannelAdmissionToken | None:
     """Prepare the same canonical parent shape used by :func:`_open`."""
 
@@ -138,6 +139,7 @@ def _prepare_open(
         initial_request_body_bytes=initial_request_body_bytes,
         initial_response_body_bytes=initial_response_body_bytes,
         operation_budget=operation_budget,
+        initial_response_available_at=initial_response_available_at,
     )
 
 
@@ -156,6 +158,78 @@ def test_http_affinity_preserves_legacy_exact_key_normalization() -> None:
     assert first.digest != _affinity(dst_port=8080).digest
     assert first.digest != _affinity(host="other.example.test").digest
     assert first.digest != _affinity(user_agent="curl/8.0").digest
+
+
+def test_response_reservations_preserve_request_pipelining_and_reject_overrun() -> None:
+    manager = _manager()
+    first_response_end = _START + timedelta(seconds=2)
+    first = _prepare_open(manager, initial_response_available_at=first_response_end)
+    assert first is not None
+    with manager.prepared_admission(first) as admission:
+        admission.commit_no_fail()
+
+    request_at = _START + timedelta(seconds=1)
+    span = timedelta(seconds=2)
+    readiness = timedelta(milliseconds=45)
+    second = manager.prepare_reuse(
+        _affinity(), requested_at=request_at, response_span=span, response_readiness=readiness
+    )
+    assert second is not None
+    assert second.result.canonical_request_time == request_at
+    assert second.result.canonical_response_time == first_response_end + timedelta(microseconds=1)
+    assert manager.cancel_prepared_admission(second)
+    retry = manager.prepare_reuse(
+        _affinity(), requested_at=request_at, response_span=span, response_readiness=readiness
+    )
+    assert retry is not None and retry.result == second.result
+    with manager.prepared_admission(retry) as admission:
+        admission.commit_no_fail()
+
+    third = manager.prepare_reuse(
+        _affinity(),
+        requested_at=request_at + timedelta(milliseconds=1),
+        response_span=span,
+        response_readiness=readiness,
+    )
+    assert third is not None
+    assert third.result.canonical_request_time < retry.result.canonical_response_time
+    assert third.result.canonical_response_time > retry.result.canonical_response_time + span
+    assert manager.cancel_prepared_admission(third)
+    assert (
+        manager.prepare_reuse(
+            _affinity(), requested_at=request_at, response_span=timedelta(seconds=10)
+        )
+        is None
+    )
+
+
+def test_idle_response_readiness_counts_toward_parent_close() -> None:
+    manager = _manager()
+    first = _prepare_open(manager, initial_response_available_at=_START + timedelta(seconds=1))
+    assert first is not None
+    with manager.prepared_admission(first) as admission:
+        admission.commit_no_fail()
+
+    request_at = _START + timedelta(seconds=2)
+    span = timedelta(seconds=1)
+    assert (
+        manager.prepare_reuse(
+            _affinity(),
+            requested_at=request_at,
+            response_span=span,
+            response_readiness=timedelta(seconds=8),
+        )
+        is None
+    )
+
+    readiness = timedelta(milliseconds=33)
+    reuse = manager.prepare_reuse(
+        _affinity(), requested_at=request_at, response_span=span, response_readiness=readiness
+    )
+    assert reuse is not None
+    assert reuse.result.canonical_request_time == request_at
+    assert reuse.result.canonical_response_time == request_at + readiness
+    assert manager.cancel_prepared_admission(reuse)
 
 
 def test_reuse_returns_frozen_wire_identity_depth_and_monotonic_time() -> None:

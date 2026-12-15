@@ -47,7 +47,7 @@ from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from threading import Lock
-from typing import TYPE_CHECKING, Any, Literal, Optional
+from typing import TYPE_CHECKING, Any, Literal, Optional, cast
 from urllib.parse import urlsplit
 
 from evidenceforge.generation.actions.process_support import policy as process_policy
@@ -87,6 +87,7 @@ from evidenceforge.config.schemas import MacosTerminalStartupPolicy
 from evidenceforge.config.shell_history_policy import is_noninteractive_bash_user
 from evidenceforge.events.artifacts_manifest import (
     ARTIFACTS_MANIFEST_SCHEMA_VERSION,
+    EmailAttachmentDigest,
 )
 from evidenceforge.events.authentication import (
     WINDOWS_WORKSTATION_LOGON_TYPES,
@@ -96,6 +97,11 @@ from evidenceforge.events.authentication import (
 )
 from evidenceforge.events.base import OccurrenceBuilder
 from evidenceforge.events.command_derivation import CommandDerivation
+from evidenceforge.events.content_identity import (
+    LocalArtifactVersionRecord,
+    Platform,
+    UnresolvedBinaryIdentity,
+)
 from evidenceforge.events.contexts import (
     AuthContext,
     DnsContext,
@@ -270,6 +276,14 @@ from evidenceforge.generation.actions import (
     plan_linux_pipeline_stage_times,
 )
 from evidenceforge.generation.actions.base import ActionAnchor
+from evidenceforge.generation.actions.email import (
+    SMTP_EXTERNAL_RELAY_DURATION,
+    SMTP_HOP_GAP,
+    SMTP_INTERNAL_RELAY_DURATION,
+    SMTP_SCHEDULE_START,
+    SMTP_SUBMISSION_DURATION,
+    mailbox_server_for_address,
+)
 from evidenceforge.generation.actions.endpoint_effects import (
     PreparedEndpointEffect,
     PreparedProcessEffectActor,
@@ -6101,6 +6115,25 @@ class ActivityGenerator:
             requested_time=reserved_time,
             seed_text=command_line,
         )
+        if authoritative_time and (
+            serialized_time is None or not self._is_within_scenario_window(serialized_time)
+        ):
+            # Retry the authored anchor without the already-planned baseline cursor.
+            # The foreground owner still checks shell startup and actual occupancy.
+            anchored_time = self._process_foreground()._reserve_foreground_shell_time(
+                system=system,
+                username=username,
+                logon_id=logon_id,
+                parent_pid=parent_pid,
+                requested_time=authored_candidate,
+                seed_text=command_line,
+                use_cached_reservation=False,
+            )
+            return (
+                anchored_time
+                if anchored_time is not None and self._is_within_scenario_window(anchored_time)
+                else None
+            )
         if serialized_time is None:
             return None
         if authoritative_time:
@@ -8804,6 +8837,31 @@ class ActivityGenerator:
             return None
         return max(candidates, key=lambda session: ensure_utc(session.start_time))
 
+    def _inferred_connection_owner_needs_profile(
+        self,
+        *,
+        hostname: str,
+        username: str,
+        image: str,
+        platform: Platform,
+    ) -> bool:
+        """Identify inferred clients that cannot publish an unresolved executable."""
+
+        deployment = self.dispatcher.deployment_registry
+        runtime = self._runtime_content_manager
+        return (
+            runtime is not None
+            and runtime.infer_process_artifacts
+            and deployment is not None
+            and deployment.user_profile_for(hostname, username, platform) is None
+            and isinstance(
+                self.dispatcher.resolve_process_binary_identity(
+                    hostname, username, image, platform
+                ),
+                UnresolvedBinaryIdentity,
+            )
+        )
+
     def _ensure_user_connection_owner_process(
         self,
         *,
@@ -8915,6 +8973,17 @@ class ActivityGenerator:
                 time,
             )
             return proc.pid, proc.image
+
+        platform = cast(Platform, os_category)
+        if _runtime_artifact_owner_kind(
+            platform, user.username, session.logon_id
+        ) == "user" and self._inferred_connection_owner_needs_profile(
+            hostname=source_system.hostname,
+            username=user.username,
+            image=image,
+            platform=platform,
+        ):
+            return -1, None
 
         singleton_claim: (
             tuple[
@@ -10873,7 +10942,7 @@ class ActivityGenerator:
             user=user,
             session=session,
             process_time=time,
-            activity_time=None,
+            activity_time=getattr(self, "_scenario_end_time", None),
             process_name=process_name,
             command_line=command_line,
         )
@@ -10896,8 +10965,8 @@ class ActivityGenerator:
         busy shell cannot simply move the command past that anchor.  Interactive
         terminals and SSH connections can own more than one shell/channel; create a
         sibling shell when every existing shell is reserved by foreground work.
-        A qualified local authored action has no transport deadline, but still
-        consumes the same shell startup, source visibility and foreground rules.
+        A local authored action uses the collection end and the same shell
+        startup, source visibility and foreground rules.
         """
         process_time = ensure_utc(process_time)
         external_deadline = source_visible_by or activity_time
@@ -11081,6 +11150,14 @@ class ActivityGenerator:
                 time,
             )
             return proc.pid, proc.image
+
+        if self._inferred_connection_owner_needs_profile(
+            hostname=source_system.hostname,
+            username=user.username,
+            image=image,
+            platform="windows",
+        ):
+            return -1, None
 
         if not self._browser_target_allows_top_level_launch(http.host, http.uri):
             return -1, None
@@ -14595,6 +14672,8 @@ class ActivityGenerator:
             src_port=source_port,
             conn_state=rng.choices(["SF", "RSTR"], weights=[78, 22], k=1)[0],
             responding_pid=responding_pid or -1,
+            preserve_start_time=True,
+            completed_tcp_exchange=True,
         )
         return conn_time, duration
 
@@ -17630,15 +17709,26 @@ class ActivityGenerator:
         key: tuple[str, str, str, str],
         start: datetime,
         provisional_end: datetime,
+        *,
+        retire_previous: bool = False,
     ) -> bool:
-        """Atomically reserve a singleton interval unless it overlaps an owner."""
+        """Reserve a singleton interval, optionally after verifying the prior owner exited."""
         with self._singleton_application_lock:
             intervals = self._singleton_application_intervals.setdefault(key, [])
             if any(
-                start < existing_end and existing_start < provisional_end
+                start < existing_end
+                and existing_start < provisional_end
+                and (not retire_previous or start <= existing_start)
                 for existing_start, existing_end in intervals
             ):
                 return False
+            if retire_previous:
+                intervals[:] = [
+                    (previous_start, min(previous_end, start))
+                    if previous_start < start
+                    else (previous_start, previous_end)
+                    for previous_start, previous_end in intervals
+                ]
             intervals.append((start, provisional_end))
             return True
 
@@ -18933,12 +19023,11 @@ class ActivityGenerator:
                 f"{target_system.ip}:{time.isoformat()}"
             )
             start_time = _bounded_start(time + timedelta(milliseconds=8 + (sshd_seed % 72)))
-            process_user = target_user or "unknown"
             responder_plan = builder.plan_process(
                 system=target_system.hostname,
                 parent_pid=parent_pid,
                 image="/usr/sbin/sshd",
-                command_line=f"sshd: {process_user} [priv]",
+                command_line=f"sshd: {target_user} [priv]" if target_user else "sshd: [accepted]",
                 username="root",
                 integrity_level="System",
                 os_category="linux",
@@ -19394,7 +19483,6 @@ class ActivityGenerator:
         source_ip: str,
         source_port: int,
         sshd_pid: int,
-        attempted_username: str | None,
         duration: float | None,
     ) -> None:
         """Observe preauth transport without inventing unrequested authentication."""
@@ -19407,90 +19495,32 @@ class ActivityGenerator:
             f"{sshd_pid}:{time.isoformat()}"
         )
         connection_delta_ms = 5 + (seed % 10)
-        invalid_delta_ms = connection_delta_ms + 40 + ((seed >> 8) % 180)
-        failed_delta_ms = invalid_delta_ms + 120 + ((seed >> 16) % 600)
-        close_delta_ms = max(
-            failed_delta_ms + 40 + ((seed >> 24) % 180),
-            int((duration or 0.0) * 1000) + 20,
-        )
         process_visible_connection_time = self._clamp_after_visible_linux_process_create(
             target_system,
             sshd_pid,
             time + timedelta(milliseconds=connection_delta_ms),
             later_source="syslog",
         )
-        process_floor_shift_ms = max(
-            0,
-            math.ceil(
-                (
-                    process_visible_connection_time
-                    - (time + timedelta(milliseconds=connection_delta_ms))
-                ).total_seconds()
-                * 1000
-            ),
+        close_time = max(
+            time + timedelta(seconds=duration or 0.0, milliseconds=20),
+            process_visible_connection_time + timedelta(milliseconds=1),
         )
-        rows = [
+        rows = (
             (
-                connection_delta_ms + process_floor_shift_ms,
-                6,
+                process_visible_connection_time,
                 f"Connection from {source_ip} port {source_port} on {target_system.ip} port 22",
-            )
-        ]
-        attempted_username = (attempted_username or "").strip()
-        if attempted_username:
-            known_account = (
-                attempted_username in getattr(self, "sid_registry", {})
-                or attempted_username in getattr(self, "_users_by_username", {})
-                or attempted_username in {"root", "admin", "apache"}
-            )
-            if known_account:
-                rows.append(
-                    (
-                        failed_delta_ms + process_floor_shift_ms,
-                        4,
-                        f"Failed password for {attempted_username} "
-                        f"from {source_ip} port {source_port} ssh2",
-                    )
-                )
-                close_subject = f"authenticating user {attempted_username}"
-            else:
-                rows.extend(
-                    [
-                        (
-                            invalid_delta_ms + process_floor_shift_ms,
-                            5,
-                            f"Invalid user {attempted_username} from {source_ip} port {source_port}",
-                        ),
-                        (
-                            failed_delta_ms + process_floor_shift_ms,
-                            4,
-                            f"Failed password for invalid user {attempted_username} "
-                            f"from {source_ip} port {source_port} ssh2",
-                        ),
-                    ]
-                )
-                close_subject = f"invalid user {attempted_username}"
-        else:
-            # A listener inferred from TCP/22 does not establish userauth.
-            close_subject = ""
-            close_delta_ms = max(connection_delta_ms + 1, int((duration or 0.0) * 1000) + 20)
-        close_prefix = f"{close_subject} " if close_subject else ""
-        rows.append(
-            (
-                close_delta_ms + process_floor_shift_ms,
-                6,
-                f"Connection closed by {close_prefix}{source_ip} port {source_port} [preauth]",
-            )
+            ),
+            (close_time, f"Connection closed by {source_ip} port {source_port} [preauth]"),
         )
-        for delta_ms, severity, message in rows:
+        for row_time, message in rows:
             self.generate_syslog_event(
                 target_system,
-                time + timedelta(milliseconds=delta_ms),
+                row_time,
                 "sshd",
                 message,
                 pid=sshd_pid,
                 facility=10,
-                severity=severity,
+                severity=6,
             )
 
     def ensure_linux_ssh_client_process(
@@ -20599,6 +20629,7 @@ class ActivityGenerator:
         persistent_smb_terminal_authority: PersistentSmbTerminalContinuationAuthority | None = None,
         persistent_smb_terminal_continuation: PersistentSmbTerminalContinuation | None = None,
         defer_source_publication: bool = False,
+        completed_tcp_exchange: bool = False,
     ) -> str:
         """Generate network connection across all applicable log formats.
 
@@ -20687,6 +20718,7 @@ class ActivityGenerator:
             ssh_attempted_username=ssh_attempted_username,
             parent_action_group_id=parent_action_group_id,
             preserve_start_time=preserve_start_time,
+            completed_tcp_exchange=completed_tcp_exchange,
             transport_lifecycle_mode=transport_lifecycle_mode,
             deferred_session_authority=deferred_session_authority,
             identity_capture=identity_capture,
@@ -21210,6 +21242,13 @@ class ActivityGenerator:
         time: datetime,
         activity: str = "",
         storyline_id: str = "",
+        workflow_attachment: LocalArtifactVersionRecord | None = None,
+        workflow_client_image: str = "",
+        workflow_client_logon_id: str = "",
+        deliver_before: datetime | None = None,
+        in_reply_to: str = "",
+        references: tuple[str, ...] = (),
+        explicit_recipient_access: bool = False,
     ) -> EmailDeliveryResult:
         """Generate SMTP delivery evidence for one modeled email message."""
         request = EmailDeliveryRequest(
@@ -21219,6 +21258,13 @@ class ActivityGenerator:
             time=time,
             activity=activity,
             storyline_id=storyline_id,
+            workflow_attachment=workflow_attachment,
+            workflow_client_image=workflow_client_image,
+            workflow_client_logon_id=workflow_client_logon_id,
+            deliver_before=deliver_before,
+            in_reply_to=in_reply_to,
+            references=references,
+            explicit_recipient_access=explicit_recipient_access,
         )
         return EmailDeliveryActionBundle(executor=self, request=request).execute()
 
@@ -21273,6 +21319,8 @@ class ActivityGenerator:
         duration: float | None = None,
         user_agent: str = "",
         message_ids: tuple[str, ...] = (),
+        client_pid: int | None = None,
+        capture: NetworkConnectionIdentityCapture | None = None,
     ) -> str:
         """Generate an opaque TLS mailbox access session."""
         request = EmailAccessRequest(
@@ -21285,6 +21333,8 @@ class ActivityGenerator:
             duration=duration,
             user_agent=user_agent,
             message_ids=message_ids,
+            client_pid=client_pid,
+            capture=capture,
         )
         return EmailAccessActionBundle(executor=self, request=request).execute()
 
@@ -21301,24 +21351,27 @@ class ActivityGenerator:
         port = 443 if protocol == "owa" else 993
         service = "ssl"
         hostname = self._email_server_fqdn(request.server.hostname)
-        process_image = self._email_access_process_image(
-            request.system,
-            protocol,
-            request.user_agent,
-            rng,
-            username=request.user.username,
-        )
-        process_pid, resolved_process_image = self._ensure_email_client_process(
-            user=request.user,
-            system=request.system,
-            time=request.time,
-            image=process_image,
-            command_line=self._email_access_process_command_line(
-                process_image,
-                protocol=protocol,
-                server_hostname=hostname,
-            ),
-        )
+        if request.client_pid is None:
+            process_image = self._email_access_process_image(
+                request.system, protocol, request.user_agent, rng, username=request.user.username
+            )
+            process_pid, resolved_process_image = self._ensure_email_client_process(
+                user=request.user,
+                system=request.system,
+                time=request.time,
+                image=process_image,
+                command_line=self._email_access_process_command_line(
+                    process_image, protocol=protocol, server_hostname=hostname
+                ),
+            )
+        else:
+            process = self.state_manager.get_process_at(
+                request.system.hostname, request.client_pid, request.time
+            )
+            if process is None or process.username != request.user.username:
+                return ""
+            process_pid = process.pid
+            resolved_process_image = process_image = process.image
         duration = request.duration or rng.uniform(12.0, 180.0)
         orig_bytes = rng.randint(1200, 9000)
         resp_bytes = rng.randint(15_000, 450_000)
@@ -21328,7 +21381,9 @@ class ActivityGenerator:
             port=port,
         )
         needs_dovecot = protocol == "imaps" and self._is_linux_mail_server(request.server)
-        capture = NetworkConnectionIdentityCapture() if needs_dovecot else None
+        capture = request.capture
+        if capture is None and needs_dovecot:
+            capture = NetworkConnectionIdentityCapture()
         uid = self.generate_connection(
             src_ip=request.system.ip,
             dst_ip=request.server.ip,
@@ -21349,7 +21404,7 @@ class ActivityGenerator:
             responding_pid=responding_pid,
             identity_capture=capture,
         )
-        if capture is not None:
+        if needs_dovecot and capture is not None:
             transport = capture.transaction
             if transport is None or (uid and transport.zeek_uid != uid):
                 raise StateError("IMAPS transport did not publish its exact canonical identity")
@@ -21567,6 +21622,49 @@ class ActivityGenerator:
             return f'"{image}" /recycle'
         return image
 
+    def next_application_process_start(
+        self,
+        user: User,
+        system: System,
+        image: str,
+        time: datetime,
+        *,
+        logon_id: str | None = None,
+    ) -> datetime | None:
+        """Find a pending launch for the exact executable and interactive session."""
+        windows = _get_os_category(system.os) == "windows"
+        session = max(
+            (
+                session
+                for session in self.state_manager.get_active_sessions_for_user_at(
+                    user.username, time
+                )
+                if session.system == system.hostname
+                and session.session_kind == "interactive"
+                and (not windows or session.logon_type in _WINDOWS_INTERACTIVE_SESSION_LOGON_TYPES)
+                and (logon_id is None or session.logon_id == logon_id)
+            ),
+            key=lambda session: session.start_time,
+            default=None,
+        )
+        if session is None:
+            return None
+        end_plan = self.state_manager.get_session_end_plan(session.logon_id)
+        image_key = image.casefold() if windows else image
+        return min(
+            (
+                ready
+                for proc in self.state_manager.get_processes_on_system(system.hostname)
+                if proc.logon_id == session.logon_id
+                and proc.username == user.username
+                and (proc.image.casefold() if windows else proc.image) == image_key
+                and proc.start_time is not None
+                and (ready := proc.executed_at or proc.start_time) > time
+                and (end_plan is None or ready < end_plan.canonical_end)
+            ),
+            default=None,
+        )
+
     def _ensure_email_client_process(
         self,
         *,
@@ -21575,17 +21673,25 @@ class ActivityGenerator:
         time: datetime,
         image: str | None,
         command_line: str,
+        requires_live_owner: bool = False,
+        workflow_logon_id: str = "",
     ) -> tuple[int, str | None]:
         """Create or reuse a user mail client process for endpoint flow attribution."""
         if image is None:
             return -1, None
         os_category = _get_os_category(system.os)
+        candidates = (
+            self.state_manager.get_active_sessions_for_user_at(user.username, time)
+            if workflow_logon_id
+            else self.state_manager.get_sessions_for_user_at(user.username, time)
+        )
         sessions = [
             session
-            for session in self.state_manager.get_sessions_for_user_at(user.username, time)
+            for session in candidates
             if session.system == system.hostname
             and session.session_kind not in {"network", "service"}
             and _session_started_by(session, time)
+            and (not workflow_logon_id or session.logon_id == workflow_logon_id)
         ]
         if os_category == "windows":
             sessions = [
@@ -21610,20 +21716,41 @@ class ActivityGenerator:
                 else None
             )
             resident_mail_client = descriptor is not None and descriptor.singleton_per_session
-        running_candidates = [
+        session_processes = [
             proc
             for proc in self.state_manager.get_processes_on_system(system.hostname)
             if proc.username == user.username
             and proc.logon_id == session.logon_id
             and proc.image.lower() == image_lower
-            and proc.start_time is not None
+        ]
+        running_candidates = [
+            proc
+            for proc in session_processes
+            if proc.start_time is not None
             and proc.start_time <= time
+            and (not requires_live_owner or (proc.executed_at or proc.start_time) <= time)
             and not self._foreground_process_expired_for_attribution(system, proc, time)
         ]
         if running_candidates:
             proc = max(running_candidates, key=lambda candidate: candidate.start_time)
             self.state_manager.update_process_activity_time(system.hostname, proc.pid, time)
             return proc.pid, proc.image
+
+        if requires_live_owner and (
+            session_processes
+            or any(
+                proc.username == user.username
+                and proc.image.lower() == image_lower
+                and proc.end_time is not None
+                and time < proc.end_time
+                for proc in self.state_manager.get_processes_for_session(
+                    session.logon_id, system.hostname, include_retained=True
+                )
+            )
+        ):
+            # A planned launch can be retried at its actual start. A launch which
+            # still owns a lifetime cannot be bypassed by claiming a new one.
+            return -1, None
 
         if resident_mail_client:
             singleton_key = self._singleton_application_key(
@@ -21635,10 +21762,12 @@ class ActivityGenerator:
             provisional_end = (
                 self.state_manager.get_session_end_time(session.logon_id) or self._scenario_end_time
             )
+            claim_start = time if requires_live_owner else ensure_utc(session.start_time)
             if not self.claim_singleton_application_interval(
                 singleton_key,
-                ensure_utc(session.start_time),
+                claim_start,
                 provisional_end,
+                retire_previous=requires_live_owner,
             ):
                 return -1, None
 
@@ -21662,7 +21791,9 @@ class ActivityGenerator:
         min_process_time = session.start_time + timedelta(milliseconds=500)
         if process_time < min_process_time:
             process_time = min_process_time
-        if process_time >= time:
+        if requires_live_owner:
+            process_time = time
+        elif process_time >= time:
             process_time = time - timedelta(milliseconds=100)
         parent_pid = self._process_parents()._select_parent_pid(
             system,
@@ -21683,6 +21814,8 @@ class ActivityGenerator:
             allow_existing_browser_reuse=False,
             allow_browser_launch_spacing=False,
         )
+        if requires_live_owner and resident_mail_client and pid <= 0:
+            self._cancel_singleton_application_interval(singleton_key, claim_start, provisional_end)
         self._process_parents()._record_user_process(system, user, pid, image)
         self.state_manager.update_process_activity_time(system.hostname, pid, time)
         self.state_manager.set_current_time(time)
@@ -21734,13 +21867,16 @@ class ActivityGenerator:
         hop: dict[str, Any],
         time: datetime,
         user_agent: str,
+        workflow_client_image: str = "",
+        workflow_client_logon_id: str = "",
     ) -> tuple[int, str | None]:
         """Return source PID/image ownership for SMTP submission or relay hops."""
         if "external_mail_server" in (src_system.roles or []):
             return -1, None
         if hop.get("submission"):
-            self._ensure_email_submission_session(actor=actor, system=src_system, time=time)
-            image = self._email_access_process_image(
+            if not workflow_client_logon_id:
+                self._ensure_email_submission_session(actor=actor, system=src_system, time=time)
+            image = workflow_client_image or self._email_access_process_image(
                 src_system, "smtp", user_agent, _get_rng(), username=actor.username
             )
             command_line = self._email_access_process_command_line(
@@ -21754,6 +21890,8 @@ class ActivityGenerator:
                 time=time,
                 image=image,
                 command_line=command_line,
+                requires_live_owner=bool(workflow_client_image),
+                workflow_logon_id=workflow_client_logon_id,
             )
         if hop.get("server_to_server"):
             if _get_os_category(src_system.os) == "linux":
@@ -22235,6 +22373,34 @@ class ActivityGenerator:
             time=request.time,
             transfer_sizes=transfer_sizes,
         )
+
+        def delivery_close() -> datetime | None:
+            return (
+                hop_times[-1] + timedelta(seconds=float(transfer_sizes[-1]["duration"]))
+                if hop_times
+                else None
+            )
+
+        def outside_delivery_window() -> bool:
+            close = delivery_close()
+            return request.deliver_before is not None and (
+                close is None or close >= request.deliver_before
+            )
+
+        def deferred() -> EmailDeliveryResult:
+            return EmailDeliveryResult(
+                artifact_id,
+                message_id,
+                sender,
+                expanded_recipients,
+                subject,
+                "deferred",
+                defer_reason="delivery_window",
+            )
+
+        track_delivery = bool(request.workflow_client_image or request.workflow_attachment)
+        if outside_delivery_window():
+            return deferred()
         submission_owner: tuple[int, str | None] | None = None
         if hop_times and route[0].get("submission"):
             client = route[0]["src_system"]
@@ -22244,18 +22410,43 @@ class ActivityGenerator:
                 hop=route[0],
                 time=hop_times[0],
                 user_agent=user_agent,
+                workflow_client_image=request.workflow_client_image,
+                workflow_client_logon_id=request.workflow_client_logon_id,
             )
             pid, _image = submission_owner
+            if track_delivery and pid <= 0:
+                retry_at = self.next_application_process_start(
+                    request.actor,
+                    client,
+                    request.workflow_client_image,
+                    hop_times[0],
+                    logon_id=request.workflow_client_logon_id or None,
+                )
+                return EmailDeliveryResult(
+                    artifact_id,
+                    message_id,
+                    sender,
+                    expanded_recipients,
+                    subject,
+                    "deferred",
+                    defer_reason="mail_client_start" if retry_at else "mail_client_unavailable",
+                    retry_at=retry_at,
+                )
             process = self.state_manager.get_process(client.hostname, pid) if pid > 0 else None
             if process is not None and process.start_time is not None:
+                process_ready = process.start_time
+                if track_delivery and process.executed_at is not None:
+                    process_ready = process.executed_at + timedelta(microseconds=1)
                 ready_at = self._clamp_after_visible_process_create(
                     client,
                     pid,
-                    max(hop_times[0], ensure_utc(process.start_time)),
+                    max(hop_times[0], ensure_utc(process_ready)),
                     "source.windows_wfp_connection",
                 )
                 shift = ready_at - hop_times[0]
                 hop_times = [hop_time + shift for hop_time in hop_times]
+                if outside_delivery_window():
+                    return deferred()
                 self._remember_process_connection_hold(
                     system=client,
                     pid=pid,
@@ -22277,6 +22468,14 @@ class ActivityGenerator:
             transfer_sizes=transfer_sizes,
             hop_times=hop_times,
         )
+        custom_headers = dict(corpus_entry.headers or {}) if corpus_entry is not None else {}
+        if request.in_reply_to:
+            custom_headers.update(
+                {
+                    "In-Reply-To": request.in_reply_to,
+                    "References": " ".join(request.references or (request.in_reply_to,)),
+                }
+            )
         email_ctx = EmailContext(
             message_id=message_id,
             artifact_id=artifact_id,
@@ -22291,17 +22490,23 @@ class ActivityGenerator:
             user_agent=user_agent,
             body=body,
             body_size=len(body.encode("utf-8")),
-            custom_headers=dict(corpus_entry.headers or {}) if corpus_entry is not None else {},
+            custom_headers=custom_headers,
             attachments=attachments,
             verdict=spec.verdict,
             mail_action=spec.mail_action,
             outcome=spec.outcome,
             received_headers=received_headers,
             storyline_id=request.storyline_id,
+            local_attachment_version=(
+                request.workflow_attachment.artifact.artifact_version_id
+                if request.workflow_attachment is not None
+                else ""
+            ),
         )
         smtp_uids: list[str] = []
         route_summary: list[dict[str, str]] = []
         sender_client_pid = -1
+        canonical_delivery_at: datetime | None = None
 
         self._emit_email_route_dns(route, request.time)
 
@@ -22422,6 +22627,7 @@ class ActivityGenerator:
                 time=hop_time,
                 port=587 if hop["submission"] else 25,
             )
+            capture = NetworkConnectionIdentityCapture() if track_delivery else None
             uid = self.generate_connection(
                 src_ip=src_system.ip,
                 dst_ip=dst_system.ip,
@@ -22449,7 +22655,24 @@ class ActivityGenerator:
                 file_transfers=mime_file_transfers,
                 suppress_application_side_effects=True,
                 responding_pid=responding_pid,
+                identity_capture=capture,
             )
+            if capture is not None:
+                transport = capture.transaction
+                if (
+                    transport is None
+                    or transport.outcome != "success"
+                    or transport.closed_at is None
+                ):
+                    return EmailDeliveryResult(
+                        artifact_id,
+                        message_id,
+                        sender,
+                        expanded_recipients,
+                        subject,
+                        "transport_unavailable",
+                    )
+                canonical_delivery_at = transport.closed_at
             visible_uid = self._visible_network_uid_for_format(
                 uid,
                 src_ip=src_system.ip,
@@ -22505,22 +22728,31 @@ class ActivityGenerator:
             artifact_path = self._write_email_artifact(email_ctx)
             email_ctx.artifact_path = artifact_path
         self._record_email_artifact_manifest(email_ctx, artifact_path)
-        self._emit_sender_email_endpoint_artifacts(
-            email_ctx=email_ctx,
-            user=request.actor,
-            system=request.system,
-            time=hop_times[0] if submission_owner is not None else request.time,
-            pid=sender_client_pid,
-        )
-        self._maybe_generate_email_recipient_reads(
-            email_ctx=email_ctx,
-            delivery_time=(
-                hop_times[-1] + timedelta(seconds=float(transfer_sizes[-1]["duration"]))
-                if submission_owner is not None
-                else request.time
-            ),
-            rng=rng,
-        )
+        if request.workflow_attachment is not None and submission_owner is not None:
+            self._emit_email_endpoint_file_event(
+                user=request.actor,
+                system=request.system,
+                time=hop_times[0] - timedelta(microseconds=1),
+                pid=sender_client_pid,
+                path=request.workflow_attachment.artifact.native_path,
+                action="read",
+                record=request.workflow_attachment,
+            )
+        else:
+            self._emit_sender_email_endpoint_artifacts(
+                email_ctx=email_ctx,
+                user=request.actor,
+                system=request.system,
+                time=hop_times[0] if submission_owner is not None else request.time,
+                pid=sender_client_pid,
+            )
+        if not request.explicit_recipient_access:
+            self._maybe_generate_email_recipient_reads(
+                email_ctx=email_ctx,
+                delivery_time=canonical_delivery_at
+                or (delivery_close() if submission_owner is not None else request.time),
+                rng=rng,
+            )
         return EmailDeliveryResult(
             artifact_id=artifact_id,
             message_id=message_id,
@@ -22531,6 +22763,9 @@ class ActivityGenerator:
             artifact_path=artifact_path,
             smtp_uids=smtp_uids,
             route=route_summary,
+            delivered_at=(canonical_delivery_at or delivery_close())
+            if delivery_succeeded
+            else None,
         )
 
     def _email_server_fqdn(self, hostname: str) -> str:
@@ -23915,7 +24150,7 @@ class ActivityGenerator:
         if not route:
             return []
         schedule_rng = random.Random(_stable_seed(f"email_smtp_hop_schedule:{message_id}"))
-        current = time + timedelta(seconds=schedule_rng.uniform(1.05, 1.75))
+        current = time + timedelta(seconds=schedule_rng.uniform(*SMTP_SCHEDULE_START))
         hop_times: list[datetime] = []
         for index, _hop in enumerate(route):
             hop_times.append(current)
@@ -23925,7 +24160,9 @@ class ActivityGenerator:
                 else schedule_rng.uniform(0.8, 3.5)
             )
             gap_rng = random.Random(_stable_seed(f"email_smtp_hop_gap:{message_id}:{index}"))
-            current = current + timedelta(seconds=max(0.15, duration) + gap_rng.uniform(0.65, 4.8))
+            current = current + timedelta(
+                seconds=max(0.15, duration) + gap_rng.uniform(*SMTP_HOP_GAP)
+            )
         return hop_times
 
     def _smtp_transfer_sizes(
@@ -23963,12 +24200,14 @@ class ActivityGenerator:
                 smtp_tls_overhead = rng.randint(700, 2600)
                 orig_bytes = message_size + control_overhead + smtp_tls_overhead
                 resp_bytes = rng.randint(260, 1300)
-                duration = rng.uniform(0.45, 4.2)
+                duration = rng.uniform(*SMTP_SUBMISSION_DURATION)
             else:
                 relay_overhead = rng.randint(900, 2600) if is_external else rng.randint(650, 1800)
                 orig_bytes = message_size + control_overhead + relay_overhead
                 resp_bytes = rng.randint(420, 2400)
-                duration = rng.uniform(1.2, 8.5 if is_external else 5.5)
+                duration = rng.uniform(
+                    *(SMTP_EXTERNAL_RELAY_DURATION if is_external else SMTP_INTERNAL_RELAY_DURATION)
+                )
             sizes.append(
                 {
                     "message_size": int(message_size),
@@ -24036,26 +24275,7 @@ class ActivityGenerator:
         return None
 
     def _email_server_for_user_address(self, address: str) -> str:
-        email_config = getattr(getattr(self, "_scenario_environment", None), "email", None)
-        if email_config is None:
-            raise ValueError("environment.email is not configured")
-        user = next(
-            (
-                candidate
-                for candidate in self._scenario_environment.users
-                if candidate.email.lower() == address.lower()
-            ),
-            None,
-        )
-        if user is not None:
-            user_groups = set(user.groups or [])
-            for override in email_config.mailbox_overrides:
-                if override.group in user_groups:
-                    return override.server
-        seed = _stable_seed(f"email_mailbox_server:{address}")
-        return email_config.default_mailbox_servers[
-            seed % len(email_config.default_mailbox_servers)
-        ]
+        return mailbox_server_for_address(self._scenario_environment, address)
 
     def _expand_email_recipients(self, recipients: list[str]) -> list[str]:
         email_config = getattr(getattr(self, "_scenario_environment", None), "email", None)
@@ -25128,14 +25348,12 @@ class ActivityGenerator:
             if file_time >= time:
                 file_time = time - timedelta(milliseconds=max(100, 300 - index * 50))
             self._emit_email_endpoint_file_event(
-                email_ctx=email_ctx,
                 user=user,
                 system=system,
                 time=file_time,
                 pid=pid,
                 path=self._email_sender_attachment_path(user, system, filename),
                 action="read",
-                sequence=f"sender:{index}",
             )
 
     def _emit_recipient_email_endpoint_artifacts(
@@ -25182,20 +25400,17 @@ class ActivityGenerator:
             return
         cache_time = time + timedelta(seconds=rng.uniform(1.5, 9.0))
         self._emit_email_endpoint_file_event(
-            email_ctx=email_ctx,
             user=user,
             system=system,
             time=cache_time,
             pid=pid,
             path=self._email_message_cache_path(user, system, email_ctx, process_image),
             action="create",
-            sequence="message-cache",
         )
         for index, attachment in enumerate(email_ctx.attachments[:4]):
             filename = self._safe_email_attachment_filename(attachment)
             attachment_time = cache_time + timedelta(milliseconds=650 + index * 420)
             self._emit_email_endpoint_file_event(
-                email_ctx=email_ctx,
                 user=user,
                 system=system,
                 time=attachment_time,
@@ -25208,25 +25423,27 @@ class ActivityGenerator:
                     email_ctx.artifact_id,
                 ),
                 action="create",
-                sequence=f"recipient:{index}",
             )
 
     def _emit_email_endpoint_file_event(
         self,
         *,
-        email_ctx: EmailContext,
         user: "User",
         system: "System",
         time: datetime,
         pid: int,
         path: str,
         action: str,
-        sequence: str,
-    ) -> None:
-        """Emit one canonical endpoint file event associated with an email message."""
-        proc = self.state_manager.get_process(system.hostname, pid)
-        if proc is None:
-            return
+        record: LocalArtifactVersionRecord | None = None,
+    ) -> bool:
+        """Emit a canonical endpoint file event owned by a mail or editor process."""
+        proc = (
+            self.state_manager.get_process_at(system.hostname, pid, time)
+            if record is not None
+            else self.state_manager.get_process(system.hostname, pid)
+        )
+        if proc is None or (record is not None and proc.username != user.username):
+            return False
         self.state_manager.get_process_object_id(system.hostname, pid)
         action_name = action if action in _FILE_ACTION_EVENT_TYPES else "create"
         self.dispatcher.dispatch_builder(
@@ -25254,9 +25471,17 @@ class ActivityGenerator:
                     ),
                     start_time=proc.start_time,
                 ),
-                file=FileContext(path=path, action=action_name, pid=proc.pid),
+                file=FileContext(
+                    path=path,
+                    action=action_name,
+                    pid=proc.pid,
+                    artifact_identity=record.artifact if record else None,
+                    content_identity=record.content if record else None,
+                    track_source_evidence=record is not None,
+                ),
             )
         )
+        return True
 
     @staticmethod
     def _safe_email_attachment_filename(attachment: dict[str, Any]) -> str:
@@ -25676,6 +25901,23 @@ class ActivityGenerator:
             email_ctx,
             artifact_path,
         )
+        attachment_digests = [
+            EmailAttachmentDigest(
+                part_index=index,
+                filename=self._sanitize_email_header_value(
+                    str(attachment.get("filename") or "attachment.bin")
+                ),
+                media_type=str(attachment.get("content_type") or "application/octet-stream")
+                .partition(";")[0]
+                .strip()
+                .lower(),
+                sha256=hashlib.sha256(
+                    self._email_attachment_payload_bytes(attachment, email_ctx.artifact_id)
+                ).hexdigest(),
+            ).model_dump()
+            for index, attachment in enumerate(email_ctx.attachments)
+            if eml_path and attachment.get("content") is not None
+        ]
         spool.append(
             {
                 "message_id": email_ctx.message_id,
@@ -25688,6 +25930,12 @@ class ActivityGenerator:
                 "eml_path": eml_path,
                 "artifact_export_status": export_status,
                 "artifact_export_reason": export_reason,
+                **({"attachment_digests": attachment_digests} if attachment_digests else {}),
+                **(
+                    {"in_reply_to": email_ctx.custom_headers["In-Reply-To"]}
+                    if eml_path and email_ctx.custom_headers.get("In-Reply-To")
+                    else {}
+                ),
             }
         )
 

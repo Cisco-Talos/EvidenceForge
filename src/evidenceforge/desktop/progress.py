@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+from pathlib import Path
 from typing import Any
 
 from pydantic import BaseModel, ConfigDict, Field
@@ -84,3 +85,17 @@ def parse_progress_line(line: str) -> ProgressEvent | None:
         return ProgressEvent.model_validate(json.loads(line))
     except (json.JSONDecodeError, ValueError):
         return None
+
+
+def resume_block_message(path: Path) -> str | None:
+    """Read the early compatibility refusal from the current worker attempt."""
+    try:
+        with path.open(encoding="utf-8") as stream:
+            event = parse_progress_line(stream.readline(8192))
+    except (OSError, UnicodeError):
+        return None
+    if event is not None and event.event == "resume_blocked":
+        message = event.data.get("message")
+        if isinstance(message, str):
+            return message
+    return None

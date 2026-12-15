@@ -1,0 +1,819 @@
+scenario_version: '2.0'
+name: stock-role-workflows
+description: Three stock workflow assignments for each built-in EvidenceForge persona.
+generation_seed: 42
+time_window: {start: '2026-11-02T10:00:00Z', duration: 7h, warmup: 1h}
+environment:
+  description: An office with a mail server, file share, internal portal and package registry
+  domain: example.test
+  timezone: {default: UTC}
+  users:
+  - {username: max, full_name: Max Harper, email: max@example.test, persona: accountant, primary_system: WS-MAX}
+  - {username: imani, full_name: Imani Harper, email: imani@example.test, persona: analyst, primary_system: WS-IMANI}
+  - {username: riley, full_name: Riley Harper, email: riley@example.test, persona: data_analyst, primary_system: WS-RILEY}
+  - {username: lee, full_name: Lee Harper, email: lee@example.test, persona: data_analyst, primary_system: WS-LEE}
+  - {username: devon, full_name: Devon Harper, email: devon@example.test, persona: developer, primary_system: WS-DEVON}
+  - {username: emery, full_name: Emery Harper, email: emery@example.test, persona: executive, primary_system: WS-EMERY}
+  - {username: marin, full_name: Marin Harper, email: marin@example.test, persona: help_desk, primary_system: WS-MARIN}
+  - {username: morgan, full_name: Morgan Harper, email: morgan@example.test, persona: hr, primary_system: WS-MORGAN}
+  - {username: dakota, full_name: Dakota Harper, email: dakota@example.test, persona: intern, primary_system: WS-DAKOTA}
+  - {username: sam, full_name: Sam Harper, email: sam@example.test, persona: legal_counsel, primary_system: WS-SAM}
+  - {username: taylor, full_name: Taylor Harper, email: taylor@example.test, persona: marketing, primary_system: WS-TAYLOR}
+  - {username: charlie, full_name: Charlie Harper, email: charlie@example.test, persona: project_manager, primary_system: WS-CHARLIE}
+  - {username: parker, full_name: Parker Harper, email: parker@example.test, persona: receptionist, primary_system: WS-PARKER}
+  - {username: casey, full_name: Casey Harper, email: casey@example.test, persona: sales, primary_system: WS-CASEY}
+  - {username: avery, full_name: Avery Harper, email: avery@example.test, persona: security_analyst, primary_system: WS-AVERY}
+  - {username: jordan, full_name: Jordan Harper, email: jordan@example.test, persona: sysadmin, primary_system: WS-JORDAN}
+  systems:
+  - {hostname: WS-MAX, ip: 10.18.41.10, os: Windows 11, type: workstation}
+  - {hostname: WS-IMANI, ip: 10.18.41.11, os: Windows 11, type: workstation}
+  - {hostname: WS-RILEY, ip: 10.18.41.12, os: Ubuntu 24.04, type: workstation}
+  - {hostname: WS-LEE, ip: 10.18.41.13, os: Windows 11, type: workstation}
+  - {hostname: WS-DEVON, ip: 10.18.41.14, os: Ubuntu 24.04, type: workstation}
+  - {hostname: WS-EMERY, ip: 10.18.41.15, os: Windows 11, type: workstation}
+  - {hostname: WS-MARIN, ip: 10.18.41.16, os: Windows 11, type: workstation}
+  - {hostname: WS-MORGAN, ip: 10.18.41.17, os: Windows 11, type: workstation}
+  - {hostname: WS-DAKOTA, ip: 10.18.41.18, os: Windows 11, type: workstation}
+  - {hostname: WS-SAM, ip: 10.18.41.19, os: Windows 11, type: workstation}
+  - {hostname: WS-TAYLOR, ip: 10.18.41.20, os: Windows 11, type: workstation}
+  - {hostname: WS-CHARLIE, ip: 10.18.41.21, os: Windows 11, type: workstation}
+  - {hostname: WS-PARKER, ip: 10.18.41.22, os: Windows 11, type: workstation}
+  - {hostname: WS-CASEY, ip: 10.18.41.23, os: Windows 11, type: workstation}
+  - {hostname: WS-AVERY, ip: 10.18.41.24, os: Windows 11, type: workstation}
+  - {hostname: WS-JORDAN, ip: 10.18.41.25, os: Ubuntu 24.04, type: workstation}
+  - hostname: FS-01
+    ip: 10.18.41.40
+    os: Windows 11
+    type: workstation
+    roles: [file_server]
+    services: [smb]
+  - hostname: MAIL-01
+    ip: 10.18.41.41
+    os: Ubuntu 24.04
+    type: server
+    roles: [mail_server]
+    services: [smtp, imaps]
+  - hostname: PORTAL
+    ip: 10.18.41.42
+    os: Ubuntu 24.04
+    type: server
+    roles: [web_server]
+    services: [http, ssh, nginx]
+  - hostname: REGISTRY
+    ip: 10.18.41.43
+    os: Ubuntu 24.04
+    type: server
+    roles: [web_server]
+    services: [http]
+  deployment_overrides:
+  - system: WS-MAX
+    applications: &id001 [excel, outlook]
+    user_applications:
+    - user: max
+      applications: *id001
+  - system: WS-IMANI
+    applications: &id002 [excel, outlook, firefox]
+    user_applications:
+    - user: imani
+      applications: *id002
+  - system: WS-RILEY
+    applications: &id003 [vim, pytest]
+    user_applications:
+    - user: riley
+      applications: *id003
+  - system: WS-LEE
+    applications: &id004 [excel]
+    user_applications:
+    - user: lee
+      applications: *id004
+  - system: WS-DEVON
+    applications: &id005 [vim, make, git, curl]
+    user_applications:
+    - user: devon
+      applications: *id005
+  - system: WS-EMERY
+    applications: &id006 [excel, outlook]
+    user_applications:
+    - user: emery
+      applications: *id006
+  - system: WS-MARIN
+    applications: &id007 [excel, outlook]
+    user_applications:
+    - user: marin
+      applications: *id007
+  - system: WS-MORGAN
+    applications: &id008 [excel, firefox]
+    user_applications:
+    - user: morgan
+      applications: *id008
+  - system: WS-DAKOTA
+    applications: &id009 [excel, firefox]
+    user_applications:
+    - user: dakota
+      applications: *id009
+  - system: WS-SAM
+    applications: &id010 [excel, outlook, firefox]
+    user_applications:
+    - user: sam
+      applications: *id010
+  - system: WS-TAYLOR
+    applications: &id011 [excel, firefox]
+    user_applications:
+    - user: taylor
+      applications: *id011
+  - system: WS-CHARLIE
+    applications: &id012 [excel]
+    user_applications:
+    - user: charlie
+      applications: *id012
+  - system: WS-PARKER
+    applications: &id013 [outlook, firefox]
+    user_applications:
+    - user: parker
+      applications: *id013
+  - system: WS-CASEY
+    applications: &id014 [excel, firefox]
+    user_applications:
+    - user: casey
+      applications: *id014
+  - system: WS-AVERY
+    applications: &id015 [excel, outlook, firefox]
+    user_applications:
+    - user: avery
+      applications: *id015
+  - system: WS-JORDAN
+    applications: &id016 [git, curl]
+    user_applications:
+    - user: jordan
+      applications: *id016
+  network:
+    segments:
+    - name: office
+      cidr: 10.18.41.0/24
+      exposure: internal
+      systems:
+      - WS-MAX
+      - WS-IMANI
+      - WS-RILEY
+      - WS-LEE
+      - WS-DEVON
+      - WS-EMERY
+      - WS-MARIN
+      - WS-MORGAN
+      - WS-DAKOTA
+      - WS-SAM
+      - WS-TAYLOR
+      - WS-CHARLIE
+      - WS-PARKER
+      - WS-CASEY
+      - WS-AVERY
+      - WS-JORDAN
+      - FS-01
+      - MAIL-01
+      - PORTAL
+      - REGISTRY
+    sensors:
+    - type: network
+      name: office-zeek
+      monitoring_segments: [office]
+      direction: bidirectional
+      placement: span
+      log_formats: [zeek]
+  storage:
+    population: small
+    activity: low
+    servers:
+    - system: FS-01
+      presets: []
+      audit: high
+      default_volume: data
+      volumes:
+      - {id: data, mount: 'D:\', filesystem: ntfs}
+      shares:
+      - id: reports
+        name: Reports
+        volume: data
+        root: Operations
+        preset: collaboration
+        population: small
+        activity: low
+        encryption: required
+        access:
+          read:
+          - max
+          - imani
+          - riley
+          - lee
+          - devon
+          - emery
+          - marin
+          - morgan
+          - dakota
+          - sam
+          - taylor
+          - charlie
+          - parker
+          - casey
+          - avery
+          - jordan
+          modify:
+          - max
+          - imani
+          - riley
+          - lee
+          - devon
+          - emery
+          - marin
+          - morgan
+          - dakota
+          - sam
+          - taylor
+          - charlie
+          - parker
+          - casey
+          - avery
+          - jordan
+        seed_files:
+        - {ref: expense-tracker, path: expense_tracker.csv, size_bytes: 4096}
+        - {ref: kpi-summary, path: kpi_summary.csv, size_bytes: 4096}
+        - {ref: ready-csv, path: ready_csv.csv, size_bytes: 4096}
+        - {ref: support-tracker, path: support_tracker.csv, size_bytes: 4096}
+        - {ref: onboarding-checklist, path: onboarding_checklist.csv, size_bytes: 4096}
+        - {ref: supervised-tracker, path: supervised_tracker.csv, size_bytes: 4096}
+        - {ref: legal-review-index, path: legal_review_index.csv, size_bytes: 4096}
+        - {ref: campaign-calendar, path: campaign_calendar.csv, size_bytes: 4096}
+        - {ref: project-tracker, path: project_tracker.csv, size_bytes: 4096}
+        - {ref: project-status, path: project_status.csv, size_bytes: 4096}
+        - {ref: desk-coverage, path: desk_coverage.csv, size_bytes: 4096}
+        - {ref: quote-worksheet, path: quote_worksheet.csv, size_bytes: 4096}
+  email:
+    accepted_domains: [example.test]
+    mail_servers:
+    - {name: office, hostname: mail.example.test, system: MAIL-01, platform: generic_smtp}
+    default_mailbox_servers: [office]
+    artifacts: {mode: all}
+    background_messages_per_user_per_day: 0
+baseline_activity:
+  description: Routine coordination on the modeled internal network
+  intensity: low
+  variation: low
+  suspicious_noise: low
+  traffic_rates: {smb_interval: 50000}
+  workflows:
+    profile: catalog_qualification
+    profiles:
+      catalog_qualification:
+        assignments:
+          reconciliation:
+            template: builtin:create_and_email_document
+            authors:
+              users: [max]
+            recipients:
+              users: [imani]
+            response_delay_seconds: [300, 300]
+            subject: Reconciliation
+            filename: reconciliation.csv
+            required:
+              start_at: '2026-11-02T10:15:00Z'
+              start_by: '2026-11-02T10:50:00Z'
+              milestones: {send: '2026-11-02T11:10:00Z'}
+          invoice_review:
+            template: builtin:review_and_return_attachment
+            authors:
+              users: [max]
+            recipients:
+              users: [emery]
+            response_delay_seconds: [300, 300]
+            subject: Invoice review
+            filename: invoice_review.csv
+            required:
+              start_at: '2026-11-02T11:05:00Z'
+              start_by: '2026-11-02T11:40:00Z'
+              milestones: {reply: '2026-11-02T11:58:00Z'}
+          expense_tracker:
+            template: builtin:update_shared_file
+            authors:
+              users: [max]
+            shared_file: {share: FS-01.reports, file_ref: expense-tracker}
+            required:
+              start_at: '2026-11-02T14:15:00Z'
+              start_by: '2026-11-02T14:50:00Z'
+              milestones: {update: '2026-11-02T16:40:00Z'}
+          business_report:
+            template: builtin:download_and_open_document
+            authors:
+              users: [imani]
+            resource: {system: PORTAL, path: /library/business_report.csv, file: business_report.csv}
+            required:
+              start_at: '2026-11-02T10:15:00Z'
+              start_by: '2026-11-02T10:50:00Z'
+              milestones: {inspect: '2026-11-02T11:10:00Z'}
+          kpi_summary:
+            template: builtin:publish_and_pick_up_shared_file
+            authors:
+              users: [imani]
+            shared_file: {share: FS-01.reports, file_ref: kpi-summary}
+            recipients:
+              users: [charlie]
+            response_delay_seconds: [300, 300]
+            required:
+              start_at: '2026-11-02T11:05:00Z'
+              start_by: '2026-11-02T11:40:00Z'
+              milestones: {pickup: '2026-11-02T11:58:00Z'}
+          analysis_findings:
+            template: builtin:create_and_email_document
+            authors:
+              users: [imani]
+            recipients:
+              users: [max]
+            response_delay_seconds: [300, 300]
+            subject: Analysis findings
+            filename: analysis_findings.csv
+            required:
+              start_at: '2026-11-02T14:15:00Z'
+              start_by: '2026-11-02T14:50:00Z'
+              milestones: {send: '2026-11-02T16:40:00Z'}
+          analysis_script:
+            template: builtin:edit_and_test_script
+            authors:
+              users: [riley]
+            workspace: {name: metrics-qualification, source: summary.py}
+            required:
+              start_at: '2026-11-02T10:15:00Z'
+              start_by: '2026-11-02T10:50:00Z'
+              milestones: {local_work: '2026-11-02T11:10:00Z'}
+          prepared_data_extract:
+            template: builtin:open_prepared_file
+            authors:
+              users: [riley]
+            resource: {file: prepared_data_extract.csv}
+            required:
+              start_at: '2026-11-02T11:05:00Z'
+              start_by: '2026-11-02T11:40:00Z'
+              milestones: {inspect: '2026-11-02T11:58:00Z'}
+          ready_csv:
+            template: builtin:publish_and_pick_up_shared_file
+            authors:
+              users: [lee]
+            shared_file: {share: FS-01.reports, file_ref: ready-csv}
+            recipients:
+              users: [imani]
+            response_delay_seconds: [300, 300]
+            required:
+              start_at: '2026-11-02T14:15:00Z'
+              start_by: '2026-11-02T14:50:00Z'
+              milestones: {pickup: '2026-11-02T16:40:00Z'}
+          local_build:
+            template: builtin:edit_build_and_test
+            authors:
+              users: [devon]
+            workspace: {name: api-qualification, source: inventory.c}
+            required:
+              start_at: '2026-11-02T10:15:00Z'
+              start_by: '2026-11-02T10:50:00Z'
+              milestones: {local_work: '2026-11-02T11:10:00Z'}
+          repository_sync:
+            template: builtin:sync_local_workspace
+            authors:
+              users: [devon]
+            resource: {system: PORTAL, path: /repos/repository_sync.git/info/refs, workspace: repository_sync, dependency_system: REGISTRY,
+              dependency_path: /dependencies/repository_sync/index.json}
+            required:
+              start_at: '2026-11-02T11:05:00Z'
+              start_by: '2026-11-02T11:40:00Z'
+              milestones: {dependencies: '2026-11-02T11:58:00Z'}
+          technical_reference:
+            template: builtin:download_and_open_document
+            authors:
+              users: [devon]
+            resource: {system: PORTAL, path: /library/technical_reference.csv, file: technical_reference.csv}
+            required:
+              start_at: '2026-11-02T14:15:00Z'
+              start_by: '2026-11-02T14:50:00Z'
+              milestones: {inspect: '2026-11-02T16:40:00Z'}
+          board_meeting:
+            template: builtin:foreground_commitment
+            authors:
+              users: [emery]
+            required: {start_at: '2026-11-02T10:15:00Z', start_by: '2026-11-02T10:50:00Z'}
+          emailed_briefing:
+            template: builtin:open_emailed_attachment
+            authors:
+              users: [max]
+            recipients:
+              users: [emery]
+            response_delay_seconds: [300, 300]
+            subject: Emailed briefing
+            filename: emailed_briefing.csv
+            required:
+              start_at: '2026-11-02T10:55:00Z'
+              start_by: '2026-11-02T11:04:00Z'
+              milestones: {open: '2026-11-02T11:58:00Z'}
+          executive_decision:
+            template: builtin:reply_to_email
+            authors:
+              users: [emery]
+            recipients:
+              users: [max]
+            response_delay_seconds: [300, 300]
+            subject: Executive decision
+            required:
+              start_at: '2026-11-02T14:15:00Z'
+              start_by: '2026-11-02T14:50:00Z'
+              milestones: {exchange: '2026-11-02T16:40:00Z'}
+          help_desk_service_check:
+            template: builtin:check_service_remotely
+            authors:
+              users: [marin]
+            resource: {system: PORTAL, service: nginx}
+            required:
+              start_at: '2026-11-02T10:15:00Z'
+              start_by: '2026-11-02T10:50:00Z'
+              milestones: {diagnose: '2026-11-02T11:10:00Z'}
+          help_desk_request:
+            template: builtin:reply_to_email
+            authors:
+              users: [marin]
+            recipients:
+              users: [sam]
+            response_delay_seconds: [300, 300]
+            subject: Help desk request
+            required:
+              start_at: '2026-11-02T11:05:00Z'
+              start_by: '2026-11-02T11:40:00Z'
+              milestones: {exchange: '2026-11-02T11:58:00Z'}
+          support_tracker:
+            template: builtin:update_shared_file
+            authors:
+              users: [marin]
+            shared_file: {share: FS-01.reports, file_ref: support-tracker}
+            required:
+              start_at: '2026-11-02T14:15:00Z'
+              start_by: '2026-11-02T14:50:00Z'
+              milestones: {update: '2026-11-02T16:40:00Z'}
+          onboarding_form:
+            template: builtin:submit_web_form
+            authors:
+              users: [morgan]
+            resource: {system: PORTAL, path: /forms/onboarding}
+            required:
+              start_at: '2026-11-02T10:15:00Z'
+              start_by: '2026-11-02T10:50:00Z'
+              milestones: {submit: '2026-11-02T11:10:00Z'}
+          onboarding_checklist:
+            template: builtin:publish_and_pick_up_shared_file
+            authors:
+              users: [morgan]
+            shared_file: {share: FS-01.reports, file_ref: onboarding-checklist}
+            recipients:
+              users: [dakota]
+            response_delay_seconds: [300, 300]
+            required:
+              start_at: '2026-11-02T11:05:00Z'
+              start_by: '2026-11-02T11:40:00Z'
+              milestones: {pickup: '2026-11-02T11:58:00Z'}
+          hr_interview:
+            template: builtin:foreground_commitment
+            authors:
+              users: [morgan]
+            required: {start_at: '2026-11-02T14:15:00Z', start_by: '2026-11-02T14:50:00Z'}
+    assignments:
+      training_material:
+        template: builtin:download_and_open_document
+        authors:
+          users: [dakota]
+        resource: {system: PORTAL, path: /library/training_material.csv, file: training_material.csv}
+        required:
+          start_at: '2026-11-02T10:15:00Z'
+          start_by: '2026-11-02T10:50:00Z'
+          milestones: {inspect: '2026-11-02T11:10:00Z'}
+      supervised_tracker:
+        template: builtin:update_shared_file
+        authors:
+          users: [dakota]
+        shared_file: {share: FS-01.reports, file_ref: supervised-tracker}
+        required:
+          start_at: '2026-11-02T11:05:00Z'
+          start_by: '2026-11-02T11:40:00Z'
+          milestones: {update: '2026-11-02T11:58:00Z'}
+      training_session:
+        template: builtin:foreground_commitment
+        authors:
+          users: [dakota]
+        required: {start_at: '2026-11-02T14:15:00Z', start_by: '2026-11-02T14:50:00Z'}
+      legal_review_index:
+        template: builtin:read_shared_file
+        authors:
+          users: [sam]
+        shared_file: {share: FS-01.reports, file_ref: legal-review-index}
+        required:
+          start_at: '2026-11-02T10:15:00Z'
+          start_by: '2026-11-02T10:50:00Z'
+          milestones: {read: '2026-11-02T11:10:00Z'}
+      regulatory_reference:
+        template: builtin:download_and_open_document
+        authors:
+          users: [sam]
+        resource: {system: PORTAL, path: /library/regulatory_reference.csv, file: regulatory_reference.csv}
+        required:
+          start_at: '2026-11-02T11:05:00Z'
+          start_by: '2026-11-02T11:40:00Z'
+          milestones: {inspect: '2026-11-02T11:58:00Z'}
+      legal_review_request:
+        template: builtin:reply_to_email
+        authors:
+          users: [sam]
+        recipients:
+          users: [parker]
+        response_delay_seconds: [300, 300]
+        subject: Legal review request
+        required:
+          start_at: '2026-11-02T14:15:00Z'
+          start_by: '2026-11-02T14:50:00Z'
+          milestones: {exchange: '2026-11-02T16:40:00Z'}
+      campaign_metrics:
+        template: builtin:open_prepared_file
+        authors:
+          users: [taylor]
+        resource: {file: campaign_metrics.csv}
+        required:
+          start_at: '2026-11-02T10:15:00Z'
+          start_by: '2026-11-02T10:50:00Z'
+          milestones: {inspect: '2026-11-02T11:10:00Z'}
+      campaign_calendar:
+        template: builtin:update_shared_file
+        authors:
+          users: [taylor]
+        shared_file: {share: FS-01.reports, file_ref: campaign-calendar}
+        required:
+          start_at: '2026-11-02T11:05:00Z'
+          start_by: '2026-11-02T11:40:00Z'
+          milestones: {update: '2026-11-02T11:58:00Z'}
+      campaign_planning:
+        template: builtin:foreground_commitment
+        authors:
+          users: [taylor]
+        required: {start_at: '2026-11-02T14:15:00Z', start_by: '2026-11-02T14:50:00Z'}
+      project_tracker:
+        template: builtin:update_shared_file
+        authors:
+          users: [charlie]
+        shared_file: {share: FS-01.reports, file_ref: project-tracker}
+        required:
+          start_at: '2026-11-02T10:15:00Z'
+          start_by: '2026-11-02T10:50:00Z'
+          milestones: {update: '2026-11-02T11:10:00Z'}
+      project_status:
+        template: builtin:publish_and_pick_up_shared_file
+        authors:
+          users: [charlie]
+        shared_file: {share: FS-01.reports, file_ref: project-status}
+        recipients:
+          users: [imani]
+        response_delay_seconds: [300, 300]
+        required:
+          start_at: '2026-11-02T11:05:00Z'
+          start_by: '2026-11-02T11:40:00Z'
+          milestones: {pickup: '2026-11-02T11:58:00Z'}
+      project_planning:
+        template: builtin:foreground_commitment
+        authors:
+          users: [charlie]
+        required: {start_at: '2026-11-02T14:15:00Z', start_by: '2026-11-02T14:50:00Z'}
+      desk_coverage:
+        template: builtin:update_shared_file
+        authors:
+          users: [parker]
+        shared_file: {share: FS-01.reports, file_ref: desk-coverage}
+        required:
+          start_at: '2026-11-02T10:15:00Z'
+          start_by: '2026-11-02T10:50:00Z'
+          milestones: {update: '2026-11-02T11:10:00Z'}
+      visitor_request:
+        template: builtin:submit_web_form
+        authors:
+          users: [parker]
+        resource: {system: PORTAL, path: /forms/visitor}
+        required:
+          start_at: '2026-11-02T11:05:00Z'
+          start_by: '2026-11-02T11:40:00Z'
+          milestones: {submit: '2026-11-02T11:58:00Z'}
+      reception_inquiry:
+        template: builtin:reply_to_email
+        authors:
+          users: [parker]
+        recipients:
+          users: [sam]
+        response_delay_seconds: [300, 300]
+        subject: Reception inquiry
+        required:
+          start_at: '2026-11-02T14:15:00Z'
+          start_by: '2026-11-02T14:50:00Z'
+          milestones: {exchange: '2026-11-02T16:40:00Z'}
+      product_sheet:
+        template: builtin:download_and_open_document
+        authors:
+          users: [casey]
+        resource: {system: PORTAL, path: /library/product_sheet.csv, file: product_sheet.csv}
+        required:
+          start_at: '2026-11-02T10:15:00Z'
+          start_by: '2026-11-02T10:50:00Z'
+          milestones: {inspect: '2026-11-02T11:10:00Z'}
+      quote_worksheet:
+        template: builtin:publish_and_pick_up_shared_file
+        authors:
+          users: [casey]
+        shared_file: {share: FS-01.reports, file_ref: quote-worksheet}
+        recipients:
+          users: [max]
+        response_delay_seconds: [300, 300]
+        required:
+          start_at: '2026-11-02T11:05:00Z'
+          start_by: '2026-11-02T11:40:00Z'
+          milestones: {pickup: '2026-11-02T11:58:00Z'}
+      client_call:
+        template: builtin:foreground_commitment
+        authors:
+          users: [casey]
+        required: {start_at: '2026-11-02T14:15:00Z', start_by: '2026-11-02T14:50:00Z'}
+      monitoring_health:
+        template: builtin:check_service_health
+        authors:
+          users: [avery]
+        resource: {system: PORTAL, path: /monitoring/health}
+        required:
+          start_at: '2026-11-02T10:15:00Z'
+          start_by: '2026-11-02T10:50:00Z'
+          milestones: {check: '2026-11-02T11:10:00Z'}
+      prepared_log_extract:
+        template: builtin:open_prepared_file
+        authors:
+          users: [avery]
+        resource: {file: prepared_log_extract.csv}
+        required:
+          start_at: '2026-11-02T11:05:00Z'
+          start_by: '2026-11-02T11:40:00Z'
+          milestones: {inspect: '2026-11-02T11:58:00Z'}
+      security_handoff:
+        template: builtin:create_and_email_document
+        authors:
+          users: [avery]
+        recipients:
+          users: [max]
+        response_delay_seconds: [300, 300]
+        subject: Security handoff
+        filename: security_handoff.csv
+        required:
+          start_at: '2026-11-02T14:15:00Z'
+          start_by: '2026-11-02T14:50:00Z'
+          milestones: {send: '2026-11-02T16:40:00Z'}
+      admin_service_check:
+        template: builtin:check_service_remotely
+        authors:
+          users: [jordan]
+        resource: {system: PORTAL, service: nginx}
+        required:
+          start_at: '2026-11-02T10:15:00Z'
+          start_by: '2026-11-02T10:50:00Z'
+          milestones: {diagnose: '2026-11-02T11:10:00Z'}
+      maintenance_health:
+        template: builtin:linux_maintenance_and_health
+        authors:
+          users: [jordan]
+        resource: {system: PORTAL, path: /operations/health, dependency_system: REGISTRY, dependency_path: /apt/dists/noble/InRelease}
+        required:
+          start_at: '2026-11-02T11:05:00Z'
+          start_by: '2026-11-02T11:40:00Z'
+          milestones: {check: '2026-11-02T11:58:00Z'}
+      operations_workspace:
+        template: builtin:sync_local_workspace
+        authors:
+          users: [jordan]
+        resource: {system: PORTAL, path: /repos/operations_workspace.git/info/refs, workspace: operations_workspace,
+          dependency_system: REGISTRY, dependency_path: /dependencies/operations_workspace/index.json}
+        required:
+          start_at: '2026-11-02T14:15:00Z'
+          start_by: '2026-11-02T14:50:00Z'
+          milestones: {dependencies: '2026-11-02T16:40:00Z'}
+storyline:
+- id: max-signs-in
+  time: +5m
+  actor: max
+  system: WS-MAX
+  activity: Begin office work
+  events:
+  - {type: logon, logon_type: 2}
+- id: imani-signs-in
+  time: +5m
+  actor: imani
+  system: WS-IMANI
+  activity: Begin office work
+  events:
+  - {type: logon, logon_type: 2}
+- id: riley-signs-in
+  time: +5m
+  actor: riley
+  system: WS-RILEY
+  activity: Begin office work
+  events:
+  - {type: logon, logon_type: 2}
+- id: lee-signs-in
+  time: +5m
+  actor: lee
+  system: WS-LEE
+  activity: Begin office work
+  events:
+  - {type: logon, logon_type: 2}
+- id: devon-signs-in
+  time: +5m
+  actor: devon
+  system: WS-DEVON
+  activity: Begin office work
+  events:
+  - {type: logon, logon_type: 2}
+- id: emery-signs-in
+  time: +5m
+  actor: emery
+  system: WS-EMERY
+  activity: Begin office work
+  events:
+  - {type: logon, logon_type: 2}
+- id: marin-signs-in
+  time: +5m
+  actor: marin
+  system: WS-MARIN
+  activity: Begin office work
+  events:
+  - {type: logon, logon_type: 2}
+- id: morgan-signs-in
+  time: +5m
+  actor: morgan
+  system: WS-MORGAN
+  activity: Begin office work
+  events:
+  - {type: logon, logon_type: 2}
+- id: dakota-signs-in
+  time: +5m
+  actor: dakota
+  system: WS-DAKOTA
+  activity: Begin office work
+  events:
+  - {type: logon, logon_type: 2}
+- id: sam-signs-in
+  time: +5m
+  actor: sam
+  system: WS-SAM
+  activity: Begin office work
+  events:
+  - {type: logon, logon_type: 2}
+- id: taylor-signs-in
+  time: +5m
+  actor: taylor
+  system: WS-TAYLOR
+  activity: Begin office work
+  events:
+  - {type: logon, logon_type: 2}
+- id: charlie-signs-in
+  time: +5m
+  actor: charlie
+  system: WS-CHARLIE
+  activity: Begin office work
+  events:
+  - {type: logon, logon_type: 2}
+- id: parker-signs-in
+  time: +5m
+  actor: parker
+  system: WS-PARKER
+  activity: Begin office work
+  events:
+  - {type: logon, logon_type: 2}
+- id: casey-signs-in
+  time: +5m
+  actor: casey
+  system: WS-CASEY
+  activity: Begin office work
+  events:
+  - {type: logon, logon_type: 2}
+- id: avery-signs-in
+  time: +5m
+  actor: avery
+  system: WS-AVERY
+  activity: Begin office work
+  events:
+  - {type: logon, logon_type: 2}
+- id: jordan-signs-in
+  time: +5m
+  actor: jordan
+  system: WS-JORDAN
+  activity: Begin office work
+  events:
+  - {type: logon, logon_type: 2}
+output:
+  logs:
+  - {format: ecar}
+  - {format: zeek}
+  - {format: web_access}
+  - {format: syslog}
+  - {format: bash_history}
+  destination: ./output
+  compression: false

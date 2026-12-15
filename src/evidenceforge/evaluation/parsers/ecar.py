@@ -62,6 +62,11 @@ class EcarParser(LogParser):
                 raise ValueError(f"Duplicate eCAR properties: {sorted(conflicts)}")
             fields = {**data, **properties}
 
+            # eCAR writes properties as strings, while the file version is a numeric fact.
+            version = properties.get("content_version")
+            if isinstance(version, str) and version.isascii() and version.isdecimal():
+                fields["content_version"] = int(version)
+
             # Normalize "-" sentinel to absent for IP fields
             for ip_field in ("src_ip", "dst_ip"):
                 if fields.get(ip_field) == "-":

@@ -75,68 +75,20 @@ systems and sensors.
   while the generation engine makes no LLM calls. The same scenario, seed, formats, and version
   reproduce the same dataset without API costs or model variability.
 
-## What's New in EvidenceForge 3.1.0
+## What's New in EvidenceForge 3.2.0
 
-EvidenceForge 3.1 cuts the time it takes to generate and evaluate large security datasets.
-
-- **Faster log generation.** In our testing, generating about **2.2 million records** for a
-  **48-hour scenario with 85 simulated hosts** took **51 minutes**, down from **2 hours 3 minutes**,
-  a **59% reduction**. A **six-hour mixed-OS scenario with 23 hosts** and about **140,000 records**
-  went from **12 minutes 47 seconds to 3 minutes 33 seconds**, a **72% reduction**.
-- **Faster evaluation.** In a separate test, `eforge eval` processed a **2.2 million-record bundle**
-  in **12 minutes 19 seconds**, down from **14 minutes 4 seconds**, a **12.5% reduction** with
-  matching evaluation results.
-
-Scenario authors can now model overnight shifts and configure Windows account domains
-independently of DNS domains. This release also includes bug fixes. [See the changelog](CHANGELOG.md)
-
-## What's New in 2.0
-
-- **Greater realism across sources**. Endpoint, identity, network, application, and IDS evidence
-  now agrees more closely on actors, credentials, processes, timing, network sessions, artifacts,
-  and lifecycle boundaries. Analysts can follow investigative pivots with fewer synthetic
-  contradictions and more source-native behavior.
-
-- **Full cross-platform SMB2/3 activity**. Model stateful file-share activity across Windows and
-  Linux clients and Windows or Samba servers, including storage topology, authentication,
-  mappings, mounts, access controls, persistent sessions, and file operations. Correlated Windows
-  Security, EDR, Samba audit, network traffic, and Zeek `smb_mapping`, `smb_files`, and `files` logs
-  provide complete SMB investigations instead of inferred port 445 activity.
-
-- **Resumable large-scale generation**. Automatic incremental checkpoints, graceful suspension,
-  integrity verification, and compatibility-aware recovery make long or multi-week runs easier to
-  operate. Interrupted jobs can resume safely without starting over, while improved progress
-  reporting, resource forecasting, and performance make large datasets more practical.
-
-- **Reusable environment packs**. Industry packs capture sector-specific applications, roles,
-  traffic, and activity patterns, while organization packs define a consistent environment,
-  including its identities, assets, services, storage, and background noise. Teams can share these
-  packs, and reusing an organization pack across scenarios makes the resulting datasets look like
-  different incidents collected from the same real environment.
-
-- **Composable Scenario 2.0 environments**. Scenarios can combine reusable packs with
-  scenario-specific content and nested YAML includes. Users can separate stable organizational
-  context from individual storylines, customize only what an exercise requires, and avoid
-  rebuilding the same environment for every dataset.
-
-- **Self-describing output bundles**. Every generated bundle includes its authoritative resolved
-  scenario and generation manifest, recording the effective composition, formats, seed, digests,
-  and provenance. Bundles can be evaluated without separately locating the original scenario and
-  retain the information needed to understand or reproduce the run.
-
-- **Faster, clearer scenario authoring**. Focused `eforge schema` commands provide exact
-  installed-version field definitions and minimal examples, while runtime inventories expose valid
-  roles, personas, formats, and IDS signatures. Grouped validation diagnostics and dedicated agent
-  skills help authors find and repair the relevant object without navigating the entire scenario
-  schema.
-
-- **Earlier detection of invisible or impossible behavior**. Validation now considers deployed
-  sources, host roles, sensor placement, observation settings, collection windows, and selected
-  output formats before generation begins. Blocking evidence gaps fail early, while intentionally
-  valid but entirely invisible activity receives an actionable warning before users commit time
-  and resources to a run.
-
-[See the complete changelog](CHANGELOG.md) for detailed release history.
+- **More realistic background activity.** Choose from 24 built-in workflows.
+  Five run by default on eligible workstations, and five server maintenance
+  and diagnostic workflows are opt-in. Packs and scenarios can tune or
+  disable individual defaults.
+- **Evaluation criteria you can customize.** Set criteria in packs or scenarios.
+  Studio lets you preview individual checks, compare draft criteria against
+  the same evidence, and inspect verdicts, findings, and record counts by source.
+- **Clearer checkpoint recovery.** The CLI and Studio require a matching
+  generation fingerprint. If it differs or is missing, they show both engine
+  versions and explain how to recover.
+- **More consistent evidence.** Improved network, endpoint, and service
+  telemetry, including Zeek identifiers and Windows SMB audit records.
 
 ## Supported Log Formats
 
@@ -296,9 +248,9 @@ For scripted or non-interactive use:
 | `eforge resources predict <scenario.yaml> [--destination <dir>] [--checkpoint-hours N] [--json]` | Predict generated-data size, peak memory, and disk requirements without generating output or running validation |
 | `eforge resolve <scenario.yaml> -o <resolved.yaml> [--explain-composition]` | Compile an authoritative, self-contained scenario without generating logs |
 | `eforge pack <command>` | Discover, author, lock, validate, package, inspect, import, or hydrate industry and organization packs |
-| `eforge eval <output_dir> [-s <scenario.yaml>] [--memory-budget-mib 256] [--scratch-dir <directory>]` | Evaluate quality; new bundles use their adjacent resolved scenario, while legacy bundles require `--scenario` |
+| `eforge eval <output_dir> [-s <scenario.yaml>] [--policy-from <scenario.yaml>] [--memory-budget-mib 256] [--scratch-dir <directory>]` | Evaluate quality; new bundles use their adjacent resolved scenario, while legacy bundles require `--scenario` |
 | `eforge info [field]` | Show installation info, config paths, and data inventories. Pass a dot-path field for a specific value (e.g., `eforge info personas`). Use `--fields` to list available fields, `--json` for machine output. |
-| `eforge schema <selector> [--json]` | Show one focused installed-version authored-scenario contract, such as `environment.network_identities` or `event.email_read`. |
+| `eforge schema <selector> [--json]` | Show one focused installed-version authored-scenario contract, such as `evaluation`, `environment.network_identities` or `event.email_read`. |
 | `eforge validate-config` | Validate config files for cross-reference integrity. Use `--json` for machine output. |
 | `eforge install-skills [--agent all\|claude\|chatgpt\|codex] [--global]` | Install project-local or user-wide agent skills; defaults to all agents (`codex` aliases `chatgpt`) |
 | `eforge version` | Show version |
@@ -313,11 +265,11 @@ the project root to use its packs and overlays; `--project-root` explicitly over
 working-directory context. Use `--destination` to check the filesystem where output will be saved. Its JSON report includes estimate ranges, resource pressure, and a
 machine snapshot. Prediction availability does not certify scenario validity; validate separately.
 
-Resume defaults to `--resume-policy compatible`. It attempts environment drift such as Python,
-dependency, OS, and architecture changes, while preserving hard integrity, state-schema, immutable
-run-input, and fresh OOB-authorization boundaries. Material or unknown EvidenceForge behavior
-changes require interactive confirmation (default no) or explicit `--resume-policy attempt` after
-read-only verification; exact policy retains the byte-equivalent fingerprint requirement.
+The CLI and Studio require a matching generation fingerprint to resume. If the fingerprint is
+missing or differs, use the original engine or regenerate into a new output folder. The default
+CLI policy, `compatible`, asks for confirmation when the runtime differs and shows both engine
+versions. Use `--resume-policy attempt` to accept that risk in CLI automation. Studio requires a
+matching runtime. `--resume-policy exact` requires the complete original fingerprint.
 
 See [Generation Checkpoints and Resume](docs/reference/GENERATION_CHECKPOINTS.md) for recovery and
 filesystem-safety details, and the [Output Target Ingest Guides](docs/output-targets/README.md) for
@@ -364,6 +316,27 @@ Use `/eforge pack` or `eforge-pack` to inspect the available inventory. For the 
 composition and lifecycle contract, see
 [Reusable scenario packs](docs/reference/SCENARIO_PACKS.md).
 
+## Workflow Catalog
+
+EvidenceForge ships 24 deterministic activity templates. A workflow connects
+modeled people, applications, files, and services so the resulting host and
+network records describe the same activity.
+
+| Workflow family | Available activities |
+| --- | --- |
+| Email and documents | Single replies, threaded conversations, CSV creation and delivery, attachment opening, and review-and-return. |
+| Shared folders and local work | SMB reads, updates, and handoffs, plus local build/test and script-test loops. |
+| Web and routine operations | Prepared-file opens, downloads, form submissions, repository and dependency sync, health checks, remote service diagnostics, Linux package maintenance, and foreground commitments. |
+| Server operations | Linux web-service checks, SMB backup and archive verification, PostgreSQL replication diagnostics, Postfix queue and delivery probes, and Windows AD replication diagnostics. |
+| Storyline exercise | An inert CSV attachment open that can trigger a follow-up email. |
+
+The default workstation profile schedules eligible email replies, CSV sends,
+shared-file handoffs, builds, and script tests. Packs and scenarios can select
+another profile, adjust individual assignments, or opt out with `profile: none`.
+Enable the server workflows explicitly through a pack or scenario assignment.
+See the [workflow authoring skill reference](commands/eforge/references/workflow-authoring.md)
+for the catalog, prerequisites, and milestone names.
+
 ## Data Quality Evaluation
 
 Input validation and evidence evaluation are separate. `validate-config`, `validate`, `resolve`,
@@ -387,6 +360,13 @@ turning every shortfall into a failure. Measures that do not apply to a dataset 
 unavailable rather than receiving an automatic perfect score. Ground Truth Agreement explicitly
 scores legitimate zero-check actions at 100%, with scope and counts. Legacy schema-3/4 bundles
 retain four-pillar evaluation and original weighting. See [ground-truth contracts](docs/reference/ground-truth.md).
+
+Volume adequacy compares distinct campaign and background records on the same sources and
+reports red-herring records separately. The diurnal diagnostic uses one active minute per
+modeled user and reports the contributing sources, local hours and off-shift minutes.
+Anomaly rate reports detections by source and proxy outcome. A numeric anomaly score requires
+an independently measured reference for the observed source mix and suspicious-noise setting.
+Historical bundles with ambiguous HTTP ownership report raw counts and the attribution limit.
 
 ```bash
 uv run eforge eval ./output

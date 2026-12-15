@@ -29,7 +29,7 @@ All use @dataclass(slots=True) for memory efficiency.
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import datetime
 from typing import Any, Literal
 
@@ -51,7 +51,7 @@ from evidenceforge.events.network import (
     SignaturePredicate,
 )
 from evidenceforge.events.process_outcome import PosixProcessExit
-from evidenceforge.events.proxy import ProxyTransactionPlan
+from evidenceforge.events.proxy import ProxyTransactionPlan, proxy_tunnel_id
 
 
 @dataclass(slots=True)
@@ -403,6 +403,7 @@ class EmailContext:
     received_headers: list[str] = field(default_factory=list)
     artifact_path: str = ""
     storyline_id: str = ""
+    local_attachment_version: str = ""
 
 
 @dataclass(slots=True)
@@ -440,6 +441,7 @@ class FileContext:
     macos_operation: MacosFileOperationObservation | None = None
     previous_path: str | None = None
     access_mode: FileAccessMode | None = None
+    track_source_evidence: bool = False
 
     @property
     def open_access_mode(self) -> FileAccessMode | None:
@@ -789,6 +791,7 @@ class HttpContext:
     response_content_identity: str = ""
     response_multipart: HttpMultipartEntityContext | None = None
     canonical_request_time: datetime | None = None
+    canonical_response_time: datetime | None = None
     flow_request_body_len: int | None = None
     flow_response_body_len: int | None = None
     flow_transaction_count: int = 1
@@ -1064,6 +1067,31 @@ class ProxyContext:
     proxy_fqdn: str = ""  # FQDN of proxy system for routing
     proxy_action: str = ""  # forward, tunnel, tunnel-setup, ssl-inspect, deny, auth-required
     transaction: ProxyTransactionPlan | None = None
+    # The allocated transport supplies this observation after request identity is fixed.
+    tunnel_id: str = field(default="", compare=False)
+
+    def bind_transport(self, network: NetworkTransactionPlan | None, at: datetime) -> ProxyContext:
+        """Bind an inspected request to the physical client connection before projection."""
+        if self.method == "CONNECT":
+            return self
+        if not (
+            self.url.lower().startswith("https://")
+            or network is not None
+            and network.dst_port == 443
+        ):
+            # The request carries a provisional setup outcome for planning. Direct
+            # forwarding never attempted a tunnel, so it has no observed setup status.
+            return (
+                replace(self, tunnel_status_code=None)
+                if self.tunnel_status_code is not None
+                else self
+            )
+        identity = network.zeek_uid if network else ""
+        if not identity:
+            port = network.src_port if network else 0
+            request_at = self.transaction.request_at if self.transaction else at
+            identity = f"{self.client_ip}:{port}:{self.host}:{request_at.isoformat()}"
+        return replace(self, tunnel_id=proxy_tunnel_id(self.proxy_fqdn, identity))
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "url", http_wire_target(self.url))

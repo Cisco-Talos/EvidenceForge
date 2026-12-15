@@ -249,15 +249,7 @@ def _http_response_file_duration(
     if parent_duration is None or parent_duration <= 0:
         return duration_floor
 
-    if response_body_len >= 10 * 1024 * 1024:
-        fraction_bounds = (0.55, 0.92)
-        relationship_key = "file_transfer.http.large_parent_fraction"
-    elif response_body_len >= _HTTP_BULK_BODY_BYTES:
-        fraction_bounds = (0.35, 0.85)
-        relationship_key = "file_transfer.http.bulk_parent_fraction"
-    else:
-        fraction_bounds = (0.08, 0.35)
-        relationship_key = "file_transfer.http.analyzed_parent_fraction"
+    fraction_bounds, relationship_key = _http_parent_fraction_profile(response_body_len)
     parent_fraction = timing_runtime.sampler.sample_value(
         _uniform_timing_distribution(*fraction_bounds),
         relationship_key=relationship_key,
@@ -268,6 +260,24 @@ def _http_response_file_duration(
     if parent_duration > duration_floor + 0.002:
         return min(candidate, parent_duration - 0.002)
     return duration_floor
+
+
+def _http_parent_fraction_profile(body_bytes: int) -> tuple[tuple[float, float], str]:
+    if body_bytes >= 10 * 1024 * 1024:
+        return (0.55, 0.92), "file_transfer.http.large_parent_fraction"
+    if body_bytes >= _HTTP_BULK_BODY_BYTES:
+        return (0.35, 0.85), "file_transfer.http.bulk_parent_fraction"
+    return (0.08, 0.35), "file_transfer.http.analyzed_parent_fraction"
+
+
+def http_response_body_duration_upper(body_bytes: int, parent_seconds: float) -> float:
+    """Bound the existing HTTP file-duration sampler for response admission."""
+    if body_bytes <= _HTTP_ANALYZER_SHORT_BODY_BYTES:
+        return 0.01
+    throughput = _http_transfer_throughput_range(body_bytes)
+    assert throughput is not None
+    fraction, _ = _http_parent_fraction_profile(body_bytes)
+    return max(0.012, body_bytes / throughput[0], parent_seconds * fraction[1])
 
 
 def _sample_transfer_value(

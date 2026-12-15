@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import Callable
+from functools import partial
 from pathlib import Path
 from typing import Any, Literal
 
@@ -13,6 +14,7 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 from starlette.background import BackgroundTask
 
 from evidenceforge._windows_cleanup import remove_owned_tree
+from evidenceforge.artifacts.criteria import CriteriaEdit, CriteriaReview, inspect_criteria
 from evidenceforge.artifacts.lifecycle import (
     ArtifactError,
     create_draft,
@@ -49,6 +51,7 @@ from evidenceforge.studio.display_names import (
     suggest_description,
     suggest_display_name,
 )
+from evidenceforge.studio.draft_inspection import read_draft_files
 from evidenceforge.studio.examples import is_example
 from evidenceforge.studio.release_notes import (
     ReleaseNotesContext,
@@ -116,6 +119,7 @@ class PropertiesEdit(MetadataEdit):
     """A metadata save requires the exact source reviewed in the popup."""
 
     expected_digest: str = Field(min_length=1)
+    criteria: CriteriaEdit | None = None
 
 
 class DisplayNameRequest(BaseModel):
@@ -154,12 +158,37 @@ def register_artifact_routes(
 
         item = catalog_source(item_id, studio)
         try:
-            return await asyncio.to_thread(
-                inspect_properties,
+            return await read_draft_files(
                 item.path,
-                project_root=item.workspace,
-                candidates=[candidate.path for candidate in studio.store.items(item.workspace)],
-                context=context_path(item.path, item.workspace),
+                item.workspace,
+                partial(
+                    inspect_properties,
+                    item.path,
+                    project_root=item.workspace,
+                    candidates=[candidate.path for candidate in studio.store.items(item.workspace)],
+                    context=context_path(item.path, item.workspace),
+                ),
+            )
+        except (EvidenceForgeError, OSError, ValueError) as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
+
+    @app.get("/v1/items/{item_id}/evaluation")
+    async def evaluation_settings(
+        item_id: str, studio: Any = Depends(authorized)
+    ) -> CriteriaReview:
+        from evidenceforge.studio.contexts import context_path
+
+        item = catalog_source(item_id, studio)
+        try:
+            return await read_draft_files(
+                item.path,
+                item.workspace,
+                partial(
+                    inspect_criteria,
+                    item.path,
+                    project_root=item.workspace,
+                    context=context_path(item.path, item.workspace),
+                ),
             )
         except (EvidenceForgeError, OSError, ValueError) as exc:
             raise HTTPException(status_code=409, detail=str(exc)) from exc
@@ -168,6 +197,8 @@ def register_artifact_routes(
     async def save_properties(
         item_id: str, request: PropertiesEdit, studio: Any = Depends(authorized)
     ) -> ArtifactImported:
+        from evidenceforge.studio.contexts import context_path
+
         item = catalog_source(item_id, studio)
         async with studio.asset_lock:
             try:
@@ -175,10 +206,14 @@ def register_artifact_routes(
                     edit_metadata,
                     item.path,
                     MetadataEdit.model_validate(
-                        request.model_dump(exclude={"expected_digest"}, exclude_unset=True)
+                        request.model_dump(
+                            exclude={"expected_digest", "criteria"}, exclude_unset=True
+                        )
                     ),
                     project_root=item.workspace,
                     expected_digest=request.expected_digest,
+                    criteria=request.criteria,
+                    context=context_path(item.path, item.workspace) if request.criteria else None,
                 )
                 await studio.scan()
                 await studio.emit(item.id, "artifact.updated", {"path": str(item.path)})
@@ -300,7 +335,9 @@ def register_artifact_routes(
     ) -> ArtifactInfo:
         item = catalog_source(item_id, studio)
         try:
-            raw = await asyncio.to_thread(inspect_artifact, item.path)
+            raw = await read_draft_files(
+                item.path, item.workspace, partial(inspect_artifact, item.path)
+            )
             metadata = raw.get("lifecycle")
             versions = []
             suggested_version = None

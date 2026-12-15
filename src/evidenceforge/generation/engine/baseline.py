@@ -190,6 +190,8 @@ _PID_ALLOCATION_OPEN_WINDOW = timedelta(hours=24)
 
 _LINUX_REMOTE_ADMIN_HOURLY_BASE_PROBABILITY = 0.28
 _LINUX_REMOTE_ADMIN_SECOND_SESSION_PROBABILITY = 0.18
+_RESOLVED_MIN_FEATURE_GRACE = timedelta(minutes=5)
+_RESOLVED_MAX_FEATURE_GRACE = timedelta(hours=6)
 _BASELINE_GUARDED_SUCCESS_PORTS = {445, 3389}
 _BASELINE_RDP_SERVICE_ALIASES = {"rdp", "termservice", "terminal-services", "xrdp"}
 _BASELINE_SMB_SERVICE_ALIASES = {
@@ -2081,7 +2083,10 @@ class BaselineMixin:
             if next_change_id is None:
                 next_change_id = 1000 + (_stable_seed(f"snapd_change:{hostname}") % 8000)
             self._snapd_next_change_id[hostname] = next_change_id + 1
-            task_id = 1 + (_stable_seed(f"snapd_task:{hostname}:{next_change_id}") % 9)
+            # A daemon allocates task IDs across changes. Reserve distinct
+            # blocks for each durable change, including unobserved sibling tasks.
+            task_slot = _stable_seed(f"snapd_task:{hostname}:{next_change_id}") % 8
+            task_id = next_change_id * 8 + task_slot
             snap_name = rng.choice(snap_names)
             active_tasks.append((next_change_id, task_id, snap_name))
             return f"stateengine.go:150: state ensure starting change {next_change_id}"
@@ -2684,8 +2689,10 @@ class BaselineMixin:
         hostname: str,
         dns_server_ips: list[str],
         rng: random.Random,
-    ) -> str:
-        """Render one bounded native resolver feature-state transition."""
+        *,
+        timestamp: datetime,
+    ) -> str | None:
+        """Render a native transition when the resolver episode admits it."""
 
         from evidenceforge.generation.activity.extra_syslog import render_extra_syslog_message
 
@@ -2703,20 +2710,34 @@ class BaselineMixin:
             }
         if state is None:
             state = {"phase": "full", "dns_server": "", "episode_index": 0}
-        degraded = state["phase"] == "degraded"
-        if degraded:
-            message_index = 1
+        states[hostname] = state
+        grace_by_server: dict[str, timedelta] = state.setdefault("grace_by_server", {})
+        if state["phase"] == "degraded":
             dns_server = state["dns_server"]
+            grace = grace_by_server.get(dns_server, _RESOLVED_MIN_FEATURE_GRACE)
+            recovery_after = state.get("recovery_after")
+            if recovery_after is None:
+                # Older checkpoints lack the start of the existing resolver episode.
+                state["recovery_after"] = timestamp + grace
+                return None
+            if timestamp <= recovery_after:
+                return None
+            message_index = 1
             state["phase"] = "full"
             state["episode_index"] += 1
+            state.pop("recovery_after")
+            grace_by_server[dns_server] = min(grace * 2, _RESOLVED_MAX_FEATURE_GRACE)
         else:
+            if not dns_server_ips:
+                return None
             message_index = 0
             episode_index = state["episode_index"]
             server_seed = _stable_seed(f"resolved_episode_server:{hostname}:{episode_index}")
             dns_server = dns_server_ips[server_seed % len(dns_server_ips)]
             state["phase"] = "degraded"
             state["dns_server"] = dns_server
-        states[hostname] = state
+            grace = grace_by_server.get(dns_server, _RESOLVED_MIN_FEATURE_GRACE)
+            state["recovery_after"] = timestamp + grace
         messages = entry.get("messages") or []
         selected_entry = {**entry, "messages": [messages[message_index]]}
         return render_extra_syslog_message(
@@ -2724,7 +2745,7 @@ class BaselineMixin:
             rng,
             positional_value=0,
             system_services=[],
-            values={"dns_server": dns_server},
+            values={"dns_server": dns_server, "degraded_feature_set": "UDP"},
         )
 
     def _linux_background_host_profile(
@@ -4062,8 +4083,8 @@ class BaselineMixin:
                 fire_minutes = (fire_minute_1, fire_minute_2)
                 fire_minute = fire_minute_1  # use first slot
             elif frequency == "10min":
-                # Debian sysstat cron runs on ten-minute slots; keep one stable
-                # minute phase per host while retaining cron's minute alignment.
+                # Cron schedules use their configured ten-minute phase. A
+                # custom schedule can model a stable per-host offset.
                 phase_minute = (int(sched.get("typical_minute", 0)) + jitter_offset_min) % 10
                 fire_minutes = tuple(phase_minute + 10 * slot for slot in range(6))
                 fire_minute = fire_minutes[0]
@@ -4228,19 +4249,37 @@ class BaselineMixin:
             cron_group_id = (
                 f"cron:{system.hostname}:{service}:{cron_user}:{int(ts.timestamp() * 1000)}"
             )
+            supervisor_pid = 0
+            shell_time = ts
+            if cron_parent_pid and not is_rhel_like:
+                supervisor_pid = self.activity_generator.generate_system_process(
+                    system=system,
+                    time=ts,
+                    process_name="/usr/sbin/cron",
+                    command_line="/usr/sbin/cron",
+                    parent_pid=cron_parent_pid,
+                    username="root",
+                    emit_linux_syslog=False,
+                    concurrency_group_id=cron_group_id,
+                )
+                if supervisor_pid > 0:
+                    shell_time += timedelta(
+                        microseconds=1_000 + _stable_seed(f"{cron_group_id}:dispatch") % 19_000
+                    )
+            shell_parent_pid = supervisor_pid if supervisor_pid > 0 else cron_parent_pid
             shell_pid = self.activity_generator.generate_system_process(
                 system=system,
-                time=ts,
+                time=shell_time,
                 process_name="/bin/sh",
                 command_line=_cron_shell_command_line(cmd),
-                parent_pid=cron_parent_pid,
+                parent_pid=shell_parent_pid,
                 username=cron_user,
                 emit_linux_syslog=False,
                 concurrency_group_id=cron_group_id,
             )
             self.activity_generator.generate_syslog_event(
                 system=system,
-                time=ts
+                time=shell_time
                 + timedelta(
                     milliseconds=rng.randint(10, 120),
                     microseconds=1
@@ -4254,14 +4293,14 @@ class BaselineMixin:
                 ),
                 app_name="CRON",
                 message=f"({cron_user}) CMD ({cmd})",
-                pid=shell_pid or cron_parent_pid,
+                pid=shell_pid if shell_pid > 0 else shell_parent_pid,
                 facility=9,
                 severity=6,
             )
             workload = _cron_workload_process(cmd, is_rhel_like)
-            if shell_pid and workload:
+            if shell_pid > 0 and workload:
                 workload_path, workload_command, lifetime = workload
-                workload_ts = ts + timedelta(milliseconds=rng.randint(60, 350))
+                workload_ts = shell_time + timedelta(milliseconds=rng.randint(60, 350))
                 workload_pid = self.activity_generator.generate_system_process(
                     system=system,
                     time=workload_ts,
@@ -4284,15 +4323,28 @@ class BaselineMixin:
                 )
                 shell_end = workload_end + timedelta(milliseconds=rng.randint(20, 220))
             else:
-                shell_end = ts + timedelta(seconds=rng.uniform(0.15, 1.5))
-            if shell_pid:
+                shell_end = shell_time + timedelta(seconds=rng.uniform(0.15, 1.5))
+            if shell_pid > 0:
                 self.activity_generator.generate_system_process_termination(
                     system=system,
                     time=shell_end,
                     pid=shell_pid,
                     process_name="/bin/sh",
-                    parent_pid=cron_parent_pid,
+                    parent_pid=shell_parent_pid,
                     username=cron_user,
+                    concurrency_group_id=cron_group_id,
+                )
+            if supervisor_pid > 0:
+                self.activity_generator.generate_system_process_termination(
+                    system=system,
+                    time=shell_end
+                    + timedelta(
+                        microseconds=2_000 + _stable_seed(f"{cron_group_id}:reap") % 20_000
+                    ),
+                    pid=supervisor_pid,
+                    process_name="/usr/sbin/cron",
+                    parent_pid=cron_parent_pid,
+                    username="root",
                     concurrency_group_id=cron_group_id,
                 )
 
@@ -4373,12 +4425,16 @@ class BaselineMixin:
         )
 
     def _execute_authored_events_for_hour(
-        self, current_hour: datetime, *, through: datetime | None = None
+        self,
+        current_hour: datetime,
+        *,
+        through: datetime | None = None,
+        include_workflow_follow_ons: bool = True,
     ) -> None:
-        """Execute same-hour storyline and red-herring entries in nominal time order."""
+        """Execute same-hour authored entries in nominal time order."""
 
         hour_key = int(current_hour.timestamp())
-        scheduled: list[tuple[datetime, Literal["storyline", "red_herring"], int]] = []
+        scheduled: list[tuple[datetime, Literal["storyline", "red_herring", "workflow"], int]] = []
         scheduled.extend(
             (event_time, "storyline", event_idx)
             for event_time, event_idx in self._storyline_by_hour.get(hour_key, [])
@@ -4387,11 +4443,26 @@ class BaselineMixin:
             (event_time, "red_herring", event_idx)
             for event_time, event_idx in self._red_herring_by_hour.get(hour_key, [])
         )
-        scheduled.sort(key=lambda item: (item[0], item[1] == "red_herring"))
+        if include_workflow_follow_ons and self.scenario.workflow_follow_ons:
+            from evidenceforge.generation.workflow_follow_ons import due_workflow_follow_ons
+
+            scheduled.extend(
+                (event_time, "workflow", index)
+                for event_time, index in due_workflow_follow_ons(self, current_hour)
+            )
+        scheduled.sort(key=lambda item: (item[0], item[1] != "storyline", item[1] == "workflow"))
 
         for event_time, event_kind, event_idx in scheduled:
             if through is not None and event_time > through:
                 break
+            if event_kind == "workflow":
+                from evidenceforge.generation.workflow_follow_ons import execute_workflow_follow_on
+
+                self.activity_generator.finalize_ssh_session_lifecycles(event_time)
+                execute_workflow_follow_on(
+                    self, event_idx, event_time, self._baseline_pass_end(current_hour)
+                )
+                continue
             if event_kind == "storyline":
                 executed = self._storyline_executed
                 execute = self._execute_single_storyline_event
@@ -4440,12 +4511,20 @@ class BaselineMixin:
                 )
         self.activity_generator.set_proxy_auth_session_deadlines(proxy_auth_deadlines)
 
+        workflow_foreground: dict[str, list[tuple[datetime, datetime]]] | None = (
+            {} if getattr(self, "_workflow_scheduling_enabled", False) else None
+        )
         with BaselineMixin._baseline_profile_span(self, "baseline.user_activity"):
             self._generate_user_activity_for_hour(
                 current_hour=current_hour,
                 enabled_users=enabled_users,
                 local_dt=local_dt,
                 planned_logoffs=planned_logoffs,
+                **(
+                    {"workflow_foreground": workflow_foreground}
+                    if workflow_foreground is not None
+                    else {}
+                ),
                 interleave_authored=emit_storylines
                 and any(
                     _get_os_category(s.os) == "macos" for s in self.scenario.environment.systems
@@ -4456,8 +4535,22 @@ class BaselineMixin:
             self._generate_baseline_smb_activity(current_hour)
         with BaselineMixin._baseline_profile_span(self, "baseline.system_traffic"):
             self._generate_system_traffic(current_hour, planned_logoffs=planned_logoffs)
+        workflow_senders: set[str] | None = None
+        workflow_backup_transfers: set[tuple[str, str]] = set()
+        if workflow_foreground is not None:
+            from evidenceforge.generation.workflows import generate_workflow_hour
+
+            workflow_senders, workflow_backup_transfers = generate_workflow_hour(
+                self,
+                current_hour,
+                self._baseline_pass_end(current_hour),
+                workflow_foreground,
+                interleave_authored=emit_storylines,
+            )
         with BaselineMixin._baseline_profile_span(self, "baseline.email"):
-            self._generate_baseline_email(current_hour, enabled_users)
+            self._generate_baseline_email(
+                current_hour, enabled_users, workflow_senders=workflow_senders
+            )
         with BaselineMixin._baseline_profile_span(self, "baseline.traffic_affinities"):
             self._generate_traffic_affinities(current_hour, local_dt, planned_logoffs)
         with BaselineMixin._baseline_profile_span(self, "baseline.stale_accounts"):
@@ -4465,7 +4558,12 @@ class BaselineMixin:
         with BaselineMixin._baseline_profile_span(self, "baseline.failed_logons"):
             self._generate_baseline_failed_logons(current_hour)
         with BaselineMixin._baseline_profile_span(self, "baseline.lateral_movement"):
-            self._generate_lateral_movement_noise(current_hour)
+            if workflow_backup_transfers:
+                self._generate_lateral_movement_noise(
+                    current_hour, workflow_backup_transfers=workflow_backup_transfers
+                )
+            else:
+                self._generate_lateral_movement_noise(current_hour)
         with BaselineMixin._baseline_profile_span(self, "baseline.suspicious_noise"):
             self._generate_suspicious_noise(current_hour, interleave_authored=emit_storylines)
         with BaselineMixin._baseline_profile_span(self, "baseline.firewall_denies"):
@@ -4491,6 +4589,7 @@ class BaselineMixin:
         local_dt: datetime,
         planned_logoffs: dict[tuple[str, str], float],
         interleave_authored: bool = False,
+        workflow_foreground: dict[str, list[tuple[datetime, datetime]]] | None = None,
     ) -> None:
         """Generate the per-user portion of one baseline hour."""
 
@@ -4545,7 +4644,15 @@ class BaselineMixin:
                         scheduled.append((event_time, user))
                     else:
                         self._generate_user_activity(
-                            user, event_time, current_hour, planned_logoffs
+                            user,
+                            event_time,
+                            current_hour,
+                            planned_logoffs,
+                            **(
+                                {"workflow_foreground": workflow_foreground}
+                                if workflow_foreground is not None
+                                else {}
+                            ),
                         )
 
         # A Mac's authored GUI/SSH owner must exist before background activity
@@ -4556,7 +4663,16 @@ class BaselineMixin:
                 continue
             self._execute_authored_events_for_hour(current_hour, through=event_time)
             self._generate_user_activity(
-                user, event_time, current_hour, planned_logoffs, interleave_authored=True
+                user,
+                event_time,
+                current_hour,
+                planned_logoffs,
+                interleave_authored=True,
+                **(
+                    {"workflow_foreground": workflow_foreground}
+                    if workflow_foreground is not None
+                    else {}
+                ),
             )
 
     def _baseline_pass_end(self, current_hour: datetime) -> datetime:
@@ -5156,7 +5272,13 @@ class BaselineMixin:
             raise ValueError("network sensor planner returned an invalid positive headroom")
         return headroom
 
-    def _generate_baseline_email(self, current_hour: datetime, enabled_users: list) -> None:
+    def _generate_baseline_email(
+        self,
+        current_hour: datetime,
+        enabled_users: list,
+        *,
+        workflow_senders: set[str] | None = None,
+    ) -> None:
         """Generate low-volume deterministic background email when explicitly configured."""
         email_config = self.scenario.environment.email
         if email_config is None or email_config.background_messages_per_user_per_day <= 0:
@@ -5169,6 +5291,8 @@ class BaselineMixin:
         hourly_rate = email_config.background_messages_per_user_per_day / 24.0
         planned_messages: list[tuple[datetime, EmailMessageEventSpec, User, System]] = []
         for user in recipients:
+            if workflow_senders is not None and user.username in workflow_senders:
+                continue
             rng = random.Random(
                 _stable_seed(f"baseline_email:{self.scenario.name}:{user.username}:{current_hour}")
             )
@@ -6403,7 +6527,12 @@ class BaselineMixin:
                         emit_connection=True,
                     )
 
-    def _generate_lateral_movement_noise(self, current_hour: datetime) -> None:
+    def _generate_lateral_movement_noise(
+        self,
+        current_hour: datetime,
+        *,
+        workflow_backup_transfers: set[tuple[str, str]] | None = None,
+    ) -> None:
         """Generate legitimate service account lateral movement between servers.
 
         Produces realistic inter-server traffic that analysts must distinguish
@@ -6513,6 +6642,11 @@ class BaselineMixin:
             for fs in file_servers:
                 if rng.random() < 0.40:  # 1-3/hour → ~40% per check
                     src = rng.choice([s for s in servers if s != fs] or servers)
+                    if (
+                        workflow_backup_transfers
+                        and (src.hostname, fs.hostname) in workflow_backup_transfers
+                    ):
+                        continue
                     _emit_conn(src, fs, 445, "smb")
 
         # 2. Backup agent → database servers (SQL 1433)
@@ -8718,6 +8852,7 @@ class BaselineMixin:
         planned_logoffs: dict[tuple[str, str], float] | None = None,
         *,
         interleave_authored: bool = False,
+        workflow_foreground: dict[str, list[tuple[datetime, datetime]]] | None = None,
     ) -> None:
         """Generate activity for user at specified time."""
         terminal_pass = current_hour is not None and self._baseline_pass_is_terminal(current_hour)
@@ -8928,6 +9063,22 @@ class BaselineMixin:
                 # work. Drain that frontier before publishing future process
                 # parents that an earlier authored operation could otherwise select.
                 self._execute_authored_events_for_hour(current_hour, through=t)
+            if (
+                workflow_foreground is not None
+                and current_hour is not None
+                and activity_type.startswith("process_")
+            ):
+                dwell = self.activity_generator._sample_profile_activity_gap(
+                    "baseline.workflow_foreground_dwell",
+                    stable_id=f"{system.hostname}:{user.username}:{t.isoformat()}",
+                    host=system.hostname,
+                    source="baseline",
+                    lifecycle_id=activity_type,
+                    ordinal=activity_index,
+                )
+                close = min(t + dwell, self._baseline_pass_end(current_hour))
+                if close > t:
+                    workflow_foreground.setdefault(user.username, []).append((t, close))
             self.state_manager.set_current_time(t)
             self.activity_generator.execute_baseline_activity(
                 user=user,
@@ -12715,7 +12866,10 @@ class BaselineMixin:
                             system.hostname,
                             dns_ips_by_host[system.hostname],
                             rng,
+                            timestamp=ts,
                         )
+                        if msg is None:
+                            continue
                     elif app == "irqbalance":
                         msg = render_extra_syslog_message(
                             entry,

@@ -334,7 +334,8 @@ export type PlacedHost = { host: DiagramHost; category: HostCategory; x: number;
 export type PlacedZone = {
   zone: Zone; x: number; y: number; width: number; height: number; detail: Detail;
   chips: PlacedChip[]; overflow: DiagramDevice[]; chipY: number;
-  names: PlacedHost[]; summary: { category: HostCategory; count: number }[]; osSummary: string;
+  names: PlacedHost[]; summary: { category: HostCategory; count: number; text: string; x: number; y: number }[];
+  osLines: { text: string; y: number }[]; publicY: number;
   publicHosts: DiagramHost[]; morePublic: number;
   hostCards: PlacedHost[]; groupLabels: { text: string; x: number; y: number }[]; hiddenHosts: number;
   toggleY: number; children: PlacedZone[];
@@ -342,7 +343,7 @@ export type PlacedZone = {
 export type PlacedEquipment = { equipment: Equipment; x: number; y: number; labelSide: "left" | "above" };
 export type PlacedInternet = { internet: Internet; x: number; y: number };
 export type PlacedSite = { id: string; label: string; x: number; y: number; width: number; height: number; collapsed: boolean;
-  summary?: { zones: number; hosts: number; devices: string[] } };
+  roleLabel?: string; summary?: { zones: number; hosts: number; devices: string[] } };
 export type Wire = { key: string; path: string; style: AttachmentStyle | "host"; linkKind: DiagramLinkKind; entities: string[] };
 export type DiagramLabel = { key: string; x: number; y: number; text: string; anchor: "start" | "middle" | "end"; kind: "interface" | "link" | "link-detail" | "group" };
 export type PlacedTap = { key: string; x: number; y: number; chip: PlacedChip; entities: string[] };
@@ -452,8 +453,9 @@ function measureZone(zone: Zone, options: ZoneOptions): PlacedZone {
   const names: PlacedHost[] = [];
   const hostCards: PlacedHost[] = [];
   const groupLabels: { text: string; x: number; y: number }[] = [];
-  let summary: { category: HostCategory; count: number }[] = [];
-  let osSummary = "";
+  const summary: PlacedZone["summary"] = [];
+  const osLines: PlacedZone["osLines"] = [];
+  let publicY = 0;
   let publicHosts: DiagramHost[] = [];
   let morePublic = 0;
   let hiddenHosts = 0;
@@ -488,10 +490,31 @@ function measureZone(zone: Zone, options: ZoneOptions): PlacedZone {
     y += Math.ceil(zone.hosts.length / perRow) * 24;
   } else if (zone.hosts.length) {
     const counts = groupBy(zone.hosts, hostCategory);
-    summary = CATEGORY_ORDER.flatMap((category) => counts.get(category) ? [{ category, count: counts.get(category)!.length }] : []);
+    let x = pad;
+    for (const category of CATEGORY_ORDER) {
+      const count = counts.get(category)?.length;
+      if (!count) continue;
+      const text = counts.size <= 2 ? `${count} ${categoryLabel(category, count)}` : String(count);
+      const itemWidth = 19 + textWidth(text, 13) + 4;
+      if (x > pad && x + itemWidth > width - pad) { x = pad; y += 20; }
+      summary.push({ category, count, text, x, y });
+      x += itemWidth + 12;
+    }
+    y += 32;
     const systems = [...groupBy(zone.hosts, (host) => shortOs(host.os))].sort((a, b) => b[1].length - a[1].length || a[0].localeCompare(b[0], "en"));
-    osSummary = systems.map(([name, members]) => `${members.length} ${name}`).join(" · ");
-    y += 40;
+    let line = "";
+    for (const [name, members] of systems) {
+      const item = `${members.length} ${name}`;
+      const next = line ? `${line} · ${item}` : item;
+      if (line && textWidth(next, 12) > width - 2 * pad) {
+        osLines.push({ text: line, y });
+        y += 16;
+        line = item;
+      } else line = next;
+    }
+    osLines.push({ text: line, y });
+    y += 8;
+    publicY = y;
     // Hosts with a public address are named, so they never hide inside a count.
     const reachable = zone.hosts.filter(({ public_address }) => public_address);
     publicHosts = reachable.slice(0, 3);
@@ -514,7 +537,7 @@ function measureZone(zone: Zone, options: ZoneOptions): PlacedZone {
   } else {
     y += pad - 4;
   }
-  return { zone, x: 0, y: 0, width, height: Math.max(y, 64), detail, chips, overflow, chipY, names, summary, osSummary,
+  return { zone, x: 0, y: 0, width, height: Math.max(y, 64), detail, chips, overflow, chipY, names, summary, osLines, publicY,
     publicHosts, morePublic, hostCards, groupLabels, hiddenHosts, toggleY, children };
 }
 
@@ -552,6 +575,10 @@ function components(model: DiagramModel): Component[] {
     const crossLinks = [...model.transits.values()].filter(({ kind, ends }) => kind !== "network" && ends.some(({ equipmentId }) => members.includes(equipmentId))).length;
     result.push({ id, trees, unattached: [], crossLinks, internetFacing: members.some((member) => internetFacing.has(member)),
       zoneCount: zones.length, hostCount: zones.reduce((sum, zone) => sum + countHosts(zone), 0), label: siteLabel(zones, trees) });
+  }
+  const headings = groupBy(result, (part) => part.label.toLowerCase());
+  for (const group of headings.values()) {
+    if (group.length > 1) for (const part of group) part.label = part.trees[0].equipment.name;
   }
   // The Internet-facing site leads, then the hub with the most links to other sites.
   result.sort((a, b) => Number(b.internetFacing) - Number(a.internetFacing) || b.crossLinks - a.crossLinks
@@ -662,7 +689,7 @@ function interfaceText(attachment: Attachment, zone?: Zone): string {
   return [name, suffix].filter(Boolean).join(" ");
 }
 
-function treeBlock(state: LayoutState, tree: Tree, internets: Internet[]): Block {
+function treeBlock(state: LayoutState, tree: Tree, internets: Internet[]): Block & { rootX: number } {
   const { equipment } = tree;
   const zones = tree.zones.map((zone) => measureZone(zone, state.options));
   const columns = Math.max(1, Math.min(state.columns, zones.length));
@@ -703,14 +730,23 @@ function treeBlock(state: LayoutState, tree: Tree, internets: Internet[]): Block
     ? Math.max(textWidth(via.name, 11), via.segment ? textWidth(via.segment.cidr, 10.5, true) : 0,
       ...via.sensors.map((placement) => 14 + chipWidth(chipLabel(placement, true)))) : 0));
   const upperWidth = Math.max(glyphArea, gridSpan, sideExtent) + (children.length ? 30 + gutterLabels + 8 : 0);
-  const width = Math.max(upperWidth, childrenWidth);
-  const height = ownTop + GLYPH + sideChips + (rows.length ? 30 + gridHeight : 12) + (children.length ? 36 + childrenHeight : 0);
+  // A single downstream forwarding device continues the backbone. Keep the access grid to
+  // its left, with a separate drop from the parent, and reserve the right for transit labels.
+  const spine = !side && children.length === 1 && belowTrees[0].via && "ends" in belowTrees[0].via
+    ? belowTrees[0].via : undefined;
+  const rootX = spine ? Math.max(centerOffset, children[0].rootX, gridSpan ? gridSpan + GLYPH : 0) : centerOffset;
+  const childOffset = spine ? rootX - children[0].rootX : 0;
+  const width = spine ? Math.max(childOffset + childrenWidth, rootX + GLYPH / 2 + gutterLabels + 24)
+    : Math.max(upperWidth, childrenWidth);
+  const transitRoom = spine ? Math.max(88, 70 + spine.sensors.length * 30) : 0;
+  const childStart = ownTop + GLYPH + sideChips + (rows.length ? 30 + gridHeight - ROW_GAP + 36 : 48);
+  const childY = Math.max(childStart, ownTop + GLYPH + transitRoom);
+  const height = children.length ? childY + childrenHeight : ownTop + GLYPH + sideChips + (rows.length ? 30 + gridHeight : 12);
   return {
-    width, height,
+    width, height, rootX,
     place(x, y) {
       const gridLeft = x + inset;
-      const center = rows.length ? gridLeft + gridWidth / 2 : x + glyphArea - GLYPH / 2;
-      const gx = Math.max(x + glyphArea - GLYPH / 2, center);
+      const gx = x + rootX;
       const gy = y + ownTop + GLYPH / 2;
       state.glyphs.set(equipment.id, { x: gx, y: gy });
       state.equipment.push({ equipment, x: gx, y: gy, labelSide: labelAbove ? "above" : "left" });
@@ -741,10 +777,11 @@ function treeBlock(state: LayoutState, tree: Tree, internets: Internet[]): Block
       // Access links: a bus above each row of zones, joined along the grid's left gutter.
       let rowTop = gy + GLYPH / 2 + 30 + sideChips;
       const busX = gridLeft - GUTTER_GAP;
+      const accessX = spine ? gridLeft + gridWidth - 12 : gx;
       const trunkStyles = tree.zones.map((zone) => zone.attachments.find(({ equipmentId }) => equipmentId === equipment.id)?.style ?? "interface");
       if (rows.length) state.wires.push({ key: equipment.id + ":trunk", linkKind: "network", entities: [equipment.id, ...tree.zones.map(({ id }) => id)],
         style: trunkStyles.every((style) => style === trunkStyles[0]) ? trunkStyles[0] : "interface",
-        path: `M ${gx} ${gy + GLYPH / 2} V ${rowTop - 14}` });
+        path: spine ? `M ${gx - GLYPH / 2} ${gy + 20} H ${accessX} V ${rowTop - 14}` : `M ${gx} ${gy + GLYPH / 2} V ${rowTop - 14}` });
       rows.forEach((row, rowIndex) => {
         let zx = gridLeft;
         const busY = rowTop - 14;
@@ -768,7 +805,7 @@ function treeBlock(state: LayoutState, tree: Tree, internets: Internet[]): Block
         // gutter, which also carries every row below it.
         const styles = row.map(({ zone }) => zone.attachments.find(({ equipmentId }) => equipmentId === equipment.id)?.style ?? "interface");
         const style = styles.every((entry) => entry === styles[0]) ? styles[0] : "interface";
-        const feed = rowIndex === 0 ? gx : busX;
+        const feed = rowIndex === 0 ? accessX : busX;
         const later = rows.slice(rowIndex + 1).flatMap((next) => next.map(({ zone }) => zone.id));
         const spans = row.map(({ zone }, index) => ({ from: Math.min(feed, centers[index]), to: Math.max(feed, centers[index]), ids: [zone.id] }));
         if (later.length && feed !== busX) spans.push({ from: Math.min(feed, busX), to: Math.max(feed, busX), ids: later });
@@ -787,34 +824,35 @@ function treeBlock(state: LayoutState, tree: Tree, internets: Internet[]): Block
         }
         rowTop += Math.max(...row.map(({ height }) => height)) + ROW_GAP;
       });
-      // Child devices sit below the grid. Their links leave the device to the right, outside the grid.
+      // Keep a single forwarding child on the backbone. Branching child links use the grid gutter.
       if (children.length) {
-        const childTop = (rows.length ? rowTop - ROW_GAP + 36 : gy + GLYPH / 2 + 48);
+        const childTop = y + childY;
         const gutter = x + Math.max(glyphArea, gridSpan, sideExtent) + 18;
-        let cx = x;
+        let cx = x + childOffset;
         belowTrees.forEach((child, index) => {
           children[index].place(cx, childTop);
           const target = state.glyphs.get(child.equipment.id)!;
           const via = child.via;
           const transit = via && "ends" in via ? via : undefined;
           const entities = [equipment.id, child.equipment.id, ...(transit ? [transit.id, ...transit.sensors.map(({ device }) => device.id)] : via && "zone" in via ? [via.zone.id] : [])];
-          const exitY = gy + 10 + index * 6;
-          const path = `M ${gx + GLYPH / 2} ${exitY} H ${gutter + index * 8} V ${target.y - GLYPH / 2 - 18 - index * 4} H ${target.x} V ${target.y - GLYPH / 2}`;
+          const exitY = spine ? gy + GLYPH / 2 : gy + 10 + index * 6;
+          const linkX = spine ? gx : gutter + index * 8;
+          const path = spine ? `M ${gx} ${exitY} V ${target.y - GLYPH / 2}` : `M ${gx + GLYPH / 2} ${exitY} H ${gutter + index * 8} V ${target.y - GLYPH / 2 - 18 - index * 4} H ${target.x} V ${target.y - GLYPH / 2}`;
           state.wires.push({ key: equipment.id + ":" + child.equipment.id, style: transit ? "interface" : "membership", linkKind: transit?.kind ?? "network", entities, path });
           if (transit) {
             const upper = transit.ends.find(({ equipmentId }) => equipmentId === equipment.id);
             const lower = transit.ends.find(({ equipmentId }) => equipmentId === child.equipment.id);
             const cidr = transit.segment?.cidr;
-            if (upper) state.labels.push({ key: transit.id + ":upper", x: gx + GLYPH / 2 + 6, y: exitY - 5, kind: "interface", anchor: "start",
+            if (upper) state.labels.push({ key: transit.id + ":upper", x: spine ? gx + 8 : gx + GLYPH / 2 + 6, y: spine ? exitY + 13 : exitY - 5, kind: "interface", anchor: "start",
               text: [upper.interfaceName, interfaceSuffix(upper.ip, cidr)].filter(Boolean).join(" ") });
             if (lower) state.labels.push({ key: transit.id + ":lower", x: target.x + 8, y: target.y - GLYPH / 2 - 6, kind: "interface", anchor: "start",
               text: [lower.interfaceName, interfaceSuffix(lower.ip, cidr)].filter(Boolean).join(" ") });
-            const midY = (exitY + target.y - GLYPH / 2 - 18) / 2;
-            state.labels.push({ key: transit.id + ":name", x: gutter + index * 8 + 8, y: midY - 6, text: transit.name, anchor: "start", kind: "link" });
-            if (cidr) state.labels.push({ key: transit.id + ":cidr", x: gutter + index * 8 + 8, y: midY + 7, text: cidr, anchor: "start", kind: "link-detail" });
+            const midY = (exitY + target.y - GLYPH / 2 - (spine ? transit.sensors.length * 24 : 18)) / 2;
+            state.labels.push({ key: transit.id + ":name", x: linkX + 8, y: midY - 6, text: transit.name, anchor: "start", kind: "link" });
+            if (cidr) state.labels.push({ key: transit.id + ":cidr", x: linkX + 8, y: midY + 7, text: cidr, anchor: "start", kind: "link-detail" });
             transit.sensors.forEach((placement, tapIndex) => {
               const ty = midY + 22 + tapIndex * 24;
-              const tx = gutter + index * 8;
+              const tx = linkX;
               const label = chipLabel(placement, true);
               state.taps.push({ key: transit.id + placement.device.id, x: tx, y: ty, entities: [transit.id, placement.device.id],
                 chip: { key: transit.id + placement.device.id + ":chip", device: placement.device, via: "tap", scope: placement.scope,
@@ -895,6 +933,83 @@ export type LayoutOptions = {
   siteChoices?: Readonly<Record<string, boolean>>;
 };
 
+type SiteBlock = { part: Component; block: Block; collapsed: boolean };
+type Spoke = { peer: SiteBlock; transit: Transit; hubEnd: Transit["ends"][number]; peerEnd: Transit["ends"][number] };
+
+type PeerTrack = { spoke: Spoke; turnX: number; labelX: number; portOffset: number; below: boolean; room: number };
+
+/** Leave the gateway on its port row. If another device or subnet occupies that row,
+ * step around it inside the site, returning to the same row at the boundary. */
+function portToBoundary(state: LayoutState, id: string, x: number, y: number, boundary: number, offset: number): [number, number][] {
+  const straight: [number, number][] = [[x, y], [boundary, y]];
+  const clear = (x1: number, y1: number, x2: number, y2: number) => !crosses(state, [id], x1, y1, x2, y2);
+  if (clear(x, y, boundary, y)) return straight;
+  const direction = Math.sign(boundary - x);
+  const lane = 5 + (offset + GLYPH / 2) / 4;
+  const near = x + direction * lane;
+  const far = boundary - direction * lane;
+  const rows = [
+    ...state.zones.flatMap((zone) => [zone.y - lane, zone.y + zone.height + lane]),
+    ...state.equipment.flatMap((item) => [item.y - GLYPH / 2 - lane, item.y + GLYPH / 2 + lane]),
+  ].sort((a, b) => Math.abs(a - y) - Math.abs(b - y));
+  for (const row of rows) {
+    if (row >= 0 && clear(x, y, near, y) && clear(near, y, near, row) && clear(near, row, far, row)
+      && clear(far, row, far, y) && clear(far, y, boundary, y))
+      return [[x, y], [near, y], [near, row], [far, row], [far, y], [boundary, y]];
+  }
+  return straight;
+}
+
+function drawPeerTrack(state: LayoutState, track: PeerTrack, hubSite: PlacedSite, peerSite: PlacedSite) {
+  const { hubEnd, peerEnd, peer, transit } = track.spoke;
+  const hub = state.glyphs.get(hubEnd.equipmentId)!;
+  const dest = state.glyphs.get(peerEnd.equipmentId)!;
+  const sourceX = hubSite.collapsed ? hubSite.x + hubSite.width : hub.x + GLYPH / 2;
+  const sourceY = hub.y + track.portOffset;
+  const endX = peer.collapsed ? peerSite.x + (track.below ? peerSite.width : 0) : dest.x + (track.below ? 1 : -1) * GLYPH / 2;
+  const leave = portToBoundary(state, hubEnd.equipmentId, sourceX, sourceY, hubSite.x + hubSite.width, track.portOffset);
+  const enter = portToBoundary(state, peerEnd.equipmentId, endX, dest.y, peerSite.x + (track.below ? peerSite.width : 0), 0);
+  const entities = [hubEnd.equipmentId, peerEnd.equipmentId, transit.id, ...transit.sensors.map(({ device }) => device.id)];
+  state.wires.push({ key: transit.id, style: "interface", linkKind: transit.kind, entities,
+    path: orthogonalPath([...leave, [track.turnX, sourceY], [track.turnX, dest.y], ...enter.reverse()]) });
+  const cidr = transit.segment?.cidr;
+  const x = track.labelX;
+  const showTaps = transit.sensors.length > 0 && !hubSite.collapsed && !peer.collapsed;
+  const nameY = dest.y - (showTaps && cidr ? 22 : 7);
+  state.labels.push({ key: transit.id + ":name", x, y: nameY, anchor: "start", text: transitTitle(transit), kind: "link" });
+  if (cidr) state.labels.push({ key: transit.id + ":cidr", x, y: dest.y + (showTaps ? -7 : 15), anchor: "start", text: cidr, kind: "link-detail" });
+  if (!hubSite.collapsed) state.labels.push({ key: transit.id + ":hub", x, y: nameY - 15, anchor: "start",
+    text: endLabel(hubEnd, cidr), kind: "interface" });
+  if (!peer.collapsed) state.labels.push({ key: transit.id + ":peer", x, y: dest.y + (showTaps ? 44 : 30), anchor: "start",
+    text: endLabel(peerEnd, cidr), kind: "interface" });
+  if (showTaps) placeTaps(state, transit.id, transit.sensors, x + track.room / 2, dest.y, track.room);
+}
+
+/** Group terminal sites reached from the same forwarding device. Independent Internet edges,
+ * mesh neighbors and parallel circuits keep their own site-to-site placement. */
+function peerGroups(model: DiagramModel, blocks: SiteBlock[], members: Map<string, Set<string>>) {
+  const owner = new Map<string, SiteBlock>();
+  for (const block of blocks) for (const id of members.get(block.part.id)!) owner.set(id, block);
+  const spokes: Spoke[] = [];
+  for (const transit of model.transits.values()) {
+    if (transit.kind === "network" || transit.ends.length !== 2) continue;
+    for (const [index, hubEnd] of transit.ends.entries()) {
+      const peerEnd = transit.ends[1 - index];
+      const hub = owner.get(hubEnd.equipmentId);
+      const peer = owner.get(peerEnd.equipmentId);
+      if (hub && peer && hub !== peer && hub.part.crossLinks > 1 && peer.part.crossLinks === 1 && !peer.part.internetFacing)
+        spokes.push({ peer, transit, hubEnd, peerEnd });
+    }
+  }
+  const groups = new Map<string, Spoke[]>();
+  for (const [device, group] of groupBy(spokes, (spoke) => spoke.hubEnd.equipmentId)) {
+    if (group.length < 2) continue;
+    const id = owner.get(device)!.part.id;
+    groups.set(id, [...(groups.get(id) ?? []), ...group]);
+  }
+  return groups;
+}
+
 function layoutWith(model: DiagramModel, layers: DiagramLayers, columns: number, detail: Detail, options: LayoutOptions,
   parts: Component[]): DiagramScene {
   const zoneDetail = (zone: Zone) => options.zoneDetail?.[zone.id] ?? detail;
@@ -909,7 +1024,7 @@ function layoutWith(model: DiagramModel, layers: DiagramLayers, columns: number,
   const collapsedByDefault = parts.filter(({ trees }) => trees.length).length > EXPANDED_SITE_LIMIT;
   let x = MARGIN;
   let tallest = 0;
-  const pending: { part: Component; block: Block; collapsed: boolean }[] = [];
+  const pending: SiteBlock[] = [];
   parts.forEach((part, index) => {
     const collapsed = showSites && part.trees.length > 0 && (options.siteChoices?.[part.id] ?? !(collapsedByDefault && index > 0)) === false;
     const block: Block = collapsed ? { width: collapsedWidth(part), height: COLLAPSED_SITE.height, place: () => undefined }
@@ -941,16 +1056,17 @@ function layoutWith(model: DiagramModel, layers: DiagramLayers, columns: number,
       .map((transit) => linkLabelWidth(transit, true) + 2 * LABEL_PAD + LINK_JOG);
     return Math.max(SITE_GAP, ...widths);
   };
-  let previous: Component | undefined;
-  let previousRight = 0;
-  for (const { part, block, collapsed } of pending) {
+  const groups = peerGroups(model, pending, membersOf);
+  const groupedPeers = new Set([...groups.values()].flat().map(({ peer }) => peer.part.id));
+  const frame = ({ part, collapsed }: SiteBlock) => showSites && part.trees.length > 0 && !collapsed;
+  const outerWidthOf = (site: SiteBlock) => site.block.width + (frame(site) ? 2 * SITE_PAD : 0);
+  const outerHeightOf = (site: SiteBlock) => site.block.height + (frame(site) ? 2 * SITE_PAD + SITE_LABEL : 0);
+  function placeSite(item: SiteBlock, x: number, y: number) {
+    const { part, block, collapsed } = item;
     const framed = showSites && part.trees.length > 0;
-    if (previous && framed && x > MARGIN) x = previousRight + gapBetween(previous, part);
-    // A collapsed site is its own card, so it needs no frame padding or label band.
-    const pad = framed && !collapsed ? SITE_PAD : 0;
-    const label = framed && !collapsed ? SITE_LABEL : 0;
-    const outerWidth = block.width + pad * 2;
-    if (x > MARGIN && x + outerWidth - MARGIN > rowLimit) { x = MARGIN; y += rowHeight + SITE_GAP; rowHeight = 0; previous = undefined; }
+    const pad = frame(item) ? SITE_PAD : 0;
+    const label = frame(item) ? SITE_LABEL : 0;
+    const outerWidth = outerWidthOf(item);
     block.place(x + pad, y + pad + label);
     if (collapsed) {
       // Links into a collapsed site end at its summary card.
@@ -968,13 +1084,53 @@ function layoutWith(model: DiagramModel, layers: DiagramLayers, columns: number,
     }
     if (framed) {
       const total = part.trees.flatMap(function devices(tree): string[] { return [tree.equipment.name, ...tree.children.flatMap(devices)]; });
-      sites.push({ id: part.id, label: part.label, x, y, width: outerWidth, height: block.height + pad * 2 + label, collapsed,
+      const peers = groups.get(part.id);
+      const roleLabel = peers && (peers.every(({ transit }) => transit.kind === "vpn") ? "VPN hub" : "WAN hub");
+      sites.push({ id: part.id, label: part.label, roleLabel, x, y, width: outerWidth, height: block.height + pad * 2 + label, collapsed,
         summary: collapsed ? { zones: part.zoneCount, hosts: part.hostCount, devices: total } : undefined });
+    }
+  }
+
+  const peerTracks = new Map<string, PeerTrack>();
+  let previous: Component | undefined;
+  let previousRight = 0;
+  for (const item of pending) {
+    const { part } = item;
+    if (groupedPeers.has(part.id)) continue;
+    const peers = groups.get(part.id) ?? [];
+    const hubWidth = outerWidthOf(item);
+    const hubHeight = outerHeightOf(item);
+    const below = options.viewport.width < options.viewport.height && peers.length > 0;
+    const peerWidth = Math.max(0, ...peers.map(({ peer }) => outerWidthOf(peer)));
+    const labelRoom = Math.max(0, ...peers.map(({ transit, hubEnd, peerEnd, peer }) => Math.max(linkLabelWidth(transit, true),
+      textWidth(endLabel(hubEnd, transit.segment?.cidr), 11, true),
+      peer.collapsed ? 0 : textWidth(endLabel(peerEnd, transit.segment?.cidr), 11, true))));
+    const trackStep = 16;
+    const corridor = peers.length ? (peers.length + 1) * trackStep + labelRoom + 2 * LABEL_PAD : 0;
+    const outerWidth = below ? Math.max(hubWidth, peerWidth + labelRoom + 2 * LABEL_PAD) + (peers.length + 1) * trackStep
+      : hubWidth + corridor + peerWidth;
+    if (previous && x > MARGIN) x = previousRight + gapBetween(previous, part);
+    if (!part.internetFacing && x > MARGIN && x + outerWidth - MARGIN > rowLimit) { x = MARGIN; y += rowHeight + SITE_GAP; rowHeight = 0; }
+    placeSite(item, x, y);
+    const ordered = [...peers].sort((a, b) => state.glyphs.get(a.hubEnd.equipmentId)!.y - state.glyphs.get(b.hubEnd.equipmentId)!.y
+      || a.transit.name.localeCompare(b.transit.name, "en", { numeric: true }));
+    let peerY = below ? y + hubHeight + SITE_GAP : y;
+    const peerX = below ? x : x + hubWidth + corridor;
+    for (const [index, spoke] of ordered.entries()) {
+      // A deep gateway can have its peers below the Internet edge that leads its site.
+      if (!below) peerY = Math.max(peerY, state.glyphs.get(spoke.hubEnd.equipmentId)!.y - GLYPH / 2);
+      placeSite(spoke.peer, peerX, peerY);
+      const labelX = below ? peerX + peerWidth + LABEL_PAD : peerX - labelRoom - LABEL_PAD;
+      const turnX = below ? x + outerWidth - (ordered.length - index) * trackStep
+        : x + hubWidth + (ordered.length - index) * trackStep;
+      const portOffset = ((index + 1) / (ordered.length + 1) - 0.5) * (GLYPH - 8) * (below ? -1 : 1);
+      peerTracks.set(spoke.transit.id, { spoke, turnX, labelX, portOffset, below, room: labelRoom });
+      peerY += outerHeightOf(spoke.peer) + 16;
     }
     previous = part;
     previousRight = x + outerWidth;
-    x += outerWidth + (framed ? SITE_GAP : BLOCK_GAP);
-    rowHeight = Math.max(rowHeight, block.height + pad * 2 + label);
+    x = previousRight + SITE_GAP;
+    rowHeight = Math.max(rowHeight, hubHeight, peers.length ? peerY - y - 16 : 0);
     tallest = Math.max(tallest, y + rowHeight);
   }
   // Each Internet boundary is centered over the devices it connects to, in the band above all
@@ -1010,14 +1166,12 @@ function layoutWith(model: DiagramModel, layers: DiagramLayers, columns: number,
           x: cx - 14 - chipWidth(label), y: ty - 9, width: chipWidth(label), label } });
     });
   }
-  // Links between sites, and any other link outside the device trees, run below everything.
+  // Route the remaining transits between their placed sites or devices.
   let lane = 0;
   const below = tallest + 24;
   const drawn = new Set(state.wires.map(({ key }) => key));
-  const siteFor = (id: string) => sites.find((site) => {
-    const glyph = state.glyphs.get(id);
-    return glyph && glyph.x >= site.x && glyph.x <= site.x + site.width && glyph.y >= site.y && glyph.y <= site.y + site.height;
-  });
+  const siteByDevice = new Map<string, PlacedSite>();
+  for (const site of sites) for (const id of membersOf.get(site.id)!) siteByDevice.set(id, site);
   for (const transit of model.transits.values()) {
     const [first, second] = transit.ends;
     if (!first || !second || drawn.has(transit.id)) continue;
@@ -1028,10 +1182,15 @@ function layoutWith(model: DiagramModel, layers: DiagramLayers, columns: number,
     const insideCollapsed = hidden.has(first.equipmentId) && hidden.has(second.equipmentId)
       && collapsedSite.get(first.equipmentId) === collapsedSite.get(second.equipmentId);
     if (!a || !b || treeLinked || insideCollapsed) continue;
+    const track = peerTracks.get(transit.id);
+    if (track) {
+      drawPeerTrack(state, track, siteByDevice.get(track.spoke.hubEnd.equipmentId)!, siteByDevice.get(track.spoke.peerEnd.equipmentId)!);
+      continue;
+    }
     const [left, right] = a.x <= b.x ? [a, b] : [b, a];
     const [leftEnd, rightEnd] = a.x <= b.x ? [first, second] : [second, first];
-    const leftSite = siteFor(leftEnd.equipmentId);
-    const rightSite = siteFor(rightEnd.equipmentId);
+    const leftSite = siteByDevice.get(leftEnd.equipmentId);
+    const rightSite = siteByDevice.get(rightEnd.equipmentId);
     const adjacent = leftSite && rightSite && leftSite !== rightSite && leftSite.y === rightSite.y
       && sites.indexOf(rightSite) === sites.indexOf(leftSite) + 1;
     // Sites stacked in a column connect straight down, through the gap between them.
@@ -1185,27 +1344,76 @@ function collapsedWidth(part: Component): number {
   return Math.max(COLLAPSED_SITE.width, Math.min(420, textWidth(siteDeviceLine(devices), 11) + 40), textWidth(part.label, 14) + 40);
 }
 
+/** Scene paths use absolute orthogonal SVG commands. */
+function wirePoints(wire: Wire): [number, number][] {
+  const tokens = wire.path.trim().split(/\s+/);
+  const points: [number, number][] = [];
+  let x = 0;
+  let y = 0;
+  for (let i = 0; i < tokens.length; i++) {
+    const command = tokens[i];
+    if (command === "M") { x = Number(tokens[++i]); y = Number(tokens[++i]); }
+    else if (command === "H") x = Number(tokens[++i]);
+    else if (command === "V") y = Number(tokens[++i]);
+    else continue;
+    points.push([x, y]);
+  }
+  return points;
+}
+
+function labelBounds(label: DiagramLabel): Bounds {
+  const mono = label.kind === "interface" || label.kind === "link-detail";
+  const width = textWidth(label.text, mono ? 10.5 : 11, mono);
+  const x = label.x - (label.anchor === "start" ? 0 : label.anchor === "middle" ? width / 2 : width);
+  return { x, y: label.y - 10, width, height: 13 };
+}
+
+/** Small endpoint captions are optional at overview density. Keep them near their own
+ * endpoints or leave the interface details in the inspector when every nearby slot is used. */
+function fitInterfaceLabels(scene: DiagramScene): DiagramScene {
+  const occupied: Bounds[] = [...scene.zones, ...scene.sites.filter(({ collapsed }) => collapsed),
+    ...scene.labels.filter(({ kind }) => kind !== "interface").map(labelBounds),
+    ...scene.taps.map(({ chip }) => ({ ...chip, height: 18 }))];
+  for (const wire of scene.wires) {
+    const points = wirePoints(wire);
+    for (let i = 1; i < points.length; i++) {
+      const [x, y] = points[i];
+      const [px, py] = points[i - 1];
+      occupied.push({ x: Math.min(x, px) - 1, y: Math.min(y, py) - 1,
+        width: Math.abs(x - px) + 2, height: Math.abs(y - py) + 2 });
+    }
+  }
+  for (const { equipment, x, y, labelSide } of scene.equipment) {
+    const width = Math.max(textWidth(equipment.name, 13), textWidth(equipment.subtitle, 11));
+    occupied.push({ x: x - GLYPH / 2, y: y - GLYPH / 2, width: GLYPH, height: GLYPH },
+      { x: labelSide === "above" ? x - width / 2 : x - 34 - width, y: y - (labelSide === "above" ? 58 : 15), width, height: 30 });
+  }
+  const labels: DiagramLabel[] = [];
+  for (const label of scene.labels) {
+    if (label.kind !== "interface") { labels.push(label); continue; }
+    for (const offset of [0, -14, 14]) {
+      const candidate = offset ? { ...label, y: label.y + offset } : label;
+      const box = labelBounds(candidate);
+      if (box.y < 0 || box.y + box.height > scene.height || occupied.some((other) =>
+        box.x < other.x + other.width && box.x + box.width > other.x
+        && box.y < other.y + other.height && box.y + box.height > other.y)) continue;
+      occupied.push(box);
+      labels.push(candidate);
+      break;
+    }
+  }
+  return { ...scene, labels };
+}
+
 /** The far edges of everything drawn, so fitting the view never leaves anything out. */
 function drawnExtent(state: LayoutState, zones: PlacedZone[], sites: PlacedSite[]): { right: number; bottom: number } {
   let right = 0;
   let bottom = 0;
   const include = (x: number, y: number) => { right = Math.max(right, x); bottom = Math.max(bottom, y); };
-  for (const wire of state.wires) {
-    const tokens = wire.path.trim().split(/\s+/);
-    let x = 0;
-    let y = 0;
-    for (let index = 0; index < tokens.length; index++) {
-      const command = tokens[index];
-      if (command === "M") { x = Number(tokens[++index]); y = Number(tokens[++index]); }
-      else if (command === "H") x = Number(tokens[++index]);
-      else if (command === "V") y = Number(tokens[++index]);
-      else continue;
-      include(x, y);
-    }
-  }
+  for (const wire of state.wires) for (const [x, y] of wirePoints(wire)) include(x, y);
   for (const label of state.labels) {
-    const width = label.kind === "interface" || label.kind === "link-detail" ? textWidth(label.text, 10.5, true) : textWidth(label.text, 11);
-    include(label.anchor === "start" ? label.x + width : label.anchor === "middle" ? label.x + width / 2 : label.x, label.y + 4);
+    const box = labelBounds(label);
+    include(box.x + box.width, box.y + box.height);
   }
   for (const tap of state.taps) include(tap.chip.x + tap.chip.width, tap.chip.y + 18);
   for (const zone of zones) include(zone.x + zone.width, zone.y + zone.height);
@@ -1254,7 +1462,7 @@ export function layoutNetworkDiagram(graph: TopologyGraph, layers: DiagramLayers
   const hasHosts = [...model.zones.values()].some(({ hosts }) => hosts.length);
   if (hasHosts) {
     const detailed = best("hosts");
-    if (fit(detailed) >= HOST_DETAIL_SCALE) return detailed;
+    if (fit(detailed) >= HOST_DETAIL_SCALE) return fitInterfaceLabels(detailed);
   }
-  return best("overview");
+  return fitInterfaceLabels(best("overview"));
 }

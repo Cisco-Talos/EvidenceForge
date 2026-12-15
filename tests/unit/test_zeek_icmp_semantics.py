@@ -86,12 +86,13 @@ def test_icmp_native_state_and_history_with_optional_sensor_projection(
     emitter.close()
     row = json.loads(output.read_text())
     assert row["conn_state"] == "OTH" and "history" not in row
-    assert row["orig_bytes"] == 56 and row["orig_pkts"] == 1 and row["orig_ip_bytes"] == 84
-    assert row["resp_bytes"] == (56 if answered else 0)
+    assert row["orig_pkts"] == 1 and row["orig_ip_bytes"] == 84
+    if answered:
+        assert (row["orig_bytes"], row["resp_bytes"]) == (56, 56)
+    else:
+        assert {"duration", "orig_bytes", "resp_bytes"}.isdisjoint(row)
     assert row["id.orig_p"] == (icmp_type or 8) and row["id.resp_p"] == 0
     assert "service" not in row
-    if not answered:
-        assert "duration" not in row
     assert event.network.conn_state == ("SF" if answered else "S0")
     assert event.network.history == ("Dd" if answered else "D")
     requirement = native_requirements(
@@ -135,7 +136,7 @@ def test_tcp_udp_native_fields_are_preserved(protocol: str, state: str, history:
 
 @pytest.mark.parametrize(
     ("orig_packets", "resp_packets", "state_hint", "expected"),
-    [(1, 1, "OTH", "SF"), (1, 0, "SF", "S0"), (0, 1, "SF", "OTH")],
+    [(1, 1, "OTH", "SF"), (1, 0, "SF", "S0"), (0, 1, "SF", "OTH"), (2, 0, "SF", "S0")],
 )
 def test_udp_state_uses_observed_datagrams(
     tmp_path: Path,
@@ -157,12 +158,12 @@ def test_udp_state_uses_observed_datagrams(
         zeek_uid="CUdpNative",
         conn_state=state_hint,
         history="D" * orig_packets + "d" * resp_packets,
-        orig_bytes=0,
-        resp_bytes=0,
+        orig_bytes=40 * orig_packets,
+        resp_bytes=20 * resp_packets,
         orig_pkts=orig_packets,
         resp_pkts=resp_packets,
-        orig_ip_bytes=28 * orig_packets,
-        resp_ip_bytes=28 * resp_packets,
+        orig_ip_bytes=68 * orig_packets,
+        resp_ip_bytes=48 * resp_packets,
         source_visible_start_time=started,
         source_visible_close_time=started + timedelta(seconds=0.1),
     )
@@ -174,4 +175,10 @@ def test_udp_state_uses_observed_datagrams(
     row = json.loads(output.read_text())
     assert row["conn_state"] == expected
     assert (row["orig_pkts"], row["resp_pkts"]) == (orig_packets, resp_packets)
+    if orig_packets + resp_packets == 1:
+        assert {"duration", "orig_bytes", "resp_bytes"}.isdisjoint(row)
+    else:
+        assert row["duration"] == pytest.approx(0.1)
+        assert row["orig_bytes"] == 40 * orig_packets
+        assert row["resp_bytes"] == 20 * resp_packets
     assert event.network.conn_state == state_hint

@@ -4,14 +4,16 @@ from __future__ import annotations
 
 from functools import lru_cache
 from typing import Literal
+from urllib.parse import urlsplit
 
 from pydantic import BaseModel, ConfigDict, Field, JsonValue
 
 from evidenceforge.config.provider import _register_trusted_derived_cache
 from evidenceforge.events.collection_policy import CollectionCapability
 from evidenceforge.events.contracts import contract_for
+from evidenceforge.events.proxy import proxy_tunnel_id
 from evidenceforge.events.source_catalog import DEFAULT_SOURCE_CATALOG, SourceOwnerKind
-from evidenceforge.generation.dns_rdata import zeek_dns_answer
+from evidenceforge.generation.dns_rdata import zeek_dns_answer, zeek_dns_question
 
 
 class NativeEvidenceRequirement(BaseModel):
@@ -162,6 +164,9 @@ def projection_phase(format_name: str, kind: str, facts: dict) -> tuple[str | No
             else "http_request_response"
         )
     elif format_name == "proxy_access":
+        proxy = facts.get("proxy") or {}
+        if "access_phase" in proxy:
+            return leg, "proxy_" + proxy["access_phase"]
         phase = (
             "proxy_connect_and_request"
             if (facts.get("proxy") or {}).get("tunnel_status_code") is not None
@@ -194,6 +199,53 @@ def file_analyzer_visible(
     return any(item["analyzers_visible"] for item in files if item["canonical_id"] in ids)
 
 
+def _proxy_requirements(facts: dict, target: str) -> list[NativeEvidenceRequirement]:
+    """Project a physical setup and logical request onto fields this target exports."""
+    proxy = facts.get("proxy") or {}
+    network = facts.get("network") or {}
+    method = proxy.get("method")
+    url = proxy.get("url") or ""
+    phase = proxy.get("access_phase")
+    tunnel_id = proxy.get("tunnel_id")
+    if phase is None:
+        # Historical receipts retain the URL and physical UID, but no phase timestamps.
+        inspected = method != "CONNECT" and (
+            url.lower().startswith("https://") or network.get("dst_port") == 443
+        )
+        phase = "setup_and_request" if inspected else "request"
+        if inspected and network.get("zeek_uid"):
+            tunnel_id = proxy_tunnel_id(proxy.get("proxy_fqdn", ""), network["zeek_uid"])
+    common = {}
+    if proxy.get("client_ip"):
+        common["client_ip"] = proxy["client_ip"]
+    if tunnel_id and target != "sof-elk":
+        common["tunnel_id"] = tunnel_id
+        if network.get("src_port"):
+            common["client_src_port"] = network["src_port"]
+    requirements = []
+    if phase == "setup_and_request":
+        requirements.append(
+            NativeEvidenceRequirement(
+                selector={**common, "method": "CONNECT", "url|path": f"{proxy['host']}:443"},
+                required={"status|status_code": proxy.get("tunnel_status_code") or 200},
+            )
+        )
+    selector = {**common, "method": method}
+    if target == "splunk" and method != "CONNECT":
+        parsed = urlsplit(url)
+        url = (parsed.path or "/") + (f"?{parsed.query}" if parsed.query else "")
+        selector["host"] = parsed.hostname or proxy.get("host")
+    selector["url|path"] = url
+    required = {"status|status_code": proxy.get("status_code")}
+    username = proxy.get("username")
+    if username and username != "-":
+        required["username"] = (
+            username.rsplit("\\", 1)[-1].removesuffix("$") if target == "sof-elk" else username
+        )
+    requirements.append(NativeEvidenceRequirement(selector=selector, required=required))
+    return requirements
+
+
 def native_requirements(
     format_name: str,
     kind: str,
@@ -207,6 +259,8 @@ def native_requirements(
     *,
     legacy_web_and_samba: bool = False,
     legacy_source_values: bool = False,
+    legacy_proxy: bool = False,
+    output_target: str = "default",
 ) -> list[NativeEvidenceRequirement]:
     """Describe native evidence, with optional historical web and Samba selectors."""
     from evidenceforge.events.evidence_source_rules import (
@@ -275,6 +329,12 @@ def native_requirements(
             }
             if source_view:
                 traffic = source_view["traffic"]
+                scoped_packets = traffic["orig"]["packets"] + traffic["resp"]["packets"]
+                payload_is_observed = (
+                    legacy_source_values
+                    or source_view.get("packet_projection_version", 1) < 2
+                    or (source_view.get("close_time") is not None and scoped_packets > 1)
+                )
                 from evidenceforge.events.network import tcp_stream_boundaries
 
                 capture = facts.get("capture") or {}
@@ -292,7 +352,8 @@ def native_requirements(
                         payload += traffic["missed_" + direction + "_bytes"]
                     elif complete:
                         payload = capture["traffic"][direction]["payload_bytes"]
-                    required[direction + "_bytes"] = payload
+                    if payload_is_observed:
+                        required[direction + "_bytes"] = payload
                     required[direction + "_pkts"] = captured["packets"]
                     required[direction + "_ip_bytes"] = captured["ip_bytes"]
         elif format_name == "zeek_http":
@@ -304,11 +365,18 @@ def native_requirements(
                 "status_code": http.get("status_code"),
             }
         elif format_name == "zeek_dns":
-            selector["query"] = dns.get("query")
+            native_wire_values = not legacy_source_values and (
+                source_view is None or bool(source_view.get("zeek_dns_wire_values"))
+            )
+            query = dns.get("query")
+            selector["query"] = zeek_dns_question(query) if query and native_wire_values else query
             answers = dns.get("answers", [])
             if not legacy_source_values:
                 query_type = dns.get("query_type", "A")
-                answers = [zeek_dns_answer(query_type, answer) for answer in answers]
+                answers = [
+                    zeek_dns_answer(query_type, answer, native_addresses=native_wire_values)
+                    for answer in answers
+                ]
             required = {"answers": answers, "rcode_name|rcode": dns.get("rcode")}
         elif format_name == "zeek_ssl":
             required = {"server_name": (facts.get("ssl") or {}).get("server_name")}
@@ -362,6 +430,8 @@ def native_requirements(
                 "rcptto": smtp.get("rcptto"),
                 "last_reply": smtp.get("last_reply"),
             }
+            if (facts.get("email") or {}).get("local_attachment_version"):
+                required["msg_id"] = smtp.get("msg_id")
         elif format_name == "zeek_ocsp" and facts.get("ocsp"):
             ocsp = facts["ocsp"]
             canonical = str(ocsp["id"])
@@ -609,6 +679,14 @@ def native_requirements(
                 if role != "destination_endpoint"
                 else file.get("server_path")
             }
+            if file.get("artifact_version") and not facts.get("smb"):
+                selector["file_path"] = file["path"]
+                required.update(
+                    objectID=file.get("object_id"),
+                    pid=file.get("pid"),
+                    principal=auth.get("username"),
+                    image_path=process.get("image"),
+                )
             if facts.get("smb") and role == "source_endpoint":
                 phase = file.get("phase")
                 copying = file.get("operation") in {"copy", "move"} and file.get("local_path")
@@ -635,6 +713,8 @@ def native_requirements(
                 "file_path": (facts.get("image_load") or {}).get("image_loaded"),
                 "pid": process.get("pid"),
             }
+    elif format_name == "proxy_access" and not legacy_proxy:
+        return _proxy_requirements(facts, output_target)
     elif format_name in {"proxy_access", "web_access"}:
         context = facts.get("proxy") if format_name == "proxy_access" else http
         context = context or {}

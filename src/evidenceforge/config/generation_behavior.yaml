@@ -1,7 +1,7 @@
 schema_version: '1.0'
-current_revision: 653
+current_revision: 697
 history_start_revision: 1
-behavior_surface_sha256: a05bc0f19b98ef1fcf4d3ac8acd0e5b7836087cf0d09840801fc1810bb92cbe2
+behavior_surface_sha256: b22639fd70bc48d31c1df3091b9cb7bbee6b5e7c7b215134504b9159407f141e
 changes:
 - revision: 1
   id: initial-generation-behavior-contract
@@ -7476,3 +7476,522 @@ changes:
   - zeek_conn
   summary: Order weighted failed-logon process, transport, and validation profiles by weight
     and name so freezing the same configuration preserves its seeded selections.
+- revision: 654
+  id: opt-in-windows-workflow-pilot
+  impact: localized
+  domains:
+  - baseline-workflows
+  - process-file-mail-correlation
+  formats:
+  - ecar
+  - windows_event_sysmon
+  - zeek_smtp
+  - zeek_files
+  summary: Add opt-in Windows document and mail workflows with interruptible user
+    effort and exact saved attachment versions.
+- revision: 655
+  id: shared-email-attachment-digests
+  impact: localized
+  domains:
+  - email-artifacts
+  formats:
+  - email_artifacts
+  summary: Publish shared attachment digests for materialized email with known literal
+    payloads so source agreement can check the MIME artifact independent of its origin.
+- revision: 656
+  id: qualify-workflow-scheduling-and-evidence
+  impact: localized
+  domains:
+  - baseline-workflows
+  - email-artifacts
+  - source-evidence
+  formats:
+  - ecar
+  - zeek_smtp
+  - email_artifacts
+  summary: Admit workflow mail using canonical transport timing, record shared source
+    expectations for tracked local file versions, and model configurable office documents.
+- revision: 657
+  id: interleaved-required-workflow-scheduling
+  impact: localized
+  domains:
+  - baseline-workflows
+  - workflow-lifecycle
+  formats:
+  - ecar
+  - email_artifacts
+  - zeek_smtp
+  summary: Budget required foreground work jointly, prioritize due work across
+    interleaved occurrences, and retain aggregate workflow deferral and abandonment
+    reasons across phases and checkpoints.
+- revision: 658
+  id: cross-platform-document-handoff
+  impact: localized
+  domains:
+  - baseline-workflows
+  - email-artifacts
+  - source-evidence
+  formats:
+  - ecar
+  - email_artifacts
+  - zeek_smtp
+  summary: Transfer an exact delivered attachment between Windows and macOS workflow
+    participants, honor the recipient's working time, and tie replies to the original message.
+- revision: 659
+  id: inert-attachment-storyline-follow-ons
+  impact: localized
+  domains:
+  - baseline-workflows
+  - email-artifacts
+  - storyline
+  - source-evidence
+  formats:
+  - ecar
+  - email_artifacts
+  - zeek_smtp
+  summary: Reuse attachment handoffs for inert story fixtures and persist required
+    storyline follow-ons anchored to exact recipient opens.
+- revision: 660
+  id: conditional-workflow-follow-ons
+  impact: localized
+  domains:
+  - baseline-workflows
+  - storyline
+  - source-evidence
+  formats:
+  - ecar
+  - email_artifacts
+  summary: Allow an absent open to skip a conditional report while verifying the
+    report whenever its trigger occurs.
+- revision: 661
+  id: shared-folder-workflow-handoff
+  impact: localized
+  domains:
+  - baseline-workflows
+  - smb-file-activity
+  - source-evidence
+  formats:
+  - ecar
+  - windows_event_security
+  - zeek_smb_files
+  summary: Schedule an opt-in SMB publish and pickup with a checkpointed revision
+    and the existing share action and evidence contracts.
+- revision: 662
+  id: shared-file-evidence-window-validation
+  impact: none
+  domains:
+  - baseline-workflows
+  - source-evidence
+  formats: []
+  summary: Validate server eCAR collection during publication and pickup for a
+    required exact shared-file revision.
+- revision: 663
+  id: stock-plain-mail-conversations
+  impact: localized
+  domains:
+  - baseline-workflows
+  - email-delivery
+  formats:
+  - ecar
+  - zeek
+  summary: Add selectable plain replies and bounded conversations with exact working-time
+    handoffs, canonical mailbox access, and durable message relationships.
+- revision: 664
+  id: stock-local-workspace-workflows
+  impact: localized
+  domains:
+  - baseline-workflows
+  - endpoint-process-lifecycle
+  formats:
+  - ecar
+  summary: Add bounded local workspace loops with checkpointed effort, source revisions,
+    qualified tools, and ordered existing process lifecycles.
+- revision: 665
+  id: stock-routine-role-workflows
+  impact: localized
+  domains:
+  - baseline-workflows
+  - smb-activity
+  - ordinary-web-activity
+  formats:
+  - ecar
+  - web_access
+  - zeek
+  summary: Add selectable role workflows built on existing scheduling, endpoint,
+    shared file, web, and remote session owners.
+- revision: 666
+  id: cross-platform-workflow-bindings
+  impact: localized
+  domains:
+  - baseline-workflows
+  - email-delivery
+  - smb-activity
+  - endpoint-process-lifecycle
+  formats:
+  - ecar
+  - macos_endpoint_security
+  - zeek
+  summary: Bind stock workflows to qualified native workstation applications and
+    SMB presentations across Windows, Linux, and macOS.
+- revision: 667
+  id: required-workflow-http-coverage
+  impact: none
+  domains:
+  - baseline-workflows
+  - source-evidence
+  formats: []
+  summary: Validate HTTP evidence coverage on the bound server and network path
+    for required form submission and service health milestones.
+- revision: 668
+  id: preserve-non-workflow-mail-request-identities
+  impact: localized
+  domains:
+  - network-intent-identity
+  - email-delivery
+  formats:
+  - ecar
+  - email_artifacts
+  - zeek
+  summary: Preserve established mail request identities when no workflow-owned
+    attachment version is present.
+- revision: 669
+  id: workflow-timing-runtime-sampling
+  impact: localized
+  domains:
+  - baseline-workflows
+  - activity-timing
+  formats:
+  - ecar
+  - email_artifacts
+  - web_access
+  - zeek
+  summary: Sample workflow starts, effort, handoffs, and action durations through
+    the shared deterministic timing runtime while retaining seeded schedules.
+- revision: 670
+  id: bind-proxy-ground-truth-to-transaction
+  impact: localized
+  domains:
+  - ground-truth-intent-outcomes
+  - ground-truth-source-expectations
+  formats: []
+  summary: Record proxy setup and request identities and timing, and retain network consequences through their transaction or lifecycle rather than a borrowed browser process.
+- revision: 671
+  id: preserve-pre-receipt-proxy-transport-identity
+  impact: localized
+  domains:
+  - network-connection-identity
+  - ground-truth-source-expectations
+  formats:
+  - windows_event_security
+  summary: Bind observed proxy setup metadata after planning to preserve the original network occurrence identity and its source-native Windows observations.
+- revision: 672
+  id: capture-scenario-evaluation-settings
+  impact: none
+  domains:
+  - resolved-scenario
+  formats: []
+  summary: Capture optional evaluation declarations and their field origins in resolved scenario metadata. Log rendering and canonical event generation are unaffected.
+- revision: 673
+  id: distinguish-evaluation-edits-in-studio
+  impact: none
+  domains:
+  - resolved-scenario
+  formats: []
+  summary: Separate Studio's display identities for evaluation settings and generation inputs.
+    Bundle integrity checks, rendered logs and ground truth stay unchanged.
+- revision: 674
+  id: streamline-studio-content-comparison
+  impact: none
+  domains:
+  - resolved-scenario
+  formats: []
+  summary: Compute Studio display identities from the resolved document in memory.
+    Serialization, integrity checks and generation outputs stay unchanged.
+- revision: 675
+  id: canonical-tcp-establishment-outcome
+  impact: localized
+  domains:
+  - network-transport
+  - ecar-flow
+  formats:
+  - ecar
+  summary: Project the canonical TCP establishment result and connection disposition
+    separately in eCAR, including successful handshakes followed by resets.
+- revision: 676
+  id: windows-shared-client-id-lifetimes
+  impact: material
+  domains:
+  - windows-client-id
+  - process-thread-lifecycle
+  formats:
+  - ecar
+  - windows_event_security
+  - windows_event_sysmon
+  summary: Reserve live and overlapping Windows process and thread IDs in one host
+    namespace, including staged starts and IDs reconstructed from checkpoints.
+- revision: 677
+  id: admit-inferred-connection-process-owner
+  impact: localized
+  domains:
+  - network-process-attribution
+  - runtime-content-identity
+  formats:
+  - ecar
+  - windows_event_sysmon
+  summary: Keep modeled transport evidence when an inferred client executable
+    cannot be materialized for an interactive principal with no matching host profile.
+- revision: 678
+  id: workstation-background-workflow-defaults
+  impact: localized
+  domains:
+  - baseline-workflows
+  - mail-evidence
+  - smb-file-lifecycle
+  formats:
+  - ecar
+  - zeek_smtp
+  summary: Select the packaged background workflow profile for authored scenarios
+    without another profile. Admit only eligible modeled participants and use
+    seeded mail content with separate artifact export.
+- revision: 679
+  id: opt-in-server-operations-workflows
+  impact: localized
+  domains:
+  - baseline-workflows
+  - server-operations
+  - smb-file-lifecycle
+  formats:
+  - ecar
+  - syslog
+  - zeek_conn
+  - zeek_smtp
+  summary: Add opt-in web service, file backup, database replica, mail delivery,
+    and directory replication checks with explicit server and actor bindings.
+- revision: 680
+  id: require-canonical-application-evidence
+  impact: localized
+  domains:
+  - ids-admission
+  - ssh-preauth
+  formats:
+  - syslog
+  - snort_alert
+  - ecar
+  summary: Require canonical originator TLS evidence for JA3 alerts and preserve generic
+    inbound SSH transport without inferring a password outcome from a client username.
+- revision: 681
+  id: retain-typed-ssh-failed-exchange
+  impact: localized
+  domains:
+  - ssh-authentication
+  - network-transport
+  formats:
+  - syslog
+  - ecar
+  - zeek_conn
+  - cisco_asa
+  summary: Retain the planned transport interval and directional payload when a modeled
+    failed SSH authentication exchange ends with a TCP reset.
+- revision: 682
+  id: render-native-rdp-restricted-admin-flag
+  impact: localized
+  domains:
+  - windows-logon-projection
+  formats:
+  - windows_event_security
+  summary: Render the documented negative Restricted Admin flag for modeled remote-interactive
+    Windows logons and retain support for the preceding frozen Security template.
+- revision: 683
+  id: retain-smtp-endpoints-and-bound-irqbalance
+  impact: localized
+  domains:
+  - smtp-observation
+  - ambient-linux-syslog
+  formats:
+  - zeek_smtp
+  - syslog
+  summary: Render the sensor-visible endpoint pair on Zeek SMTP paths, including STARTTLS,
+    and use seeded per-host collection budgets for background irqbalance messages.
+- revision: 684
+  id: order-direct-http1-response-phases
+  impact: localized
+  domains:
+  - http-channels
+  - network-source-timing
+  formats:
+  - zeek_files
+  - zeek_http
+  summary: Reserve persistent direct HTTP/1.1 response phases separately from pipelined
+    requests and project their first body observations through the sensor clock.
+- revision: 685
+  id: shell-history-and-multipath-device-identity
+  impact: localized
+  domains:
+  - endpoint-registry
+  - linux-daemon-profiles
+  - network-source-lifecycle
+  - source-observation
+  formats:
+  - ecar
+  - windows_event_sysmon
+  - windows_event_security
+  - syslog
+  - zeek_conn
+  summary: Remove unbacked UserAssist writes, distinguish multipath device names,
+    and settle RDP source-session limits and post-collection closure with mixed source loss.
+- revision: 686
+  id: native-one-way-udp-datagram-span
+  impact: localized
+  domains:
+  - network-transport
+  - network-source-timing
+  formats:
+  - zeek_conn
+  - ecar
+  - cisco_asa
+  summary: Preserve the physical sender span in one-way UDP syslog batches and project
+    Zeek payload counters only for observed datagram spans.
+- revision: 687
+  id: native-zeek-sensor-identifiers
+  impact: material
+  domains:
+  - network-source-identity
+  - ground-truth
+  formats:
+  - zeek_conn
+  - zeek_dns
+  - zeek_http
+  - zeek_ssl
+  - zeek_files
+  - zeek_x509
+  - zeek_smtp
+  summary: Encode sensor-local Zeek connection and file IDs as native 96-bit identities,
+    freeze the projection for evaluation, and prevent mixed-encoding checkpoint continuation.
+- revision: 688
+  id: native-smb-endpoint-audit-fields
+  impact: material
+  domains:
+  - smb-endpoint-audit
+  - ground-truth
+  formats:
+  - windows_event_security
+  - syslog
+  summary: Project aligned Windows object handles consistently across SMB audit stages,
+    retain archived evaluator compatibility, and render native Samba VFS result strings.
+- revision: 689
+  id: persistent-http-response-readiness
+  impact: localized
+  domains:
+  - http-channel-lifecycle
+  - network-source-timing
+  formats:
+  - zeek_http
+  - zeek_files
+  - zeek_conn
+  summary: Model follow-on HTTP response readiness separately from request admission and
+    the ordered response frontier, with the existing physical close as admission bound.
+- revision: 690
+  id: zeek-observed-packet-projection
+  impact: localized
+  domains:
+  - network-source-observation
+  - network-capture
+  - ground-truth
+  formats:
+  - zeek_conn
+  - zeek_dhcp
+  summary: Project native Zeek packet spans and payload fields, reuse the sensor packet
+    interval for DHCP, and retain distinct ordered retransmissions during TCP capture loss.
+- revision: 691
+  id: linux-daemon-job-and-task-identity
+  impact: localized
+  domains:
+  - linux-cron
+  - snapd
+  - zeek-direct-compatibility
+  formats:
+  - syslog
+  - ecar
+  - zeek_conn
+  summary: Give Debian cron jobs a bounded supervisor and native sysstat cadence, allocate
+    snapd task IDs across changes, and preserve direct TLS span compatibility.
+- revision: 692
+  id: zeek-dns-native-wire-values
+  impact: localized
+  domains:
+  - dns-wire-projection
+  - ground-truth
+  formats:
+  - zeek_dns
+  summary: Normalize Zeek DNS questions and address answers, project question-only replies
+    from modeled wire length, and preserve historical receipts.
+- revision: 693
+  id: systemd-resolved-feature-grace
+  impact: localized
+  domains:
+  - linux-resolver-state
+  - syslog-source-semantics
+  formats:
+  - syslog
+  summary: Model systemd-resolved UDP fallback and per-server recovery grace, including
+    compatible migration of pending legacy episodes.
+- revision: 694
+  id: macos-policy-refusal-live-execution-time
+  impact: localized
+  domains:
+  - macos-policy-refusal
+  - process-lifecycle
+  formats:
+  - macos_unified_log
+  summary: Admit a policy refusal on its exact live initiating execution even when another
+    dependent action reserved a later activity frontier.
+- revision: 695
+  id: bound-authored-linux-foreground-and-zeek-uid-validation
+  impact: localized
+  domains:
+  - linux-foreground
+  - zeek-wire-projection
+  formats:
+  - ecar
+  - syslog
+  - bash_history
+  - zeek_conn
+  - zeek_dns
+  - zeek_http
+  - zeek_ntp
+  - zeek_ssl
+  summary: Keep authored Linux foreground work within the collection and retain the native
+    prefix requirement for short Zeek connection identifiers without narrowing accepted
+    legacy identifiers.
+- revision: 696
+  id: bound-failed-transport-to-packet-span
+  impact: localized
+  domains:
+  - tcp-transport
+  - session-lifecycle
+  formats:
+  - zeek_conn
+  - cisco_asa
+  - ecar
+  summary: Preserve the physical interval for rejected and unanswered connections
+    when the initiating process has an owning session deadline.
+- revision: 697
+  id: restore-frozen-zeek-validation-and-workflow-tool-readiness
+  impact: localized
+  domains:
+  - record-validation
+  - workstation-workflows
+  formats:
+  - zeek_conn
+  - zeek_dns
+  - zeek_files
+  - zeek_http
+  - zeek_ntp
+  - zeek_smtp
+  - zeek_ssl
+  - zeek_x509
+  - ecar
+  - macos_endpoint_security
+  summary: Accept native Zeek identifiers under frozen stock validators and defer
+    workstation workflow steps until their pending tools become observable.
+    Separate attachment download and open with a sampled user-action delay.

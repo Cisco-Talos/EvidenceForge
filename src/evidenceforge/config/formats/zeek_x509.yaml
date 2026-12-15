@@ -27,7 +27,7 @@ fields:
     required: true
     description: "Zeek file UID for this certificate"
     constraints:
-      pattern: "^F[A-Za-z0-9]{16,18}$"
+      pattern: "^F[A-Za-z0-9]{2,18}$"
 
   - name: certificate.version
     type: integer

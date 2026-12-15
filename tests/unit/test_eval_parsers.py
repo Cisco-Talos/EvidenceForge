@@ -297,6 +297,21 @@ class TestEcarParser:
         assert process.fields["command_line"] == "cmd.exe /c ipconfig"
         assert process.fields["image_path"] == "C:\\Windows\\System32\\cmd.exe"
 
+    def test_normalizes_native_file_content_version(self, tmp_path: Path) -> None:
+        from evidenceforge.evaluation.parsers.ecar import EcarParser
+
+        path = tmp_path / "ecar.json"
+        path.write_text(
+            json.dumps(
+                {"object": "FILE", "action": "READ", "properties": {"content_version": "2"}}
+            ),
+            encoding="utf-8",
+        )
+        record = next(EcarParser().parse_file(path))
+
+        assert record.parse_errors == []
+        assert record.fields["content_version"] == 2
+
     def test_extracts_timestamps(self):
         from evidenceforge.evaluation.parsers.ecar import EcarParser
 

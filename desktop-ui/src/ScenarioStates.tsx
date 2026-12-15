@@ -7,7 +7,7 @@ import { StatusPill, summarizeStates } from "./StatusPill";
 import { generationFailureCleanup } from "./jobOutcomes";
 
 type State = "none" | "stale" | "working" | "success" | "warning" | "error";
-export interface OperationState { label: string; state: State; detail: string }
+export interface OperationState { label: string; state: State; detail: string; criteriaChanged?: boolean }
 
 export function environmentState(health?: DependencyHealth, refreshing = false): OperationState {
   if (refreshing) return { label: "Environment", state: "working", detail: "Checking current pack versions and included files." };
@@ -33,7 +33,7 @@ export function jobState(label: string, job: StudioJob | undefined, stale: boole
     if (job.kind === "evaluation") {
       const report = job.scorecard;
       if (report?.error) return { label, state: "error", detail: `Evaluation report is unavailable: ${report.error}` };
-      const score = report?.overall_score == null ? "" : ` · ${report.overall_score.toFixed(0)}/100`;
+      const score = report?.overall_score == null ? "" : ` · ${Number(report.overall_score.toFixed(2))}/100`;
       if (report?.acceptance_passed === false) return { label, state: "error", detail: `Failed acceptance${score}. One or more required checks failed for this scenario revision.` };
       if (report?.acceptance_passed === true) return { label, state: "success", detail: `Passed acceptance${score} for this scenario revision.` };
       return { label, state: "warning", detail: `Evaluation completed${score}, but acceptance is ${report ? "indeterminate" : "unavailable"}.` };
@@ -62,11 +62,11 @@ function validationState(item: CatalogItem, record?: ValidationRecord, dependenc
  * How a run's captured inputs relate to the current scenario. `version` is a run of a different
  * published release: valid for that release and labeled with it, but not a run of this revision.
  */
-export interface RunInputStatus { state: "current" | "version" | "changed" | "unverified"; label: string; detail: string }
+export interface RunInputStatus { state: "current" | "criteria" | "version" | "changed" | "unverified"; label: string; detail: string }
 
-/** Only changed or unverifiable inputs warn; a run of another release just carries its version. */
+/** Flag a criteria mismatch separately from changed or unverifiable evidence inputs. */
 export function inputsNeedAttention(inputs: RunInputStatus | undefined): boolean {
-  return inputs?.state === "changed" || inputs?.state === "unverified";
+  return inputs?.state === "criteria" || inputs?.state === "changed" || inputs?.state === "unverified";
 }
 
 /** The release a run generated from, when it captured a published version. */
@@ -81,6 +81,10 @@ function capturedRelease(job: StudioJob): string | null {
 export function generationInputs(job: StudioJob, item: CatalogItem, snapshot: StudioSnapshot): RunInputStatus {
   const identity = job.scenario_source?.content_identity;
   if (identity && identity === snapshot.content_identities?.[item.id]) return { state: "current", label: "Current content", detail: "This run generated from the same scenario content, packs, and configuration as the current revision." };
+  if (identity && snapshot.content_identities?.[item.id] && job.scenario_source?.generation_identity &&
+      job.scenario_source.generation_identity === snapshot.generation_identities?.[item.id]) {
+    return { state: "criteria", label: "Criteria changed", detail: "Generation inputs match. This run keeps its captured criteria. Compare the saved logs with the draft criteria to get a separate result." };
+  }
   const changed = (detail: string): RunInputStatus => {
     // Drafts are not versioned, so only a run of another release can be labeled by version.
     const release = capturedRelease(job);
@@ -101,7 +105,8 @@ export function generationInputs(job: StudioJob, item: CatalogItem, snapshot: St
 }
 
 export function generationIsCurrent(job: StudioJob, item: CatalogItem, snapshot: StudioSnapshot): boolean {
-  return generationInputs(job, item, snapshot).state === "current";
+  const { state } = generationInputs(job, item, snapshot);
+  return state === "current" || state === "criteria";
 }
 
 export function scenarioStates(item: CatalogItem, snapshot: StudioSnapshot): OperationState[] {
@@ -111,7 +116,7 @@ export function scenarioStates(item: CatalogItem, snapshot: StudioSnapshot): Ope
   const latestGeneration = latest(generations);
   const inputs = latestGeneration && generationInputs(latestGeneration, item, snapshot);
   if (latestGeneration && inputs?.state === "unverified") {
-    const evaluation = latest(snapshot.jobs.filter((job) => job.kind === "evaluation" && job.generation_id === latestGeneration.id));
+    const evaluation = latest(snapshot.jobs.filter((job) => job.kind === "evaluation" && !job.is_comparison && job.generation_id === latestGeneration.id));
     const unverifiedState = (label: string, job: StudioJob | undefined): OperationState => {
       const result = jobState(label, job, false);
       return { ...result, state: result.state === "success" ? "warning" : result.state,
@@ -123,7 +128,7 @@ export function scenarioStates(item: CatalogItem, snapshot: StudioSnapshot): Ope
   const generation = latest(currentGenerations);
   const currentIds = new Set(currentGenerations.map((job) => job.id));
   const allIds = new Set(generations.map((job) => job.id));
-  const evaluations = snapshot.jobs.filter((job) => job.kind === "evaluation" && !!job.generation_id && allIds.has(job.generation_id));
+  const evaluations = snapshot.jobs.filter((job) => job.kind === "evaluation" && !job.is_comparison && !!job.generation_id && allIds.has(job.generation_id));
   const currentEvaluations = evaluations.filter((job) => !!job.generation_id && currentIds.has(job.generation_id));
   const evaluation = latest(currentEvaluations.filter((job) => job.generation_id === generation?.id));
   // Runs of another release are not stale: this revision simply has not been generated yet.
@@ -137,6 +142,11 @@ export function scenarioStates(item: CatalogItem, snapshot: StudioSnapshot): Ope
     ];
   }
   const evaluationStatus = jobState("Evaluation", evaluation, evaluations.some((job) => job.status === "completed"));
+  const currentInputs = generation && generationInputs(generation, item, snapshot);
+  if (currentInputs?.state === "criteria" && evaluationStatus.state !== "working") {
+    return [validation, jobState("Generation", generation, false),
+      { label: "Evaluation", state: "stale", detail: currentInputs.detail, criteriaChanged: true }];
+  }
   if (generation && !evaluation && evaluations.some((job) => job.status === "completed")) {
     evaluationStatus.detail = `Evaluation belongs to an earlier run. Latest run #${generation.id.slice(0, 8)} has not been evaluated.`;
   }

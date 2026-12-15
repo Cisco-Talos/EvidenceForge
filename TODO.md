@@ -1050,6 +1050,15 @@ further per-loop or per-PR details in worklogs or PR descriptions.
   endpoint attribution is unavailable.
   Closed November 17: FLOW rows project only the canonical host-local actor and omit
   PID/TID/principal together when none exists (`286cf8bb`, PR #358).
+- [ ] **P2 — Separate eCAR TCP connect outcomes from teardown:** Preserve successful
+  establishment when an established connection later resets. The EDR-only benchmark
+  labeled confirmed handshakes as failed connects in both scan and ordinary application
+  traffic. Verify refused and unanswered attempts alongside established resets and
+  keep terminal transport disposition available separately.
+- [ ] **P2 — Prevent live Windows PID/TID collisions:** Check shared per-host
+  identifier allocation and eCAR attribution across process and thread lifetimes.
+  The EDR-only benchmark assigned a live Explorer PID to a thread in a different
+  process on the same host. Verify the published identifiers after projection.
 - [x] **P2** Enforce Zeek file/connection timing contracts so `files.log` rows
   referencing a connection UID land inside that visible connection interval, or
   the connection timing expands to cover the file observation.
@@ -1138,6 +1147,10 @@ further per-loop or per-PR details in worklogs or PR descriptions.
 
 ### Short-Term
 
+- [ ] Calibrate the workstation background workflow mix on representative
+  mixed-platform offices. Compare paired runs for actor and resource eligibility,
+  work timing, evidence volume, and repeatable output. See the
+  [workflow pilot worklog](docs/worklog/2026-12-10-baseline-workflow-pilot.md).
 - [ ] Configurable work-week schedules and per-persona day-of-week overrides.
 - [x] Storyline cadence field: `human`, `automated`, or periodic interval with
   jitter.
@@ -1258,11 +1271,14 @@ further per-loop or per-PR details in worklogs or PR descriptions.
   implemented. Pack creation/editing/import/export and reviewed exact-version deletion are part
   of Stage 2; see the [pack lifecycle review](docs/worklog/2026-10-06-studio-pack-lifecycle.md).
   Broader guided editing, complete effective-value origins, isolated scenario **and pack** authoring
-  revisions, deeper preflight, resource-aware scheduling, evaluation comparisons, and delivery presets remain. Review each stage with the user before advancing. See the
+  revisions, deeper preflight, resource-aware scheduling, and delivery presets remain. Review each stage with the user before advancing. See the
   [Studio rebuild worklog](docs/worklog/2026-09-30-studio-rebuild.md).
   All CLI/skill changes must preserve traditional command-line and native-harness workflows.
   New configuration scopes must be optional, file-based, independently usable without Studio,
   and preserve existing root selection and family-specific merge contracts.
+- [x] Studio supports inherited evaluation criteria, per-field draft overrides, saved-measurement
+  previews and separate comparison reports. See the [Studio evaluation worklog](docs/worklog/2026-12-12-studio-evaluation-criteria.md)
+  and [evaluation settings worklog](docs/worklog/2026-12-11-scenario-evaluation-policy.md).
 - [x] Package standalone Studio with a private Python runtime, CLI/service, resources and skills.
   Initial field test targets Apple Silicon macOS 26; Developer ID signing/notarization are
   deferred by user decision. Universal macOS delivery is blocked by the locked cryptography

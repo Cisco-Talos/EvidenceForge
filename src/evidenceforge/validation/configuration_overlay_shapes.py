@@ -13,6 +13,7 @@
 # "string_dict_fields": mappings whose keys and values must be non-empty strings
 # "string_fields" / "number_fields": scalar root fields with explicit primitive types
 OVERLAY_FILE_SCHEMAS: dict[str, dict] = {
+    "activity/workflow_catalog.yaml": {"dict_fields": {"workflow_catalog"}},
     "activity/macos_endpoint_security_profiles.yaml": {
         "string_fields": {"schema_version"},
         "list_fields": {"profiles": "profile"},

@@ -113,7 +113,11 @@ def queue_studio_generation(
 
 
 def queue_studio_evaluation(
-    job_store: StudioJobStore, generation: GenerationJob, settings: StudioSettings
+    job_store: StudioJobStore,
+    generation: GenerationJob,
+    settings: StudioSettings,
+    *,
+    policy_from: Path | None = None,
 ) -> EvaluationJob:
     """Persist an evaluation linked to its generation."""
     if any(
@@ -126,7 +130,22 @@ def queue_studio_evaluation(
         job_store.directory,
         settings=controller_settings(settings),
     )
-    job_store.save_evaluation(job)
+    snapshot_directory = job_store.directory / "inputs" / job.id
+    try:
+        if policy_from is not None:
+            compiled = compile_scenario(
+                policy_from,
+                project_root=generation.workspace,
+                context=context_path(policy_from, settings.workspace),
+            )
+            snapshot = write_resolved_scenario(compiled, snapshot_directory)
+            # The controller captures JSON stdout in the distinct, job-owned result file.
+            job.command.extend(["--policy-from", str(snapshot), "--report-file", "-"])
+        job_store.save_evaluation(job)
+    except (OSError, ValueError, EvidenceForgeError, sqlite3.Error):
+        if snapshot_directory.is_dir():
+            remove_owned_tree(snapshot_directory)
+        raise
     return job
 
 
@@ -138,7 +157,7 @@ def retain_latest_evaluations(job_store: StudioJobStore) -> list[str]:
     to verified Studio report/log paths; generated and imported data are never
     removed here. Active evaluations remain owned by the controller.
     """
-    evaluations = job_store.load_evaluations()
+    evaluations = [job for job in job_store.load_evaluations() if not job.is_comparison]
     terminal = {"completed", "failed", "stopped", "cancelled"}
     by_run: dict[str, list[EvaluationJob]] = {}
     for job in evaluations:
@@ -167,7 +186,9 @@ def retain_latest_evaluations(job_store: StudioJobStore) -> list[str]:
         try:
             if expected.stat().st_size > 32 * 1024 * 1024:
                 continue
-            QualityReport.model_validate_json(expected.read_text(encoding="utf-8"))
+            report = QualityReport.model_validate_json(expected.read_text(encoding="utf-8"))
+            if report.evaluation_policy and report.evaluation_policy.mode == "comparison":
+                continue
         except (OSError, UnicodeError, ValueError):
             continue
         newest[job.generation_id] = job
@@ -347,6 +368,7 @@ def job_summary(payload: dict[str, Any]) -> dict[str, Any]:
         summary["scenario_source"] = source.model_dump(mode="json") if source else None
     else:
         summary["kind"] = "evaluation"
+        summary["is_comparison"] = EvaluationJob.model_validate(payload).is_comparison
         result_file = Path(payload["result_file"])
         if payload["status"] in {"completed", "failed"} and result_file.is_file():
             try:

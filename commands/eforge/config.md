@@ -84,15 +84,14 @@ Read the package default and existing overlay for the affected family, then read
 | Legacy public identity overlay migration | `references/config-compatibility.md` |
 | Applications, typed releases/modules, installed-software identity, process relationships, endpoint pools, RSAT | `references/config-apps-processes.md` |
 | Persona fields and runtime meaning | `references/config-personas.md` |
-| Host/auth activity, rates, observation, timing | `references/config-host-activity.md` |
-| SMB client/server process and audit morphology | `references/config-host-activity.md` |
+| Host/auth activity, rates, observation, timing, SMB client/server process and audit morphology | `references/config-host-activity.md` |
+| Workflow definitions, profiles, and assignments | `references/workflow-authoring.md` |
 | Synthetic secret/payload fixture families | `references/config-host-activity.md` and `references/config-validation.md` |
 | IDS signatures or cadence | `references/config-ids.md` |
 | Merge behavior or a cross-family change | `references/config-dependency-graph.md` |
 | Validation or recovery | `references/config-validation.md` |
 
-Format definitions and evaluation rules are engine-owned. Their references are developer-only and
-do not authorize `.eforge/config` edits.
+Format definitions and evaluation rules are engine-owned. Use authored evaluation settings for supported score targets in a scenario or pack manifest. See `/eforge:references:evaluation-policy` and `eforge schema evaluation --json`.
 
 ## 4. Plan the smallest valid change
 

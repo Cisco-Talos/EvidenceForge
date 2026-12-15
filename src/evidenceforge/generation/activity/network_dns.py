@@ -35,6 +35,14 @@ def _dns_question_wire_size(query: str) -> int:
     return _dns_name_wire_size(query) + 4
 
 
+def zeek_dns_question_only_response(dns: DnsContext, protocol: str, response_bytes: int) -> bool:
+    """Whether the modeled reply fits only its header and one echoed question."""
+    if protocol not in {"udp", "tcp"} or dns.opcode != 0 or not dns.query or dns.answers:
+        return False
+    framing = 2 if protocol == "tcp" else 0
+    return response_bytes == framing + 12 + _dns_question_wire_size(dns.query)
+
+
 def _dns_payload_padding(*, query: str, query_type: str, response: bool) -> int:
     """Return stable EDNS/client-padding texture for DNS payload accounting."""
     seed = _stable_seed(f"dns_payload_padding:{query.lower()}:{query_type}:{response}")

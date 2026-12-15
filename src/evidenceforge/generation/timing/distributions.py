@@ -295,6 +295,41 @@ class TimingSampler:
         self._record(relationship_key, distribution)
         return sample.value
 
+    def sample_bounded_from_stream(
+        self,
+        rng: random.Random,
+        minimum: float,
+        maximum: float,
+        *,
+        relationship_key: str,
+        mode: float | None = None,
+    ) -> float:
+        """Sample and audit a bounded draw from an established scoped RNG stream.
+
+        Owners migrating existing samples retain the stream's sequence and arithmetic
+        so seeded schedules and later draws in that stream remain compatible.
+        """
+        distribution = (
+            uniform_distribution(minimum, maximum)
+            if mode is None or minimum == maximum
+            else TriangularDistribution(minimum, mode, maximum)
+        )
+        self._validate_request(distribution, relationship_key, "stream")
+        unit = rng.random()
+        if mode is None:
+            value = minimum + (maximum - minimum) * unit
+        elif minimum == maximum:
+            value = minimum
+        else:
+            fraction = (mode - minimum) / (maximum - minimum)
+            if unit > fraction:
+                unit = 1.0 - unit
+                fraction = 1.0 - fraction
+                minimum, maximum = maximum, minimum
+            value = minimum + (maximum - minimum) * (unit * fraction) ** 0.5
+        self._record(relationship_key, distribution)
+        return value
+
     def record_logical_sample(
         self,
         distribution: DistributionSpec,

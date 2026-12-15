@@ -79,6 +79,10 @@ file_evolution:
 # visible at standard/high even when the successful operation is high-only.
 samba_audit:
   failure_audit_profiles: [standard, high]
+  failure_reasons:
+    access_denied: Permission denied
+    not_found: No such file or directory
+    sharing_violation: Device or resource busy
   operations:
     smb_directory_enumeration:
       label: opendir

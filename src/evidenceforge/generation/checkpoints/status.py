@@ -509,14 +509,12 @@ def inspect_checkpoint(output_root: Path) -> CheckpointStatusReport:
     compatible = compatibility_result is not None and compatibility_result.can_resume
     if compatibility_result is not None and compatibility_result.level == "load-compatible":
         warnings.append(
-            "checkpoint has attemptable build or runtime drift; serialized state must be fully "
-            "verified, and remaining output equivalence is not guaranteed"
+            f"{compatibility_result.engine_versions} The generation fingerprint matches. "
+            "Serialized state must hydrate successfully and remaining output equivalence "
+            "is not guaranteed."
         )
     if compatibility_result is not None and compatibility_result.confirmation_required:
-        warnings.append(
-            f"EvidenceForge behavior change is {compatibility_result.behavior_change}; "
-            "resume confirmation is required"
-        )
+        warnings.append("Runtime differences require CLI confirmation.")
     stored_options = selected.manifest.metadata.get("run_options", {})
     stored_oob_hosts = stored_options.get("oob_hosts", []) if type(stored_options) is dict else []
     requires_oob_reauthorization = type(stored_oob_hosts) is list and bool(stored_oob_hosts)
@@ -525,7 +523,11 @@ def inspect_checkpoint(output_root: Path) -> CheckpointStatusReport:
             "resume requires fresh authorization and explicit repetition of every stored OOB host"
         )
     if not compatible:
-        detail = None if compatibility_result is None else compatibility_result.reason
+        detail = (
+            None
+            if compatibility_result is None
+            else f"{compatibility_result.engine_versions} {compatibility_result.reason}"
+        )
         errors.append(
             "checkpoint is incompatible with this EvidenceForge runtime"
             + ("" if detail is None else f": {detail}")

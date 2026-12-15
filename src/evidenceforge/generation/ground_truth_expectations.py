@@ -18,6 +18,8 @@ from evidenceforge.events.evidence_projection import (
 )
 from evidenceforge.events.evidence_source_rules import native_zeek_connection_state
 from evidenceforge.events.ground_truth_occurrence import (
+    CURRENT_SENSOR_IDENTIFIER_ENCODING,
+    CURRENT_WINDOWS_SMB_HANDLE_ENCODING,
     GroundTruthCondition,
     GroundTruthCoverageGap,
     GroundTruthExpectationContract,
@@ -56,10 +58,12 @@ class GroundTruthExpectationPlanner:
         scenario: Scenario,
         deployment: CompiledCollectionDeployment,
         policy: ObservationPolicy,
+        output_target: str = "default",
     ) -> None:
         from evidenceforge.config.sysmon_filters import load_sysmon_filters
         from evidenceforge.generation.activity.timing_profiles import load_timing_profiles
 
+        self.output_target = output_target
         self.source_rules = load_sysmon_filters()
         self.capture_rules = load_timing_profiles().get("network_sensor_observation", {})
         self.scenario = scenario
@@ -93,6 +97,8 @@ class GroundTruthExpectationPlanner:
         self.contract = GroundTruthExpectationContract(
             scenario_sha256=scenario_contract_digest(scenario),
             profile=policy.profile_name,
+            sensor_id_encoding=CURRENT_SENSOR_IDENTIFIER_ENCODING,
+            windows_smb_handle_encoding=CURRENT_WINDOWS_SMB_HANDLE_ENCODING,
             profile_settings=policy.profile,
             sources={
                 identity: {
@@ -154,6 +160,8 @@ class GroundTruthExpectationPlanner:
                         sensor_identity=view.sensor_identity,
                         profile=view.capture_profile,
                         path_role=view.path_role,
+                        packet_projection_version=2,
+                        zeek_dns_wire_values="zeek_dns" in view.visible_formats,
                         zeek_udp_conn_state=native_zeek_connection_state(
                             network.protocol,
                             network.conn_state,
@@ -576,6 +584,7 @@ class GroundTruthExpectationPlanner:
                                 role,
                                 self.source_rules,
                                 current_generation_seed(),
+                                output_target=self.output_target,
                                 source_view=views[source_id].model_dump(mode="json")
                                 if source_id in views
                                 else None,

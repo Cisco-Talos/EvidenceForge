@@ -39,6 +39,7 @@ from evidenceforge.events.network import (
     NetworkTransactionPlan,
 )
 from evidenceforge.generation import state_manager as state_manager_module
+from evidenceforge.generation.checkpoints.state_manager_head import StateManagerParticipant
 from evidenceforge.generation.indexes import TemporalAllocationIndex
 from evidenceforge.generation.state_manager import StateManager
 from evidenceforge.generation.storage_world import CompiledStorageFile
@@ -2755,6 +2756,137 @@ class TestCanonicalIdentityState:
         assert worker.tid not in provider.reserved
         with pytest.raises(StateError, match="TID .* is reserved"):
             manager.create_thread(host, process.ecar_object_id, tid=occupied_tid)
+
+    def test_windows_processes_and_threads_share_live_client_ids(self) -> None:
+        manager = StateManager()
+        host = "WS-01"
+        manager.set_current_time(datetime(2024, 1, 15, tzinfo=UTC))
+        manager._thread_id_counters[host] = 6000
+        first_pid = self._create_windows_process(manager, host, 6000)
+        first = manager.get_process_identity(host, first_pid)
+        assert first is not None and first.primary_thread is not None
+        assert first.primary_thread.tid != first_pid
+
+        manager._thread_id_counters[host] = first_pid
+        second_pid = self._create_windows_process(manager, host, first.primary_thread.tid)
+        second = manager.get_process_identity(host, second_pid)
+        assert second is not None and second.primary_thread is not None
+        assert (
+            len({first_pid, first.primary_thread.tid, second_pid, second.primary_thread.tid}) == 4
+        )
+
+        manager._thread_id_counters[host] = second_pid
+        worker = manager.create_thread(host, first.object_id)
+        assert worker.tid not in {
+            first_pid,
+            second_pid,
+            first.primary_thread.tid,
+            second.primary_thread.tid,
+        }
+        for reserved in (first_pid, second_pid, first.primary_thread.tid, worker.tid):
+            with pytest.raises(StateError, match="TID .* is reserved"):
+                manager.create_thread(host, second.object_id, tid=reserved)
+        with pytest.raises(StateError, match="TID .* is reserved"):
+            manager.create_thread(host, first.object_id, tid=second.primary_thread.tid)
+        assert manager.create_thread(host, first.object_id, tid=worker.tid) == worker
+
+    @pytest.mark.parametrize("cohort", [False, True])
+    def test_staged_windows_processes_share_client_id_reservations(self, cohort: bool) -> None:
+        manager = StateManager()
+        manager.set_current_time(datetime(2024, 1, 15, tzinfo=UTC))
+        host = "WS-01"
+        manager._pid_os[host] = "windows"
+        manager._pid_counters[host] = 6000
+        manager._thread_id_counters[host] = 6004
+        builder = (
+            manager.begin_action_cohort_materialization()
+            if cohort
+            else manager.begin_materialization_batch()
+        )
+        request = dict(
+            system=host,
+            parent_pid=0,
+            image=r"C:\Windows\System32\cmd.exe",
+            command_line="cmd.exe",
+            username="alice",
+            integrity_level="Medium",
+            os_category="windows",
+        )
+        first = builder.plan_process(**request)
+        thread = first.identity.primary_thread
+        assert thread is not None and thread.tid == 6004
+        with pytest.raises(StateError, match="PID 6004 is reserved"):
+            builder.plan_process(**request, fixed_pid=thread.tid)
+
+        # Force both allocators to start at an ID staged by the other allocator.
+        builder._pid_counters[host] = thread.tid
+        builder._thread_counters[host] = first.identity.pid
+        second = builder.plan_process(**request)
+        assert second.identity.primary_thread is not None
+        assert (
+            len(
+                {
+                    first.identity.pid,
+                    thread.tid,
+                    second.identity.pid,
+                    second.identity.primary_thread.tid,
+                }
+            )
+            == 4
+        )
+        plan = builder.seal()
+        if cohort:
+            assert isinstance(plan, state_manager_module.ActionCohortMaterializationPlan)
+            manager.materialize_action_cohort(plan)
+        else:
+            assert isinstance(plan, state_manager_module.MaterializationBatchPlan)
+            with manager.prepared_materialization_batch(plan) as prepared:
+                prepared.commit_no_fail()
+
+    def test_windows_legacy_overlap_and_thread_release_survive_checkpoint(self) -> None:
+        manager = StateManager()
+        host = "WS-01"
+        start = datetime(2024, 1, 15, tzinfo=UTC)
+        manager.set_current_time(start)
+        pid = self._create_windows_process(manager, host, 6000)
+        owner_pid = self._create_windows_process(manager, host, 8000)
+        owner = manager.get_process(host, owner_pid)
+        assert owner is not None
+        # Restore the shape old checkpoints could contain without reassigning either owner.
+        legacy_thread = manager._register_thread(owner, tid=pid, kind="worker", start_time=start)
+        retired_tid = manager.create_thread(host, owner.ecar_object_id, tid=6100).tid
+        assert manager.end_thread(
+            host, owner.ecar_object_id, retired_tid, start + timedelta(seconds=3)
+        )
+        participant = StateManagerParticipant(manager)
+        seal = participant.prepare_checkpoint(0)
+        restored = StateManager()
+        StateManagerParticipant(restored).restore_checkpoint(
+            seal.head.payload,
+            tuple(segment.payload for segment in seal.segments),
+        )
+
+        assert restored.get_process(host, pid) is not None
+        restored_thread = restored.get_thread(host, owner.ecar_object_id, pid)
+        assert restored_thread is not None and restored_thread.object_id == legacy_thread.object_id
+        assert restored.end_process(host, pid, start + timedelta(seconds=1))
+        restored.set_current_time(start + timedelta(seconds=2))
+        assert self._create_windows_process(restored, host, pid) != pid
+        with pytest.raises(StateError, match="TID 6100 is reserved"):
+            restored.create_thread(host, owner.ecar_object_id, tid=retired_tid)
+        assert restored.end_thread(host, owner.ecar_object_id, pid, start + timedelta(seconds=3))
+        with pytest.raises(StateError, match="TID .* is reserved"):
+            restored.create_thread(
+                host,
+                owner.ecar_object_id,
+                tid=pid,
+                start_time=(start + timedelta(seconds=2)).replace(tzinfo=None),
+            )
+        restored.set_current_time(start + timedelta(seconds=4))
+        assert self._create_windows_process(restored, host, pid) == pid
+        assert (
+            restored.create_thread(host, owner.ecar_object_id, tid=retired_tid).tid == retired_tid
+        )
 
     def test_identical_pid_and_tid_on_different_hosts_do_not_collide(self) -> None:
         """Host and process object scope identical host-local numeric identifiers."""

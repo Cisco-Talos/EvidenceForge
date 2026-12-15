@@ -9,6 +9,7 @@ from __future__ import annotations
 import ipaddress
 import json
 import re
+from base64 import b64encode
 from datetime import UTC, datetime, timedelta
 from email import policy
 from email.parser import BytesParser
@@ -19,8 +20,11 @@ from pathlib import Path
 import pytest
 
 from evidenceforge.evaluation.context import EvaluationContext
+from evidenceforge.evaluation.email_artifact_agreement import check_email_artifact_attachments
 from evidenceforge.evaluation.parsers import ParsedRecord, discover_log_files, get_parser
 from evidenceforge.evaluation.pillars.causality import CausalityScorer
+from evidenceforge.evaluation.pillars.plausibility import PlausibilityScorer
+from evidenceforge.evaluation.policy import PolicySource, resolve_policy
 from evidenceforge.events.artifacts_manifest import ARTIFACTS_MANIFEST_FILENAME
 from evidenceforge.events.contexts import DnsContext, EmailContext, SmtpContext, SslContext
 from evidenceforge.events.dispatcher import FORMAT_GROUPS, expand_formats
@@ -415,7 +419,7 @@ def test_email_generation_writes_smtp_artifacts_and_ground_truth(tmp_path: Path)
     assert smtp_records[0]["mailfrom"] == ""
     assert smtp_records[0]["rcptto"] == []
     assert smtp_records[0]["last_reply"].startswith("220 2.0.0")
-    assert smtp_records[0]["path"] == []
+    assert smtp_records[0]["path"] == [smtp_records[0]["id.resp_h"], smtp_records[0]["id.orig_h"]]
     assert smtp_records[0]["subject"] == ""
     assert smtp_records[0]["cc"] == []
     assert smtp_records[0]["fuids"] == []
@@ -426,7 +430,7 @@ def test_email_generation_writes_smtp_artifacts_and_ground_truth(tmp_path: Path)
     assert smtp_records[1]["mailfrom"] == ""
     assert smtp_records[1]["rcptto"] == []
     assert smtp_records[1]["last_reply"].startswith("220 2.0.0")
-    assert smtp_records[1]["path"] == []
+    assert smtp_records[1]["path"] == [smtp_records[1]["id.resp_h"], smtp_records[1]["id.orig_h"]]
     assert smtp_records[1]["subject"] == ""
     assert smtp_records[1]["cc"] == []
     assert any(record["qtype_name"] == "A" for record in dns_records)
@@ -614,6 +618,53 @@ def test_email_artifact_writer_refuses_symlink_file_and_directory(tmp_path: Path
     with pytest.raises(GenerationError):
         generator._write_email_artifact(context)
     assert not (redirected / "message-2.eml").exists()
+
+
+def test_shared_mail_agreement_checks_literal_attachment_without_workflows(tmp_path: Path) -> None:
+    generator = object.__new__(ActivityGenerator)
+    generator._scenario_environment = _email_scenario().environment
+    generator._artifacts_manifest_path = tmp_path / ARTIFACTS_MANIFEST_FILENAME
+    generator._email_artifact_dir = tmp_path / "artifacts" / "email"
+    generator._email_artifact_dir.mkdir(parents=True)
+    context = EmailContext(
+        message_id="<message@example.test>",
+        artifact_id="message-1",
+        envelope_from="alice@example.test",
+        header_from="alice@example.test",
+        attachments=[
+            {"filename": "sketch.bin", "size": 10},
+            {"filename": "notes.txt", "content_type": "text/plain", "content": "First draft"},
+        ],
+    )
+    artifact = generator._write_email_artifact(context)
+    generator._record_email_artifact_manifest(context, artifact)
+    generator.write_artifacts_manifest()
+    (record,) = get_parser("email_artifacts").parse_file(generator._artifacts_manifest_path)
+    assert not record.parse_errors
+    assert check_email_artifact_attachments(tmp_path, record) == "matched"
+    records = {"email_artifacts": [record]}
+    scorer = PlausibilityScorer()
+    assert scorer._score_field_agreement(records, bundle_root=tmp_path).score == 100
+
+    path = tmp_path / artifact
+    path.write_bytes(
+        path.read_bytes().replace(b64encode(b"First draft"), b64encode(b"Other draft"))
+    )
+    scenario = _email_scenario()
+    evaluation = EvaluationContext(ground_truth_root=tmp_path)
+    scorer.policy = resolve_policy(PolicySource(), scenario.baseline_activity.intensity)
+    pillar = scorer.score(records, scenario, evaluation)
+    failed = next(sub for sub in pillar.sub_scores if sub.key == "field_agreement")
+    assert failed.score == 0
+    assert failed.sample_failures == ["Email attachment disagrees with manifest row 1"]
+
+    disabled = PolicySource.model_validate(
+        {"settings": {"checks": {"plausibility.field_agreement": {"role": "off"}}}}
+    )
+    scorer.policy = resolve_policy(disabled, scenario.baseline_activity.intensity)
+    pillar = scorer.score(records, scenario, evaluation)
+    skipped = next(sub for sub in pillar.sub_scores if sub.key == "field_agreement")
+    assert skipped.disabled and skipped.weight == 0 and skipped.score is None
 
 
 def test_email_artifact_base64_is_emitted_in_bounded_chunks() -> None:
@@ -1163,10 +1214,14 @@ def test_outbound_route_group_override_and_global_isp_relay(tmp_path: Path, monk
     assert smtp_records[1]["mailfrom"] == ""
     assert smtp_records[1]["rcptto"] == []
     assert smtp_records[1]["last_reply"].startswith("220 2.0.0")
-    assert smtp_records[1]["path"] == []
+    assert smtp_records[1]["path"] == [smtp_records[1]["id.resp_h"], smtp_records[1]["id.orig_h"]]
     assert smtp_records[1]["fuids"] == []
     assert smtp_records[2]["tls"] is False
-    assert smtp_records[2]["path"] != [smtp_records[2]["id.resp_h"], smtp_records[2]["id.orig_h"]]
+    assert smtp_records[2]["path"][:2] == [
+        smtp_records[2]["id.resp_h"],
+        smtp_records[2]["id.orig_h"],
+    ]
+    assert len(smtp_records[2]["path"]) > 2
     starttls_uids = {row["uid"] for row in smtp_records if row["tls"]}
     assert starttls_uids
     assert starttls_uids <= {row["uid"] for row in ssl_records}
@@ -1613,8 +1668,10 @@ def test_inbound_route_uses_configured_entry_server(tmp_path: Path, monkeypatch)
     assert smtp_records[0]["tls"] is False
     assert smtp_records[0]["to"] == ["<alice@corp.example>"]
     assert smtp_records[0]["cc"] == ["<bob@corp.example>"]
-    assert smtp_records[0]["path"]
-    assert all(_is_global_non_test_net(ip) for ip in smtp_records[0]["path"])
+    inbound_path = smtp_records[0]["path"]
+    assert inbound_path[:2] == [smtp_records[0]["id.resp_h"], smtp_records[0]["id.orig_h"]]
+    assert inbound_path[2:]
+    assert all(_is_global_non_test_net(ip) for ip in inbound_path[2:])
     assert smtp_records[1]["id.orig_h"] == "10.10.2.26"
     assert smtp_records[1]["id.resp_h"] == "10.10.2.25"
     inbound_conn = next(row for row in conn_records if row["uid"] == smtp_records[0]["uid"])

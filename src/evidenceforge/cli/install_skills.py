@@ -45,6 +45,7 @@ CHATGPT_SKILL_NAMES = (
 
 _CHATGPT_REFERENCES_BY_SKILL = {
     "config": (
+        "references/evaluation-policy.md",
         "references/evidence-endpoint-macos.md",
         "references/record-validation.md",
         "references/project-context.md",
@@ -56,8 +57,10 @@ _CHATGPT_REFERENCES_BY_SKILL = {
         "references/config-ids.md",
         "references/config-personas.md",
         "references/config-validation.md",
+        "references/workflow-authoring.md",
     ),
     "evaluate": (
+        "references/evaluation-policy.md",
         "references/evidence-endpoint-macos.md",
         "references/artifact-lifecycle.md",
         "references/record-validation.md",
@@ -80,6 +83,7 @@ _CHATGPT_REFERENCES_BY_SKILL = {
         "references/generation-bundle-targets.md",
     ),
     "industry-pack": (
+        "references/evaluation-policy.md",
         "references/evidence-endpoint-macos.md",
         "references/artifact-lifecycle.md",
         "references/record-validation.md",
@@ -91,8 +95,10 @@ _CHATGPT_REFERENCES_BY_SKILL = {
         "references/scenario-environment-network.md",
         "references/scenario-environment.md",
         "references/scenario-smb.md",
+        "references/workflow-authoring.md",
     ),
     "organization-pack": (
+        "references/evaluation-policy.md",
         "references/evidence-endpoint-macos.md",
         "references/artifact-lifecycle.md",
         "references/record-validation.md",
@@ -105,8 +111,10 @@ _CHATGPT_REFERENCES_BY_SKILL = {
         "references/scenario-environment.md",
         "references/scenario-http.md",
         "references/scenario-smb.md",
+        "references/workflow-authoring.md",
     ),
     "pack": (
+        "references/evaluation-policy.md",
         "references/artifact-lifecycle.md",
         "references/project-context.md",
         "references/pack-reference.md",
@@ -119,6 +127,7 @@ _CHATGPT_REFERENCES_BY_SKILL = {
         "references/record-validation.md",
     ),
     "scenario": (
+        "references/evaluation-policy.md",
         "references/evidence-endpoint-macos.md",
         "references/artifact-lifecycle.md",
         "references/record-validation.md",
@@ -143,14 +152,17 @@ _CHATGPT_REFERENCES_BY_SKILL = {
         "references/scenario-payloads.md",
         "references/scenario-smb.md",
         "references/scenario-storyline.md",
+        "references/workflow-authoring.md",
     ),
     "validate": (
+        "references/evaluation-policy.md",
         "references/evidence-endpoint-macos.md",
         "references/artifact-lifecycle.md",
         "references/record-validation.md",
         "references/project-context.md",
         "references/validation-safety.md",
         "references/validation-storage.md",
+        "references/workflow-authoring.md",
     ),
 }
 

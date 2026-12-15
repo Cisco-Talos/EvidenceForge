@@ -172,7 +172,7 @@ def test_systemd_resolved_messages_follow_native_feature_state_transitions():
     """Resolver health must degrade then resume the same server with native wording."""
     baseline = object.__new__(BaselineMixin)
     entry = {
-        "params": {"degraded_feature_set": ["UDP"]},
+        "params": {"degraded_feature_set": ["TCP"]},
         "messages": [
             "Using degraded feature set {degraded_feature_set} instead of UDP+EDNS0 "
             "for DNS server {dns_server}.",
@@ -180,18 +180,36 @@ def test_systemd_resolved_messages_follow_native_feature_state_transitions():
         ],
     }
     rng = random.Random(3)
+    start = datetime(2024, 3, 18, tzinfo=UTC)
+    render = baseline._render_systemd_resolved_message
+    server = ["10.0.0.1"]
 
-    degraded = baseline._render_systemd_resolved_message(
-        entry, "APP-01", ["10.0.0.1", "10.0.0.2"], rng
-    )
-    resumed = baseline._render_systemd_resolved_message(
-        entry, "APP-01", ["10.0.0.1", "10.0.0.2"], rng
-    )
+    degraded = render(entry, "APP-01", server, rng, timestamp=start)
+    assert render(entry, "APP-01", server, rng, timestamp=start + timedelta(minutes=5)) is None
+    resumed = render(entry, "APP-01", server, rng, timestamp=start + timedelta(minutes=6))
 
     assert "Using degraded feature set UDP" in degraded
+    assert "Using degraded feature set TCP" not in degraded
     assert "after transaction" not in degraded
     assert "resuming full feature set (UDP+EDNS0)" in resumed
     assert degraded.rsplit(" ", 1)[-1] == resumed.rsplit(" ", 1)[-1]
+
+    second_start = start + timedelta(minutes=7)
+    assert render(entry, "APP-01", server, rng, timestamp=second_start) == degraded
+    assert (
+        render(entry, "APP-01", server, rng, timestamp=second_start + timedelta(minutes=6)) is None
+    )
+    assert (
+        render(entry, "APP-01", server, rng, timestamp=second_start + timedelta(minutes=11))
+        == resumed
+    )
+
+    other_start = start + timedelta(minutes=19)
+    other_server = ["10.0.0.2"]
+    assert render(entry, "APP-01", other_server, rng, timestamp=other_start).endswith("10.0.0.2.")
+    assert render(
+        entry, "APP-01", other_server, rng, timestamp=other_start + timedelta(minutes=6)
+    ).endswith("10.0.0.2.")
 
 
 def test_windows_singleton_service_image_uses_system_process_catalog():
@@ -242,6 +260,21 @@ def test_extra_syslog_interface_templates_use_host_primary_interface(linux_syste
 
     assert f"({primary_interface})" in networkmanager_msg
     assert f"scope {primary_interface} " in resolved_msg
+
+
+def test_multipathd_templates_distinguish_component_paths_from_map_aliases() -> None:
+    entry = next(
+        candidate for candidate in load_extra_syslog_messages() if candidate["app"] == "multipathd"
+    )
+    rng = random.Random(19)
+    messages = [
+        render_extra_syslog_message({**entry, "messages": [template]}, rng, positional_value=0)
+        for template in entry["messages"]
+    ]
+
+    assert len(messages) == 2
+    assert re.fullmatch(r"sd[a-z]+: add missing path", messages[0])
+    assert re.fullmatch(r"mpath[a-z]+: remaining active paths: [12]", messages[1])
 
 
 def test_rsyslog_fd_state_stays_process_local(linux_system):
@@ -1198,7 +1231,7 @@ def test_cron_schedule_emits_shell_and_workload_process_tree(linux_system):
     engine = type("FakeEngine", (object,), {})()
     engine.state_manager = Mock()
     engine.activity_generator = Mock()
-    engine.activity_generator.generate_system_process.side_effect = [41200, 41201]
+    engine.activity_generator.generate_system_process.side_effect = [41200, 41201, 41202]
     engine._emit_scheduled_event = BaselineMixin._emit_scheduled_event.__get__(
         engine,
         type(engine),
@@ -1223,35 +1256,39 @@ def test_cron_schedule_emits_shell_and_workload_process_tree(linux_system):
     )
 
     process_calls = engine.activity_generator.generate_system_process.call_args_list
-    assert process_calls[0].kwargs["process_name"] == "/bin/sh"
-    assert process_calls[0].kwargs["command_line"] == _cron_shell_command_line(
+    supervisor, shell, workload = (call.kwargs for call in process_calls)
+    assert supervisor["process_name"] == "/usr/sbin/cron"
+    assert supervisor["parent_pid"] == 1337
+    assert supervisor["username"] == "root"
+    assert shell["process_name"] == "/bin/sh"
+    assert shell["command_line"] == _cron_shell_command_line(
         "command -v debian-sa1 > /dev/null && debian-sa1 1 1"
     )
-    assert process_calls[0].kwargs["parent_pid"] == 1337
-    assert process_calls[0].kwargs["username"] == "sysstat"
-    assert process_calls[0].kwargs["emit_linux_syslog"] is False
-    assert process_calls[1].kwargs["process_name"] == "/usr/lib/sysstat/debian-sa1"
-    assert process_calls[1].kwargs["command_line"] == "debian-sa1 1 1"
-    assert process_calls[1].kwargs["parent_pid"] == 41200
-    assert process_calls[1].kwargs["emit_linux_syslog"] is False
-    assert process_calls[0].kwargs["concurrency_group_id"].startswith("cron:")
-    assert (
-        process_calls[1].kwargs["concurrency_group_id"]
-        == process_calls[0].kwargs["concurrency_group_id"]
-    )
+    assert shell["parent_pid"] == 41200
+    assert shell["username"] == "sysstat"
+    assert workload["process_name"] == "/usr/lib/sysstat/debian-sa1"
+    assert workload["command_line"] == "debian-sa1 1 1"
+    assert workload["parent_pid"] == 41201
+    assert supervisor["time"] < shell["time"] < workload["time"]
+    assert all(not call.kwargs["emit_linux_syslog"] for call in process_calls)
+    assert supervisor["concurrency_group_id"].startswith("cron:")
+    assert len({call.kwargs["concurrency_group_id"] for call in process_calls}) == 1
     syslog_call = engine.activity_generator.generate_syslog_event.call_args
     assert syslog_call.kwargs["app_name"] == "CRON"
-    assert syslog_call.kwargs["pid"] == 41200
+    assert syslog_call.kwargs["pid"] == 41201
     assert syslog_call.kwargs["message"] == (
         "(sysstat) CMD (command -v debian-sa1 > /dev/null && debian-sa1 1 1)"
     )
     assert syslog_call.kwargs["time"].microsecond % 1000 != 0
     term_calls = engine.activity_generator.generate_system_process_termination.call_args_list
-    assert [call.kwargs["pid"] for call in term_calls] == [41201, 41200]
+    assert [call.kwargs["pid"] for call in term_calls] == [41202, 41201, 41200]
     assert {call.kwargs["concurrency_group_id"] for call in term_calls} == {
         process_calls[0].kwargs["concurrency_group_id"]
     }
     assert term_calls[0].kwargs["time"] >= ts + timedelta(seconds=1)
+    assert (
+        term_calls[0].kwargs["time"] < term_calls[1].kwargs["time"] < term_calls[2].kwargs["time"]
+    )
 
 
 def test_cron_schedule_ignores_configured_slot_jitter(linux_system):
@@ -1411,11 +1448,16 @@ def test_systemd_resolved_host_budget_and_episode_binding(linux_system):
         for system in systems
     }
 
+    start = datetime(2024, 3, 18, tzinfo=UTC)
     degraded = engine._render_systemd_resolved_message(
-        entry, "LNX-01", ["10.0.0.53", "10.0.0.54"], random.Random(1)
+        entry, "LNX-01", ["10.0.0.53", "10.0.0.54"], random.Random(1), timestamp=start
     )
     recovered = engine._render_systemd_resolved_message(
-        entry, "LNX-01", ["10.0.0.53", "10.0.0.54"], random.Random(999)
+        entry,
+        "LNX-01",
+        ["10.0.0.53", "10.0.0.54"],
+        random.Random(999),
+        timestamp=start + timedelta(minutes=6),
     )
     degraded_server = degraded.rsplit(" ", 1)[-1].rstrip(".")
     recovered_server = recovered.rsplit(" ", 1)[-1].rstrip(".")

@@ -33,7 +33,8 @@ def test_snapd_terminal_task_ids_are_unique_and_follow_change_start() -> None:
     engine = BaselineMixin()
     rng = random.Random(4761)
     started_changes: set[int] = set()
-    completed_tasks: set[tuple[int, int]] = set()
+    completed_tasks: set[int] = set()
+    last_task_id = 0
 
     for _ in range(500):
         message = engine._linux_snapd_message("WEB-01", rng)
@@ -45,10 +46,12 @@ def test_snapd_terminal_task_ids_are_unique_and_follow_change_start() -> None:
         done_match = re.search(r"change (\d+) task (\d+) done for (\S+)$", message)
         if not done_match:
             continue
-        task_key = (int(done_match.group(1)), int(done_match.group(2)))
-        assert task_key[0] in started_changes
-        assert task_key not in completed_tasks
-        completed_tasks.add(task_key)
+        change_id, task_id = int(done_match.group(1)), int(done_match.group(2))
+        assert change_id in started_changes
+        assert task_id not in completed_tasks
+        assert task_id > last_task_id
+        completed_tasks.add(task_id)
+        last_task_id = task_id
 
     assert len(completed_tasks) >= 50
 

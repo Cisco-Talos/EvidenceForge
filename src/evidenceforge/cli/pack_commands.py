@@ -78,7 +78,17 @@ def _pack_payload(pack: LoadedPack) -> dict[str, Any]:
         "locked_dependencies": [
             dependency.model_dump(mode="json") for dependency in pack.lock.dependencies
         ],
-        "exports": {catalog: sorted(entries) for catalog, entries in pack.catalogs.items()},
+        "exports": {
+            **{catalog: sorted(entries) for catalog, entries in pack.catalogs.items()},
+            **(
+                {
+                    "workflow_templates": sorted(pack.workflow_catalog.definitions),
+                    "workflow_profiles": sorted(pack.workflow_catalog.profiles),
+                }
+                if pack.workflow_catalog is not None
+                else {}
+            ),
+        },
         "model_contributions": {
             "environment_fields": sorted(pack.environment),
             "baseline_activity_fields": sorted(pack.baseline_activity),

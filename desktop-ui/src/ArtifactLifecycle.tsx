@@ -37,6 +37,7 @@ export function ArtifactLifecycle({ item, api, onChanged, onOpen, compact = true
   useEffect(() => {
     if (!inspect) return;
     let live = true;
+    setInspectionError("");
     api.request<Info>(`/v1/items/${item.id}/lifecycle`).then((value) => {
       if (live) { setInfo(value); setInspectionError(""); }
     }).catch((failure) => { if (live) setInspectionError(String(failure)); });
@@ -100,6 +101,12 @@ export function ArtifactLifecycle({ item, api, onChanged, onOpen, compact = true
   }
   const metadata = info?.lifecycle;
   const error = inspectionError || actionError;
+  const lifecycleLabel = metadata?.status === "published" ? `Published ${metadata.version}` : metadata?.status === "draft" ? "Draft" : "Legacy source";
+  const inspectionLabel = inspectionError ? "Status unavailable" : "Checking files…";
+  function retryInspection() {
+    setInfo(null);
+    setRefresh((value) => value + 1);
+  }
   const awaitingAuthoring = starter || info?.starter_draft;
   const unavailable = busy || disabled || !info;
   const statusReason = busy ? "An artifact operation is in progress" : disabled ? "Finish the active operation first" : !info ? error || "Reading artifact status" : undefined;
@@ -122,8 +129,8 @@ export function ArtifactLifecycle({ item, api, onChanged, onOpen, compact = true
   </Modal>;
   if (renderActions) return <>{renderActions(lifecycleActions)}{publicationDialog}{exampleDialog}</>;
   return <section className={`artifact-lifecycle ${compact ? "artifact-version-bar" : "surface"}`} aria-label="Versions and publication">
-    <header>{!compact && <h2>Versions & publication</h2>}<span>{metadata?.status === "published" ? `Published ${metadata.version}` : metadata?.status === "draft" ? "Draft" : "Legacy source"}</span></header>
-    {error && <p className="error-text" role="alert">{error}</p>}
+    <header>{!compact && <h2>Versions & publication</h2>}<span aria-live="polite">{info ? lifecycleLabel : inspectionLabel}</span></header>
+    {error && <p className="error-text" role="alert">{error} {inspectionError && <button type="button" className="button-quiet" onClick={retryInspection}>Retry</button>}</p>}
     {savedRelease && <SavedPath path={savedRelease} onError={(message) => setActionError(message)} />}
     {!!findings.length && <div role="status"><p>Upgrade validation findings</p><ul>{findings.map((finding, index) => <li key={index}>{finding.severity}: {finding.message}</li>)}</ul></div>}
     <div className="job-actions"><ActionShortcut action={lifecycleActions.find((entry) => entry.id === (metadata?.status === "draft" ? "publish" : "draft"))!} primary={metadata?.status === "draft"} /><ObjectMenu label="Versions and publication actions" actions={lifecycleActions} /></div>

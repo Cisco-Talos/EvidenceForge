@@ -21,6 +21,13 @@ pack field and validation contract is in the
 Packs cannot set safety, OOB authorization, credentials, resource policy, evaluation rules, output
 policy, or engine runtime policy.
 
+An industry or organization manifest can declare `evaluation.checks` with supported score
+targets, roles and native references. Field precedence is engine defaults, peer industries,
+the organization, then the scenario. Conflicting fields from peer industries fail composition
+and name both sources. A role of `"off"` is inheritable and a narrower scope can re-enable it.
+The two parseability checks always require 100. These settings travel with published packs.
+See the [evaluation examples](../evaluation.md#scenario-specific-acceptance).
+
 ## Scenario forms
 
 A monolithic Scenario 2.0 file replaces the legacy top-level `version` field with
@@ -128,6 +135,22 @@ different short prefix. Omitting it uses the uppercased first DNS label.
 Each unused catalog remains present with an empty predictable root, such as
 `application_catalog: {}`. This lets authors and tools predict every available filename and root
 key across all packs.
+
+Industry and organization packs can add an optional
+`catalogs/workflow_catalog.yaml` with a `workflow_catalog` root during the
+[workflow experiment](scenario-reference.md#experimental-baseline-workflows).
+Industry catalogs can export templates and profiles. Organization catalogs can
+also define concrete assignments. Organization baseline fragments and scenarios
+can add or override assignments in `baseline_activity.workflows`. The project
+overlay and named configuration overlays support the same authoring shape in
+`activity/workflow_catalog.yaml`.
+
+Pack-local template and profile IDs can be referenced as
+`<publisher>/<pack-name>:<id>`. A shared installed template uses a `builtin:`
+ID. Distinct profile choices across selected industries require one explicit
+choice in the organization, project, named overlay, or scenario. That choice
+can be `none`. The resolved scenario captures selected definitions and assignments
+for reproducibility.
 
 A pack manifest identifies its public contract and compatibility:
 

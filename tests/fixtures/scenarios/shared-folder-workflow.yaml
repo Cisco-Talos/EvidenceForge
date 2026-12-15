@@ -1,0 +1,101 @@
+scenario_version: "2.0"
+name: shared-folder-workflow
+description: A routine team report and a required shift handover over SMB.
+generation_seed: 42
+environment:
+  description: A small operations group with a shared reporting folder
+  domain: example.test
+  timezone: {default: UTC}
+  users:
+    - username: alice
+      full_name: Alice Morgan
+      email: alice@example.test
+      persona: accountant
+      primary_system: WS-ALICE
+    - username: bob
+      full_name: Bob Palmer
+      email: bob@example.test
+      persona: accountant
+      primary_system: WS-BOB
+  systems:
+    - {hostname: WS-ALICE, ip: 10.18.20.10, os: Windows 11, type: workstation}
+    - {hostname: WS-BOB, ip: 10.18.20.11, os: Windows 11, type: workstation}
+    - hostname: FS-01
+      ip: 10.18.20.20
+      os: Windows Server 2022
+      type: server
+      roles: [file_server]
+      services: [smb]
+  network:
+    segments:
+      - name: office
+        cidr: 10.18.20.0/24
+        exposure: internal
+        systems: [WS-ALICE, WS-BOB, FS-01]
+  storage:
+    population: small
+    activity: low
+    servers:
+      - system: FS-01
+        presets: []
+        audit: high
+        default_volume: data
+        volumes:
+          - {id: data, mount: 'D:\', filesystem: ntfs}
+        shares:
+          - id: reports
+            name: Reports
+            volume: data
+            root: Operations
+            preset: collaboration
+            population: small
+            activity: low
+            encryption: required
+            access: {read: [alice, bob], modify: [alice]}
+            seed_files:
+              - {ref: daily-report, path: daily_report.csv, size_bytes: 4096}
+              - {ref: shift-handover, path: shift_change.csv, size_bytes: 4096}
+time_window:
+  start: "2024-01-15T16:00:00Z"
+  duration: 18h
+  warmup: 1h
+baseline_activity:
+  description: Routine office work around the reporting handoff
+  intensity: low
+  variation: low
+  traffic_rates: {smb_interval: 50000}
+  workflows:
+    assignments:
+      routine_report:
+        template: builtin:publish_and_pick_up_shared_file
+        authors: {users: [alice]}
+        recipients: {users: [bob]}
+        shared_file: {share: FS-01.reports, file_ref: daily-report}
+        response_delay_seconds: [3600, 3600]
+        cadence: {local_time: "16:35", weekdays: [0]}
+      shift_handover:
+        template: builtin:publish_and_pick_up_shared_file
+        authors: {users: [alice]}
+        recipients: {users: [bob]}
+        shared_file: {share: FS-01.reports, file_ref: shift-handover, revision: published}
+        response_delay_seconds: [3600, 3600]
+        required:
+          start_at: "2024-01-15T16:30:00Z"
+          start_by: "2024-01-15T16:35:00Z"
+          milestones: {pickup: "2024-01-16T09:00:00Z"}
+storyline:
+  - id: publisher-logon
+    actor: alice
+    system: WS-ALICE
+    time: "+5m"
+    activity: Alice starts her last reporting block for the day.
+    events: [{type: logon, logon_type: 2}]
+  - id: reader-logon
+    actor: bob
+    system: WS-BOB
+    time: "+16h2m"
+    activity: Bob signs in for his morning shift.
+    events: [{type: logon, logon_type: 2}]
+output:
+  logs: [{format: ecar}, {format: windows_event_security}]
+  destination: ./output

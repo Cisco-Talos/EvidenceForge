@@ -4,6 +4,60 @@ Detailed development history for the EvidenceForge project. Transferred from TOD
 
 ---
 
+## v3.2.0 (2026-12-15)
+
+### Activity workflows
+
+- Added a catalog of **24 built-in workflows** for deterministic background activity and authored
+  storylines. Workflows connect the actions of users, applications, and services across host and
+  network logs. They cover email and attachments, shared-file handoffs, local build and script work,
+  web activity, and routine administration (`157fb8b0`, `b3c03e0c`, `22bce26f`, `4fb5d1a5`).
+- Enabled five background workflows by default on eligible workstations: email replies, CSV report
+  creation and delivery, shared-file handoffs, local builds and tests, and script editing and testing.
+  Packs and scenarios can disable individual workflows or override specific settings. Background mail
+  produces telemetry by default. Exporting messages and attachments is opt-in (`157fb8b0`).
+- Added five opt-in server workflows: Linux web-service checks, SMB backup and archive verification,
+  PostgreSQL replication diagnostics, Postfix queue and delivery checks, and Active Directory
+  replication diagnostics. Each requires the appropriate roles, services, tools, and accounts
+  (`157fb8b0`).
+
+### Evaluation and Studio
+
+- Set evaluation criteria at the industry pack, organization pack, or scenario level. Authors can
+  choose which checks are required or advisory and tune individual thresholds. Generated bundles
+  capture the effective criteria so results can be reproduced and compared (`26cb19ad`).
+- Edit criteria in Studio, preview individual checks using saved measurements, and run a separate
+  comparison against current draft criteria using the same evidence. Run inspection now leads with
+  the verdict, findings, and record counts by source. Studio also stays responsive while loading
+  saved runs (`d6afa317`, `4ffedadf`, `f99124f3`, `0fbe8b2c`).
+- Improved scoring of observable background activity and local work schedules, and tightened agreement
+  checks for proxy transactions and email attachments. Windows CLI evaluation preserves UTF-8 output
+  when piped or redirected (`0d78725c`, `80948247`, `80986c3f`, `69b9e04e`, `c442eb1c`, `02bdbc5c`,
+  `63e1fdd7`).
+
+### Checkpoint resume
+
+- The CLI and Studio now require a **matching generation fingerprint**. If the fingerprint is missing
+  or differs, the refusal shows both engine versions and directs users to resume with the original
+  engine or regenerate into a new bundle (`6824cb5e`).
+- When the fingerprint matches and the runtime differs, the CLI shows both engine versions and asks
+  for confirmation, defaulting to **No**. CLI automation can explicitly accept runtime differences
+  with `--resume-policy attempt`. Studio requires a matching runtime (`6824cb5e`).
+
+### Evidence fidelity and maintenance
+
+- Improved TCP connection outcomes, HTTP response ordering on persistent connections, and cross-source
+  correlation for SSH, RDP, SMTP, DNS, and SMB. Zeek connection and file IDs use native 96-bit
+  identifiers, and Windows SMB audit records carry consistent object handles across related events
+  (`9a17507a`, `eed20687`, `71f82911`).
+- Preserve the modeled packet interval for rejected and unanswered TCP attempts when the initiating
+  process belongs to a session with a fixed end time (`59aa82a4`).
+- Improved Linux service and scheduler telemetry, corrected macOS policy-refusal attribution, and
+  kept authored foreground work within the scenario’s collection window (`eed20687`, `71f82911`).
+- Clarified forwarding paths and VPN peers in Studio network diagrams, improved draft inspection
+  during file sync, and updated Python and Studio dependencies for security advisories (`4357326d`,
+  `44c55fad`, `08e70d73`).
+
 ## v3.1.0 (2026-12-09)
 
 ### Performance

@@ -56,7 +56,7 @@ fields:
   - name: path
     type: list
     required: true
-    description: Zeek SMTP path vector
+    description: Sensor-visible SMTP endpoints followed by any visible Received hops
     item_type: string
   - name: tls
     type: boolean

@@ -22,7 +22,9 @@ from pydantic import (
     model_validator,
 )
 
+from evidenceforge.models.evaluation_policy import EvaluationSettings
 from evidenceforge.models.scenario import BaselineActivity, Environment, Persona, Scenario
+from evidenceforge.models.workflows import WorkflowPlan
 from evidenceforge.naming import PACK_NAME_PATTERN, DisplayName
 from evidenceforge.schema import ParentReference
 
@@ -432,6 +434,8 @@ class CompositionSpec(BaseModel):
 
 class PackManifest(BaseModel):
     """Stable manifest shared by industry and organization packs."""
+
+    evaluation: EvaluationSettings | None = Field(default=None, exclude_if=lambda v: v is None)
 
     pack_schema_version: Literal["2.0", "3.0"]
     type: PackType
@@ -1411,6 +1415,7 @@ class EffectiveConfig(BaseModel):
     overlay_layers: list[ConfigurationOverlayLayer] = Field(default_factory=list)
     families: dict[str, str] = Field(default_factory=dict)
     embedded_yaml_assets: dict[str, str] = Field(default_factory=dict)
+    workflow_plan: WorkflowPlan | None = Field(default=None, exclude_if=lambda value: value is None)
     ambient_overlay_compat: bool = Field(
         default=False,
         description=(

@@ -396,9 +396,12 @@ def windows_smb_event_ids(kind: str, facts: dict, seed: int) -> list[int]:
     return []
 
 
-def windows_smb_handle_id(smb: dict, seed: int) -> str:
+def windows_smb_handle_id(smb: dict, seed: int, *, legacy_unaligned: bool = False) -> str:
     """Project one retained SMB handle into its native Windows audit identity."""
-    return f"0x{_seed(smb.get('handle_id') or smb.get('tree_id', ''), seed) & 0xFFFFFFFF:x}"
+    value = _seed(smb.get("handle_id") or smb.get("tree_id", ""), seed) & 0xFFFFFFFF
+    if not legacy_unaligned:
+        value = (value & ~0b11) or 4
+    return f"0x{value:x}"
 
 
 def native_projection_applicable(format_name: str, kind: str, facts: dict, seed: int) -> bool:

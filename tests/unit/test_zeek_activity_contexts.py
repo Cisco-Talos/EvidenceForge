@@ -293,6 +293,40 @@ def activity_gen():
     return _make_activity_gen()
 
 
+@pytest.mark.parametrize("requested_duration", [None, 2.25])
+def test_udp_syslog_multipacket_sender_retains_datagram_span(
+    activity_gen, requested_duration: float | None
+) -> None:
+    gen, events = activity_gen
+    gen.generate_connection(
+        src_ip="10.0.10.50",
+        dst_ip="10.0.20.10",
+        time=datetime(2024, 1, 15, 10, 0, tzinfo=UTC),
+        dst_port=514,
+        proto="udp",
+        service="syslog",
+        duration=requested_duration,
+        orig_bytes=2400,
+        resp_bytes=0,
+        emit_dns=False,
+    )
+
+    network = events[-1].network
+    assert network.conn_state == "S0"
+    assert network.orig_bytes == 2400
+    assert network.orig_pkts == 2
+    assert network.resp_pkts == 0
+    assert network.resp_bytes == 0
+    assert network.duration is not None
+    projection = gen.dispatcher._source_native_network_occurrence(events[-1])
+    assert projection.network is not None
+    assert projection.network.duration == network.duration
+    if requested_duration is None:
+        assert network.duration > 0
+    else:
+        assert network.duration == pytest.approx(requested_duration)
+
+
 def test_direct_http_infrastructure_domain_uses_source_native_user_agent(activity_gen):
     """Direct HTTP auto-generation should honor domain-specific client contracts."""
     gen, events = activity_gen
@@ -2613,7 +2647,7 @@ class TestSslContextPopulation:
             for event in events
             if event.event_type == "system_process_create"
             and event.process is not None
-            and event.process.command_line == "sshd: unknown [priv]"
+            and event.process.command_line == "sshd: [accepted]"
         ]
         assert transport_events
         assert conn_event.network.responding_pid == transport_events[0].process.pid
@@ -2760,7 +2794,7 @@ class TestSslContextPopulation:
             for event in events
             if event.event_type == "system_process_create"
             and event.process is not None
-            and event.process.command_line == "sshd: unknown [priv]"
+            and event.process.command_line == "sshd: [accepted]"
         ]
         assert transport_events
         assert conn_event.network.responding_pid == transport_events[0].process.pid

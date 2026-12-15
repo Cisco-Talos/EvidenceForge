@@ -1333,9 +1333,12 @@ class ExpiringIndex[K: Hashable, V](MutableMapping[K, V]):
         self,
         *,
         deadline: Callable[[V], float] | None = None,
+        **indexers: Callable[[V], Hashable],
     ) -> None:
         """Create an empty expiry index."""
-        self._items: dict[K, V] = {}
+        self._items: dict[K, V] | IndexedEntityStore[K, V] = (
+            IndexedEntityStore(**indexers) if indexers else {}
+        )
         self._deadlines: dict[K, float] = {}
         self._orders: dict[K, int] = {}
         self._versions: dict[K, int] = {}
@@ -1385,6 +1388,12 @@ class ExpiringIndex[K: Hashable, V](MutableMapping[K, V]):
     def deadline(self, key: K) -> float | None:
         """Return the current deadline for a key."""
         return self._deadlines.get(key)
+
+    def find_iter(self, index_name: str, indexed_value: Hashable) -> Iterator[V]:
+        """Iterate matching rows from a configured secondary index."""
+        if not isinstance(self._items, IndexedEntityStore):
+            raise KeyError(index_name)
+        return self._items.find_iter(index_name, indexed_value)
 
     def checkpoint_records(self) -> tuple[tuple[K, V, float, int, bool], ...]:
         """Return live semantic rows in stable insertion order for checkpointing."""
@@ -1517,7 +1526,7 @@ class ExpiringIndex[K: Hashable, V](MutableMapping[K, V]):
         self._orders.pop(key, None)
         self._versions.pop(key, None)
         if not self._items:
-            self._items = {}
+            self._items.clear()
             self._deadlines = {}
             self._orders = {}
             self._versions = {}

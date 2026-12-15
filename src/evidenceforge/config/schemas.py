@@ -2796,6 +2796,18 @@ class SmbSambaAuditConfig(BaseModel, extra="forbid", frozen=True):
 
     failure_audit_profiles: tuple[SmbVfsAuditProfileName, ...]
     operations: dict[SmbAuditEventType, SmbSambaAuditOperation]
+    failure_reasons: dict[str, str] = Field(default_factory=dict)
+
+    @field_validator("failure_reasons")
+    @classmethod
+    def valid_failure_reasons(cls, values: dict[str, str]) -> dict[str, str]:
+        """Protect the native result slot's message delimiters."""
+        for outcome, value in values.items():
+            if outcome not in {"access_denied", "not_found", "sharing_violation"}:
+                raise ValueError(f"Unsupported Samba audit failure outcome {outcome!r}")
+            if not value.strip() or any(marker in value for marker in "()|\r\n"):
+                raise ValueError("Samba audit failure descriptions must be nonempty plain text")
+        return values
 
     @field_validator("failure_audit_profiles", mode="before")
     @classmethod

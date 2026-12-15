@@ -13,10 +13,12 @@ import shutil
 import sqlite3
 import sys
 import tempfile
+import threading
 import time
 import zipfile
 from collections.abc import AsyncIterator, Callable
 from contextlib import asynccontextmanager
+from functools import partial
 from pathlib import Path
 from typing import Any, Literal
 
@@ -74,7 +76,12 @@ from evidenceforge.desktop.progress import GenerationProgress
 from evidenceforge.desktop.skill_setup import skill_targets
 from evidenceforge.desktop.state import EvaluationJob, GenerationJob
 from evidenceforge.evaluation.models import AcceptanceCriterion, QualityReport, SubScore
-from evidenceforge.evaluation.thresholds import EvalThresholds, load_thresholds
+from evidenceforge.evaluation.preview import PreviewResult, preview_check
+from evidenceforge.models.evaluation_policy import (
+    EffectiveCheck,
+    EvaluationSettings,
+    RecordedPolicy,
+)
 from evidenceforge.models.exceptions import (
     ConfigurationError,
     EvidenceForgeError,
@@ -130,6 +137,7 @@ from evidenceforge.studio.contexts import (
     export_configuration,
     project_overlay_root,
 )
+from evidenceforge.studio.draft_inspection import read_draft_files
 from evidenceforge.studio.environment import EnvironmentReport, inspect_environment, overlay_files
 from evidenceforge.studio.examples import (
     ExamplesInstallRequest,
@@ -381,6 +389,7 @@ class EvaluationRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     generation_id: str
+    policy_scenario_id: str | None = None
 
 
 class ClearJobHistoryRequest(BaseModel):
@@ -638,66 +647,55 @@ class ScorecardSubscore(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     name: str
+    check_id: str | None = None
     score: float | None
     details: str
     skipped: bool
-    rating: Literal["passed", "failed", "marginal", "unrated"] = "unrated"
+    rating: Literal["passed", "failed", "below_target", "marginal", "unrated"] = "unrated"
     rating_detail: str = ""
+    settings: EffectiveCheck | None = None
+    measurement: dict[str, Any] = Field(default_factory=dict)
+    applied_reference: dict[str, Any] = Field(default_factory=dict)
+    missing_evidence: bool = False
 
 
 def _scorecard_subscore(
-    sub: SubScore, criteria: list[AcceptanceCriterion], thresholds: EvalThresholds
+    sub: SubScore, criteria: list[AcceptanceCriterion], policy: RecordedPolicy | None
 ) -> ScorecardSubscore:
-    """Compare saved verdicts first, then current reference targets for diagnostic measures."""
-    projected = ScorecardSubscore(
-        name=sub.name, score=sub.score, details=sub.details, skipped=sub.skipped
-    )
+    """Project only settings and decisions saved in this report."""
     criterion = next((check for check in criteria if check.sub_score_key == sub.key), None)
-    if sub.skipped or (criterion and criterion.applicable is False):
-        projected.rating_detail = "Skipped; excluded from acceptance."
-        return projected
-    if criterion:
-        minimum = criterion.threshold
-        aspirational = criterion.aspirational
-        source = (
-            "Saved required check." if criterion.level == "hard" else "Saved diagnostic target."
-        )
-        if criterion.passed is False:
-            projected.rating = "failed"
-        elif criterion.passed is True:
-            projected.rating = (
-                "marginal"
-                if criterion.meets_aspirational is False
-                or (aspirational is not None and sub.score is not None and sub.score < aspirational)
-                else "passed"
-            )
-        else:
-            projected.rating_detail = "The saved check has no verdict."
-            return projected
+    check_id = criterion.name if criterion else None
+    if not check_id and policy:
+        check_id = next((key for key in policy.checks if key.endswith("." + sub.key)), None)
+    setting = policy.checks.get(check_id) if policy and check_id else None
+    projected = ScorecardSubscore(
+        name=sub.name,
+        check_id=check_id,
+        score=sub.score,
+        details=sub.details,
+        skipped=sub.skipped,
+        settings=setting,
+        measurement=sub.measurement,
+        applied_reference=sub.applied_reference,
+        missing_evidence=sub.missing_evidence,
+    )
+    if sub.disabled:
+        projected.rating_detail = "Off" + (f" ({setting.origins['role']})" if setting else "")
+    elif criterion is None:
+        projected.rating_detail = "Historical threshold and verdict unavailable."
+    elif criterion.applicable is False:
+        projected.rating_detail = "Inapplicable to this evidence."
     else:
-        reference = next(
-            (
-                pillar.sub_scores[sub.key]
-                for pillar in thresholds.pillars.values()
-                if sub.key in pillar.sub_scores
-            ),
-            None,
-        )
-        if reference is None or sub.score is None:
-            projected.rating_detail = "No recorded verdict or applicable reference threshold."
-            return projected
-        minimum = reference.minimum
-        aspirational = reference.aspirational
-        source = "Current reference thresholds; this comparison does not change saved acceptance."
-        projected.rating = (
-            "failed"
-            if sub.score < minimum
-            else "marginal"
-            if sub.score < aspirational
-            else "passed"
-        )
-    target = f" Aspirational target {aspirational:g}." if aspirational is not None else ""
-    projected.rating_detail = f"Minimum {minimum:g}.{target} {source}"
+        if criterion.passed is False:
+            projected.rating = "failed" if criterion.level == "hard" else "below_target"
+        elif criterion.passed is True:
+            projected.rating = "marginal" if criterion.meets_aspirational is False else "passed"
+        role = "required" if criterion.level == "hard" else "advisory"
+        projected.rating_detail = f"Saved {role} check. Minimum {criterion.threshold:g}."
+        if criterion.aspirational is not None:
+            projected.rating_detail += f" Aspirational target {criterion.aspirational:g}."
+        if sub.missing_evidence:
+            projected.rating_detail += " Missing evidence."
     return projected
 
 
@@ -718,9 +716,11 @@ class ScorecardCriterion(BaseModel):
 
     name: str
     threshold: float
+    aspirational: float | None = None
     actual: float | None
     passed: bool | None
     level: Literal["hard", "target"]
+    decision: str | None = None
     applicable: bool | None = None
 
 
@@ -733,6 +733,11 @@ class ScorecardDetail(BaseModel):
     evaluated_at: str
     overall_score: float | None
     acceptance_passed: bool | None
+    policy_mode: Literal["captured", "comparison"] | None = None
+    policy_fingerprint: str | None = None
+    evidence_digest: str | None = None
+    source_digest: str | None = None
+    evaluator_version: str | None = None
     total_records: int
     source_counts: dict[str, int]
     pillars: list[ScorecardPillar]
@@ -740,6 +745,7 @@ class ScorecardDetail(BaseModel):
     flags: list[str]
     ground_truth_agreement: dict[str, Any] | None = None
     ground_truth_coverage: dict[str, Any] | None = None
+    workflow_completion: dict[str, Any] | None = None
 
 
 class JobSummary(BaseModel):
@@ -754,6 +760,7 @@ class JobSummary(BaseModel):
     scenario: Path | None = None
     scenario_source: CapturedScenario | None = None
     generation_id: str | None = None
+    is_comparison: bool = False
     output_root: Path
     progress: GenerationProgress | None = None
     started_at: float | None = None
@@ -800,6 +807,7 @@ class StudioSnapshot(BaseModel):
     # Current content identity for scenarios whose runs captured different files; a run whose
     # `scenario_source.content_identity` matches generated from the same content.
     content_identities: dict[str, str] = Field(default_factory=dict)
+    generation_identities: dict[str, str] = Field(default_factory=dict)
     forecasts: dict[str, PredictionRecord] = Field(default_factory=dict)
     conversations: list[Conversation]
     codex_health: CodexHealth
@@ -910,8 +918,12 @@ class StudioService:
         self.asset_lock = asyncio.Lock()
         self.library_lock = asyncio.Lock()
         self.artifact_groups: dict[str, ArtifactGroup] = {}
+        self._snapshot_lock = threading.Lock()
+        self._first_snapshot = True
         # Derived, recomputable: current-scenario content identities keyed by exact inputs.
-        self._content_identities: dict[tuple[str, str, str | None], str | None] = {}
+        self._content_identities: dict[
+            tuple[str, str, str | None], tuple[str | None, str | None]
+        ] = {}
         self.workspace_selection_lock = asyncio.Lock()
         self.asset_inventories: dict[str, Inventory] = {}
         self.prediction_task: asyncio.Task[None] | None = None
@@ -939,6 +951,9 @@ class StudioService:
         await asyncio.to_thread(self.runtime_cleanup.successful_launch)
         await self.clean_runtimes()
         startup_phase("runtime_retention_checked")
+        # Bootstrap already includes prior runs. Only publish subsequent progress
+        # changes instead of parsing all completed runs again at first poll.
+        self._progress_signatures = await asyncio.to_thread(self._completed_progress)
         self.prediction_task = asyncio.create_task(self._prediction_loop())
         self.job_task = asyncio.create_task(self._job_loop())
         self.codex_task = asyncio.create_task(self._monitor_codex())
@@ -1387,6 +1402,13 @@ class StudioService:
             {"request_id": request_id, "method": method, "params": params},
         )
 
+    def _completed_progress(self) -> dict[str, tuple[tuple[str, int, int], ...]]:
+        return {
+            payload["id"]: progress_signature(GenerationJob.model_validate(payload))
+            for payload in self.store.job_payloads(self.settings.workspace, kind="generation")
+            if payload["status"] == "completed"
+        }
+
     async def _job_loop(self) -> None:
         while True:
             if (
@@ -1424,7 +1446,10 @@ class StudioService:
                         updates[job.id] = payload
                         self._progress_signatures[job.id] = signature
                 for payload in updates.values():
-                    await self.emit(payload["id"], "job.updated", job_summary(payload))
+                    # Reading a captured input or a long progress history must
+                    # leave the service available for health checks and leases.
+                    summary = await asyncio.to_thread(job_summary, payload)
+                    await self.emit(payload["id"], "job.updated", summary)
                 if time.monotonic() - self._last_scan >= 10:
                     await self.scan()
                 if time.monotonic() - self._last_runtime_cleanup >= 3600 or any(
@@ -1603,12 +1628,12 @@ class StudioService:
         groups = await asyncio.to_thread(inspect_groups, items)
         groups_changed = groups != self.artifact_groups
         self.artifact_groups = groups
-        self._last_scan = time.monotonic()
         if groups_changed or {item.id: item for item in items} != {
             item.id: item for item in before
         }:
             await self.emit(str(workspace), "library.refreshed", {"count": len(items)})
         await self.refresh_dependencies(items)
+        self._last_scan = time.monotonic()
         return items
 
     async def refresh_dependencies(
@@ -1722,7 +1747,7 @@ class StudioService:
         items: list[CatalogItem],
         jobs: list[dict[str, Any]],
         dependencies: dict[str, dict[str, Any]],
-    ) -> dict[str, str]:
+    ) -> tuple[dict[str, str], dict[str, str]]:
         """Identify current scenario content for scenarios whose runs captured other files.
 
         A run whose source or dependency digests differ may still have generated from the same
@@ -1751,17 +1776,21 @@ class StudioService:
         if len(self._content_identities) > 512:
             self._content_identities.clear()
         identities: dict[str, str] = {}
+        generations: dict[str, str] = {}
         for item, fingerprint in needed.values():
             key = (item.id, item.source_sha256, fingerprint)
             if key not in self._content_identities:
                 self._content_identities[key] = self._compile_content_identity(item.path)
-            if identity := self._content_identities[key]:
+            identity, generation = self._content_identities[key]
+            if identity:
                 identities[item.id] = identity
-        return identities
+            if generation:
+                generations[item.id] = generation
+        return identities, generations
 
-    def _compile_content_identity(self, source: Path) -> str | None:
+    def _compile_content_identity(self, source: Path) -> tuple[str | None, str | None]:
         """Compile a scenario exactly as a queued run would and digest its content."""
-        from evidenceforge.composition.artifacts import compiled_content_identity
+        from evidenceforge.composition.artifacts import compiled_content_identities
         from evidenceforge.composition.compiler import compile_scenario
         from evidenceforge.studio.contexts import context_path
 
@@ -1770,19 +1799,35 @@ class StudioService:
             compiled = compile_scenario(
                 source, project_root=workspace, context=context_path(source, workspace)
             )
-            return compiled_content_identity(compiled)
+            return compiled_content_identities(compiled)
         except (EvidenceForgeError, OSError, ValueError, yaml.YAMLError) as error:
             logging.getLogger(__name__).debug(
                 "Cannot identify scenario content (%s)", type(error).__name__
             )
-            return None
+            return None, None
 
     def snapshot(self) -> dict[str, Any]:
         """Return a coherent view for first load and reconnection."""
+        # Concurrent windows and retries can otherwise compile the same cold
+        # inputs repeatedly. Each reader still gets fresh store data.
+        with self._snapshot_lock:
+            if self._first_snapshot:
+                startup_phase("workspace_snapshot")
+            result = self._build_snapshot()
+            if self._first_snapshot:
+                startup_phase("workspace_snapshot_ready")
+                self._first_snapshot = False
+            return result
+
+    def _build_snapshot(self) -> dict[str, Any]:
+        # Replay updates made during a cold read, including jobs that finish
+        # while we compare a scenario's current inputs with its saved runs.
+        seq = self.store.latest_seq()
         workspace = self.settings.workspace
         items = self.store.items(workspace)
         jobs = [job_summary(payload) for payload in self.store.job_payloads(workspace)]
         dependencies = self.store.dependency_health([item.id for item in items])
+        identities, generations = self._scenario_content_identities(items, jobs, dependencies)
         starters = [
             item.id for item in items if item.kind == "scenario" and is_starter_draft(item.path)
         ]
@@ -1793,7 +1838,7 @@ class StudioService:
             else set()
         )
         return {
-            "seq": self.store.latest_seq(),
+            "seq": seq,
             "settings": json.loads(self.settings.model_dump_json()),
             "publisher_status": publisher_status(workspace).model_dump(mode="json"),
             "paths": json.loads(self.paths.model_dump_json()),
@@ -1821,7 +1866,8 @@ class StudioService:
             "views": [json.loads(view.model_dump_json()) for view in self.store.views(workspace)],
             "validations": self.store.validations([item.id for item in items]),
             "dependencies": dependencies,
-            "content_identities": self._scenario_content_identities(items, jobs, dependencies),
+            "content_identities": identities,
+            "generation_identities": generations,
             "forecasts": self.store.resource_predictions(
                 [item.id for item in items if item.id not in starters]
             ),
@@ -3956,7 +4002,7 @@ def create_app(
             and studio.workspace_coordinator
             and studio.workspace_coordinator.status.state == "ready"
         ):
-            return studio.snapshot()
+            return await asyncio.to_thread(studio.snapshot)
         studio.chat.pause_workspace(studio.settings.workspace)
         registered = selection.path.absolute() in {
             studio.settings.workspace.absolute(),
@@ -4005,7 +4051,7 @@ def create_app(
         if studio.job_task is None:
             await studio.start()
         await studio.emit(str(studio.settings.workspace), "workspace.selected", {})
-        return studio.snapshot()
+        return await asyncio.to_thread(studio.snapshot)
 
     @app.get("/v1/examples")
     async def get_examples(studio: StudioService = Depends(authorized)) -> ExamplesStatus:
@@ -4298,7 +4344,9 @@ def create_app(
         if source is None:
             raise HTTPException(status_code=409, detail="Select a scenario or pack before chatting")
         try:
-            return await asyncio.to_thread(chat_access, source)
+            return await read_draft_files(
+                source, conversation.workspace, partial(chat_access, source)
+            )
         except (CodexUnavailableError, EvidenceForgeError, OSError, ValueError) as error:
             raise HTTPException(status_code=409, detail=str(error)) from error
 
@@ -5171,12 +5219,28 @@ def create_app(
             result_file, media_type="application/json", filename=f"evaluation-{job_id}.json"
         )
 
+    @app.post("/v1/jobs/{job_id}/criteria-preview")
+    def criteria_preview(
+        job_id: str, proposal: EvaluationSettings, studio: StudioService = Depends(authorized)
+    ) -> PreviewResult:
+        """Read the bounded report only. Never open generated logs or queue work."""
+        _, report = saved_scorecard(job_id, studio)
+        try:
+            return preview_check(report, proposal)
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+
     @app.get("/v1/jobs/{job_id}/scorecard")
     def scorecard(job_id: str, studio: StudioService = Depends(authorized)) -> ScorecardDetail:
         """Read one saved evaluation without putting the full report in every snapshot."""
         _, report = saved_scorecard(job_id, studio)
-        thresholds = load_thresholds()
+        policy = report.evaluation_policy
         return ScorecardDetail(
+            policy_mode=policy.mode if policy else None,
+            policy_fingerprint=policy.fingerprint if policy else None,
+            evidence_digest=policy.evidence_digest if policy else None,
+            source_digest=policy.source_digest if policy else None,
+            evaluator_version=policy.evaluator_version if policy else None,
             scenario_name=report.scenario_name,
             evaluated_at=report.evaluated_at.isoformat(),
             overall_score=report.overall_score,
@@ -5188,7 +5252,7 @@ def create_app(
                     name=pillar.name,
                     score=pillar.score,
                     sub_scores=[
-                        _scorecard_subscore(sub, report.acceptance_criteria, thresholds)
+                        _scorecard_subscore(sub, report.acceptance_criteria, policy)
                         for sub in pillar.sub_scores
                     ],
                 )
@@ -5198,9 +5262,11 @@ def create_app(
                 ScorecardCriterion(
                     name=criterion.name,
                     threshold=criterion.threshold,
+                    aspirational=criterion.aspirational,
                     actual=criterion.actual,
                     passed=criterion.passed,
                     level=criterion.level,
+                    decision=criterion.decision,
                     applicable=criterion.applicable,
                 )
                 for criterion in report.acceptance_criteria
@@ -5230,6 +5296,7 @@ def create_app(
                 else None
             ),
             ground_truth_coverage=report.supplementary.get("ground_truth_coverage"),
+            workflow_completion=report.supplementary.get("workflow_completion"),
         )
 
     def external_bundle(studio: StudioService, bundle_id: str) -> ImportedBundle:
@@ -5725,8 +5792,28 @@ def create_app(
                 or generation.status != "completed"
             ):
                 raise HTTPException(status_code=400, detail="Choose a completed generation")
+            policy_from = None
+            if request.policy_scenario_id is not None:
+                item = studio.store.item(request.policy_scenario_id)
+                if (
+                    item is None
+                    or item.kind != "scenario"
+                    or item.workspace != studio.settings.workspace
+                ):
+                    raise HTTPException(
+                        status_code=400, detail="Choose a policy scenario in this workspace"
+                    )
+                policy_from = item.path
             try:
-                job = queue_studio_evaluation(studio.jobs, generation, studio.settings)
+                job = await asyncio.to_thread(
+                    queue_studio_evaluation,
+                    studio.jobs,
+                    generation,
+                    studio.settings,
+                    policy_from=policy_from,
+                )
+            except (EvidenceForgeError, OSError) as error:
+                raise HTTPException(status_code=400, detail=str(error)) from error
             except ValueError as error:
                 raise HTTPException(status_code=409, detail=str(error)) from error
             summary = job_summary(json.loads(job.model_dump_json()))

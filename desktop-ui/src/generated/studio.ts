@@ -672,6 +672,23 @@ export interface paths {
         patch: operations["save_properties_v1_items__item_id__properties_patch"];
         trace?: never;
     };
+    "/v1/items/{item_id}/evaluation": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Evaluation Settings */
+        get: operations["evaluation_settings_v1_items__item_id__evaluation_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/assist/description": {
         parameters: {
             query?: never;
@@ -1726,6 +1743,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/jobs/{job_id}/criteria-preview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Criteria Preview
+         * @description Read the bounded report only. Never open generated logs or queue work.
+         */
+        post: operations["criteria_preview_v1_jobs__job_id__criteria_preview_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/jobs/{job_id}/scorecard": {
         parameters: {
             query?: never;
@@ -2595,6 +2632,10 @@ export interface components {
             status: "draft" | "published" | "legacy" | "unknown";
             /** Content Identity */
             content_identity?: string | null;
+            /** Generation Identity */
+            generation_identity?: string | null;
+            /** Baseline Intensity */
+            baseline_intensity?: string | null;
         };
         /**
          * CatalogItem
@@ -3015,6 +3056,22 @@ export interface components {
             include_current_view: boolean;
         };
         /**
+         * CheckSettings
+         * @description Sparse declarations. Unspecified fields inherit independently.
+         */
+        CheckSettings: {
+            /** Role */
+            role?: ("required" | "advisory" | "off") | null;
+            /** Minimum */
+            minimum?: number | null;
+            /** Aspirational */
+            aspirational?: number | null;
+            /** Reference */
+            reference?: {
+                [key: string]: number;
+            };
+        };
+        /**
          * ClearJobHistoryRequest
          * @description Remove matching history entries of one job type in the current workspace.
          */
@@ -3265,6 +3322,43 @@ export interface components {
             hops?: components["schemas"]["CoverageHop"][];
         };
         /**
+         * CriteriaEdit
+         * @description Only the fields declared at this scope, including explicit pins to a default.
+         */
+        CriteriaEdit: {
+            local: components["schemas"]["EvaluationSettings"];
+            /** Review Digest */
+            review_digest: string;
+        };
+        /**
+         * CriteriaReview
+         * @description Installed controls and the values that would apply without this draft's overrides.
+         */
+        CriteriaReview: {
+            /** Digest */
+            digest: string;
+            /** Review Digest */
+            review_digest: string;
+            /** Evaluator Version */
+            evaluator_version: string;
+            /** Intensity */
+            intensity: string | null;
+            local: components["schemas"]["EvaluationSettings"];
+            inherited: components["schemas"]["EffectivePolicy"];
+            /** Protected */
+            protected: string[];
+            /** References */
+            references: {
+                [key: string]: {
+                    [key: string]: components["schemas"]["ReferenceParameter"];
+                };
+            };
+            /** Volume Targets */
+            volume_targets: {
+                [key: string]: number;
+            };
+        };
+        /**
          * DependencyHealth
          * @description Live dependency readiness independent of optional scenario validation.
          */
@@ -3366,6 +3460,45 @@ export interface components {
             display_name: string;
         };
         /**
+         * EffectiveCheck
+         * @description Resolved settings, with an origin for each inherited field.
+         */
+        EffectiveCheck: {
+            /**
+             * Role
+             * @enum {string}
+             */
+            role: "required" | "advisory" | "off";
+            /** Minimum */
+            minimum: number;
+            /** Aspirational */
+            aspirational: number;
+            /** Reference */
+            reference: {
+                [key: string]: number;
+            };
+            /** Origins */
+            origins: {
+                [key: string]: string;
+            };
+            /** Reference Units */
+            reference_units?: {
+                [key: string]: string;
+            };
+        };
+        /**
+         * EffectivePolicy
+         * @description Comparable snapshot of the policy applied to a dataset.
+         */
+        EffectivePolicy: {
+            /** Checks */
+            checks: {
+                [key: string]: components["schemas"]["EffectiveCheck"];
+            };
+            /** Fingerprint */
+            fingerprint: string;
+        };
+        /**
          * EnvironmentReport
          * @description Effective scenario and source declarations reported by eforge resolve.
          */
@@ -3444,6 +3577,18 @@ export interface components {
         EvaluationRequest: {
             /** Generation Id */
             generation_id: string;
+            /** Policy Scenario Id */
+            policy_scenario_id?: string | null;
+        };
+        /**
+         * EvaluationSettings
+         * @description Portable policy declarations in scenario YAML and pack manifests.
+         */
+        EvaluationSettings: {
+            /** Checks */
+            checks?: {
+                [key: string]: components["schemas"]["CheckSettings"];
+            };
         };
         /** @enum {string} */
         EvidenceDepth: "protocol" | "connection" | "alert" | "firewall" | "other";
@@ -3774,6 +3919,11 @@ export interface components {
             scenario_source?: components["schemas"]["CapturedScenario"] | null;
             /** Generation Id */
             generation_id?: string | null;
+            /**
+             * Is Comparison
+             * @default false
+             */
+            is_comparison: boolean;
             /**
              * Output Root
              * Format: path
@@ -4216,6 +4366,26 @@ export interface components {
             result: components["schemas"]["ResourcePrediction"];
         };
         /**
+         * PreviewResult
+         * @description An individual estimate deliberately carries no overall score or verdict.
+         */
+        PreviewResult: {
+            /** Score */
+            score?: number | null;
+            /**
+             * Decision
+             * @enum {string}
+             */
+            decision: "passed" | "failed" | "below_target" | "off" | "inapplicable" | "missing_evidence" | "unavailable";
+            /**
+             * Reason
+             * @default
+             */
+            reason: string;
+            /** Aspirational Met */
+            aspirational_met?: boolean | null;
+        };
+        /**
          * Project
          * @description A workspace-local group of scenarios and packs, independent of file paths.
          */
@@ -4314,6 +4484,7 @@ export interface components {
             release_notes: string;
             /** Expected Digest */
             expected_digest: string;
+            criteria?: components["schemas"]["CriteriaEdit"] | null;
         };
         /**
          * PublisherIdentity
@@ -4407,6 +4578,28 @@ export interface components {
              * @enum {string}
              */
             authoring_turns: "stop" | "finish";
+        };
+        /**
+         * ReferenceParameter
+         * @description One authorable scoring reference, expressed in the scorer's native unit.
+         */
+        ReferenceParameter: {
+            /** Unit */
+            unit: string;
+            /** Default */
+            default: number | null;
+            /** Maximum */
+            maximum?: number | null;
+            /**
+             * Positive
+             * @default false
+             */
+            positive: boolean;
+            /**
+             * Integer
+             * @default false
+             */
+            integer: boolean;
         };
         /**
          * RegistryCostProjection
@@ -5113,6 +5306,8 @@ export interface components {
             name: string;
             /** Threshold */
             threshold: number;
+            /** Aspirational */
+            aspirational?: number | null;
             /** Actual */
             actual: number | null;
             /** Passed */
@@ -5122,6 +5317,8 @@ export interface components {
              * @enum {string}
              */
             level: "hard" | "target";
+            /** Decision */
+            decision?: string | null;
             /** Applicable */
             applicable?: boolean | null;
         };
@@ -5138,6 +5335,16 @@ export interface components {
             overall_score: number | null;
             /** Acceptance Passed */
             acceptance_passed: boolean | null;
+            /** Policy Mode */
+            policy_mode?: ("captured" | "comparison") | null;
+            /** Policy Fingerprint */
+            policy_fingerprint?: string | null;
+            /** Evidence Digest */
+            evidence_digest?: string | null;
+            /** Source Digest */
+            source_digest?: string | null;
+            /** Evaluator Version */
+            evaluator_version?: string | null;
             /** Total Records */
             total_records: number;
             /** Source Counts */
@@ -5156,6 +5363,10 @@ export interface components {
             } | null;
             /** Ground Truth Coverage */
             ground_truth_coverage?: {
+                [key: string]: unknown;
+            } | null;
+            /** Workflow Completion */
+            workflow_completion?: {
                 [key: string]: unknown;
             } | null;
         };
@@ -5178,6 +5389,8 @@ export interface components {
         ScorecardSubscore: {
             /** Name */
             name: string;
+            /** Check Id */
+            check_id?: string | null;
             /** Score */
             score: number | null;
             /** Details */
@@ -5189,12 +5402,26 @@ export interface components {
              * @default unrated
              * @enum {string}
              */
-            rating: "passed" | "failed" | "marginal" | "unrated";
+            rating: "passed" | "failed" | "below_target" | "marginal" | "unrated";
             /**
              * Rating Detail
              * @default
              */
             rating_detail: string;
+            settings?: components["schemas"]["EffectiveCheck"] | null;
+            /** Measurement */
+            measurement?: {
+                [key: string]: unknown;
+            };
+            /** Applied Reference */
+            applied_reference?: {
+                [key: string]: unknown;
+            };
+            /**
+             * Missing Evidence
+             * @default false
+             */
+            missing_evidence: boolean;
         };
         /**
          * SearchMatch
@@ -5502,6 +5729,10 @@ export interface components {
             };
             /** Content Identities */
             content_identities?: {
+                [key: string]: string;
+            };
+            /** Generation Identities */
+            generation_identities?: {
                 [key: string]: string;
             };
             /** Forecasts */
@@ -7360,6 +7591,39 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ArtifactImported"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    evaluation_settings_v1_items__item_id__evaluation_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                "x-eforge-token"?: string | null;
+            };
+            path: {
+                item_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CriteriaReview"];
                 };
             };
             /** @description Validation Error */
@@ -9965,6 +10229,43 @@ export interface operations {
                 };
                 content: {
                     "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    criteria_preview_v1_jobs__job_id__criteria_preview_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                "x-eforge-token"?: string | null;
+            };
+            path: {
+                job_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["EvaluationSettings"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PreviewResult"];
                 };
             };
             /** @description Validation Error */

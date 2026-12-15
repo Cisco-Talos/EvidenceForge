@@ -60,6 +60,31 @@ def test_control_complete_small_flow_cannot_lose_a_required_packet() -> None:
     assert observed is ledger and missed == 0
 
 
+def test_capture_keeps_an_ordered_retransmission_as_an_observed_packet() -> None:
+    history = "ShADaTtdfF"
+    assert tcp_history_packet_minima(history) == (4, 4)
+    assert tcp_history_packet_minima(history, ordered_retransmits=True) == (5, 4)
+    assert tcp_history_packet_minima(history.swapcase(), ordered_retransmits=True) == (4, 5)
+    assert tcp_history_packet_minima("ShADTaFdf", ordered_retransmits=True) == (4, 4)
+    timing = replace(
+        network_sensor_observation_timing("default"),
+        capture_loss_probability=1.0,
+        capture_loss_min_fraction=0.1,
+        capture_loss_max_fraction=0.1,
+        capture_loss_max_missed_bytes=100,
+    )
+    canonical = NetworkTrafficLedger(
+        orig=DirectionalTrafficLedger(463, 5, 723),
+        resp=DirectionalTrafficLedger(0, 4, 208),
+    )
+    assert (
+        NetworkObservationPlanner._observed_traffic(
+            canonical, timing, "sensor", "ordered-retransmission", "tcp", history
+        )
+        == canonical
+    )
+
+
 def test_larger_flow_retains_history_and_physical_loss_partition() -> None:
     timing = replace(
         network_sensor_observation_timing("default"),

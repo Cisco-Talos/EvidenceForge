@@ -230,8 +230,10 @@ class TestConnStateByteConsistency:
         assert event.network.conn_state == "S0"
         assert event.network.duration is None
 
-    def test_rej_no_resp_bytes(self, activity_gen, timestamp, state_manager, mock_emitters):
-        """REJ connections should have resp_bytes=0."""
+    def test_rej_keeps_duration_without_response_payload(
+        self, activity_gen, timestamp, state_manager, mock_emitters
+    ):
+        """A responder reset preserves the observed span without any application payload."""
         state_manager.set_current_time(timestamp)
 
         rej_found = False
@@ -250,7 +252,7 @@ class TestConnStateByteConsistency:
                 event = mock_emitters["zeek_conn"].emit.call_args[0][0]
                 if event.network.conn_state == "REJ":
                     assert event.network.resp_bytes == 0
-                    assert event.network.duration is None
+                    assert event.network.duration == 1.0
                     rej_found = True
                     break
 

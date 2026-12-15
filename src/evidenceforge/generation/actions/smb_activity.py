@@ -4779,7 +4779,16 @@ class SmbActivityActionBundle:
         # The dispatcher freezes one blank ID when a planned Zeek projection is suppressed.
         return (zeek_uids[0] if zeek_uids and zeek_uids[0] else canonical_uid,)
 
-    def _execute_composite_transfer(self) -> SmbActivityResult | None:
+    def execute_transfer_before(self, deadline: datetime) -> SmbActivityResult | None:
+        """Commit a share-to-share transfer only when all its legs fit the caller's window."""
+
+        if not self._requires_composite_expansion():
+            raise StateError("Bounded SMB transfer requires a composite activity")
+        return self._execute_composite_transfer(deadline=deadline)
+
+    def _execute_composite_transfer(
+        self, *, deadline: datetime | None = None
+    ) -> SmbActivityResult | None:
         """Expand multi-location copy/move into bounded canonical storage legs."""
 
         spec = self.request.spec
@@ -4922,6 +4931,8 @@ class SmbActivityActionBundle:
                     execution_time=delete_time,
                 )
             )
+        if deadline is not None and any(leg.closed_at >= deadline for leg in preparations):
+            return None
         self._validate_composite_preparations(preparations)
         results = [self._execute_prepared_child(preparation) for preparation in preparations]
         return self._combine_results(results)
@@ -6546,19 +6557,14 @@ class SmbActivityActionBundle:
             principal_name or getattr(self, "smb_principal", None) or self._resolve_smb_principal()
         )
         principal_user = self.executor._user_model_for_username(principal_name)
-        username = principal_name.casefold()
         groups = {
             group.name.casefold()
             for group in self.executor._scenario_environment.groups or []
             if principal_name in group.members
         }
         groups.update(group.casefold() for group in principal_user.groups)
-        principals = {username, *groups, "authenticated users", "domain users"}
-        if principals.intersection(principal.casefold() for principal in share.access.deny):
-            return False
         resolved_operation = operation or self.request.spec.operation
         read_access = resolved_operation in {"browse", "read"} or (
             resolved_operation == "copy" and location is self.request.spec.source
         )
-        required = share.access.read if read_access else share.access.modify
-        return bool(principals.intersection(principal.casefold() for principal in required))
+        return share.access.permits(principal_name, groups, write=not read_access)

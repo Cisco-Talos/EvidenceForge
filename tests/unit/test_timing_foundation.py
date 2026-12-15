@@ -79,6 +79,25 @@ def test_sampler_is_deterministic_and_call_order_independent() -> None:
     assert len(set(first.values())) > 120
 
 
+def test_bounded_stream_sampling_preserves_draws_and_audits_them() -> None:
+    audit = TimingAudit()
+    sampler = TimingSampler(observer=audit)
+    established = random.Random(17)
+    migrated = random.Random(17)
+    for _ in range(20):
+        assert sampler.sample_bounded_from_stream(
+            migrated, 1, 4, relationship_key="workflow.delay"
+        ) == established.uniform(1, 4)
+        assert sampler.sample_bounded_from_stream(
+            migrated, 10, 21, mode=14, relationship_key="workflow.effort"
+        ) == established.triangular(10, 21, 14)
+    assert sampler.sample_bounded_from_stream(
+        migrated, 5, 5, mode=5, relationship_key="workflow.effort"
+    ) == established.triangular(5, 5, 5)
+    assert migrated.getstate() == established.getstate()
+    assert audit.snapshot().total_samples == 41
+
+
 def test_sampler_generation_seed_is_stable_across_worker_contexts() -> None:
     """A runtime-owned sampler must not fall back to a worker's default seed."""
 

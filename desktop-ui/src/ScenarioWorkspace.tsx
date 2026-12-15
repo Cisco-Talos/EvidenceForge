@@ -1,4 +1,5 @@
 import { RecentConversations } from "./RecentConversations";
+import { EvaluationDialog, comparisonDrafts } from "./EvaluationDialog";
 import { belongsToScenario } from "./scenarioSources";
 import { useContext, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { ArrowLeft, Boxes, Play, LoaderCircle, Package, Folder, MessageSquareText, ShieldCheck } from "lucide-react";
@@ -21,11 +22,11 @@ import { PackEnvironmentView } from "./PackEnvironmentView";
 import { NetworkDiagram } from "./NetworkDiagram";
 import { useEnvironmentInspection } from "./useEnvironmentInspection";
 import { ScenarioRuns } from "./ScenarioRuns";
-import { environmentState, generationIsCurrent, scenarioStates } from "./ScenarioStates";
+import { environmentState, generationInputs, generationIsCurrent, scenarioStates } from "./ScenarioStates";
 import { currentPrediction, ResourceForecastPanel } from "./ResourceForecastPanel";
 import { recentJobs } from "./jobOrder";
 import { RequestFeedback, requestTime, type RequestState } from "./RequestFeedback";
-import { countLabel, environmentSummary, latestJob, runsSummary, validationSummary } from "./workspaceSummaries";
+import { countLabel, environmentSummary, latestJob, latestSavedEvaluation, runsSummary, validationSummary } from "./workspaceSummaries";
 import { Modal } from "./Modal";
 
 export type WorkspaceTarget = "overview" | "environment" | "conversations" | "validation" | "generation" | "scoring";
@@ -93,7 +94,7 @@ export function ScenarioWorkspace({ item, snapshot, conversations, selectedConve
   const latestSize = latestCompleted ? sizes[latestCompleted.id] : null;
   const sizeLabel = starter ? "Forecast · Awaiting authoring" : latestSize != null ? `Latest · ${formatBundleSize(latestSize)}` : forecast ? `Forecast · ~${formatBundleSize(forecast.final_output.expected_bytes)}` : prediction?.result.error ? "Forecast · Unavailable" : "Forecast · Calculating…";
   const latestGeneration = latestJob(generations);
-  const latestEvaluation = latestJob(evaluations.filter((job) => job.generation_id === latestGeneration?.id));
+  const latestEvaluation = latestJob(evaluations.filter((job) => !job.is_comparison && job.generation_id === latestGeneration?.id));
   const validation = validationActivity?.status === "failed" ? validationActivity.previousResult : savedValidation;
   const validating = validationActivity?.status === "running";
   const validationFailed = validationActivity?.status === "failed";
@@ -193,14 +194,12 @@ export function ScenarioWorkspace({ item, snapshot, conversations, selectedConve
   }
   // Evaluate the newest completed run of the current revision, as its run row's Evaluate does.
   const evaluationRunning = evaluations.some((job) => job.generation_id === latestCompleted?.id && ["queued", "running", "paused"].includes(job.status));
+  const [evaluateJob, setEvaluateJob] = useState<StudioJob>();
+  const changedCriteria = latestCompleted && generationInputs(latestCompleted, item, snapshot).state === "criteria";
   const evaluateAction: ObjectAction = {
-    id: "evaluate", label: "Evaluate", group: "work", disabled: busy || !latestCompleted || evaluationRunning,
+    id: "evaluate", label: changedCriteria ? "Compare criteria" : "Evaluate", group: "work", disabled: busy || !latestCompleted || evaluationRunning,
     reason: !latestCompleted ? "Complete a generation of the current revision first" : evaluationRunning ? "This run is already being evaluated" : "An operation is in progress",
-    run: async () => {
-      if (!latestCompleted) return;
-      try { await api.request("/v1/jobs/evaluations", "POST", { generation_id: latestCompleted.id }); await onChanged(); }
-      catch (error) { onError(String(error)); }
-    },
+    run: () => setEvaluateJob(latestCompleted),
   };
   const steps = readinessSteps({ starter, conversations: conversations.length, authoring: activeChats > 0, environment: environmentState(health, environmentRefreshing), states: [validationStatus, states[1], states[2]] });
   const openVisualization = () => setTab("visualize");
@@ -238,6 +237,9 @@ export function ScenarioWorkspace({ item, snapshot, conversations, selectedConve
 
   return <div className={`scenario-page scenario-workspace ${chatFocus ? "focused" : ""} ${networkOpen ? "network-focused" : ""}`}>
     {localForecastDialog}
+    {evaluateJob && <EvaluationDialog job={evaluateJob} snapshot={snapshot} api={api}
+      drafts={comparisonDrafts(evaluateJob, snapshot)} existing={!!latestSavedEvaluation(evaluations.filter(job => job.generation_id === evaluateJob.id))}
+      onClose={() => setEvaluateJob(undefined)} onChanged={onChanged} onError={onError} />}
     <header className="workspace-heading">
       <div className="workspace-title-row"><button className="artifact-title-button" title="Edit properties" onClick={() => onProperties?.("general")}><h1 title={artifactTitle(item)}>{artifactTitle(item)}</h1></button><span className="scenario-version" title={item.version ? `Version ${item.version}` : "Draft"}>{item.version || "Draft"}</span>
         <span className="workspace-project"><Folder size={15} />{snapshot.projects.find((project) => project.id === item.project_id)?.name || "Ungrouped"}</span>
@@ -272,7 +274,7 @@ export function ScenarioWorkspace({ item, snapshot, conversations, selectedConve
     </section>}
     <div className={`workspace-sections ${tab ? "single-section" : "overview-grid"}`} ref={list} hidden={chatFocus || networkOpen}>
       {!tab && <ArtifactLifecycle starter={starter} item={item} api={api} onChanged={onChanged} onOpen={onOpenArtifact} compact onProperties={() => onProperties?.("versions")} />}
-      <div data-workspace-section="conversations" hidden={!!tab && tab !== "conversations"}><WorkspaceSection title="Author" icon={<MessageSquareText size={19} />} summary={<HeaderSummary summary={{ headline: [countLabel(conversations.length, "conversation"), activeChats && `${activeChats} working`, attentionChats && `${attentionChats} need input`].filter(Boolean).join(" · "), detail: preferred ? `${preferred.active ? "Continue active" : "Latest"}: ${preferred.title} · ${formatTime(preferred.updated_at)}` : "No conversations yet" }} />} expanded={tab === "conversations"} onToggle={() => toggle("conversations")} actions={<>{preferred && <ActionShortcut action={continueAction} primary={item.kind !== "scenario"} />}<ActionShortcut action={conversationAction} primary={!preferred && item.kind !== "scenario"} /></>} footer={!tab && <RecentConversations conversations={conversations} onOpen={onOpenConversation} />}>
+      <div data-workspace-section="conversations" hidden={!!tab && tab !== "conversations"}><WorkspaceSection title="Author" icon={<MessageSquareText size={19} />} summary={<HeaderSummary summary={{ headline: [countLabel(conversations.length, "conversation"), activeChats && `${activeChats} working`, attentionChats && `${attentionChats} need input`].filter(Boolean).join(" · "), detail: preferred ? `${preferred.active ? "Continue active" : "Latest"}: ${preferred.title} · ${formatTime(preferred.updated_at)}` : "No conversations yet" }} />} expanded={tab === "conversations"} onToggle={() => toggle("conversations")} actions={<>{onProperties && !starter && <ActionShortcut action={{ id: "criteria", group: "work", label: "Evaluation criteria", run: () => onProperties("evaluation") }} />}{preferred && <ActionShortcut action={continueAction} primary={item.kind !== "scenario"} />}<ActionShortcut action={conversationAction} primary={!preferred && item.kind !== "scenario"} /></>} footer={!tab && <RecentConversations conversations={conversations} onOpen={onOpenConversation} />}>
         {conversations.length ? conversationList : undefined}
       </WorkspaceSection></div>
       {item.kind !== "scenario" && <div data-workspace-section="validation" hidden={!!tab && tab !== "validation"}><WorkspaceSection title="Validate & Release" icon={<ShieldCheck size={19} />} summary={<span>Check catalogs and dependencies · export a portable release</span>} expanded={tab === "validation"} onToggle={() => toggle("validation")} actions={<><ActionShortcut action={validateAction} ariaLabel="Validate pack" /><CatalogObjectMenu item={item} label="Validation and release actions" actionIds={["validate", "fix", "publish", "export-release"]} fallbackActions={[validateAction, fixAction, packExportAction]} /></>}><PackWorkflow key={item.id} item={item} api={api} onPrepare={onPrepare} /></WorkspaceSection></div>}
@@ -284,7 +286,7 @@ export function ScenarioWorkspace({ item, snapshot, conversations, selectedConve
         <div data-workspace-section="validation" aria-busy={validating} hidden={!!tab && tab !== "validation"}><WorkspaceSection title="Validate" icon={<ShieldCheck size={19} />} status={stepPill("validate", "Validation")} summary={<HeaderSummary summary={validationInfo} />} expanded={tab === "validation"} onToggle={() => toggle("validation")} actions={<>{!validating && validationIssues.length > 0 && promoted !== fixAction.id && <ActionShortcut action={fixAction} />}{promoted !== validateAction.id && <ActionShortcut action={validateAction} ariaLabel="Validate scenario" />}</>}>
           {validating ? <div className="validation-progress" role="status"><LoaderCircle size={18} aria-hidden="true" />Validating current scenario…</div> : validationFailed ? <><p className="error-text" role="alert">{validationActivity.error}</p>{validation && <><p className="muted">Previous validation results:</p><ValidationPanel result={validation} embedded /></>}</> : validationDetails ? <ValidationPanel result={validation} embedded /> : undefined}
         </WorkspaceSection></div>
-        <div data-workspace-section="runs" hidden={!!tab && tab !== "runs"}><WorkspaceSection title="Generate & Evaluate" icon={<Play size={19} />} status={<>{stepPill("generate", "Generation")}{stepPill("evaluate", "Evaluation")}</>} summary={<HeaderSummary summary={runInfo} />} expanded={tab === "runs"} onToggle={() => toggle("runs")} actions={<><ActionShortcut action={forecastAction} className={`run-size-trigger ${forecastAction.label.startsWith("Latest") ? "latest" : "forecast"}`} />{promoted !== generateAction.id && <ActionShortcut action={generateAction} />}</>} footer={tab !== "runs" && active.length > 0 && <div className="workspace-live-runs">{active.map((job) => <JobCard key={job.id} job={job} name={item.name} grouped sizeBytes={sizes[job.id]} idPrefix="live-run" onNavigateRow={() => navigateJob(job)} api={api} onError={onError} onChanged={onChanged} />)}</div>}>
+        <div data-workspace-section="runs" hidden={!!tab && tab !== "runs"}><WorkspaceSection keepMounted title="Generate & Evaluate" icon={<Play size={19} />} status={<>{stepPill("generate", "Generation")}{stepPill("evaluate", "Evaluation")}</>} summary={<HeaderSummary summary={runInfo} />} expanded={tab === "runs"} onToggle={() => toggle("runs")} actions={<><ActionShortcut action={forecastAction} className={`run-size-trigger ${forecastAction.label.startsWith("Latest") ? "latest" : "forecast"}`} />{promoted !== generateAction.id && <ActionShortcut action={generateAction} />}</>} footer={tab !== "runs" && active.length > 0 && <div className="workspace-live-runs">{active.map((job) => <JobCard key={job.id} job={job} name={item.name} grouped runNumber={generations.length - generations.indexOf(job)} sizeBytes={sizes[job.id]} idPrefix="live-run" onNavigateRow={() => navigateJob(job)} api={api} onError={onError} onChanged={onChanged} />)}</div>}>
           {runCount ? <ScenarioRuns jobs={jobs} imports={imports} sizes={sizes} item={item} snapshot={snapshot} api={api} onError={onError} onChanged={onChanged} focusJobId={focusJobId} focusVersion={runFocusVersion} /> : undefined}
         </WorkspaceSection></div>
       </>}

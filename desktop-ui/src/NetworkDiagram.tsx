@@ -1074,21 +1074,11 @@ export function NetworkDiagram({ graph, context, description, actions, revision,
           y={12 + textWidth(model.name, 13.5) + 14 + textWidth("Unobserved within", 10.5) + (findings.has(model.id) ? 30 : 12) > zone.width ? 35 : 20} textAnchor="end"
           className="diagram-within-blind" aria-hidden="true">Unobserved within<title>No network sensor sees traffic between hosts in this subnet</title></text>}
         {model.cidr && <text x={12} y={35} className="diagram-zone-cidr" aria-hidden="true">{model.cidr}</text>}
-        {zone.summary.length > 0 && <g aria-hidden="true" transform={`translate(12 ${zone.chips.length ? 70 : 46})`}>
-          {(() => {
-            let x = 0;
-            return zone.summary.map(({ category, count }) => {
-              const text = zone.summary.length <= 2 ? `${count} ${categoryLabel(category, count)}` : String(count);
-              const node = <g key={category} transform={`translate(${x} 0)`}>
-                <CategoryIcon category={category} size={15} x={0} y={0} /><text x={19} y={12} className="diagram-zone-count">{text}</text>
-                <title>{`${count} ${categoryLabel(category, count)}`}</title>
-              </g>;
-              x += 19 + text.length * 7 + 14;
-              return node;
-            });
-          })()}
-          <text x={0} y={32} className="diagram-zone-os">{zone.osSummary}</text>
-        </g>}
+        {zone.summary.map(({ category, count, text, x, y }) => <g key={category} aria-hidden="true" transform={`translate(${x} ${y})`}>
+          <CategoryIcon category={category} size={15} x={0} y={0} /><text x={19} y={12} className="diagram-zone-count">{text}</text>
+          <title>{`${count} ${categoryLabel(category, count)}`}</title>
+        </g>)}
+        {zone.osLines.map(({ text, y }) => <text key={y} x={12} y={y} className="diagram-zone-os" aria-hidden="true">{text}</text>)}
         {model.hosts.length === 0 && model.children.length === 0 && <text x={12} y={zone.chips.length ? 82 : 60} className="diagram-zone-empty" aria-hidden="true">No hosts</text>}
         {zone.hiddenHosts > 0 && <text x={12} y={zone.toggleY - 8} className="diagram-zone-os" aria-hidden="true">{zone.hiddenHosts} more in details</text>}
       </g>,
@@ -1107,7 +1097,7 @@ export function NetworkDiagram({ graph, context, description, actions, revision,
     zone.names.forEach((card) => nodes.push(hostNode(zone, card, true)));
     zone.hostCards.forEach((card) => nodes.push(hostNode(zone, card, false)));
     zone.publicHosts.forEach((host, index) => {
-      const y = (zone.chips.length ? 70 : 46) + 40 + index * 24;
+      const y = zone.publicY + index * 24;
       nodes.push(<g key={model.id + host.id + ":public"} className="diagram-node diagram-public" transform={`translate(${zone.x + 12} ${zone.y + y})`}
         {...interactive(host.id, `${host.hostname} public address ${host.public_address}`)}>
         <rect className="diagram-public-box" width={zone.width - 24} height={20} rx={6} />
@@ -1115,7 +1105,7 @@ export function NetworkDiagram({ graph, context, description, actions, revision,
         <text x={24} y={14} className="diagram-public-label" aria-hidden="true">{`${host.hostname} → ${host.public_address}`}</text>
       </g>);
     });
-    if (zone.morePublic) nodes.push(<text key={model.id + ":more-public"} x={zone.x + 12} y={zone.y + (zone.chips.length ? 70 : 46) + 40 + zone.publicHosts.length * 24 + 10}
+    if (zone.morePublic) nodes.push(<text key={model.id + ":more-public"} x={zone.x + 12} y={zone.y + zone.publicY + zone.publicHosts.length * 24 + 10}
       className="diagram-zone-os" aria-hidden="true">{zone.morePublic} more with public addresses</text>);
     if (model.hosts.length > 4 || detail === "hosts") {
       const next: Detail = detail === "hosts" ? "overview" : "hosts";
@@ -1183,7 +1173,7 @@ export function NetworkDiagram({ graph, context, description, actions, revision,
                 <rect className="diagram-site-frame" width={site.width} height={site.height} />
                 <g className="diagram-node diagram-site-label" role="button" tabIndex={0} aria-label={`Collapse site ${site.label}`}
                   onClick={collapse} onDoubleClick={() => focusOnSite(site.id)} onKeyDown={(event) => activateByKey(event, collapse)}>
-                  <text x={16} y={18}>{`SITE · ${site.label}`.toUpperCase()}</text>
+                  <text x={16} y={18}>{`${site.roleLabel ?? "Site"} · ${site.label}`.toUpperCase()}</text>
                 </g>
               </g>;
             })}
@@ -1199,7 +1189,8 @@ export function NetworkDiagram({ graph, context, description, actions, revision,
                 <rect className="diagram-site-box" width={site.width} height={site.height} />
                 <text x={16} y={26} className="diagram-site-title">{site.label}</text>
                 <text x={16} y={48} className="diagram-zone-os">{site.summary!.zones} subnets · {site.summary!.hosts} hosts</text>
-                <text x={16} y={66} className="diagram-zone-os">{siteDeviceLine(site.summary!.devices)}</text>
+                <text x={16} y={66} className="diagram-zone-os">{site.summary!.devices.length === 1 && site.summary!.devices[0] === site.label
+                  ? scene.model.equipment.get(site.id)?.subtitle : siteDeviceLine(site.summary!.devices)}</text>
                 <text x={16} y={88} className="diagram-site-expand">Expand site ▾</text>
               </g>;
             })}

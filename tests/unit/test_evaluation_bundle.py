@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 from pathlib import Path
 
@@ -37,6 +38,8 @@ def test_streaming_verifier_matches_authoritative_metadata(tmp_path: Path, budge
     root = _bundle(tmp_path)
     expected = verify_generation_bundle(root)
     actual = verify_evaluation_bundle(root, memory_budget_bytes=budget)
+    inventory = json.dumps(expected["files"], sort_keys=True, separators=(",", ":")).encode()
+    expected["evidence_digest"] = hashlib.sha256(inventory).hexdigest()
     expected["files"] = {}
     assert actual == expected
 

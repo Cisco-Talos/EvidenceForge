@@ -609,6 +609,18 @@ class ProcessPreflightPlanner:
                     ):
                         prepared_file_effects.append(effect)
                         continue
+                    if (
+                        not runtime_content_manager.infer_process_artifacts
+                        and runtime_content_manager.resolve_record(
+                            request.system.hostname,
+                            selection.actor.username,
+                            payload.path,
+                            platform,
+                        )
+                        is None
+                    ):
+                        prepared_file_effects.append(effect)
+                        continue
                     same_as_actor_image = canonical_native_path(
                         payload.path,
                         platform,
@@ -817,9 +829,10 @@ class ProcessPreflightPlanner:
                     require_existing=True,
                 )
                 newly_reserved.append(root_binary_publication)
-            if not endpoint_has_binary and isinstance(
-                resolved_binary,
-                UnresolvedBinaryIdentity,
+            if (
+                runtime_content_manager.infer_process_artifacts
+                and not endpoint_has_binary
+                and isinstance(resolved_binary, UnresolvedBinaryIdentity)
             ):
                 if reservations.architecture is None:
                     raise ExecutionEffectPlanError(

@@ -177,7 +177,9 @@ def test_resume_one_generation_leaves_other_paused_work_untouched(
     store.save_evaluation(evaluation)
     resumed: list[str] = []
 
-    def resume(job: GenerationJob, workspace: Path, state_directory: Path) -> None:
+    def resume(
+        job: GenerationJob, workspace: Path, state_directory: Path, *, settings: AppSettings
+    ) -> None:
         resumed.append(job.id)
         job.status = "running"
 
@@ -388,6 +390,7 @@ def test_process_exit_during_group_lookup_does_not_break_quit(
 def _fake_cli(tmp_path: Path) -> Path:
     script = tmp_path / "fake_cli.py"
     script.write_text(
+        f"#!{sys.executable}\n"
         "import json, pathlib, sys, time\n"
         "args = sys.argv[1:]\n"
         "if args[0] == 'checkpoint':\n"
@@ -428,6 +431,7 @@ def _fake_cli(tmp_path: Path) -> Path:
         "    (root / 'GENERATION_MANIFEST.json').write_text('{}')\n",
         encoding="utf-8",
     )
+    script.chmod(0o700)
     return script
 
 
@@ -485,7 +489,9 @@ def test_background_controller_checkpoints_after_handoff(
         paused = jobs.load_generations()[0]
         assert paused.progress_file.is_file()
         assert not (paused.output_root / "GENERATION_MANIFEST.json").exists()
-        jobs.write_control(ControlIntent(action="resume"))
+        jobs.write_control(
+            ControlIntent(action="resume", settings=AppSettings(eforge_path=fake_cli))
+        )
         controller.ensure_controller(directory)
         _wait_for(
             lambda: jobs.load_generations()[0].status == "completed",
@@ -495,6 +501,34 @@ def test_background_controller_checkpoints_after_handoff(
         assert (paused.output_root / "GENERATION_MANIFEST.json").exists()
     finally:
         jobs.write_control(ControlIntent(action="kill"))
+
+
+def test_resume_refusal_is_reported_without_restarting_the_worker(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    store = JobStore(tmp_path / "state")
+    job = _generation(tmp_path, "refused-resume", status="running")
+    message = (
+        "Cannot resume generation: Checkpoint engine version 3.1.0. Current engine version 3.2.0. "
+        "Resume with the original engine or regenerate into a new output folder."
+    )
+    job.progress_file.write_text(
+        json.dumps({"schema_version": 1, "event": "resume_blocked", "data": {"message": message}}),
+        encoding="utf-8",
+    )
+    store.save_generation(job)
+    launches: list[str] = []
+    monkeypatch.setattr(
+        controller, "resume_generation", lambda *args, **kwargs: launches.append(job.id)
+    )
+    intent = ControlIntent(action="resume", resume_generation_id=job.id)
+    controller._worker_tick(store, intent, apply_resume=False)
+    controller._worker_tick(store, intent, apply_resume=False)
+
+    saved = store.load_generations()[0]
+    assert saved.status == "stopped"
+    assert saved.status_message == message
+    assert not launches
 
 
 def test_failed_evaluation_preserves_cli_capacity_error_instead_of_empty_json(

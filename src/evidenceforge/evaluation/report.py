@@ -40,6 +40,24 @@ def format_text_report(report: QualityReport, console: Console, verbose: bool = 
     console.print(f"Scenario: {report.scenario_name}")
     console.print(f"Evaluated: {report.evaluated_at.strftime('%Y-%m-%dT%H:%M:%SZ')}")
 
+    # Acceptance verdict
+    console.print()
+    if report.acceptance_passed is True:
+        console.print("[bold green]Acceptance: PASS[/bold green] (all hard requirements met)")
+    elif report.acceptance_passed is False:
+        console.print("[bold red]Acceptance: FAIL[/bold red] (hard requirements not met)")
+    else:
+        console.print("[bold dim]Acceptance: INDETERMINATE[/bold dim] (not all pillars scored)")
+
+    policy = report.evaluation_policy
+    if policy:
+        console.print(
+            f"{policy.mode.capitalize()} policy {policy.fingerprint} · evaluator {policy.evaluator_version}",
+            markup=False,
+        )
+    else:
+        console.print("Historical policy details unavailable.")
+
     # Source summary
     source_parts = ", ".join(
         f"{name}: {count:,}" for name, count in sorted(report.source_counts.items())
@@ -54,12 +72,51 @@ def format_text_report(report: QualityReport, console: Console, verbose: bool = 
         profile = observation.get("profile", "complete")
         manifest_note = "manifest loaded" if observation.get("manifest_present") else "no manifest"
         console.print(f"Observation profile: {profile} ({manifest_note})")
+    workflow = report.supplementary.get("workflow_completion")
+    if workflow is not None:
+        console.print(
+            f"Workflow completion: {workflow['failed_requirements']} unmet requirements "
+            f"across {len(workflow['requirements'])} required occurrences."
+        )
+        for assignment, counts in sorted(workflow["counts"].items()):
+            summary = ", ".join(
+                f"{label.replace('_', ' ')} {count}" for label, count in sorted(counts.items())
+            )
+            console.print(f"  {assignment}: {summary}", markup=False)
+            for label, key in (
+                ("Deferrals", "deferral_reasons"),
+                ("Abandonments", "abandonment_reasons"),
+            ):
+                reasons = workflow.get(key, {}).get(assignment, {})
+                if reasons:
+                    detail = ", ".join(
+                        f"{reason.replace('_', ' ')} {count}"
+                        for reason, count in sorted(reasons.items())
+                    )
+                    console.print(f"    {label} · {detail}", markup=False)
+        for requirement in workflow["requirements"]:
+            if not requirement["passed"]:
+                diagnostics = ["missed start"] if requirement["missed_start"] else []
+                diagnostics.extend(f"missed {step}" for step in requirement["missing_milestones"])
+                console.print(
+                    f"  {requirement['assignment']}: {', '.join(diagnostics)}", markup=False
+                )
+        for follow_on in workflow.get("follow_ons", []):
+            console.print(
+                f"  {follow_on['id']} · {follow_on['outcome'].replace('_', ' ')}",
+                markup=False,
+            )
     agreement = report.supplementary.get("ground_truth_agreement")
     if agreement:
+        gate = next(
+            (c for c in report.acceptance_criteria if c.sub_score_key == "ground_truth_agreement"),
+            None,
+        )
+        minimum = f"minimum {gate.threshold:g}%" if gate else "historical minimum unavailable"
         console.print(
-            f"Ground truth agreement: {agreement['score']:.2f}% (minimum 95%); {agreement['correct']} correct / "
+            f"Ground truth agreement: {agreement['score']:.2f}% ({minimum}); {agreement['correct']} correct / "
             f"{agreement['correct'] + agreement['incorrect']} checks, "
-            f"{len(agreement['actions'])} equally weighted actions; "
+            f"{len(agreement['actions'])} equally weighted action groups; "
             f"{agreement['expected_absences']} expected absences, "
             f"{agreement['coverage_gaps']} coverage gaps."
         )
@@ -95,10 +152,10 @@ def format_text_report(report: QualityReport, console: Console, verbose: bool = 
 
     # Overall score
     if report.overall_score is not None:
-        score_color = _score_color(report.overall_score)
+        overall = f"{report.overall_score:.2f}".rstrip("0").rstrip(".")
+        score_color = "bold" if policy else _score_color(report.overall_score)
         console.print(
-            f"[bold]Overall Quality Score:[/bold] "
-            f"[{score_color}]{report.overall_score:.0f}/100[/{score_color}]"
+            f"[bold]Overall Quality Score:[/bold] [{score_color}]{overall}/100[/{score_color}]"
         )
     else:
         console.print("[bold]Overall Quality Score:[/bold] [dim]N/A (insufficient pillars)[/dim]")
@@ -121,7 +178,7 @@ def format_text_report(report: QualityReport, console: Console, verbose: bool = 
             if category.score is None:
                 rendered = "[dim]N/A[/dim]"
             else:
-                color = _score_color(category.score)
+                color = "bold" if policy else _score_color(category.score)
                 rendered = f"[{color}]{category.score:.0f}/100[/{color}]"
             console.print(f"  {category.name}:".ljust(42) + rendered)
         console.print()
@@ -135,40 +192,66 @@ def format_text_report(report: QualityReport, console: Console, verbose: bool = 
     console.print("[bold]Pillar Scores:[/bold]")
     for pillar in report.pillars:
         if pillar.score is not None:
-            color = _score_color(pillar.score)
+            color = "bold" if policy else _score_color(pillar.score)
             console.print(
                 f"  {pillar.number}. {pillar.name}:".ljust(42)
                 + f"[{color}]{pillar.score:.0f}/100[/{color}]"
             )
         else:
             console.print(
-                f"  {pillar.number}. {pillar.name}:".ljust(42) + "[dim]not implemented[/dim]"
+                f"  {pillar.number}. {pillar.name}:".ljust(42)
+                + ("[dim]No scored measures[/dim]" if policy else "[dim]not implemented[/dim]")
             )
 
         for sub in pillar.sub_scores:
-            _print_sub_score(console, sub, ac_by_key, verbose)
-
-    # Acceptance verdict
-    console.print()
-    if report.acceptance_passed is True:
-        console.print("[bold green]Acceptance: PASS[/bold green] (all hard requirements met)")
-    elif report.acceptance_passed is False:
-        console.print("[bold red]Acceptance: FAIL[/bold red] (hard requirements not met)")
-    else:
-        console.print("[bold dim]Acceptance: INDETERMINATE[/bold dim] (not all pillars scored)")
+            _print_sub_score(console, sub, ac_by_key, verbose, policy is not None)
+            if policy and (
+                setting := next(
+                    (value for key, value in policy.checks.items() if key.endswith("." + sub.key)),
+                    None,
+                )
+            ):
+                settings_text = ", ".join(
+                    f"{field} {value} ({setting.origins[field]})"
+                    for field, value in (
+                        ("role", setting.role),
+                        ("minimum", setting.minimum),
+                        ("aspirational", setting.aspirational),
+                    )
+                )
+                console.print("       " + settings_text, markup=False)
+                for key, value in setting.reference.items():
+                    console.print(
+                        f"       {key} = {value:g} {setting.reference_units.get(key, '')} ({setting.origins['reference.' + key]})",
+                        markup=False,
+                    )
+                if sub.measurement:
+                    console.print(
+                        "       Measured " + json.dumps(sub.measurement, ensure_ascii=False),
+                        markup=False,
+                    )
+                if sub.applied_reference:
+                    console.print(
+                        "       Reference " + json.dumps(sub.applied_reference, ensure_ascii=False),
+                        markup=False,
+                    )
+                if sub.missing_evidence:
+                    console.print("       Missing evidence", markup=False)
+                elif sub.skipped and not sub.disabled:
+                    console.print("       Inapplicable", markup=False)
 
     # Acceptance criteria detail (always show hard-failed ones; verbose shows all)
-    hard_failed = [c for c in report.acceptance_criteria if c.passed is False]
+    hard_failed = [c for c in report.acceptance_criteria if c.level == "hard" and c.passed is False]
     if hard_failed:
         console.print()
         console.print("[bold yellow]Failed hard requirements:[/bold yellow]")
         for c in hard_failed:
             asp_note = ""
             if c.aspirational is not None:
-                asp_note = f" (aspirational: {c.aspirational:.0f})"
+                asp_note = f" (aspirational: {c.aspirational:g})"
             actual_str = f"{c.actual:.1f}" if c.actual is not None else "unmeasured"
             console.print(
-                f"  [red]FAIL[/red] {c.name}: {actual_str} < {c.threshold:.0f} minimum{asp_note}"
+                f"  [red]FAIL[/red] {c.name}: {actual_str} < {c.threshold:g} minimum{asp_note}"
             )
 
     if verbose and report.acceptance_criteria:
@@ -178,13 +261,13 @@ def format_text_report(report: QualityReport, console: Console, verbose: bool = 
             if c.passed is True:
                 tag = "[green]PASS[/green]"
             elif c.passed is False:
-                tag = "[red]FAIL[/red]"
+                tag = "[red]FAIL[/red]" if c.level == "hard" else "[yellow]Below target[/yellow]"
             else:
-                tag = "[dim]N/A[/dim]"
+                tag = "[dim]Off[/dim]" if c.decision == "off" else "[dim]N/A[/dim]"
 
             actual_str = f"{c.actual:.1f}" if c.actual is not None else "N/A"
-            asp_str = f"  aspirational: {c.aspirational:.0f}" if c.aspirational else ""
-            console.print(f"  {tag} {c.name}: {actual_str} vs min {c.threshold:.0f}{asp_str}")
+            asp_str = f"  aspirational: {c.aspirational:g}" if c.aspirational is not None else ""
+            console.print(f"  {tag} {c.name}: {actual_str} vs min {c.threshold:g}{asp_str}")
 
     # Flags
     if report.flags:
@@ -232,19 +315,26 @@ def _print_sub_score(
     sub: SubScore,
     ac_by_key: dict[str, AcceptanceCriterion],
     verbose: bool,
+    has_saved_policy: bool = False,
 ) -> None:
     if sub.score is not None:
-        sub_color = _score_color(sub.score)
-        line = f"     {sub.name}:".ljust(42) + f"[{sub_color}]{sub.score:.0f}/100[/{sub_color}]"
+        sub_color = "bold" if has_saved_policy else _score_color(sub.score)
+        line = f"     {sub.name}:".ljust(42) + f"[{sub_color}]{sub.score:.2f}/100[/{sub_color}]"
 
         # Acceptance tag: show minimum gate and aspirational if present
         ac = ac_by_key.get(sub.key)
         if ac is not None and ac.passed is not None:
-            gate_tag = "[green]PASS[/green]" if ac.passed else "[red]FAIL[/red]"
-            line += f"  [min:{ac.threshold:.0f} {gate_tag}]"
+            gate_tag = (
+                "[green]PASS[/green]"
+                if ac.passed
+                else "[red]FAIL[/red]"
+                if ac.level == "hard"
+                else "[yellow]Below target[/yellow]"
+            )
+            line += f"  [min:{ac.threshold:g} {gate_tag}]"
             if ac.aspirational is not None and ac.meets_aspirational is not None:
                 asp_tag = "[green]met[/green]" if ac.meets_aspirational else "[dim]below[/dim]"
-                line += f" [asp:{ac.aspirational:.0f} {asp_tag}]"
+                line += f" [asp:{ac.aspirational:g} {asp_tag}]"
         if sub.adjusted and sub.raw_score is not None:
             line += f" [dim]raw:{sub.raw_score:.0f}[/dim]"
 

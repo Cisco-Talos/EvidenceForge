@@ -110,6 +110,14 @@ def get_samba_audit_operation(event_type: str) -> SmbSambaAuditOperation | None:
     return load_smb_profiles().samba_audit.operations.get(event_type.strip().casefold())
 
 
+def samba_audit_result(result: str) -> str:
+    """Format the Samba VFS audit result for a modeled operation."""
+    if result == "success":
+        return "ok"
+    reason = load_smb_profiles().samba_audit.failure_reasons.get(result, "Operation failed")
+    return f"fail ({reason})"
+
+
 def samba_audit_enabled(event_type: str, audit_profile: str, result: str) -> bool:
     """Return whether one canonical SMB event is visible in Samba VFS audit."""
 

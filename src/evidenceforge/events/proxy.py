@@ -9,6 +9,14 @@ from dataclasses import dataclass
 from datetime import datetime
 from typing import Literal
 
+from evidenceforge.utils.rng import stable_hex_digest
+
+
+def proxy_tunnel_id(proxy_fqdn: str, transport_identity: str) -> str:
+    """Return the proxy's native identifier for one inspected client transport."""
+    return "PT-" + stable_hex_digest("proxy-tunnel", proxy_fqdn, transport_identity, length=16)
+
+
 ProxyResolverMode = Literal["resolver_cache_hit", "ordinary_lookup", "retry_queue"]
 ProxyTerminalOutcome = Literal[
     "success",

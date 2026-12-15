@@ -177,9 +177,14 @@ _EXACT_FORMAT_MODEL_TAGS: tuple[tuple[type[object], str], ...] = (
 )
 _EXACT_FORMAT_SNAPSHOT_MAX_DEPTH = 64
 _EXACT_FORMAT_SNAPSHOT_MAX_NODES = 100_000
-_CURRENT_EXACT_RENDERER = "windows-security-current-v1"
+_CURRENT_EXACT_RENDERER = "windows-security-current-v2"
+_PRIOR_EXACT_RENDERER = "windows-security-current-v1"
 _LEGACY_EXACT_RENDERER = "windows-security-legacy-4624-v1"
 _RC1_EXACT_RENDERER = "windows-security-legacy-5140-v0"
+_PRIOR_EXACT_FORMAT_SNAPSHOT_SHA256 = (
+    "7aa9d0b2c0f288d150b51ec87dfe3e86a5b31d65c4050149fe8b16377e4a3891"
+)
+_PRIOR_EXACT_TEMPLATE_SHA256 = "a36450388906e2d10eb10e2703e9fbf90e0fbe9cee6cc02a34a9a4deb8050c3b"
 # Audited Windows Security format from the Talus acceptance release 1.0.0.
 _LEGACY_EXACT_FORMAT_SNAPSHOT_SHA256 = (
     "9105da9f0bac0972d9bf29c11e121097f935cfeb5149e6c962497483aba7a87d"
@@ -345,6 +350,13 @@ def _new_windows_exact_projection_binding_registry() -> tuple[
         canonical_definition.output.footer_template or "",
     )
     render_current = _compile_windows_exact_renderer(canonical_definition.output.template)
+    prior_template = canonical_definition.output.template.replace(
+        "{{ RestrictedAdminMode | default('%%1843' if LogonType | int == 10 else '-') }}",
+        "{{ RestrictedAdminMode | default('-') }}",
+        1,
+    )
+    if hashlib.sha256(prior_template.encode("utf-8")).hexdigest() != _PRIOR_EXACT_TEMPLATE_SHA256:
+        raise ExactPublicationError("Reconstructed prior Windows Security template digest mismatch")
     legacy_path = get_config_directory() / "renderer_compat" / "windows_security_legacy_4624.j2"
     legacy_template = legacy_path.read_text(encoding="utf-8")
     if hashlib.sha256(legacy_template.encode("utf-8")).hexdigest() != _LEGACY_EXACT_TEMPLATE_SHA256:
@@ -353,11 +365,13 @@ def _new_windows_exact_projection_binding_registry() -> tuple[
     if hashlib.sha256(rc1_template.encode("utf-8")).hexdigest() != _RC1_EXACT_TEMPLATE_SHA256:
         raise ExactPublicationError("Reconstructed Windows Security rc1 template digest mismatch")
     legacy_renderers = {
+        _PRIOR_EXACT_RENDERER: _compile_windows_exact_renderer(prior_template),
         _LEGACY_EXACT_RENDERER: _compile_windows_exact_renderer(legacy_template),
         _RC1_EXACT_RENDERER: _compile_windows_exact_renderer(rc1_template),
     }
     snapshot_digests = {
         _CURRENT_EXACT_RENDERER: canonical_snapshot_digest,
+        _PRIOR_EXACT_RENDERER: _PRIOR_EXACT_FORMAT_SNAPSHOT_SHA256,
         _LEGACY_EXACT_RENDERER: _LEGACY_EXACT_FORMAT_SNAPSHOT_SHA256,
         _RC1_EXACT_RENDERER: _RC1_EXACT_FORMAT_SNAPSHOT_SHA256,
     }
@@ -470,7 +484,7 @@ def _new_windows_exact_projection_binding_registry() -> tuple[
 
     def output_contract(owner: object) -> tuple[str, str] | None:
         identity = bound_renderer_identity(owner)
-        if identity == _CURRENT_EXACT_RENDERER:
+        if identity in {_CURRENT_EXACT_RENDERER, _PRIOR_EXACT_RENDERER}:
             return canonical_framing
         if identity is not None and identity in legacy_renderers:
             return _LEGACY_EXACT_FRAMING

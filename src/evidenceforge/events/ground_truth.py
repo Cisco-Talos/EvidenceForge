@@ -27,6 +27,7 @@ from evidenceforge.events.ground_truth_occurrence import (
 )
 from evidenceforge.events.macos_native_coverage import MacosNativeCoverage
 from evidenceforge.models.scenario import Scenario
+from evidenceforge.models.workflows import WorkflowLifecycle
 from evidenceforge.utils.paths import safe_write_text
 from evidenceforge.utils.time import resolve_time_window
 
@@ -971,6 +972,7 @@ class GroundTruthDocument(BaseModel):
     source_expectation_summary: GroundTruthExpectationSummary | None = None
     intent_outcomes: dict[str, dict[str, JsonValue]] = Field(default_factory=dict)
     background_counts: dict[str, int] = Field(default_factory=dict)
+    workflow_lifecycle: WorkflowLifecycle | None = None
 
     model_config = ConfigDict(extra="forbid")
 

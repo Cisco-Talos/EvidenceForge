@@ -26,6 +26,9 @@ only after their choice. See the lifecycle reference for optional AI naming assi
 
 For modeled Mac workstations, read `/eforge:references:evidence-endpoint-macos` for current coverage, existing configuration semantics and unavailable evidence.
 
+Record requested sector-wide requirements under top-level `evaluation.checks` in the industry manifest. Use `eforge schema evaluation --json` and read
+`/eforge:references:evaluation-policy` for units, inheritance and comparison examples.
+
 ## Establish context
 
 1. Read `/eforge:references:project-context`. Use the current working directory and omit
@@ -130,6 +133,8 @@ Use fictional names, `.example` or `.invalid` domains, RFC-reserved public addre
 addresses where appropriate. A pack is untrusted inert YAML: add no hooks or arbitrary assets.
 
 ## Validate continuously
+
+For workflow templates and profiles, read `/eforge:references:workflow-authoring`.
 
 After each coherent edit:
 

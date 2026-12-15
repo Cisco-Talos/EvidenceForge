@@ -26,7 +26,8 @@ from datetime import timedelta
 from typing import Any
 
 from evidenceforge.events.base import CanonicalOccurrence
-from evidenceforge.generation.dns_rdata import zeek_dns_answer
+from evidenceforge.generation.activity.network_dns import zeek_dns_question_only_response
+from evidenceforge.generation.dns_rdata import zeek_dns_answer, zeek_dns_question
 from evidenceforge.generation.emitters.zeek_base import (
     SensorMultiplexEmitter,
     planned_zeek_connection_interval,
@@ -130,7 +131,7 @@ class ZeekDnsEmitter(SensorMultiplexEmitter):
             "id.resp_p": net.dst_port,
             "proto": net.protocol,
             "trans_id": dns.trans_id,
-            "query": dns.query,
+            "query": zeek_dns_question(dns.query),
             "qclass": dns.qclass,
             "qclass_name": dns.qclass_name,
             "qtype": dns.qtype,
@@ -142,7 +143,7 @@ class ZeekDnsEmitter(SensorMultiplexEmitter):
             "RD": dns.RD,
             "RA": dns.RA,
             "Z": dns.Z,
-            "rejected": dns.rejected,
+            "rejected": zeek_dns_question_only_response(dns, net.protocol, net.resp_bytes),
             "opcode": dns.opcode,
             "opcode_name": dns.opcode_name,
         }

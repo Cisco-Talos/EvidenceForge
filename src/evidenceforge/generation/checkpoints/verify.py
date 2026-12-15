@@ -10,6 +10,7 @@ from typing import Any, Literal
 from pydantic import BaseModel, ConfigDict, Field
 
 from evidenceforge.composition import compile_scenario
+from evidenceforge.generation.emitters.base import ExactPublicationError
 from evidenceforge.generation.engine import GenerationEngine
 from evidenceforge.output_targets import normalize_output_target
 
@@ -106,7 +107,7 @@ def verify_checkpoint_recovery(
         detail = compatibility.reason or "hard compatibility fields differ"
         if compatibility.hard_mismatches:
             detail += f" ({', '.join(compatibility.hard_mismatches)})"
-        raise CheckpointCompatibilityError(detail)
+        raise CheckpointCompatibilityError(f"{compatibility.engine_versions} {detail}")
 
     with tempfile.TemporaryDirectory(prefix="eforge-checkpoint-verify-") as temporary:
         # macOS's default temp path can contain the /var -> /private/var alias.
@@ -142,19 +143,21 @@ def verify_checkpoint_recovery(
             checkpoint_controller=controller,
             checkpoint_recovery=recovery,
         )
-        hydration = engine.verify_checkpoint_recovery(progress=progress)
+        try:
+            hydration = engine.verify_checkpoint_recovery(progress=progress)
+        except ExactPublicationError as error:
+            raise CheckpointCompatibilityError(str(error)) from error
     _notify(progress, "completion")
 
     warnings: list[str] = []
     if compatibility.level == "load-compatible":
         warnings.append(
-            "serialized state hydrated under build or runtime drift; remaining output "
-            "equivalence is not guaranteed"
+            f"{compatibility.engine_versions} Serialized state hydrated successfully. "
+            "Remaining output equivalence is not guaranteed."
         )
     if compatibility.confirmation_required:
         warnings.append(
-            f"EvidenceForge behavior change is {compatibility.behavior_change}; compatible "
-            "resume requires confirmation, or explicit --resume-policy attempt"
+            "Runtime differences require CLI confirmation or explicit --resume-policy attempt."
         )
     dangling = list(hydration["dangling_process_parents"]) if verbose else []
     return CheckpointVerifyReport(

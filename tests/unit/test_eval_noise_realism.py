@@ -24,6 +24,8 @@
 
 from datetime import UTC, datetime, timedelta
 
+import pytest
+
 from evidenceforge.evaluation.parsers import ParsedRecord
 from evidenceforge.evaluation.pillars.plausibility import (
     PlausibilityScorer,
@@ -34,6 +36,7 @@ from evidenceforge.evaluation.visibility import VisibilityModel
 
 # Alias for tests that use the old NoiseRealismScorer name
 NoiseRealismScorer = PlausibilityScorer
+
 
 T0 = datetime(2024, 1, 15, 10, 0, 0, tzinfo=UTC)
 
@@ -107,45 +110,113 @@ def _make_scenario(intensity="high", storyline_count=5):
 
 
 class TestVolumeAdequacy:
-    def test_good_ratio(self):
-        """High noise-to-signal ratio should score well."""
-        scenario = _make_scenario(intensity="high", storyline_count=2)
-        # 2 storyline events, 20000+ noise records → ratio ~10000:1
-        records = {
-            "windows_event_security": [
-                _record("windows_event_security", {"EventID": 4624}, ts=T0 + timedelta(seconds=i))
-                for i in range(20000)
-            ]
-        }
-        scorer = TimingScorer()
-        result = scorer._score_volume_adequacy(records, scenario)
-        assert result.score >= 90.0
+    def test_visible_records_share_source_scope_and_unit(self):
+        from evidenceforge.evaluation.context import EvaluationContext
+        from evidenceforge.evaluation.ground_truth_agreement import GroundTruthAgreementResult
+        from evidenceforge.events.ground_truth import GroundTruthDocument
+        from evidenceforge.generation.intent_ledger import AuthoredIntentLedger
 
-    def test_too_little_noise(self):
-        """Very low noise-to-signal ratio should score poorly."""
-        scenario = _make_scenario(intensity="high", storyline_count=10)
-        # 10 storyline + only 50 records → ratio ~4:1 (target 10000:1)
+        scenario = _make_scenario(intensity="low", storyline_count=2)
+        scenario.red_herrings = [scenario.storyline.pop().model_copy(update={"id": "decoy"})]
+        campaign, herring = AuthoredIntentLedger.from_scenario(scenario).intents
+        rows = [_record("web_access", {"status_code": 200}, ts=T0) for _ in range(410)]
+        other = _record("web_access", {"status_code": 200}, ts=T0)
+        other.source_host = "unrelated"
         records = {
-            "windows_event_security": [
-                _record("windows_event_security", {"EventID": 4624}, ts=T0 + timedelta(seconds=i))
-                for i in range(50)
-            ]
+            "web_access": [*rows, other],
+            "email_artifacts": [_record("email_artifacts", {})],
         }
+        context = EvaluationContext(
+            ground_truth=GroundTruthDocument.model_construct(schema_version=5),
+            ground_truth_agreement={
+                "result": GroundTruthAgreementResult(score=100, actions=[]),
+                "bindings": {
+                    campaign.intent_id: [rows[0], rows[0], rows[1]],
+                    herring.intent_id: [rows[1], rows[2], rows[2]],
+                },
+            },
+        )
         scorer = TimingScorer()
-        result = scorer._score_volume_adequacy(records, scenario)
-        assert result.score < 10.0
+        result = scorer._score_volume_adequacy(records, scenario, context)
+        assert result.score == 100
+        assert "407 background / 2 distinct visible campaign" in result.details
+        assert "1 red-herring" in result.details
+        from evidenceforge.evaluation.policy import PolicySource, resolve_policy
+        from evidenceforge.models.evaluation_policy import EvaluationSettings
 
-    def test_no_storyline(self):
-        scenario = _make_scenario(storyline_count=0)
-        records = {
-            "windows_event_security": [_record("windows_event_security", {"EventID": 4624}, ts=T0)]
-        }
-        scorer = TimingScorer()
-        result = scorer._score_volume_adequacy(records, scenario)
-        assert result.score == 100.0
+        native = result.measurement
+        ratio = native["background_per_campaign"]
+        for target, expected in ((ratio, 100), (ratio / 0.75, 50), (ratio * 2, 0)):
+            policy = EvaluationSettings.model_validate(
+                {"checks": {"timing.volume_adequacy": {"reference": {"full_credit_ratio": target}}}}
+            )
+            scorer.policy = resolve_policy(PolicySource(settings=policy), "low")
+            measured = scorer._score_volume_adequacy(records, scenario, context)
+            assert measured.score == pytest.approx(expected)
+            assert measured.measurement == native
+        scorer.policy = None
+        context.ground_truth_agreement["bindings"][campaign.intent_id] = rows[:200]
+        result = scorer._score_volume_adequacy(records, scenario, context)
+        assert result.score == 0
+        assert "210 background / 200 distinct visible campaign" in result.details
+
+        context.ground_truth_agreement["result"].uncertain_http_intents = [campaign.intent_id]
+        volume = scorer._score_volume_adequacy(records, scenario, context)
+        assert volume.skipped and volume.score is None
+        assert "historical ledger labels" in volume.details
+        anomaly = PlausibilityScorer()._score_anomaly_rate(records, scenario, context)
+        assert anomaly.skipped and anomaly.score is None
+        assert "0/211" in anomaly.details
+        assert "uncertain HTTP intent ownership" in anomaly.details
+
+    def test_no_observed_campaign_is_unmeasured(self):
+        result = TimingScorer()._score_volume_adequacy({}, _make_scenario(storyline_count=0))
+        assert result.score is None and result.skipped
 
 
 class TestUserDiversity:
+    def test_proxy_principals_and_human_observations(self) -> None:
+        from evidenceforge.evaluation._shared import ScenarioPrincipals, _extract_username
+        from evidenceforge.evaluation.pillars.timing import _group_by_user
+
+        scenario = _make_scenario()
+        scenario.environment.domain = "staff.example.org"
+        scenario.environment.netbios_domain = "STAFF"
+        principals = ScenarioPrincipals.from_scenario(scenario)
+        navigation = {
+            "username": r"STAFF\jsmith",
+            "method": "GET",
+            "url": "https://portal.example.org/home",
+            "user_agent": "Mozilla/5.0",
+            "status_code": 200,
+        }
+        rows = [
+            _record("proxy_access", {**navigation, **overrides}, ts=T0)
+            for overrides in [
+                {},
+                {"username": "jsmith@staff.example.org"},
+                {"method": "CONNECT"},
+                {"referrer": "https://portal.example.org/home"},
+                {"url": "https://portal.example.org/app.js"},
+                {"username": r"FOREIGN\jsmith"},
+                {"username": "-"},
+                {"user_agent": "sync-client"},
+                {"status_code": 407},
+            ]
+        ]
+        assert (
+            _extract_username(rows[0], principals)
+            == _extract_username(rows[1], principals)
+            == "jsmith"
+        )
+        assert _extract_username(rows[5], principals) == r"foreign\jsmith"
+        users, sources = _group_by_user({"proxy_access": rows}, principals)
+        assert users == {"jsmith": [T0, T0]} and sources["jsmith"] == {"proxy_access": 2}
+        diversity = PlausibilityScorer()._score_user_diversity({"proxy_access": rows}, principals)
+        assert diversity.skipped and diversity.score is None
+        burstiness = TimingScorer()._score_burstiness(users)
+        assert burstiness.skipped and burstiness.score is None
+
     def test_diverse_users(self):
         """Users with different event-type distributions should score well."""
         records = {
@@ -246,61 +317,62 @@ class TestActivityPlausibility:
 
 
 class TestAnomalyRate:
-    def test_target_range(self):
-        """3% anomaly rate should score 100 (in 1-5% target)."""
+    def test_source_decisions_and_reference_population(self) -> None:
         scenario = _make_scenario()
-        # Create records where ~3% have failed operations
-        records = {
-            "web_access": (
-                [
-                    _record("web_access", {"status_code": 200}, ts=T0 + timedelta(seconds=i))
-                    for i in range(97)
+        scenario.baseline_activity.suspicious_noise = "low"
+        records = [
+            _record(
+                "proxy_access", {"status_code": status, "method": "GET", "proxy_action": decision}
+            )
+            for status, decision, count in [
+                (200, "forward", 960),
+                (200, "tunnel-setup", 1000),
+                (407, "auth-required", 10),
+                (403, "deny", 5),
+                (502, "gateway-error", 10),
+                (500, "ssl-inspect", 15),
+            ]
+            for _ in range(count)
+        ]
+        scorer = PlausibilityScorer()
+        result = scorer._score_anomaly_rate({"proxy_access": records}, scenario)
+        assert result.score == 100
+        for expected in (
+            "30/1000",
+            "challenge 10",
+            "gateway_failure 10",
+            "origin_failure 15",
+            "policy_denial 5",
+        ):
+            assert expected in result.details
+        clean = scorer._score_anomaly_rate({"proxy_access": records[:960]}, scenario)
+        assert clean.score == 0
+
+    def test_missing_reference_reports_measured_rate(self) -> None:
+        scenario = _make_scenario()
+        result = PlausibilityScorer()._score_anomaly_rate(
+            {
+                "web_access": [
+                    _record("web_access", {"status_code": status})
+                    for status in [200] * 97 + [403] * 3
                 ]
-                + [
-                    _record("web_access", {"status_code": 403}, ts=T0 + timedelta(seconds=i + 97))
-                    for i in range(3)
-                ]
-            ),
-        }
-        scorer = PlausibilityScorer()
-        result = scorer._score_anomaly_rate(records, scenario)
-        # Rate should be near 3% → in target range
-        assert result.score >= 80.0
+            },
+            scenario,
+        )
+        assert result.skipped and result.score is None
+        assert "3/100" in result.details and "web_access" in result.details
 
-    def test_too_clean(self):
-        """0% anomaly rate (all 200s) should score 0."""
-        scenario = _make_scenario()
-        records = {
-            "web_access": [
-                _record("web_access", {"status_code": 200}, ts=T0 + timedelta(seconds=i))
-                for i in range(100)
-            ],
-        }
-        scorer = PlausibilityScorer()
-        result = scorer._score_anomaly_rate(records, scenario)
-        assert result.score == 0.0
+    def test_noise_and_source_mix_select_independent_reference(self) -> None:
+        from evidenceforge.evaluation.anomaly_calibration import anomaly_reference_band
 
-    def test_red_herrings_not_counted(self):
-        """Red herring events should not inflate the organic anomaly rate."""
-        from unittest.mock import MagicMock
-
-        # Scenario with red herrings declared
-        scenario = _make_scenario()
-        rh = MagicMock()
-        rh.events = [{"type": "process", "process_name": "nc.exe"}] * 10
-        scenario.red_herrings = [rh]
-
-        # All 100 background records are 200 OK — organically zero anomalies
-        records = {
-            "web_access": [
-                _record("web_access", {"status_code": 200}, ts=T0 + timedelta(seconds=i))
-                for i in range(100)
-            ],
-        }
-        scorer = PlausibilityScorer()
-        result = scorer._score_anomaly_rate(records, scenario)
-        # Should score 0 — organic anomaly rate is 0%, not inflated by red herrings
-        assert result.score == 0.0
+        low, _ = anomaly_reference_band("low", {"proxy_access": 800, "windows_event_security": 200})
+        medium, _ = anomaly_reference_band(
+            "medium", {"proxy_access": 800, "windows_event_security": 200}
+        )
+        proxy_only, _ = anomaly_reference_band("low", {"proxy_access": 1000})
+        assert low and medium and proxy_only
+        assert low != medium and low != proxy_only
+        assert anomaly_reference_band("low", {"proxy_access": 2})[0] is None
 
     def test_large_sample_is_deterministic_and_order_independent(self):
         """Large anomaly samples should not depend on global RNG or traversal order."""

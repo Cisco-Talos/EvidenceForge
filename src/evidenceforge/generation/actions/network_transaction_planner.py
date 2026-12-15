@@ -40,6 +40,7 @@ from evidenceforge.events.contexts import (
     AuthContext,
     DnsContext,
     FileContext,
+    FileTransferContext,
     FirewallContext,
     HttpContext,
     NetworkTransactionDraft,
@@ -59,6 +60,9 @@ from evidenceforge.events.lifecycle import (
 )
 from evidenceforge.generation.actions import (
     NetworkConnectionRequest,
+)
+from evidenceforge.generation.actions.file_transfer import (
+    http_response_body_duration_upper,
     http_response_parent_duration_floor,
 )
 from evidenceforge.generation.actions.network_connection import (
@@ -228,7 +232,7 @@ def _normalize_udp_syslog_flow(
 
     if proto != "udp" or dst_port != 514:
         return conn_state, history, duration, resp_bytes
-    return "S0", "D", None, 0
+    return "S0", "D", duration, 0
 
 
 _NETWORK_IDENTITY_CAPTURE_LOCK_TYPE = type(Lock())
@@ -1503,11 +1507,21 @@ class NetworkTransactionPlanner:
             sample_key="tls_first_detection",
         )
 
-    def _http_request_phase_delay(self, request: NetworkConnectionRequest) -> timedelta:
-        """Sample one canonical first-request delay without millisecond quantization."""
+    def _http_phase_delay(
+        self,
+        request: NetworkConnectionRequest,
+        *,
+        follow_on_response: bool = False,
+    ) -> timedelta:
+        """Sample a canonical HTTP application phase without millisecond quantization."""
         from evidenceforge.generation.activity.network_params import http_request_phase_config
 
         profile = http_request_phase_config()
+        relationship_key, sample_key = (
+            ("network.http.response_readiness_after_request", "follow_on_response")
+            if follow_on_response
+            else ("network.http.first_request_after_transport", "request_phase")
+        )
         return self._timing_runtime.sampler.sample_timedelta(
             TruncatedLognormalDistribution(
                 median=profile.median_ms * 1_000,
@@ -1515,9 +1529,9 @@ class NetworkTransactionPlanner:
                 minimum=profile.minimum_ms * 1_000,
                 maximum=profile.maximum_ms * 1_000,
             ),
-            relationship_key="network.http.first_request_after_transport",
+            relationship_key=relationship_key,
             scope=self._timing_scope(request),
-            sample_key="request_phase",
+            sample_key=sample_key,
         )
 
     def _http_floor_slack_seconds(self, request: NetworkConnectionRequest) -> float:
@@ -3559,12 +3573,28 @@ class NetworkTransactionPlanner:
                     request_file_floor + 0.55 if request_file_floor > 0 else 0.0,
                     response_file_floor + 0.55 if response_file_floor > 0 else 0.0,
                 )
+                ordered_response = self._supports_ordered_http_response(http, service)
                 reuse_token = executor._http_channel_manager.prepare_reuse(
                     http_channel_affinity,
                     requested_at=requested_http_time,
                     required_until=requested_http_time + timedelta(seconds=required_http_duration),
                     request_body_bytes=http.request_body_len or 0,
                     response_body_bytes=http.response_body_len or 0,
+                    response_span=(
+                        timedelta(
+                            seconds=http_response_body_duration_upper(
+                                http.response_body_len or 0, required_http_duration
+                            ),
+                            milliseconds=1,
+                        )
+                        if ordered_response
+                        else None
+                    ),
+                    response_readiness=(
+                        self._http_phase_delay(request, follow_on_response=True)
+                        if ordered_response
+                        else timedelta(0)
+                    ),
                 )
                 boundary.track_application(executor._http_channel_manager, reuse_token)
                 reuse = reuse_token.result if reuse_token is not None else None
@@ -3579,6 +3609,7 @@ class NetworkTransactionPlanner:
                         http,
                         trans_depth=reuse.trans_depth,
                         canonical_request_time=reuse.canonical_request_time,
+                        canonical_response_time=reuse.canonical_response_time,
                         request_stream_offset=reuse.request_stream_offset,
                         response_stream_offset=reuse.response_stream_offset,
                     )
@@ -4625,6 +4656,26 @@ class NetworkTransactionPlanner:
         else:
             orig_pkts = max(1, (orig_bytes // 1500)) if orig_bytes else 1
             resp_pkts = max(1, (resp_bytes // 1500)) if resp_bytes else 0
+        if protocol_evidence.proto == "udp" and dst_port == 514 and orig_pkts > 1:
+            duration = request.duration or duration
+            if not duration:
+                window = get_timing_window(
+                    "network.syslog.udp_datagram_gap",
+                    default_min_ms=3,
+                    default_max_ms=90,
+                    default_position="after",
+                )
+                gaps = orig_pkts - 1
+                minimum_us = window.min_ms * 1_000 * gaps
+                maximum_us = max(minimum_us + 3, window.max_ms * 1_000 * gaps + 1)
+                duration = self._sample_duration_seconds(
+                    request,
+                    relationship_key="network.syslog.udp_datagram_gap",
+                    sample_key="datagram_span",
+                    minimum_us=minimum_us,
+                    median_us=minimum_us + (maximum_us - minimum_us) // 4,
+                    maximum_us=maximum_us,
+                )
         if kerberos_audit_count > 0:
             orig_pkts = max(orig_pkts, kerberos_audit_count)
             resp_pkts = max(resp_pkts, kerberos_audit_count)
@@ -4752,13 +4803,16 @@ class NetworkTransactionPlanner:
                     pid = -1
                     resolved_process = None
                     process_image = None
-            duration = self._cap_to_owning_session(
-                start=time,
-                duration=duration,
-                source_system=endpoints.resolved_source_system,
-                pid=pid,
-                stable_id=facts.stable_id,
-            )
+            # Finalization restores the physical interval for failed attempts before
+            # capping it. Using the deadline here would fill the source duration gap.
+            if duration is not None or conn_state not in {"REJ", "S0"}:
+                duration = self._cap_to_owning_session(
+                    start=time,
+                    duration=duration,
+                    source_system=endpoints.resolved_source_system,
+                    pid=pid,
+                    stable_id=facts.stable_id,
+                )
         # Port-based service correction (Zeek detects service from payload, not scenario labels)
         _PORT_SERVICE = {
             80: "http",
@@ -6173,13 +6227,41 @@ class NetworkTransactionPlanner:
         canonical_duration = event.network.duration
         if canonical_duration is None and event.network.conn_state in {"REJ", "S0"}:
             canonical_duration = max(0.000001, stage_input.canonical_terminal_duration or 0.000001)
+        deadline_pid = pid
+        deferred_authority = applications.deferred_authority
+        if deadline_pid <= 0 and deferred_authority is not None:
+            application_intent = deferred_authority.application_intent
+            source_identity = (
+                application_intent.source_identity if application_intent is not None else None
+            )
+            if source_identity is not None:
+                # The bundle retains its client through close even when the
+                # transport observation cannot safely show the process.
+                deadline_pid = source_identity.pid
         event.network.duration = self._cap_to_owning_session(
             start=event.timestamp,
             duration=canonical_duration,
             source_system=endpoints.resolved_source_system,
-            pid=pid,
+            pid=deadline_pid,
             stable_id=facts.stable_id,
         )
+        if (
+            event.network.application_layer_only
+            and event.http is not None
+            and event.http.canonical_response_time is not None
+        ):
+            response_end = event.http.canonical_response_time + self._initial_http_response_span(
+                event.http, (event.file_transfer, *event.file_transfers)
+            )
+            parent = executor.state_manager.get_connection(event.network.conn_id)
+            if parent is None or parent.http_capture_transaction is None:
+                raise StateError("Ordered HTTP response has no parent interval")
+            parent_close = parent.http_capture_transaction.closed_at
+            if parent_close is None or response_end > parent_close:
+                raise StateError("Ordered HTTP response exceeds its parent interval")
+            event.network.duration = max(
+                event.network.duration or 0.0, (response_end - event.timestamp).total_seconds()
+            )
         self._account_for_rsyslog_syn_retries(request, event)
         event.network.source_visible_start_time = event.timestamp
         event.network.source_visible_close_time = (
@@ -6245,7 +6327,7 @@ class NetworkTransactionPlanner:
                 close_time=canonical_close,
                 source_ip=event.network.src_ip,
                 source_port=event.network.src_port,
-                target_user=facts.ssh_attempted_username,
+                target_user=None if infer_generic_ssh_preauth else facts.ssh_attempted_username,
                 responding_pid=responding_pid,
                 network_preparation=network_preparation,
                 source_timing_preparation=boundary.timing_preparation,
@@ -6287,9 +6369,7 @@ class NetworkTransactionPlanner:
                         canonical_start + minimum_request_gap,
                     )
                 else:
-                    application_request_time = canonical_start + self._http_request_phase_delay(
-                        request
-                    )
+                    application_request_time = canonical_start + self._http_phase_delay(request)
                 if canonical_close is not None:
                     available = canonical_close - canonical_start
                     application_request_time = min(
@@ -6310,6 +6390,22 @@ class NetworkTransactionPlanner:
         tls_detected_at = self._tls_detection_time(request, event, canonical_start, canonical_close)
         if tls_detected_at is not None and event.http is None and event.smtp is None:
             application_request_time = tls_detected_at
+
+        if (
+            event.http is not None
+            and applications.http_channel_affinity is not None
+            and not event.network.application_layer_only
+            and self._supports_ordered_http_response(event.http, event.network.service)
+            and application_request_time is not None
+            and canonical_close is not None
+        ):
+            response_time = application_request_time + self._http_phase_delay(request)
+            transfers = (event.file_transfer, *event.file_transfers)
+            if (
+                response_time + self._initial_http_response_span(event.http, transfers)
+                < canonical_close
+            ):
+                event.http = replace(event.http, canonical_response_time=response_time)
 
         if event.http is not None and event.network.application_layer_only:
             parent = executor.state_manager.get_connection(event.network.conn_id)
@@ -6355,6 +6451,8 @@ class NetworkTransactionPlanner:
             )
             if application_request_time is not None:
                 response_time = max(response_time, application_request_time)
+            if event.http is not None and event.http.canonical_response_time is not None:
+                response_time = event.http.canonical_response_time
             phase_times.append(("application_response", response_time))
         if tls_detected_at is not None:
             phase_times.append(("tls_detected", tls_detected_at))
@@ -6463,6 +6561,33 @@ class NetworkTransactionPlanner:
             persistent_smb_batch=persistent_smb_batch,
         )
 
+    @staticmethod
+    def _supports_ordered_http_response(http: HttpContext, service: str | None) -> bool:
+        """Select direct cleartext HTTP/1.1 responses with a single body span."""
+        return (
+            service == "http"
+            and http.version == "1.1"
+            and http.request_body_len == 0
+            and http.response_multipart is None
+        )
+
+    @staticmethod
+    def _initial_http_response_span(
+        http: HttpContext, transfers: tuple[FileTransferContext | None, ...]
+    ) -> timedelta:
+        """Reserve through the end of the first transaction's response body."""
+        return timedelta(
+            seconds=max(
+                (
+                    transfer.duration
+                    for transfer in transfers
+                    if transfer is not None and transfer.fuid in http.resp_fuids
+                ),
+                default=0.0,
+            ),
+            microseconds=2,
+        )
+
     def _prepare_network_publication(
         self,
         request: NetworkConnectionRequest,
@@ -6523,6 +6648,15 @@ class NetworkTransactionPlanner:
                 ),
                 initial_request_body_bytes=publication_inputs.event.http.request_body_len or 0,
                 initial_response_body_bytes=publication_inputs.event.http.response_body_len or 0,
+                initial_response_available_at=(
+                    publication_inputs.event.http.canonical_response_time
+                    + self._initial_http_response_span(
+                        publication_inputs.event.http,
+                        publication_inputs.event.protocol.file_transfers,
+                    )
+                    if publication_inputs.event.http.canonical_response_time is not None
+                    else None
+                ),
             )
             boundary.track_application(executor._http_channel_manager, http_open_token)
 
@@ -7439,15 +7573,15 @@ class NetworkTransactionPlanner:
             publication_inputs.generic_ssh_preauth_pid is not None
             and endpoints.target_system is not None
         ):
+            transport = publication_inputs.event.network
             executor._emit_generic_ssh_preauth_syslog(
                 target_system=endpoints.target_system,
                 target_host=endpoints.dst_host_ctx,
-                time=publication_inputs.event.timestamp,
-                source_ip=endpoints.src_ip,
-                source_port=endpoints.src_port,
+                time=transport.started_at,
+                source_ip=transport.src_ip,
+                source_port=transport.src_port,
                 sshd_pid=publication_inputs.generic_ssh_preauth_pid,
-                attempted_username=facts.ssh_attempted_username,
-                duration=publication_inputs.event.network.duration,
+                duration=transport.duration,
             )
         logger.debug(
             f"Generated connection: {endpoints.src_ip} -> {endpoints.dst_ip}:{endpoints.dst_port} (UID: {publication_inputs.uid})"

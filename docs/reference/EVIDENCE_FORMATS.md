@@ -169,7 +169,11 @@ top-level `ARTIFACTS_MANIFEST.json`; materialized email messages live outside
   messages. They record message IDs, sender/recipient metadata, subject/date,
   optional `eml_path`, and blind-safe `artifact_export_status` /
   `artifact_export_reason` fields explaining whether an `.eml` was materialized
-  or the row is metadata-only. They do not include storyline/internal case IDs,
+  or the row is metadata-only. Materialized messages can also carry SHA-256
+  digests for MIME attachments with literal payloads. The shared source
+  agreement check uses these digests, the attachment position, and its media
+  type and filename. It reports oversized messages as unavailable for this
+  check. The manifest excludes storyline/internal case IDs,
   exercise verdict or classification labels, local filesystem artifact paths,
   expanded delivery recipients, or SMTP transport-route internals.
 - `artifacts/email/<artifact-id>.eml` — RFC 5322 message artifacts for selected
@@ -306,7 +310,7 @@ Snare syslog only and `eforge eval` maps both variants back to the canonical
 **File:** `<sensor-name>/<logtype>.json`
 **Format:** NDJSON (one JSON object per line)
 
-Zeek logs are per-sensor. Which connections appear depends on sensor placement (SPAN/TAP), monitored segments, and direction. All Zeek logs for the same connection share a common UID. If no Zeek sensors are configured, EvidenceForge does not emit Zeek logs.
+Zeek logs are per sensor. Which connections appear depends on sensor placement (SPAN/TAP), monitored segments, and direction. Records for the same connection share its UID within each sensor. Connection UIDs and file FUIDs use Zeek's default 96-bit encoding. If no Zeek sensors are configured, EvidenceForge does not emit Zeek logs.
 
 | Log Type | File | Description | Notes |
 |----------|------|-------------|-------|
@@ -417,7 +421,8 @@ watermark advancement does not render PAM/logind or session termination rows its
 Samba server evidence is rendered through this existing syslog family; there is no separate
 journal or audit-log output format. `smbd` records authentication and share connection lifecycle.
 `smbd_audit` records modeled VFS operations using
-`smbd_audit: PRINCIPAL|SOURCE|SHARE|OPERATION|RESULT|POSIX-PATH`. The storage server's `audit`
+`smbd_audit: PRINCIPAL|SOURCE|SHARE|OPERATION|RESULT|POSIX-PATH`. The result is `ok` or
+`fail (...)` with the source-native error description. The storage server's `audit`
 level controls eligibility: `minimal` keeps lifecycle, `standard` adds selected open/close,
 directory, rename/unlink, and failure evidence, and `high` emits full-audit rows for modeled
 operations. These are target-version profiles derived from Samba's

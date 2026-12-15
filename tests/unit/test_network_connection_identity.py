@@ -471,6 +471,17 @@ def test_network_request_identity_canonicalizes_equivalent_timezones() -> None:
             EmailContext("m1", "a1", "sender@example.test", "sender@example.test"),
             EmailContext("m1", "a1", "sender@example.test", "sender@example.test", subject="x"),
         ),
+        (
+            "email",
+            EmailContext("m1", "a1", "sender@example.test", "sender@example.test"),
+            EmailContext(
+                "m1",
+                "a1",
+                "sender@example.test",
+                "sender@example.test",
+                local_attachment_version="workflow-version-1",
+            ),
+        ),
         ("ssl", SslContext(server_name="one.test"), SslContext(server_name="two.test")),
         ("http", HttpContext(status_code=200), HttpContext(status_code=404)),
         (

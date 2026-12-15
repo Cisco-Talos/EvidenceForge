@@ -36,6 +36,115 @@ def _journal(root: Path) -> tuple[GroundTruthLedger, EventDispatcher, str]:
     return journal, dispatcher, intent_id
 
 
+def test_transport_inherits_its_action_but_not_the_browsers_previous_request(
+    tmp_path: Path,
+) -> None:
+    journal, dispatcher, intent_id = _journal(tmp_path)
+    try:
+        plan = _planned_process(dispatcher.state_manager)
+        browser = _process_start_builder(plan)
+        dispatcher.dispatch_builder(browser)
+        for index, (action, explicit) in enumerate(
+            [("request", True), ("request", False), ("independent", False)]
+        ):
+            dispatcher.authored_intent_id = intent_id if explicit else None
+            transport = network_plan(
+                src_ip="10.0.10.10",
+                src_port=50000 + index,
+                dst_ip="192.0.2.80",
+                dst_port=80,
+                protocol="tcp",
+                service="http",
+                zeek_uid=f"Crequest{index}",
+                source_visible_start_time=browser.timestamp + timedelta(seconds=index + 1),
+            )
+            anchor = ActionAnchor(family="http", stable_id=action, source="test")
+            dispatcher.dispatch_builder(
+                OccurrenceBuilder(
+                    timestamp=transport.started_at,
+                    event_type="connection",
+                    src_host=browser.src_host,
+                    process=browser.process,
+                    identity_plan=EventIdentityPlan(actor=plan.identity),
+                    network=transport,
+                    occurrence_key=anchor.occurrence_key(OccurrenceRole.PRIMARY, str(index)),
+                )
+            )
+        assert [
+            row.facts["network"]["zeek_uid"] for row in journal.rows() if row.facts.get("network")
+        ] == ["Crequest0", "Crequest1"]
+        assert journal.background_counts() == {"connection": 1}
+    finally:
+        journal.close()
+
+
+def test_reused_proxy_request_keeps_one_setup_and_two_request_clocks(tmp_path: Path) -> None:
+    from evidenceforge.evaluation.ground_truth_agreement import _proxy_time_matches
+    from evidenceforge.events.evidence_projection import native_requirements
+    from evidenceforge.generation.actions.proxy_phase_planner import ProxyPhasePlanner
+    from tests.unit.test_proxy_transaction_contract import _proxy_context, _request
+
+    journal, dispatcher, _ = _journal(tmp_path)
+    try:
+        request = replace(_request(), dst_port=443)
+        proxy = replace(_proxy_context(), url="https://example.com/visit", tunnel_status_code=200)
+        planner = ProxyPhasePlanner()
+        first = planner.plan(request, proxy, request.time)
+        assert first.tunnel_request_at
+        later = planner.plan_reused(request, proxy, first.request_at + timedelta(seconds=17))
+        transport = network_plan(
+            src_ip=proxy.client_ip,
+            src_port=53000,
+            dst_ip="10.0.3.10",
+            dst_port=8080,
+            protocol="tcp",
+            service="http",
+            zeek_uid="Cphysical",
+            source_visible_start_time=first.client_connect_at,
+        )
+        for phase in [first, later]:
+            dispatcher.dispatch_builder(
+                OccurrenceBuilder(
+                    timestamp=phase.request_at,
+                    event_type="connection",
+                    network=transport,
+                    proxy=replace(proxy, transaction=phase),
+                )
+            )
+        initial, reused = [row for row in journal.rows() if row.facts.get("proxy")]
+        opening = initial.facts["proxy"]
+        child = reused.facts["proxy"]
+        assert (
+            opening["access_phase"] == "setup_and_request"
+            and child["access_phase"] == "reused_request"
+        )
+        assert opening["tunnel_id"] == child["tunnel_id"] and opening["tunnel_id"]
+        assert child["request_at"] == later.request_at.isoformat() and "setup_at" not in child
+        targets = [
+            [
+                entry.selector
+                for entry in native_requirements("proxy_access", row.kind, row.facts, {}, "proxy")
+            ]
+            for row in (initial, reused)
+        ]
+        assert [[entry["method"] for entry in target] for target in targets] == [
+            ["CONNECT", proxy.method],
+            [proxy.method],
+        ]
+        assert all(
+            entry["tunnel_id"] == opening["tunnel_id"] for target in targets for entry in target
+        )
+        assert _proxy_time_matches(
+            first.tunnel_request_at.replace(microsecond=0),
+            later.request_at,
+            reused.facts,
+            targets[0][0],
+            "default",
+        )
+    finally:
+        journal.close()
+
+
 @pytest.mark.parametrize("shared_action", [False, True])
 @pytest.mark.parametrize("restore_ownership", [False, True])
 def test_mail_ownership_retains_late_hops_without_borrowing_unrelated_messages(

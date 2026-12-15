@@ -12,6 +12,7 @@ from pydantic import BaseModel, ConfigDict, Field, JsonValue, model_serializer
 from pydantic.functional_serializers import SerializerFunctionWrapHandler
 
 GROUND_TRUTH_EVENTS_FILENAME = "GROUND_TRUTH_EVENTS.jsonl"
+BASELINE_EVIDENCE_ID = "baseline:canonical-evidence"
 
 
 class GroundTruthRawExpectation(BaseModel):
@@ -108,6 +109,12 @@ class GroundTruthCoverageGap(BaseModel):
     restrictions: list[str] = Field(default_factory=list)
 
 
+SensorIdentifierEncoding = Literal["legacy", "zeek_96bit"]
+CURRENT_SENSOR_IDENTIFIER_ENCODING: SensorIdentifierEncoding = "zeek_96bit"
+WindowsSmbHandleEncoding = Literal["legacy", "aligned"]
+CURRENT_WINDOWS_SMB_HANDLE_ENCODING: WindowsSmbHandleEncoding = "aligned"
+
+
 class GroundTruthExpectationContract(BaseModel):
     """Frozen run-level source policies used to verify source decisions."""
 
@@ -115,6 +122,8 @@ class GroundTruthExpectationContract(BaseModel):
 
     version: Literal[1] = 1
     rules_version: Literal[1] = 1
+    sensor_id_encoding: SensorIdentifierEncoding = "legacy"
+    windows_smb_handle_encoding: WindowsSmbHandleEncoding = "legacy"
     scenario_sha256: str = Field(pattern=r"^[0-9a-f]{64}$")
     profile: str
     profile_settings: dict[str, JsonValue] = Field(default_factory=dict)
@@ -161,6 +170,8 @@ class GroundTruthSensorView(BaseModel):
     sensor_identity: str
     profile: str
     path_role: str
+    packet_projection_version: Literal[1, 2] = Field(default=1, exclude_if=lambda value: value == 1)
+    zeek_dns_wire_values: bool = Field(default=False, exclude_if=lambda value: not value)
     traffic: dict[str, JsonValue]
     zeek_udp_conn_state: str | None = Field(default=None, exclude_if=lambda value: value is None)
     files: list[dict[str, JsonValue]] = Field(default_factory=list)
@@ -183,7 +194,7 @@ class GroundTruthOccurrence(BaseModel):
     action_id: str
     intent_id: str
     storyline_id: str
-    section: Literal["storyline", "red_herring"]
+    section: Literal["storyline", "red_herring", "baseline"]
     kind: str
     time: datetime
     facts: dict[str, JsonValue] = Field(default_factory=dict)

@@ -129,6 +129,30 @@ def test_identity_cache_reuses_parsed_source_but_rejects_changed_snapshot(
     assert reads == 2
 
 
+@pytest.mark.parametrize("python_fallback", [False, True])
+def test_snapshot_loader_keeps_safe_yaml_semantics(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, python_fallback: bool
+) -> None:
+    if python_fallback:
+        monkeypatch.setattr(run_source, "_SOURCE_LOADER", yaml.SafeLoader)
+    path = tmp_path / "snapshot.yaml"
+    path.write_text(
+        "scenario:\n  name: 'Run α'\n  baseline_activity: {intensity: low}\n"
+        "  evaluation: {checks: {timing.volume_adequacy: {role: 'off'}}}\n"
+        "assets: {corpora/example: '01'}\neffective_config: {}\n",
+        encoding="utf-8",
+    )
+    raw = path.read_bytes()
+    captured = captured_scenario(tmp_path, path, hashlib.sha256(raw).hexdigest())
+    assert captured and captured.name == "Run α" and captured.baseline_intensity == "low"
+    assert (
+        captured.content_identity,
+        captured.generation_identity,
+    ) == run_source.content_identities(yaml.safe_load(raw))
+    path.write_text("scenario: !!python/tuple [1, 2]\n", encoding="utf-8")
+    assert captured_scenario(tmp_path, path, hashlib.sha256(path.read_bytes()).hexdigest()) is None
+
+
 def test_identity_cache_detects_same_size_edits_with_identical_metadata(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

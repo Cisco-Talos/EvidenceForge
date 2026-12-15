@@ -127,13 +127,15 @@ def serialize_resolved_document(document: ResolvedScenarioDocument) -> bytes:
 _PACK_PROVENANCE_FIELDS = frozenset({"source", "location"})
 
 
-def content_identity(document: Mapping[str, Any]) -> str | None:
+def content_identity(document: Mapping[str, Any], *, include_evaluation: bool = True) -> str | None:
     """Digest what generation consumes from a parsed resolved-scenario document.
 
     Covers the compiled scenario, effective configuration, embedded assets and selected pack
     contents. Lifecycle metadata (draft/published status, publisher, version, lineage) is not
     part of the compiled scenario, and pack provenance is excluded, so a draft and the release
-    published from it share one identity when their content is the same.
+    published from it share one identity when their content is the same. Embedded source
+    YAML duplicates the already compiled scenario, including its evaluation declarations.
+    These display-only identities never replace the authoritative bundle integrity digest.
     """
     scenario = document.get("scenario")
     effective = document.get("effective_config")
@@ -143,10 +145,15 @@ def content_identity(document: Mapping[str, Any]) -> str | None:
     packs = provenance.get("selected_packs", []) if isinstance(provenance, dict) else []
     if not isinstance(packs, list):
         return None
+    assets = document.get("assets") or {}
+    if not isinstance(assets, dict) or not all(isinstance(name, str) for name in assets):
+        return None
+    if not include_evaluation:
+        scenario = {key: value for key, value in scenario.items() if key != "evaluation"}
     payload = {
         "scenario": scenario,
         "effective_config": effective,
-        "assets": document.get("assets") or {},
+        "assets": {key: value for key, value in assets.items() if not key.startswith("sources/")},
         "packs": [
             {key: value for key, value in pack.items() if key not in _PACK_PROVENANCE_FIELDS}
             for pack in packs
@@ -156,10 +163,23 @@ def content_identity(document: Mapping[str, Any]) -> str | None:
     return hashlib.sha256(_canonical_json_bytes(payload)).hexdigest()
 
 
+def content_identities(document: Mapping[str, Any]) -> tuple[str | None, str | None]:
+    """Return identities for all inputs and generation alone, hashing large inputs once when possible."""
+    identity = content_identity(document)
+    if identity and "evaluation" in document["scenario"]:
+        return identity, content_identity(document, include_evaluation=False)
+    return identity, identity
+
+
+def compiled_content_identities(compiled: CompiledScenario) -> tuple[str | None, str | None]:
+    """Hash the same JSON-compatible values given to the resolved YAML writer."""
+    document = build_resolved_document(compiled)
+    return content_identities(document.model_dump(mode="json"))
+
+
 def compiled_content_identity(compiled: CompiledScenario) -> str | None:
-    """Content identity of a compilation, read back exactly as a captured run input is read."""
-    document = yaml.safe_load(serialize_resolved_document(build_resolved_document(compiled)))
-    return content_identity(document) if isinstance(document, dict) else None
+    """Return the display identity including the captured evaluation settings."""
+    return compiled_content_identities(compiled)[0]
 
 
 def write_resolved_scenario(compiled: CompiledScenario, output_root: Path) -> Path:
@@ -332,8 +352,19 @@ def verify_generation_bundle(output_root: Path) -> dict[str, Any]:
 def minimal_compiled_scenario(scenario: Any) -> CompiledScenario:
     """Build a self-contained compiled wrapper for direct GenerationEngine callers."""
 
+    from evidenceforge.composition.workflows import compile_workflows
+
     scenario_payload = scenario.model_dump(mode="json")
-    effective = EffectiveConfig(project_root=".", ambient_overlay_compat=True)
+    config = scenario.baseline_activity.workflows
+    effective = EffectiveConfig(
+        project_root=".",
+        ambient_overlay_compat=True,
+        workflow_plan=compile_workflows(
+            industries=[],
+            layers=[("", "scenario", config)] if config is not None else [],
+            stories=scenario.story_workflows,
+        ),
+    )
     scenario_hash = hashlib.sha256(_canonical_json_bytes(scenario_payload)).hexdigest()
     effective_hash = hashlib.sha256(
         _canonical_json_bytes(effective.model_dump(mode="json"))

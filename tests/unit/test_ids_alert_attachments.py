@@ -19,6 +19,7 @@ from evidenceforge.events.contexts import (
     IdsAlertPolicyContext,
     IdsDetectionFilterContext,
     IdsEventFilterContext,
+    SslContext,
 )
 from evidenceforge.events.network import (
     DirectionalTrafficLedger,
@@ -298,6 +299,29 @@ def test_response_and_scan_predicates_distinguish_payload_free_attempts() -> Non
 
     assert not ids_alert_matches_transaction(response_alert, no_response)
     assert ids_alert_matches_transaction(scan_alert, no_response)
+
+
+def test_ja3_signature_requires_client_tls_payload() -> None:
+    signature = signature_by_sid(2028401)
+    assert signature is not None
+    alert = IdsAlertActionBundle(
+        IdsAlertRequest(
+            signature=signature,
+            time=T0,
+            src_ip="10.0.0.8",
+            dst_ip="198.51.100.20",
+            dst_port=443,
+            proto="tcp",
+            rng=random.Random(12),
+        )
+    ).execute()
+    ssl = SslContext(server_name="web.example.test")
+    reset = _planned_transaction(conn_state="RSTO", service="ssl", orig_payload=0, resp_payload=0)
+    established = _planned_transaction(service="ssl")
+
+    assert not ids_alert_matches_transaction(alert, reset, ssl=ssl)
+    assert not ids_alert_matches_transaction(alert, established)
+    assert ids_alert_matches_transaction(alert, established, ssl=ssl)
 
 
 def test_stun_success_signature_requires_and_renders_response_payload(tmp_path: Path) -> None:
