@@ -6614,10 +6614,11 @@ class TestActivityGenerator:
             == test_user.username
         )
 
-    def test_generic_ssh_preauth_syslog_uses_attempted_username(
-        self, activity_gen, test_user, state_manager, mock_emitters
+    @pytest.mark.parametrize(("conn_state", "responder_bytes"), [("SF", 900), ("RSTR", 33)])
+    def test_generic_ssh_preauth_does_not_assert_auth_from_client_username(
+        self, activity_gen, test_user, state_manager, mock_emitters, conn_state, responder_bytes
     ):
-        """Generic destination sshd failure rows should use the source command username."""
+        """An argument to the SSH client is not a receiver authentication event."""
         timestamp = datetime(2024, 1, 15, 10, 0, 0, tzinfo=UTC)
         workstation = System(
             hostname="WS-LINUX-01",
@@ -6658,11 +6659,11 @@ class TestActivityGenerator:
             service="ssh",
             duration=1.2,
             orig_bytes=500,
-            resp_bytes=900,
+            resp_bytes=responder_bytes,
             src_port=52876,
             pid=pid,
             source_system=workstation,
-            conn_state="SF",
+            conn_state=conn_state,
             ssh_attempted_username=test_user.username,
         )
 
@@ -6671,15 +6672,11 @@ class TestActivityGenerator:
             for call in mock_emitters["syslog"].emit.call_args_list
             if call.args[0].syslog is not None and call.args[0].syslog.app_name == "sshd"
         ]
-        assert any(
-            message.startswith("Connection from 10.0.1.10 port 52876 ") for message in messages
-        )
-        assert any(f"Failed password for {test_user.username} " in message for message in messages)
-        assert any(
-            f"Connection closed by authenticating user {test_user.username} " in message
-            for message in messages
-        )
-        assert not any("unknown" in message for message in messages)
+        if conn_state == "SF":
+            assert "Connection from 10.0.1.10 port 52876 on 10.0.2.30 port 22" in messages
+            assert "Connection closed by 10.0.1.10 port 52876 [preauth]" in messages
+        assert not any(test_user.username in message for message in messages)
+        assert not any("Failed password" in message for message in messages)
 
     @pytest.mark.parametrize("payload_bytes", [24, 100])
     def test_tcp_scan_does_not_invent_ssh_authentication(

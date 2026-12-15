@@ -14653,6 +14653,8 @@ class ActivityGenerator:
             src_port=source_port,
             conn_state=rng.choices(["SF", "RSTR"], weights=[78, 22], k=1)[0],
             responding_pid=responding_pid or -1,
+            preserve_start_time=True,
+            completed_tcp_exchange=True,
         )
         return conn_time, duration
 
@@ -19002,12 +19004,11 @@ class ActivityGenerator:
                 f"{target_system.ip}:{time.isoformat()}"
             )
             start_time = _bounded_start(time + timedelta(milliseconds=8 + (sshd_seed % 72)))
-            process_user = target_user or "unknown"
             responder_plan = builder.plan_process(
                 system=target_system.hostname,
                 parent_pid=parent_pid,
                 image="/usr/sbin/sshd",
-                command_line=f"sshd: {process_user} [priv]",
+                command_line=f"sshd: {target_user} [priv]" if target_user else "sshd: [accepted]",
                 username="root",
                 integrity_level="System",
                 os_category="linux",
@@ -19463,7 +19464,6 @@ class ActivityGenerator:
         source_ip: str,
         source_port: int,
         sshd_pid: int,
-        attempted_username: str | None,
         duration: float | None,
     ) -> None:
         """Observe preauth transport without inventing unrequested authentication."""
@@ -19476,90 +19476,32 @@ class ActivityGenerator:
             f"{sshd_pid}:{time.isoformat()}"
         )
         connection_delta_ms = 5 + (seed % 10)
-        invalid_delta_ms = connection_delta_ms + 40 + ((seed >> 8) % 180)
-        failed_delta_ms = invalid_delta_ms + 120 + ((seed >> 16) % 600)
-        close_delta_ms = max(
-            failed_delta_ms + 40 + ((seed >> 24) % 180),
-            int((duration or 0.0) * 1000) + 20,
-        )
         process_visible_connection_time = self._clamp_after_visible_linux_process_create(
             target_system,
             sshd_pid,
             time + timedelta(milliseconds=connection_delta_ms),
             later_source="syslog",
         )
-        process_floor_shift_ms = max(
-            0,
-            math.ceil(
-                (
-                    process_visible_connection_time
-                    - (time + timedelta(milliseconds=connection_delta_ms))
-                ).total_seconds()
-                * 1000
-            ),
+        close_time = max(
+            time + timedelta(seconds=duration or 0.0, milliseconds=20),
+            process_visible_connection_time + timedelta(milliseconds=1),
         )
-        rows = [
+        rows = (
             (
-                connection_delta_ms + process_floor_shift_ms,
-                6,
+                process_visible_connection_time,
                 f"Connection from {source_ip} port {source_port} on {target_system.ip} port 22",
-            )
-        ]
-        attempted_username = (attempted_username or "").strip()
-        if attempted_username:
-            known_account = (
-                attempted_username in getattr(self, "sid_registry", {})
-                or attempted_username in getattr(self, "_users_by_username", {})
-                or attempted_username in {"root", "admin", "apache"}
-            )
-            if known_account:
-                rows.append(
-                    (
-                        failed_delta_ms + process_floor_shift_ms,
-                        4,
-                        f"Failed password for {attempted_username} "
-                        f"from {source_ip} port {source_port} ssh2",
-                    )
-                )
-                close_subject = f"authenticating user {attempted_username}"
-            else:
-                rows.extend(
-                    [
-                        (
-                            invalid_delta_ms + process_floor_shift_ms,
-                            5,
-                            f"Invalid user {attempted_username} from {source_ip} port {source_port}",
-                        ),
-                        (
-                            failed_delta_ms + process_floor_shift_ms,
-                            4,
-                            f"Failed password for invalid user {attempted_username} "
-                            f"from {source_ip} port {source_port} ssh2",
-                        ),
-                    ]
-                )
-                close_subject = f"invalid user {attempted_username}"
-        else:
-            # A listener inferred from TCP/22 does not establish userauth.
-            close_subject = ""
-            close_delta_ms = max(connection_delta_ms + 1, int((duration or 0.0) * 1000) + 20)
-        close_prefix = f"{close_subject} " if close_subject else ""
-        rows.append(
-            (
-                close_delta_ms + process_floor_shift_ms,
-                6,
-                f"Connection closed by {close_prefix}{source_ip} port {source_port} [preauth]",
-            )
+            ),
+            (close_time, f"Connection closed by {source_ip} port {source_port} [preauth]"),
         )
-        for delta_ms, severity, message in rows:
+        for row_time, message in rows:
             self.generate_syslog_event(
                 target_system,
-                time + timedelta(milliseconds=delta_ms),
+                row_time,
                 "sshd",
                 message,
                 pid=sshd_pid,
                 facility=10,
-                severity=severity,
+                severity=6,
             )
 
     def ensure_linux_ssh_client_process(
@@ -20668,6 +20610,7 @@ class ActivityGenerator:
         persistent_smb_terminal_authority: PersistentSmbTerminalContinuationAuthority | None = None,
         persistent_smb_terminal_continuation: PersistentSmbTerminalContinuation | None = None,
         defer_source_publication: bool = False,
+        completed_tcp_exchange: bool = False,
     ) -> str:
         """Generate network connection across all applicable log formats.
 
@@ -20756,6 +20699,7 @@ class ActivityGenerator:
             ssh_attempted_username=ssh_attempted_username,
             parent_action_group_id=parent_action_group_id,
             preserve_start_time=preserve_start_time,
+            completed_tcp_exchange=completed_tcp_exchange,
             transport_lifecycle_mode=transport_lifecycle_mode,
             deferred_session_authority=deferred_session_authority,
             identity_capture=identity_capture,

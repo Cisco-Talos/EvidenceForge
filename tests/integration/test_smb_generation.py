@@ -623,6 +623,8 @@ def test_high_audit_smb_lifecycle_uses_native_fields_and_ordering(
     )
     logon_id = handle_open[2]["SubjectLogonId"]
     handle_id = handle_open[2]["HandleId"]
+    assert int(handle_id, 16) > 0
+    assert int(handle_id, 16) & 0b11 == 0
     related = [
         event
         for event in events
@@ -647,6 +649,7 @@ def test_high_audit_smb_lifecycle_uses_native_fields_and_ordering(
         == 0
     )
     assert event_by_id[4658][1]["HandleId"] == handle_id
+    assert event_by_id[4663][1]["HandleId"] == handle_id
     assert set(event_by_id[4658][1]) == {
         "SubjectUserSid",
         "SubjectUserName",

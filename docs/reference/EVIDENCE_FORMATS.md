@@ -310,7 +310,7 @@ Snare syslog only and `eforge eval` maps both variants back to the canonical
 **File:** `<sensor-name>/<logtype>.json`
 **Format:** NDJSON (one JSON object per line)
 
-Zeek logs are per-sensor. Which connections appear depends on sensor placement (SPAN/TAP), monitored segments, and direction. All Zeek logs for the same connection share a common UID. If no Zeek sensors are configured, EvidenceForge does not emit Zeek logs.
+Zeek logs are per sensor. Which connections appear depends on sensor placement (SPAN/TAP), monitored segments, and direction. Records for the same connection share its UID within each sensor. Connection UIDs and file FUIDs use Zeek's default 96-bit encoding. If no Zeek sensors are configured, EvidenceForge does not emit Zeek logs.
 
 | Log Type | File | Description | Notes |
 |----------|------|-------------|-------|
@@ -421,7 +421,8 @@ watermark advancement does not render PAM/logind or session termination rows its
 Samba server evidence is rendered through this existing syslog family; there is no separate
 journal or audit-log output format. `smbd` records authentication and share connection lifecycle.
 `smbd_audit` records modeled VFS operations using
-`smbd_audit: PRINCIPAL|SOURCE|SHARE|OPERATION|RESULT|POSIX-PATH`. The storage server's `audit`
+`smbd_audit: PRINCIPAL|SOURCE|SHARE|OPERATION|RESULT|POSIX-PATH`. The result is `ok` or
+`fail (...)` with the source-native error description. The storage server's `audit`
 level controls eligibility: `minimal` keeps lifecycle, `standard` adds selected open/close,
 directory, rename/unlink, and failure evidence, and `high` emits full-audit rows for modeled
 operations. These are target-version profiles derived from Samba's

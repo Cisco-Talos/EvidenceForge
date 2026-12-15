@@ -1,7 +1,7 @@
 schema_version: '1.0'
-current_revision: 679
+current_revision: 694
 history_start_revision: 1
-behavior_surface_sha256: d890c12c243a389d13dc3b240e299b132c7a705c3ada7df7d97b51fefe417d67
+behavior_surface_sha256: a7f750e9174060347972e414744a773574b4b6ebb39fe6d985aa804c64a461cc
 changes:
 - revision: 1
   id: initial-generation-behavior-contract
@@ -7767,3 +7767,181 @@ changes:
   - zeek_smtp
   summary: Add opt-in web service, file backup, database replica, mail delivery,
     and directory replication checks with explicit server and actor bindings.
+- revision: 680
+  id: require-canonical-application-evidence
+  impact: localized
+  domains:
+  - ids-admission
+  - ssh-preauth
+  formats:
+  - syslog
+  - snort_alert
+  - ecar
+  summary: Require canonical originator TLS evidence for JA3 alerts and preserve generic
+    inbound SSH transport without inferring a password outcome from a client username.
+- revision: 681
+  id: retain-typed-ssh-failed-exchange
+  impact: localized
+  domains:
+  - ssh-authentication
+  - network-transport
+  formats:
+  - syslog
+  - ecar
+  - zeek_conn
+  - cisco_asa
+  summary: Retain the planned transport interval and directional payload when a modeled
+    failed SSH authentication exchange ends with a TCP reset.
+- revision: 682
+  id: render-native-rdp-restricted-admin-flag
+  impact: localized
+  domains:
+  - windows-logon-projection
+  formats:
+  - windows_event_security
+  summary: Render the documented negative Restricted Admin flag for modeled remote-interactive
+    Windows logons and retain support for the preceding frozen Security template.
+- revision: 683
+  id: retain-smtp-endpoints-and-bound-irqbalance
+  impact: localized
+  domains:
+  - smtp-observation
+  - ambient-linux-syslog
+  formats:
+  - zeek_smtp
+  - syslog
+  summary: Render the sensor-visible endpoint pair on Zeek SMTP paths, including STARTTLS,
+    and use seeded per-host collection budgets for background irqbalance messages.
+- revision: 684
+  id: order-direct-http1-response-phases
+  impact: localized
+  domains:
+  - http-channels
+  - network-source-timing
+  formats:
+  - zeek_files
+  - zeek_http
+  summary: Reserve persistent direct HTTP/1.1 response phases separately from pipelined
+    requests and project their first body observations through the sensor clock.
+- revision: 685
+  id: shell-history-and-multipath-device-identity
+  impact: localized
+  domains:
+  - endpoint-registry
+  - linux-daemon-profiles
+  - network-source-lifecycle
+  - source-observation
+  formats:
+  - ecar
+  - windows_event_sysmon
+  - windows_event_security
+  - syslog
+  - zeek_conn
+  summary: Remove unbacked UserAssist writes, distinguish multipath device names,
+    and settle RDP source-session limits and post-collection closure with mixed source loss.
+- revision: 686
+  id: native-one-way-udp-datagram-span
+  impact: localized
+  domains:
+  - network-transport
+  - network-source-timing
+  formats:
+  - zeek_conn
+  - ecar
+  - cisco_asa
+  summary: Preserve the physical sender span in one-way UDP syslog batches and project
+    Zeek payload counters only for observed datagram spans.
+- revision: 687
+  id: native-zeek-sensor-identifiers
+  impact: material
+  domains:
+  - network-source-identity
+  - ground-truth
+  formats:
+  - zeek_conn
+  - zeek_dns
+  - zeek_http
+  - zeek_ssl
+  - zeek_files
+  - zeek_x509
+  - zeek_smtp
+  summary: Encode sensor-local Zeek connection and file IDs as native 96-bit identities,
+    freeze the projection for evaluation, and prevent mixed-encoding checkpoint continuation.
+- revision: 688
+  id: native-smb-endpoint-audit-fields
+  impact: material
+  domains:
+  - smb-endpoint-audit
+  - ground-truth
+  formats:
+  - windows_event_security
+  - syslog
+  summary: Project aligned Windows object handles consistently across SMB audit stages,
+    retain archived evaluator compatibility, and render native Samba VFS result strings.
+- revision: 689
+  id: persistent-http-response-readiness
+  impact: localized
+  domains:
+  - http-channel-lifecycle
+  - network-source-timing
+  formats:
+  - zeek_http
+  - zeek_files
+  - zeek_conn
+  summary: Model follow-on HTTP response readiness separately from request admission and
+    the ordered response frontier, with the existing physical close as admission bound.
+- revision: 690
+  id: zeek-observed-packet-projection
+  impact: localized
+  domains:
+  - network-source-observation
+  - network-capture
+  - ground-truth
+  formats:
+  - zeek_conn
+  - zeek_dhcp
+  summary: Project native Zeek packet spans and payload fields, reuse the sensor packet
+    interval for DHCP, and retain distinct ordered retransmissions during TCP capture loss.
+- revision: 691
+  id: linux-daemon-job-and-task-identity
+  impact: localized
+  domains:
+  - linux-cron
+  - snapd
+  - zeek-direct-compatibility
+  formats:
+  - syslog
+  - ecar
+  - zeek_conn
+  summary: Give Debian cron jobs a bounded supervisor and native sysstat cadence, allocate
+    snapd task IDs across changes, and preserve direct TLS span compatibility.
+- revision: 692
+  id: zeek-dns-native-wire-values
+  impact: localized
+  domains:
+  - dns-wire-projection
+  - ground-truth
+  formats:
+  - zeek_dns
+  summary: Normalize Zeek DNS questions and address answers, project question-only replies
+    from modeled wire length, and preserve historical receipts.
+- revision: 693
+  id: systemd-resolved-feature-grace
+  impact: localized
+  domains:
+  - linux-resolver-state
+  - syslog-source-semantics
+  formats:
+  - syslog
+  summary: Model systemd-resolved UDP fallback and per-server recovery grace, including
+    compatible migration of pending legacy episodes.
+- revision: 694
+  id: macos-policy-refusal-live-execution-time
+  impact: localized
+  domains:
+  - macos-policy-refusal
+  - process-lifecycle
+  formats:
+  - macos_unified_log
+  summary: Admit a policy refusal on its exact live initiating execution even when another
+    dependent action reserved a later activity frontier.

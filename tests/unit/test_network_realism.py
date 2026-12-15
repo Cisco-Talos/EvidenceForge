@@ -59,7 +59,7 @@ def test_udp_syslog_flow_has_no_responder_packets_or_false_success_state() -> No
         resp_bytes=4096,
     )
 
-    assert normalized == ("S0", "D", None, 0)
+    assert normalized == ("S0", "D", 1.25, 0)
 
 
 class TestProtocolOverhead:

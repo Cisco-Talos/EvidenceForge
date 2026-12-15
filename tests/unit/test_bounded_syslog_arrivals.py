@@ -9,6 +9,7 @@ import pytest
 from pydantic import ValidationError
 
 from evidenceforge.config.schemas import SyslogProgramEntry
+from evidenceforge.generation.activity.extra_syslog import load_extra_syslog_messages
 from evidenceforge.generation.engine.baseline import _extra_syslog_arrival_offsets
 from evidenceforge.generation.timing import TimingSampler
 from evidenceforge.models.scenario import System
@@ -63,6 +64,26 @@ def test_unconfigured_cap_keeps_existing_admission_semantics() -> None:
         )
         is None
     )
+
+
+def test_packaged_irqbalance_profile_uses_host_scoped_bounded_arrivals() -> None:
+    entry = next(entry for entry in load_extra_syslog_messages() if entry["app"] == "irqbalance")
+    start = datetime(2026, 11, 2, 13, tzinfo=UTC)
+    end = start + timedelta(hours=6)
+    schedules = [
+        _extra_syslog_arrival_offsets(
+            System(
+                hostname=f"LINUX-{index}", ip=f"10.0.0.{index}", os="Ubuntu 22.04", type="server"
+            ),
+            entry,
+            start,
+            end,
+            TimingSampler(generation_seed=42),
+        )
+        for index in range(1, 13)
+    ]
+    assert all(times is not None and len(times) <= 8 for times in schedules)
+    assert len(set(schedules)) == len(schedules)
 
 
 @pytest.mark.parametrize(

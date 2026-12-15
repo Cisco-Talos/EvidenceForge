@@ -744,9 +744,11 @@ class TestTemplateMaterialization:
         second_filetime = int.from_bytes(second_bytes[60:68], "little")
         assert first_filetime < second_filetime
 
+    def test_stock_registry_pool_excludes_unbacked_userassist_history(self):
+        assert not any("UserAssist" in key for key, _name, _value in get_registry_keys_hkcu())
+
     def test_binary_registry_siblings_have_native_shapes(self):
         entries = get_registry_keys_hkcu()
-        assert sum("UserAssist" in key for key, _name, _value in entries) == 1
         assert not any("hex:" in value.lower() for _key, _name, value in entries)
 
         occurrence_time = datetime(2027, 8, 15, 9, 0, tzinfo=UTC)

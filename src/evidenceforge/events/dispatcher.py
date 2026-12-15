@@ -14894,13 +14894,19 @@ class EventDispatcher:
                 )
             )
         if projection.mode == "compiled":
-            return bool(projection.compiled_targets) and all(
+            statuses = {
                 self._action_cohort_compiled_projection_status(
                     projection.occurrence,
                     target,
                 )
-                == "out_of_window"
                 for target in projection.compiled_targets
+            }
+            # Once the canonical action is beyond export, already dropped
+            # sources can coexist with a window exclusion on the remaining routes.
+            return statuses == {"out_of_window"} or (
+                statuses == {"out_of_window", "dropped"}
+                and self.output_end_time is not None
+                and not self._is_before(projection.occurrence.timestamp, self.output_end_time)
             )
         return False
 
@@ -17509,7 +17515,7 @@ class EventDispatcher:
         network = event.network
         if network is None or network.conn_state not in {"REJ", "S0"} or network.duration is None:
             return event
-        if network.conn_state == "S0" and network.protocol == "tcp" and network.orig_pkts > 1:
+        if network.orig_pkts + network.resp_pkts > 1:
             # The recorded duration spans observed packets on this attempt.
             return event
         return replace(

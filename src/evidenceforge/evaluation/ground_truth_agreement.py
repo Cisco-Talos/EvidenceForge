@@ -41,6 +41,7 @@ from evidenceforge.events.ground_truth_occurrence import (
     BASELINE_EVIDENCE_ID,
     GroundTruthOccurrence,
     GroundTruthSourceExpectation,
+    SensorIdentifierEncoding,
     read_ground_truth_occurrences,
 )
 from evidenceforge.events.proxy import proxy_tunnel_id
@@ -815,6 +816,8 @@ def _operation_selector(
     facts: dict | None = None,
     seed: int = 42,
     role: str | None = None,
+    *,
+    legacy_windows_smb_handles: bool = False,
 ) -> dict:
     """Refine broad native selectors using occurrence identity fields."""
     refined = dict(selector)
@@ -833,7 +836,9 @@ def _operation_selector(
         if smb.get("handle_id") or smb.get("tree_id"):
             from evidenceforge.events.evidence_source_rules import windows_smb_handle_id
 
-            refined["HandleId"] = windows_smb_handle_id(smb, seed)
+            refined["HandleId"] = windows_smb_handle_id(
+                smb, seed, legacy_unaligned=legacy_windows_smb_handles
+            )
     if fmt == "windows_event_security" and selector.get("EventID") == 4769:
         kerberos = (facts or {}).get("kerberos") or {}
         if address := kerberos.get("source_ip"):
@@ -1122,6 +1127,7 @@ def _expectation_errors(
     expectation: GroundTruthSourceExpectation,
     scenario: Scenario,
     inventory: dict,
+    sensor_id_encoding: SensorIdentifierEncoding,
 ) -> list[str]:
     errors = []
     source = inventory.get(expectation.source_instance)
@@ -1219,7 +1225,7 @@ def _expectation_errors(
         )
         network = row.facts.get("network") or {}
         if network.get("zeek_uid") and expectation.identifiers.get("zeek_uid") != sensor_identifier(
-            network["zeek_uid"], identity
+            network["zeek_uid"], identity, sensor_id_encoding
         ):
             errors.append("source_identifier_disagreement")
         for item in [
@@ -1230,7 +1236,7 @@ def _expectation_errors(
         ]:
             canonical = item.get("fuid") or item.get("id")
             if canonical and expectation.identifiers.get("file:" + canonical) != sensor_identifier(
-                canonical, identity
+                canonical, identity, sensor_id_encoding
             ):
                 errors.append("source_identifier_disagreement")
     if (
@@ -1515,6 +1521,10 @@ def _verify_observations(
     pivot_fields: PivotFields | None,
 ) -> tuple[GroundTruthAgreementResult, RecordCorpus]:
     output_target = read_output_target_marker(root).value
+    legacy_windows_smb_handles = (
+        document.expectation_contract is None
+        or document.expectation_contract.windows_smb_handle_encoding == "legacy"
+    )
     actions = {
         intent.intent_id: ActionAgreement(intent_id=intent.intent_id, storyline_id=intent.step_id)
         for intent in authored.intents
@@ -1617,6 +1627,7 @@ def _verify_observations(
                                 point.facts,
                                 scenario.generation_seed,
                                 source.role,
+                                legacy_windows_smb_handles=legacy_windows_smb_handles,
                             ),
                         )
                     )
@@ -2123,7 +2134,13 @@ def _verify_observations(
                     "Earlier SMB source contracts lack separate endpoint roles and admission "
                     "decisions; regenerate for complete source verification."
                 )
-            errors = _expectation_errors(row, expectation, scenario, inventory)
+            errors = _expectation_errors(
+                row,
+                expectation,
+                scenario,
+                inventory,
+                contract.sensor_id_encoding if contract is not None else "legacy",
+            )
             errors.extend(_history_retention_errors(row, expectation, history_clears))
             if expectation.format == "ecar" and (
                 row.kind.startswith("process_") or row.kind == "system_process_create"
@@ -2382,6 +2399,7 @@ def _verify_observations(
                             row.facts,
                             scenario.generation_seed,
                             expectation.role,
+                            legacy_windows_smb_handles=legacy_windows_smb_handles,
                         ),
                     )
                 )

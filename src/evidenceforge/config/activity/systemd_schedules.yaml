@@ -312,9 +312,9 @@ schedules:
     frequency: 10min
     typical_hour: 0
     typical_minute: 5
-    jitter_minutes: 2
+    jitter_minutes: 0
     distro: debian
-    cron_user: sysstat
+    cron_user: root
     cron_commands:
       debian: "command -v debian-sa1 > /dev/null && debian-sa1 1 1"
     deployment_paths_by_distro:

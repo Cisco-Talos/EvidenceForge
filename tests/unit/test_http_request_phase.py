@@ -1,7 +1,7 @@
 # Copyright (c) 2026 Cisco Systems, Inc. and its affiliates
 # SPDX-License-Identifier: MIT
 
-"""First-request readiness comes from continuous scoped canonical timing."""
+"""HTTP request and response readiness use continuous scoped canonical timing."""
 
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
@@ -17,7 +17,10 @@ from evidenceforge.generation.timing import TimingRuntime
 
 
 @pytest.mark.parametrize("port", [80, 8080])
-def test_http_request_phase_has_microsecond_variation_and_replays(port: int) -> None:
+@pytest.mark.parametrize("follow_on_response", [False, True])
+def test_http_phase_has_microsecond_variation_and_replays(
+    port: int, follow_on_response: bool
+) -> None:
     at = datetime(2026, 11, 2, 13, tzinfo=UTC)
     planner = NetworkTransactionPlanner(
         SimpleNamespace(timing_runtime=TimingRuntime(reference_time=at, generation_seed=35))
@@ -34,8 +37,8 @@ def test_http_request_phase_has_microsecond_variation_and_replays(port: int) -> 
             duration=2.0,
             conn_state="SF",
         )
-        value = planner._http_request_phase_delay(request)
-        assert value == planner._http_request_phase_delay(request)
+        value = planner._http_phase_delay(request, follow_on_response=follow_on_response)
+        assert value == planner._http_phase_delay(request, follow_on_response=follow_on_response)
         phases.append(value)
     assert len(set(phases)) == 100
     assert sum(v.microseconds % 1000 == 0 for v in phases) <= 2

@@ -226,7 +226,8 @@ class TestZeekNatObservations:
             "mailfrom": "sender@example.test",
             "rcptto": ["user@example.test"],
             "last_reply": "250 2.0.0 queued",
-            "path": [],
+            "path": ["198.51.100.10", "192.0.2.5"],
+            "_include_connection_path": True,
             "tls": False,
             "date": "Mon, 18 Mar 2024 12:00:00 +0000",
             "from": "<sender@example.test>",
@@ -256,6 +257,7 @@ class TestZeekNatObservations:
 
         record = _read_smtp_json(tmp_path, "outside-zeek")
         assert record["id.resp_h"] == "203.0.113.25"
+        assert record["path"] == ["203.0.113.25", "198.51.100.10", "192.0.2.5"]
         assert "local_resp" not in record
         assert "tx_hosts" not in record
         assert "rx_hosts" not in record

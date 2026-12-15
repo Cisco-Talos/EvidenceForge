@@ -255,6 +255,12 @@ def test_samba_lifecycle_and_standard_audit_render_on_server(tmp_path) -> None:
         ),
         _samba_event("smb_file_open", start + timedelta(milliseconds=80), phase="open"),
         _samba_event("smb_file_read", start + timedelta(milliseconds=100), phase="read"),
+        _samba_event(
+            "smb_file_read",
+            start + timedelta(milliseconds=110),
+            phase="read",
+            result="access_denied",
+        ),
         _samba_event("smb_file_close", start + timedelta(milliseconds=120), phase="close"),
         _samba_event("logoff", start + timedelta(seconds=2)),
     ]
@@ -268,15 +274,16 @@ def test_samba_lifecycle_and_standard_audit_render_on_server(tmp_path) -> None:
     assert not (tmp_path / "lnx-client-01.example.test" / "syslog.log").exists()
     lines = server_log.read_text(encoding="utf-8").splitlines()
 
-    assert len(lines) == 5
+    assert len(lines) == 6
     assert " smbd - - - Authentication for user [CORP\\finance-reader]" in lines[0]
     assert "smbd 4242 - - connect to service Finance" in lines[1]
     assert "uid=20041, gid=20010" in lines[1]
-    assert "smbd_audit: CORP\\finance-reader|10.30.0.10|Finance|open|success|" in lines[2]
-    assert "smbd_audit: CORP\\finance-reader|10.30.0.10|Finance|close|success|" in lines[3]
+    assert "smbd_audit: CORP\\finance-reader|10.30.0.10|Finance|open|ok|" in lines[2]
+    assert "|read|fail (Permission denied)|" in lines[3]
+    assert "smbd_audit: CORP\\finance-reader|10.30.0.10|Finance|close|ok|" in lines[4]
     assert "/srv/samba/data/Reports/forecast.xlsx" in lines[2]
-    assert not any("|read|success|" in line for line in lines)
-    assert "smbd 4242 - - closed connection to service Finance" in lines[4]
+    assert not any("|read|ok|" in line for line in lines)
+    assert "smbd 4242 - - closed connection to service Finance" in lines[5]
 
 
 def test_samba_audit_profiles_gate_routine_file_rows() -> None:

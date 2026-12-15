@@ -57,8 +57,9 @@ _PRIMARY_COMPACTION_WORK_PER_WATERMARK = 4_096
 _EMPTY_PRIMARY_MAP_BYTES = 512
 _ESTIMATED_PRIMARY_HASH_ENTRY_BYTES = 32
 _EPOCH = datetime(1970, 1, 1, tzinfo=UTC)
-_HTTP_TRANSPORT_HEADER = struct.Struct("<I3q5H")
+_HTTP_TRANSPORT_HEADER = struct.Struct("<I4q5H")
 _HTTP_TRANSPORT_TEXT_FIELDS = 5
+_ABSENT_RESPONSE_FRONTIER = -(1 << 63)
 _DECODED_CACHE_CAPACITY_PER_SHARD = 256
 
 
@@ -178,6 +179,7 @@ class HttpChannelTransport:
     opened_at: datetime
     closes_at: datetime
     reuse_deadline: datetime
+    response_available_at: datetime | None = None
 
     def __post_init__(self) -> None:
         """Normalize the interval and reject incomplete wire identities."""
@@ -206,6 +208,11 @@ class HttpChannelTransport:
         object.__setattr__(self, "opened_at", opened_at)
         object.__setattr__(self, "closes_at", closes_at)
         object.__setattr__(self, "reuse_deadline", reuse_deadline)
+        if self.response_available_at is not None:
+            available_at = ensure_utc(self.response_available_at)
+            if not opened_at <= available_at <= closes_at:
+                raise ValueError("HTTP response frontier must be inside its transport")
+            object.__setattr__(self, "response_available_at", available_at)
 
 
 @dataclass(frozen=True, slots=True)
@@ -221,6 +228,7 @@ class HttpChannelReuse:
     canonical_request_time: datetime
     request_stream_offset: int = 0
     response_stream_offset: int = 0
+    canonical_response_time: datetime | None = None
 
     def __post_init__(self) -> None:
         """Normalize the returned request time."""
@@ -332,6 +340,7 @@ def http_channel_sidecar_result_digest(
             result.opened_at,
             result.closes_at,
             result.reuse_deadline,
+            result.response_available_at,
         )
     else:
         semantic_result = (
@@ -345,6 +354,7 @@ def http_channel_sidecar_result_digest(
             result.canonical_request_time,
             result.request_stream_offset,
             result.response_stream_offset,
+            result.canonical_response_time,
         )
     return hashlib.sha256(
         repr(("http-channel-sidecar-result-v1", semantic_result)).encode()
@@ -472,6 +482,7 @@ def _transport_estimated_bytes(transport: HttpChannelTransport) -> int:
             transport.opened_at,
             transport.closes_at,
             transport.reuse_deadline,
+            transport.response_available_at,
         )
     )
 
@@ -511,14 +522,17 @@ class _PackedHttpTransportStore:
             _datetime_to_microseconds(transport.opened_at),
             _datetime_to_microseconds(transport.closes_at),
             _datetime_to_microseconds(transport.reuse_deadline),
+            _datetime_to_microseconds(transport.response_available_at)
+            if transport.response_available_at is not None
+            else _ABSENT_RESPONSE_FRONTIER,
             *lengths,
         ) + b"".join(encoded)
 
     @staticmethod
     def _unpack(row: bytes | memoryview) -> HttpChannelTransport:
         values = _HTTP_TRANSPORT_HEADER.unpack_from(row)
-        src_port, opened_us, closes_us, reuse_us = values[:4]
-        lengths = values[4 : 4 + _HTTP_TRANSPORT_TEXT_FIELDS]
+        src_port, opened_us, closes_us, reuse_us, response_us = values[:5]
+        lengths = values[5 : 5 + _HTTP_TRANSPORT_TEXT_FIELDS]
         offset = _HTTP_TRANSPORT_HEADER.size
         texts: list[str] = []
         for length in lengths:
@@ -536,6 +550,13 @@ class _PackedHttpTransportStore:
         object.__setattr__(transport, "opened_at", _datetime_from_microseconds(opened_us))
         object.__setattr__(transport, "closes_at", _datetime_from_microseconds(closes_us))
         object.__setattr__(transport, "reuse_deadline", _datetime_from_microseconds(reuse_us))
+        object.__setattr__(
+            transport,
+            "response_available_at",
+            None
+            if response_us == _ABSENT_RESPONSE_FRONTIER
+            else _datetime_from_microseconds(response_us),
+        )
         return transport
 
     def _decode(self, handle: int) -> HttpChannelTransport:
@@ -1031,6 +1052,7 @@ class HttpApplicationChannelManager:
         initial_request_body_bytes: int = 0,
         initial_response_body_bytes: int = 0,
         operation_budget: int | None = None,
+        initial_response_available_at: datetime | None = None,
     ) -> HttpChannelAdmissionToken | None:
         """Reserve a parent transport and first operation without publishing them.
 
@@ -1082,6 +1104,7 @@ class HttpApplicationChannelManager:
             opened_at=canonical_open,
             closes_at=canonical_close,
             reuse_deadline=reuse_deadline,
+            response_available_at=initial_response_available_at,
         )
         # Reject deterministic packed-row failures before the common registry
         # reserves anything. The final insertion can then fail only for an
@@ -1251,6 +1274,8 @@ class HttpApplicationChannelManager:
         required_until: datetime | None = None,
         request_body_bytes: int = 0,
         response_body_bytes: int = 0,
+        response_span: timedelta | None = None,
+        response_readiness: timedelta = timedelta(0),
     ) -> HttpChannelAdmissionToken | None:
         """Reserve one later transaction without consuming budget or sidecar state.
 
@@ -1267,6 +1292,10 @@ class HttpApplicationChannelManager:
         )
         if canonical_required < canonical_request:
             raise ValueError("HTTP required_until must not precede requested_at")
+        if response_span is not None and response_span <= timedelta(0):
+            raise ValueError("HTTP response span must be positive")
+        if response_readiness < timedelta(0):
+            raise ValueError("HTTP response readiness delay must be non-negative")
         required_span = canonical_required - canonical_request
         affinity_digest = affinity.digest
         owner_id = affinity.owner_id
@@ -1323,6 +1352,22 @@ class HttpApplicationChannelManager:
             if not fits:
                 return None
 
+            response_time = None
+            prepared_transport = None
+            if (response_span is None) != (transport.response_available_at is None):
+                return None
+            if response_span is not None:
+                assert transport.response_available_at is not None
+                response_time = max(
+                    ordered_request + max(response_readiness, _TRANSACTION_GAP),
+                    transport.response_available_at + _TRANSACTION_GAP,
+                )
+                response_end = response_time + response_span
+                if response_end >= transport.closes_at:
+                    return None
+                prepared_transport = replace(transport, response_available_at=response_end)
+                _PackedHttpTransportStore._pack(prepared_transport)
+
             ordinal = snapshot.reserved_operations
             operation_id = self._operation_id(snapshot.channel_id, ordinal)
             reservation = ApplicationOperationReservation(
@@ -1344,6 +1389,7 @@ class HttpApplicationChannelManager:
                 canonical_request_time=ordered_request,
                 request_stream_offset=snapshot.reserved_initiator_bytes,
                 response_stream_offset=snapshot.reserved_responder_bytes,
+                canonical_response_time=response_time,
             )
 
         application_token = self._registry.prepare_completed_operation(reservation)
@@ -1370,6 +1416,7 @@ class HttpApplicationChannelManager:
                     application_token=application_token,
                     result=result,
                     expected_transport=transport,
+                    prepared_transport=prepared_transport,
                     _manager_token=id(self),
                     _reservation_id=reservation_id,
                     _owner_id=owner_id,
@@ -1536,9 +1583,8 @@ class HttpApplicationChannelManager:
                     application_result.snapshot.reserved_operations
                     == trusted_token.result.trans_depth
                 )
-            if trusted_token.kind == "open_transport":
+            if trusted_token.prepared_transport is not None:
                 transport = trusted_token.prepared_transport
-                assert transport is not None
                 shard = self._shard(capability.owner_id, create=True)
                 assert shard is not None
                 with shard.lock:

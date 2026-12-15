@@ -1936,11 +1936,40 @@ class TestSyslogContext:
             and event.network.dst_ip == linux.ip
             and event.network.dst_port == 22
             and event.network.service == "ssh"
-            and abs((event.timestamp - syslog_event.timestamp).total_seconds()) <= 1.0
         ]
 
-        assert matching_ssh_events
+        assert len(matching_ssh_events) == 1
+        assert matching_ssh_events[0].network.started_at < syslog_event.timestamp
         assert syslog_event.syslog.pid == matching_ssh_events[0].network.responding_pid
+
+    @pytest.mark.parametrize(("seed", "expected_state"), [(1, "SF"), (7, "RSTR")])
+    def test_failed_ssh_transport_keeps_completed_exchange(
+        self, activity_gen, mock_emitters, timestamp, seed: int, expected_state: str
+    ) -> None:
+        linux = System(hostname="LNX-01", ip="10.0.10.2", os="Ubuntu 22.04", type="server")
+        rng = random.Random(seed)
+        reference = random.Random(seed)
+        reference.randint(320, 950)
+        reference.uniform(0.9, 3.5)
+        reference.uniform(0.2, 0.85)
+        expected_orig = reference.randint(260, 1800)
+        expected_resp = reference.randint(240, 2600)
+
+        connection_time, duration = activity_gen._emit_failed_linux_ssh_network_connection(
+            linux, timestamp, "10.0.10.99", 52876, None, rng
+        )
+
+        transport = next(
+            call.args[0].network
+            for call in mock_emitters["zeek_conn"].emit.call_args_list
+            if call.args[0].event_type == "connection"
+        )
+        assert transport.conn_state == expected_state
+        assert transport.started_at == connection_time
+        assert transport.orig_bytes == expected_orig
+        assert transport.resp_bytes == expected_resp
+        assert transport.duration == pytest.approx(duration)
+        assert transport.closed_at > timestamp
 
     def test_remote_linux_failed_logon_syslog_orders_connection_before_failure(
         self, activity_gen, state_manager, mock_emitters, timestamp

@@ -791,6 +791,7 @@ class HttpContext:
     response_content_identity: str = ""
     response_multipart: HttpMultipartEntityContext | None = None
     canonical_request_time: datetime | None = None
+    canonical_response_time: datetime | None = None
     flow_request_body_len: int | None = None
     flow_response_body_len: int | None = None
     flow_transaction_count: int = 1

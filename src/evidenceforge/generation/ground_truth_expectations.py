@@ -18,6 +18,8 @@ from evidenceforge.events.evidence_projection import (
 )
 from evidenceforge.events.evidence_source_rules import native_zeek_connection_state
 from evidenceforge.events.ground_truth_occurrence import (
+    CURRENT_SENSOR_IDENTIFIER_ENCODING,
+    CURRENT_WINDOWS_SMB_HANDLE_ENCODING,
     GroundTruthCondition,
     GroundTruthCoverageGap,
     GroundTruthExpectationContract,
@@ -95,6 +97,8 @@ class GroundTruthExpectationPlanner:
         self.contract = GroundTruthExpectationContract(
             scenario_sha256=scenario_contract_digest(scenario),
             profile=policy.profile_name,
+            sensor_id_encoding=CURRENT_SENSOR_IDENTIFIER_ENCODING,
+            windows_smb_handle_encoding=CURRENT_WINDOWS_SMB_HANDLE_ENCODING,
             profile_settings=policy.profile,
             sources={
                 identity: {
@@ -156,6 +160,8 @@ class GroundTruthExpectationPlanner:
                         sensor_identity=view.sensor_identity,
                         profile=view.capture_profile,
                         path_role=view.path_role,
+                        packet_projection_version=2,
+                        zeek_dns_wire_values="zeek_dns" in view.visible_formats,
                         zeek_udp_conn_state=native_zeek_connection_state(
                             network.protocol,
                             network.conn_state,

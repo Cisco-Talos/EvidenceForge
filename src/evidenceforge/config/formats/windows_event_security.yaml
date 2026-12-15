@@ -1458,7 +1458,7 @@ output:
         <Data Name="IpAddress">{{ IpAddress }}</Data>
         <Data Name="IpPort">{{ '-' if IpAddress == '-' else (IpPort | default(0)) }}</Data>
         <Data Name="ImpersonationLevel">{{ ImpersonationLevel | default('%%1833') }}</Data>
-        <Data Name="RestrictedAdminMode">{{ RestrictedAdminMode | default('-') }}</Data>
+        <Data Name="RestrictedAdminMode">{{ RestrictedAdminMode | default('%%1843' if LogonType | int == 10 else '-') }}</Data>
         <Data Name="TargetOutboundUserName">{{ TargetOutboundUserName | default('-') }}</Data>
         <Data Name="TargetOutboundDomainName">{{ TargetOutboundDomainName | default('-') }}</Data>
         <Data Name="VirtualAccount">{{ VirtualAccount | default('%%1843') }}</Data>

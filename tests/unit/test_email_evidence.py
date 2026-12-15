@@ -419,7 +419,7 @@ def test_email_generation_writes_smtp_artifacts_and_ground_truth(tmp_path: Path)
     assert smtp_records[0]["mailfrom"] == ""
     assert smtp_records[0]["rcptto"] == []
     assert smtp_records[0]["last_reply"].startswith("220 2.0.0")
-    assert smtp_records[0]["path"] == []
+    assert smtp_records[0]["path"] == [smtp_records[0]["id.resp_h"], smtp_records[0]["id.orig_h"]]
     assert smtp_records[0]["subject"] == ""
     assert smtp_records[0]["cc"] == []
     assert smtp_records[0]["fuids"] == []
@@ -430,7 +430,7 @@ def test_email_generation_writes_smtp_artifacts_and_ground_truth(tmp_path: Path)
     assert smtp_records[1]["mailfrom"] == ""
     assert smtp_records[1]["rcptto"] == []
     assert smtp_records[1]["last_reply"].startswith("220 2.0.0")
-    assert smtp_records[1]["path"] == []
+    assert smtp_records[1]["path"] == [smtp_records[1]["id.resp_h"], smtp_records[1]["id.orig_h"]]
     assert smtp_records[1]["subject"] == ""
     assert smtp_records[1]["cc"] == []
     assert any(record["qtype_name"] == "A" for record in dns_records)
@@ -1214,10 +1214,14 @@ def test_outbound_route_group_override_and_global_isp_relay(tmp_path: Path, monk
     assert smtp_records[1]["mailfrom"] == ""
     assert smtp_records[1]["rcptto"] == []
     assert smtp_records[1]["last_reply"].startswith("220 2.0.0")
-    assert smtp_records[1]["path"] == []
+    assert smtp_records[1]["path"] == [smtp_records[1]["id.resp_h"], smtp_records[1]["id.orig_h"]]
     assert smtp_records[1]["fuids"] == []
     assert smtp_records[2]["tls"] is False
-    assert smtp_records[2]["path"] != [smtp_records[2]["id.resp_h"], smtp_records[2]["id.orig_h"]]
+    assert smtp_records[2]["path"][:2] == [
+        smtp_records[2]["id.resp_h"],
+        smtp_records[2]["id.orig_h"],
+    ]
+    assert len(smtp_records[2]["path"]) > 2
     starttls_uids = {row["uid"] for row in smtp_records if row["tls"]}
     assert starttls_uids
     assert starttls_uids <= {row["uid"] for row in ssl_records}
@@ -1664,8 +1668,10 @@ def test_inbound_route_uses_configured_entry_server(tmp_path: Path, monkeypatch)
     assert smtp_records[0]["tls"] is False
     assert smtp_records[0]["to"] == ["<alice@corp.example>"]
     assert smtp_records[0]["cc"] == ["<bob@corp.example>"]
-    assert smtp_records[0]["path"]
-    assert all(_is_global_non_test_net(ip) for ip in smtp_records[0]["path"])
+    inbound_path = smtp_records[0]["path"]
+    assert inbound_path[:2] == [smtp_records[0]["id.resp_h"], smtp_records[0]["id.orig_h"]]
+    assert inbound_path[2:]
+    assert all(_is_global_non_test_net(ip) for ip in inbound_path[2:])
     assert smtp_records[1]["id.orig_h"] == "10.10.2.26"
     assert smtp_records[1]["id.resp_h"] == "10.10.2.25"
     inbound_conn = next(row for row in conn_records if row["uid"] == smtp_records[0]["uid"])

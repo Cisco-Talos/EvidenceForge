@@ -126,8 +126,6 @@ class ZeekEmitter(SensorMultiplexEmitter):
             planned_duration = direct_zeek_source_duration(event, timing_key)
         if planned_duration is not None:
             duration = planned_duration
-        if net.protocol == "icmp" and (net.orig_pkts or 0) + (net.resp_pkts or 0) <= 1:
-            duration = None
         ssl = event.protocol.ssl
         event_data = {
             "ts": event_ts,
@@ -175,12 +173,24 @@ class ZeekEmitter(SensorMultiplexEmitter):
             ),
             "_source_timing_key": timing_key,
             "_source_duration_key": timing_key if duration is not None else None,
+            # Some legacy direct TLS callers provide a span but no packet ledger.
+            "_canonical_packet_span": (
+                event.network_observations_planned
+                or net.protocol == "udp"
+                or bool(net.orig_pkts or net.resp_pkts)
+            ),
             **self._sensor_metadata(event, self.format_def.name),
         }
         self.emit_event(event_data)
 
     def _render_event(self, event_data: dict[str, Any]) -> str:
         """Render Zeek connection to JSON format."""
+        if event_data.get("_canonical_packet_span"):
+            packets = (event_data.get("orig_pkts") or 0) + (event_data.get("resp_pkts") or 0)
+            if packets <= 1 or not event_data.get("duration"):
+                event_data["duration"] = None
+                event_data["orig_bytes"] = None
+                event_data["resp_bytes"] = None
         # The default conn.log service lists confirmed analyzers. STARTTLS
         # confirms both on one stream, independently of sibling log selection.
         if (

@@ -13,7 +13,7 @@ from evidenceforge.events.collection_policy import CollectionCapability
 from evidenceforge.events.contracts import contract_for
 from evidenceforge.events.proxy import proxy_tunnel_id
 from evidenceforge.events.source_catalog import DEFAULT_SOURCE_CATALOG, SourceOwnerKind
-from evidenceforge.generation.dns_rdata import zeek_dns_answer
+from evidenceforge.generation.dns_rdata import zeek_dns_answer, zeek_dns_question
 
 
 class NativeEvidenceRequirement(BaseModel):
@@ -329,6 +329,12 @@ def native_requirements(
             }
             if source_view:
                 traffic = source_view["traffic"]
+                scoped_packets = traffic["orig"]["packets"] + traffic["resp"]["packets"]
+                payload_is_observed = (
+                    legacy_source_values
+                    or source_view.get("packet_projection_version", 1) < 2
+                    or (source_view.get("close_time") is not None and scoped_packets > 1)
+                )
                 from evidenceforge.events.network import tcp_stream_boundaries
 
                 capture = facts.get("capture") or {}
@@ -346,7 +352,8 @@ def native_requirements(
                         payload += traffic["missed_" + direction + "_bytes"]
                     elif complete:
                         payload = capture["traffic"][direction]["payload_bytes"]
-                    required[direction + "_bytes"] = payload
+                    if payload_is_observed:
+                        required[direction + "_bytes"] = payload
                     required[direction + "_pkts"] = captured["packets"]
                     required[direction + "_ip_bytes"] = captured["ip_bytes"]
         elif format_name == "zeek_http":
@@ -358,11 +365,18 @@ def native_requirements(
                 "status_code": http.get("status_code"),
             }
         elif format_name == "zeek_dns":
-            selector["query"] = dns.get("query")
+            native_wire_values = not legacy_source_values and (
+                source_view is None or bool(source_view.get("zeek_dns_wire_values"))
+            )
+            query = dns.get("query")
+            selector["query"] = zeek_dns_question(query) if query and native_wire_values else query
             answers = dns.get("answers", [])
             if not legacy_source_values:
                 query_type = dns.get("query_type", "A")
-                answers = [zeek_dns_answer(query_type, answer) for answer in answers]
+                answers = [
+                    zeek_dns_answer(query_type, answer, native_addresses=native_wire_values)
+                    for answer in answers
+                ]
             required = {"answers": answers, "rcode_name|rcode": dns.get("rcode")}
         elif format_name == "zeek_ssl":
             required = {"server_name": (facts.get("ssl") or {}).get("server_name")}

@@ -8,19 +8,38 @@ import string
 from evidenceforge.events.ground_truth_occurrence import (
     GroundTruthOccurrence,
     GroundTruthSourceExpectation,
+    SensorIdentifierEncoding,
 )
 from evidenceforge.utils.ids import _has_synthetic_marker
 
 
-def sensor_identifier(canonical: str, sensor: str) -> str:
-    """Verify the version-1 SHA-256/base-62 sensor identity protocol."""
+def _zeek_native_digits(digest: bytes) -> str:
+    """Independently reconstruct Zeek's two native base-62 blocks."""
+    alphabet = string.digits + string.ascii_lowercase + string.ascii_uppercase
+    encoded: list[str] = []
+    for block in (digest[:4], digest[4:12]):
+        value = int.from_bytes(block, "big")
+        encoded.append(alphabet[value % 62])
+        while value >= 62:
+            value //= 62
+            encoded.append(alphabet[value % 62])
+    return "".join(encoded)
+
+
+def sensor_identifier(canonical: str, sensor: str, encoding: SensorIdentifierEncoding) -> str:
+    """Verify the recorded projection directly from the canonical identity."""
     if not canonical:
         return canonical
     alphabet = string.ascii_uppercase + string.ascii_lowercase + string.digits
     for counter in range(16):
         suffix = "" if counter == 0 else f":{counter}"
         digest = hashlib.sha256(f"{canonical}:{sensor}{suffix}".encode()).digest()
-        value = canonical[0] + "".join(alphabet[byte % 62] for byte in digest[: len(canonical) - 1])
+        digits = (
+            _zeek_native_digits(digest)
+            if encoding == "zeek_96bit"
+            else "".join(alphabet[byte % 62] for byte in digest[: len(canonical) - 1])
+        )
+        value = canonical[0] + digits
         if not _has_synthetic_marker(value):
             return value
     return value

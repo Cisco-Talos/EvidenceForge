@@ -81,7 +81,9 @@ def capture_errors(
             )
         else:
             lose_orig, lose_resp = has_orig, has_resp
-        minima = tcp_history_packet_minima(capture["history"])
+        minima = tcp_history_packet_minima(
+            capture["history"], ordered_retransmits=view.packet_projection_version >= 2
+        )
         for index, (direction, lose) in enumerate((("orig", lose_orig), ("resp", lose_resp))):
             if lose:
                 expected[direction], missed = _direction(

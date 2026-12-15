@@ -14,6 +14,10 @@ from typing import Any, Literal
 from evidenceforge import __version__
 from evidenceforge.composition.identity import semantic_resolved_payload
 from evidenceforge.composition.models import CompiledScenario
+from evidenceforge.events.ground_truth_occurrence import (
+    CURRENT_SENSOR_IDENTIFIER_ENCODING,
+    CURRENT_WINDOWS_SMB_HANDLE_ENCODING,
+)
 from evidenceforge.models.exceptions import ConfigurationError
 
 from .behavior import (
@@ -56,6 +60,8 @@ _BEHAVIOR_FIELDS = frozenset(
     }
 )
 _WINDOWS_SECURITY_RENDERER = "windows_security_renderer"
+_WINDOWS_SMB_HANDLE_ENCODING = "windows_smb_handle_encoding"
+_ZEEK_SENSOR_ID_ENCODING = "zeek_sensor_id_encoding"
 _RUN_IDENTITY_FIELDS = frozenset(
     {
         "checkpoint_schema",
@@ -64,6 +70,8 @@ _RUN_IDENTITY_FIELDS = frozenset(
         "output_target",
         "resolved_sha256",
         _WINDOWS_SECURITY_RENDERER,
+        _WINDOWS_SMB_HANDLE_ENCODING,
+        _ZEEK_SENSOR_ID_ENCODING,
     }
 )
 
@@ -344,6 +352,9 @@ def run_fingerprint_payload(
     renderer = _windows_security_renderer(compiled, formats)
     if renderer is not None:
         payload[_WINDOWS_SECURITY_RENDERER] = renderer
+        payload[_WINDOWS_SMB_HANDLE_ENCODING] = CURRENT_WINDOWS_SMB_HANDLE_ENCODING
+    if any(name == "zeek" or name.startswith("zeek_") for name in formats):
+        payload[_ZEEK_SENSOR_ID_ENCODING] = CURRENT_SENSOR_IDENTIFIER_ENCODING
     return payload
 
 

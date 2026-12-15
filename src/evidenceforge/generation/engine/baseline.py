@@ -190,6 +190,8 @@ _PID_ALLOCATION_OPEN_WINDOW = timedelta(hours=24)
 
 _LINUX_REMOTE_ADMIN_HOURLY_BASE_PROBABILITY = 0.28
 _LINUX_REMOTE_ADMIN_SECOND_SESSION_PROBABILITY = 0.18
+_RESOLVED_MIN_FEATURE_GRACE = timedelta(minutes=5)
+_RESOLVED_MAX_FEATURE_GRACE = timedelta(hours=6)
 _BASELINE_GUARDED_SUCCESS_PORTS = {445, 3389}
 _BASELINE_RDP_SERVICE_ALIASES = {"rdp", "termservice", "terminal-services", "xrdp"}
 _BASELINE_SMB_SERVICE_ALIASES = {
@@ -2081,7 +2083,10 @@ class BaselineMixin:
             if next_change_id is None:
                 next_change_id = 1000 + (_stable_seed(f"snapd_change:{hostname}") % 8000)
             self._snapd_next_change_id[hostname] = next_change_id + 1
-            task_id = 1 + (_stable_seed(f"snapd_task:{hostname}:{next_change_id}") % 9)
+            # A daemon allocates task IDs across changes. Reserve distinct
+            # blocks for each durable change, including unobserved sibling tasks.
+            task_slot = _stable_seed(f"snapd_task:{hostname}:{next_change_id}") % 8
+            task_id = next_change_id * 8 + task_slot
             snap_name = rng.choice(snap_names)
             active_tasks.append((next_change_id, task_id, snap_name))
             return f"stateengine.go:150: state ensure starting change {next_change_id}"
@@ -2684,8 +2689,10 @@ class BaselineMixin:
         hostname: str,
         dns_server_ips: list[str],
         rng: random.Random,
-    ) -> str:
-        """Render one bounded native resolver feature-state transition."""
+        *,
+        timestamp: datetime,
+    ) -> str | None:
+        """Render a native transition when the resolver episode admits it."""
 
         from evidenceforge.generation.activity.extra_syslog import render_extra_syslog_message
 
@@ -2703,20 +2710,34 @@ class BaselineMixin:
             }
         if state is None:
             state = {"phase": "full", "dns_server": "", "episode_index": 0}
-        degraded = state["phase"] == "degraded"
-        if degraded:
-            message_index = 1
+        states[hostname] = state
+        grace_by_server: dict[str, timedelta] = state.setdefault("grace_by_server", {})
+        if state["phase"] == "degraded":
             dns_server = state["dns_server"]
+            grace = grace_by_server.get(dns_server, _RESOLVED_MIN_FEATURE_GRACE)
+            recovery_after = state.get("recovery_after")
+            if recovery_after is None:
+                # Older checkpoints lack the start of the existing resolver episode.
+                state["recovery_after"] = timestamp + grace
+                return None
+            if timestamp <= recovery_after:
+                return None
+            message_index = 1
             state["phase"] = "full"
             state["episode_index"] += 1
+            state.pop("recovery_after")
+            grace_by_server[dns_server] = min(grace * 2, _RESOLVED_MAX_FEATURE_GRACE)
         else:
+            if not dns_server_ips:
+                return None
             message_index = 0
             episode_index = state["episode_index"]
             server_seed = _stable_seed(f"resolved_episode_server:{hostname}:{episode_index}")
             dns_server = dns_server_ips[server_seed % len(dns_server_ips)]
             state["phase"] = "degraded"
             state["dns_server"] = dns_server
-        states[hostname] = state
+            grace = grace_by_server.get(dns_server, _RESOLVED_MIN_FEATURE_GRACE)
+            state["recovery_after"] = timestamp + grace
         messages = entry.get("messages") or []
         selected_entry = {**entry, "messages": [messages[message_index]]}
         return render_extra_syslog_message(
@@ -2724,7 +2745,7 @@ class BaselineMixin:
             rng,
             positional_value=0,
             system_services=[],
-            values={"dns_server": dns_server},
+            values={"dns_server": dns_server, "degraded_feature_set": "UDP"},
         )
 
     def _linux_background_host_profile(
@@ -4062,8 +4083,8 @@ class BaselineMixin:
                 fire_minutes = (fire_minute_1, fire_minute_2)
                 fire_minute = fire_minute_1  # use first slot
             elif frequency == "10min":
-                # Debian sysstat cron runs on ten-minute slots; keep one stable
-                # minute phase per host while retaining cron's minute alignment.
+                # Cron schedules use their configured ten-minute phase. A
+                # custom schedule can model a stable per-host offset.
                 phase_minute = (int(sched.get("typical_minute", 0)) + jitter_offset_min) % 10
                 fire_minutes = tuple(phase_minute + 10 * slot for slot in range(6))
                 fire_minute = fire_minutes[0]
@@ -4228,19 +4249,37 @@ class BaselineMixin:
             cron_group_id = (
                 f"cron:{system.hostname}:{service}:{cron_user}:{int(ts.timestamp() * 1000)}"
             )
+            supervisor_pid = 0
+            shell_time = ts
+            if cron_parent_pid and not is_rhel_like:
+                supervisor_pid = self.activity_generator.generate_system_process(
+                    system=system,
+                    time=ts,
+                    process_name="/usr/sbin/cron",
+                    command_line="/usr/sbin/cron",
+                    parent_pid=cron_parent_pid,
+                    username="root",
+                    emit_linux_syslog=False,
+                    concurrency_group_id=cron_group_id,
+                )
+                if supervisor_pid > 0:
+                    shell_time += timedelta(
+                        microseconds=1_000 + _stable_seed(f"{cron_group_id}:dispatch") % 19_000
+                    )
+            shell_parent_pid = supervisor_pid if supervisor_pid > 0 else cron_parent_pid
             shell_pid = self.activity_generator.generate_system_process(
                 system=system,
-                time=ts,
+                time=shell_time,
                 process_name="/bin/sh",
                 command_line=_cron_shell_command_line(cmd),
-                parent_pid=cron_parent_pid,
+                parent_pid=shell_parent_pid,
                 username=cron_user,
                 emit_linux_syslog=False,
                 concurrency_group_id=cron_group_id,
             )
             self.activity_generator.generate_syslog_event(
                 system=system,
-                time=ts
+                time=shell_time
                 + timedelta(
                     milliseconds=rng.randint(10, 120),
                     microseconds=1
@@ -4254,14 +4293,14 @@ class BaselineMixin:
                 ),
                 app_name="CRON",
                 message=f"({cron_user}) CMD ({cmd})",
-                pid=shell_pid or cron_parent_pid,
+                pid=shell_pid if shell_pid > 0 else shell_parent_pid,
                 facility=9,
                 severity=6,
             )
             workload = _cron_workload_process(cmd, is_rhel_like)
-            if shell_pid and workload:
+            if shell_pid > 0 and workload:
                 workload_path, workload_command, lifetime = workload
-                workload_ts = ts + timedelta(milliseconds=rng.randint(60, 350))
+                workload_ts = shell_time + timedelta(milliseconds=rng.randint(60, 350))
                 workload_pid = self.activity_generator.generate_system_process(
                     system=system,
                     time=workload_ts,
@@ -4284,15 +4323,28 @@ class BaselineMixin:
                 )
                 shell_end = workload_end + timedelta(milliseconds=rng.randint(20, 220))
             else:
-                shell_end = ts + timedelta(seconds=rng.uniform(0.15, 1.5))
-            if shell_pid:
+                shell_end = shell_time + timedelta(seconds=rng.uniform(0.15, 1.5))
+            if shell_pid > 0:
                 self.activity_generator.generate_system_process_termination(
                     system=system,
                     time=shell_end,
                     pid=shell_pid,
                     process_name="/bin/sh",
-                    parent_pid=cron_parent_pid,
+                    parent_pid=shell_parent_pid,
                     username=cron_user,
+                    concurrency_group_id=cron_group_id,
+                )
+            if supervisor_pid > 0:
+                self.activity_generator.generate_system_process_termination(
+                    system=system,
+                    time=shell_end
+                    + timedelta(
+                        microseconds=2_000 + _stable_seed(f"{cron_group_id}:reap") % 20_000
+                    ),
+                    pid=supervisor_pid,
+                    process_name="/usr/sbin/cron",
+                    parent_pid=cron_parent_pid,
+                    username="root",
                     concurrency_group_id=cron_group_id,
                 )
 
@@ -12814,7 +12866,10 @@ class BaselineMixin:
                             system.hostname,
                             dns_ips_by_host[system.hostname],
                             rng,
+                            timestamp=ts,
                         )
+                        if msg is None:
+                            continue
                     elif app == "irqbalance":
                         msg = render_extra_syslog_message(
                             entry,

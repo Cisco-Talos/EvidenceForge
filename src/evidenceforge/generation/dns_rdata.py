@@ -3,6 +3,16 @@
 
 """Shared DNS wire-character strings and native answer projections."""
 
+from ipaddress import IPv6Address
+from string import ascii_lowercase, ascii_uppercase
+
+_DNS_ASCII_LOWER = str.maketrans(ascii_uppercase, ascii_lowercase)
+
+
+def zeek_dns_question(query: str) -> str:
+    """Return Zeek's ASCII-normalized DNS question name."""
+    return query.translate(_DNS_ASCII_LOWER)
+
 
 def dns_txt_character_strings(answer: str) -> tuple[str, ...]:
     """Partition modeled UTF-8 TXT content into at-most-255-byte strings.
@@ -25,8 +35,15 @@ def dns_txt_character_strings(answer: str) -> tuple[str, ...]:
     return tuple(strings)
 
 
-def zeek_dns_answer(query_type: str, answer: str) -> str:
+def zeek_dns_answer(query_type: str, answer: str, *, native_addresses: bool = True) -> str:
     """Project canonical RDATA into Zeek's native per-type answer summary."""
+    if query_type == "AAAA" and native_addresses:
+        try:
+            address = IPv6Address(answer)
+        except ValueError:
+            return answer
+        mapped = address.ipv4_mapped
+        return str(mapped) if mapped is not None else address.compressed
     parts = answer.split()
     if query_type == "SRV" and len(parts) == 4 and all(p.isdecimal() for p in parts[:3]):
         return parts[3]

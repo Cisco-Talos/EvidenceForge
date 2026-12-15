@@ -11151,10 +11151,11 @@ class StateManager:
         if type(refused_at) is not datetime or refused_at.utcoffset() is None:
             raise StateError("Policy refusal requires an aware occurrence time")
         at = ensure_utc(refused_at)
-        self._validate_action_live_process_identity(initiator)
-        live = self._processes_by_object_id[initiator.object_id]
-        if at < max(initiator.execution_started_at, live.last_activity_time or live.start_time):
-            raise StateError("Policy refusal cannot precede its initiating process activity")
+        live = self._validate_action_live_process_identity(initiator)
+        if self._process_execution_active_at(live, at) != initiator:
+            raise StateError(
+                "Policy refusal requires its exact initiating execution at the attempt"
+            )
         host = initiator.hostname
         epoch = self._system_boot_times.get(host)
         if epoch is None or at < epoch:

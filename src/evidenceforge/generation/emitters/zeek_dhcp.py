@@ -26,6 +26,7 @@ from typing import Any
 
 from evidenceforge.events.base import CanonicalOccurrence
 from evidenceforge.generation.emitters.zeek_base import SensorMultiplexEmitter
+from evidenceforge.generation.network_observation import network_source_timing_key
 from evidenceforge.generation.source_timing import SourceTimingPlanner
 
 _SOURCE_TIMING = SourceTimingPlanner()
@@ -50,8 +51,13 @@ class ZeekDhcpEmitter(SensorMultiplexEmitter):
         if event.dhcp is None:
             return
         dhcp = event.dhcp
+        timing_key = (
+            network_source_timing_key("zeek_dhcp") if event.network_observations_planned else None
+        )
         event_data = {
-            "ts": _SOURCE_TIMING.packet_child_time(
+            "ts": event.timestamp
+            if timing_key is not None
+            else _SOURCE_TIMING.packet_child_time(
                 event,
                 "source.zeek_dhcp_transaction",
                 seed_parts=(dhcp.uids, dhcp.client_addr, dhcp.assigned_addr, event.timestamp),
@@ -68,6 +74,9 @@ class ZeekDhcpEmitter(SensorMultiplexEmitter):
             "lease_time": dhcp.lease_time,
             "msg_types": dhcp.msg_types,
             "duration": dhcp.duration,
+            "_source_timing_key": timing_key,
+            "_source_duration_key": timing_key,
+            "_source_duration_field": "duration",
             **self._sensor_metadata(event, self.format_def.name),
         }
         self.emit_event(event_data)

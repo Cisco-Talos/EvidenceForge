@@ -49,6 +49,11 @@ relationships:
     position: after
     min_ms: 1000
     max_ms: 1075
+  network.syslog.udp_datagram_gap:
+    class: same_observation
+    position: after
+    min_ms: 3
+    max_ms: 90
   linux.console.getty_before_login:
     class: causal_prerequisite
     position: before

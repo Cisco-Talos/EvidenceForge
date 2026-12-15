@@ -93,6 +93,9 @@ def _capture_transports(manager: HttpApplicationChannelManager) -> list[list[obj
                         encode_state_value(transport.opened_at),
                         encode_state_value(transport.closes_at),
                         encode_state_value(transport.reuse_deadline),
+                        encode_state_value(transport.response_available_at)
+                        if transport.response_available_at is not None
+                        else None,
                     ]
                 )
     rows.sort(key=lambda row: row[1])
@@ -102,7 +105,7 @@ def _capture_transports(manager: HttpApplicationChannelManager) -> list[list[obj
 def _restore_transport(manager: HttpApplicationChannelManager, row: object) -> None:
     if (
         type(row) is not list
-        or len(row) != 10
+        or len(row) not in (10, 11)
         or any(type(row[index]) is not str or not row[index] for index in range(6))
         or type(row[6]) is not int
         or not 1 <= row[6] <= 65_535
@@ -123,6 +126,11 @@ def _restore_transport(manager: HttpApplicationChannelManager, row: object) -> N
             opened_at=opened_at,
             closes_at=closes_at,
             reuse_deadline=reuse_deadline,
+            response_available_at=(
+                _datetime(row[10], field_name="response frontier")
+                if len(row) == 11 and row[10] is not None
+                else None
+            ),
         )
     except (TypeError, ValueError) as error:
         raise CheckpointCorruptionError("HTTP checkpoint transport row is invalid") from error

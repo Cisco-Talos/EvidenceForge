@@ -48,6 +48,7 @@ from evidenceforge.formats.format_def import FormatDefinition
 from evidenceforge.generation.activity.smb_profiles import (
     get_samba_audit_operation,
     samba_audit_enabled,
+    samba_audit_result,
 )
 from evidenceforge.generation.emitters.base import (
     ExactPublicationError,
@@ -2021,7 +2022,7 @@ class SyslogEmitter(HostMultiplexEmitter):
                 source_ip,
                 self._samba_field(smb.share_name),
                 audit_operation.label,
-                self._samba_field(smb.result),
+                samba_audit_result(smb.result),
                 self._samba_field(smb.server_path or smb.share_local_path),
             )
         )

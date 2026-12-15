@@ -953,7 +953,7 @@ def test_windows_historical_renderer_requires_the_complete_known_definition(
 ) -> None:
     current = load_format("windows_event_security")
     mode, digest = windows_exact_renderer_identity(current).split(":")
-    assert mode == "windows-security-current-v1"
+    assert mode == "windows-security-current-v2"
     assert len(digest) == 64 and int(digest, 16) >= 0
 
     historical = current.model_copy(deep=True)
@@ -972,6 +972,33 @@ def test_windows_historical_renderer_requires_the_complete_known_definition(
     historical.description = "Unrecognized definition using the historical template"
     with pytest.raises(ExactPublicationError, match="no package-owned exact renderer"):
         windows_exact_renderer_identity(historical)
+
+
+def test_windows_restricted_admin_projection_preserves_frozen_v1() -> None:
+    current = load_format("windows_event_security")
+    historical = current.model_copy(deep=True)
+    historical.output.template = historical.output.template.replace(
+        "{{ RestrictedAdminMode | default('%%1843' if LogonType | int == 10 else '-') }}",
+        "{{ RestrictedAdminMode | default('-') }}",
+        1,
+    )
+    identity = windows_exact_renderer_identity(historical).split(":")[0]
+    assert identity == "windows-security-current-v1"
+    interactive = _ordinary_windows_event(0)
+    remote = interactive | {"LogonType": 10}
+    custom = remote | {"RestrictedAdminMode": "%%1842"}
+    assert '<Data Name="RestrictedAdminMode">-</Data>' in _render_windows_exact_projection(
+        interactive
+    )
+    assert '<Data Name="RestrictedAdminMode">%%1843</Data>' in _render_windows_exact_projection(
+        remote
+    )
+    assert '<Data Name="RestrictedAdminMode">%%1842</Data>' in _render_windows_exact_projection(
+        custom
+    )
+    assert '<Data Name="RestrictedAdminMode">-</Data>' in _render_windows_legacy_exact_projection(
+        identity, remote
+    )
 
 
 @pytest.mark.parametrize("threaded", (False, True), ids=("sync", "threaded"))

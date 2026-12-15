@@ -1257,7 +1257,7 @@ def test_linux_to_samba_exercises_remaining_vfs_operations(
         assert zeek_rename["prev_name"] == r"Reports\FY26\linux-plan.xlsx"
         assert not zeek_rename["prev_name"].startswith("/")
         assert any(
-            "|rename|success|" in str(record.get("message", ""))
+            "|rename|ok|" in str(record.get("message", ""))
             and str(record.get("message", "")).endswith("/Archive/linux-plan.xlsx")
             for record in _syslog_records(tmp_path)
         )

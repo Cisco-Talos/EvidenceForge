@@ -13,9 +13,11 @@ from unittest.mock import MagicMock
 
 import pytest
 
+from evidenceforge.evaluation.ground_truth_policy import sensor_identifier
 from evidenceforge.events import HostContext
 from evidenceforge.events.base import CanonicalOccurrence, OccurrenceBuilder, RawProjectionRequest
 from evidenceforge.events.contexts import (
+    DhcpContext,
     DnsContext,
     FileTransferContext,
     HttpContext,
@@ -37,6 +39,7 @@ from evidenceforge.generation import network_observation as network_observation_
 from evidenceforge.generation.activity.timing_profiles import NetworkSensorObservationTiming
 from evidenceforge.generation.emitters.snort import SnortEmitter
 from evidenceforge.generation.emitters.zeek import ZeekEmitter
+from evidenceforge.generation.emitters.zeek_dhcp import ZeekDhcpEmitter
 from evidenceforge.generation.emitters.zeek_dns import ZeekDnsEmitter
 from evidenceforge.generation.emitters.zeek_http import ZeekHttpEmitter
 from evidenceforge.generation.network_observation import (
@@ -969,6 +972,21 @@ def test_sensor_clock_offset_drift_and_route_delay_are_stable(monkeypatch) -> No
     )
 
 
+def test_sensor_uid_uses_native_base62_and_evaluator_preserves_legacy() -> None:
+    canonical = "CUnpackableTestUID"
+    native_uid = network_observation_module.derive_sensor_identifier(canonical, "tap-1")
+    assert native_uid == "CP4BpD1qrL6BHyZXp9"
+    assert sensor_identifier(canonical, "tap-1", "zeek_96bit") == native_uid
+    assert sensor_identifier(canonical, "tap-1", "legacy") == "CbT3Jv4DFQd4gLzTMd"
+    assert network_observation_module.derive_sensor_identifier(canonical, "tap-2") != native_uid
+    assert (
+        network_observation_module.derive_sensor_identifier("FStoredTestObject", "tap-1")
+        == "FE9lzY3NmgLjClXq5b"
+    )
+    assert network_observation_module._zeek_uid_block(0) == "0"
+    assert network_observation_module._zeek_uid_block(62) == "01"
+
+
 def test_protocol_siblings_share_one_sensor_identity_and_tuple(tmp_path) -> None:
     """conn.log and dns.log consume the same frozen observation projection."""
 
@@ -1078,6 +1096,50 @@ def test_single_exchange_dns_shares_packet_anchors_at_every_sensor(tmp_path) -> 
         dns = json.loads((tmp_path / sensor / "dns.json").read_text())
         assert dns["ts"] == pytest.approx(conn["ts"])
         assert dns["ts"] + dns["rtt"] == pytest.approx(conn["ts"] + conn["duration"])
+
+
+def test_dhcp_companion_shares_frozen_sensor_packet_interval(tmp_path) -> None:
+    event = _network_event()
+    assert event.network is not None
+    event.network = replace(
+        event.network,
+        src_port=68,
+        dst_port=67,
+        service="dhcp",
+        traffic=NetworkTrafficLedger(
+            orig=DirectionalTrafficLedger(280, 1, 308),
+            resp=DirectionalTrafficLedger(300, 1, 328),
+        ),
+    )
+    event.event_type = "dhcp_lease"
+    event.dns = None
+    event.dhcp = DhcpContext(
+        client_addr=event.network.src_ip,
+        server_addr=event.network.dst_ip,
+        mac="52:54:00:1a:2b:3c",
+        uids=[event.network.zeek_uid],
+        msg_types=["REQUEST", "ACK"],
+        duration=2.5,
+    )
+    sensors = ["source-tap", "destination-tap"]
+    event._sensor_hostnames_by_format = {"zeek_conn": sensors, "zeek_dhcp": sensors}
+    event.network_observations = NetworkObservationPlanner(_visibility_engine()).plan(
+        event, {"zeek_conn", "zeek_dhcp"}
+    )
+    event.network_observations_planned = True
+    conn_emitter = ZeekEmitter(load_format("zeek_conn"), tmp_path, sensor_hostnames=sensors)
+    dhcp_emitter = ZeekDhcpEmitter(load_format("zeek_dhcp"), tmp_path, sensor_hostnames=sensors)
+    conn_emitter.emit(event)
+    dhcp_emitter.emit(event)
+    conn_emitter.close()
+    dhcp_emitter.close()
+
+    for sensor in sensors:
+        conn = json.loads((tmp_path / sensor / "conn.json").read_text())
+        dhcp = json.loads((tmp_path / sensor / "dhcp.json").read_text())
+        assert dhcp["uids"] == [conn["uid"]]
+        assert dhcp["ts"] == conn["ts"]
+        assert dhcp["duration"] == conn["duration"]
 
 
 def test_http_companion_never_precedes_planned_sensor_connection(tmp_path) -> None:

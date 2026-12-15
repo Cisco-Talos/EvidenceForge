@@ -315,6 +315,7 @@ def _open_rdp_terminal_harness(
     open_time: datetime = _START,
     expect_exact_initial: bool = True,
     source_process_lead_seconds: float = 3.0,
+    source_session_end_plan: SessionEndPlan | None = None,
     privileged_user: bool = False,
     service_account: str | None = None,
 ) -> _RdpTerminalHarness:
@@ -453,6 +454,7 @@ def _open_rdp_terminal_harness(
             source,
             open_time - timedelta(seconds=30),
             logon_type=2,
+            session_end_plan=source_session_end_plan,
         )
         source_pid = generator.generate_process(
             user,
@@ -1762,6 +1764,33 @@ def test_coherently_dropped_rdp_terminal_state_settles_without_source_rows(
     _close_rdp_terminal_harness(harness)
 
 
+def test_compiled_post_collection_rdp_terminals_preserve_observation_loss(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A dropped endpoint can coexist with a collected endpoint beyond export."""
+    harness = _open_rdp_terminal_harness(tmp_path)
+    harness.dispatcher.collection_deployment = _compiled_rdp_terminal_deployment()
+    harness.dispatcher.output_end_time = harness.disconnect_at
+
+    def mixed_decision(format_name: str, _event: object, **_kwargs: object) -> ObservationDecision:
+        return ObservationDecision(status="dropped" if format_name == "ecar" else "visible")
+
+    with monkeypatch.context() as fault:
+        fault.setattr(harness.dispatcher.observation_policy, "decide_projection", mixed_decision)
+        harness.generator.finalize_rdp_session_lifecycles(_END)
+
+    harness.generator.assert_rdp_session_lifecycles_drained()
+    assert harness.state.get_session(harness.logon_id) is None
+    _close_rdp_terminal_harness(harness)
+    rows = _read_json_lines(harness.output_root / "ecar", "ecar.json")
+    assert not any(row["action"] == "LOGOUT" for row in rows)
+    windows = (harness.output_root / "windows").rglob("*.xml")
+    assert all(
+        "<EventID>4634</EventID>" not in path.read_text(encoding="utf-8") for path in windows
+    )
+
+
 @pytest.mark.parametrize("zero_source_shape", ("mixed", "filtered"))
 def test_nonsuppressed_rdp_terminal_zero_source_shape_fails_closed(
     zero_source_shape: str,
@@ -2256,21 +2285,29 @@ def test_unmodeled_initial_rdp_reserves_flow_latency_before_dependents(
     assert all(flow_timestamp_ms < row["timestamp_ms"] for row in initial_dependents)
 
 
+@pytest.mark.parametrize("with_source_deadline", [False, True])
 def test_modeled_rdp_source_positive_clock_omits_flow_actor_and_finalizes(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
+    with_source_deadline: bool,
 ) -> None:
     """A late mstsc projection remains lifecycle-owned while its FLOW stays PID-free."""
 
     _install_extreme_cross_host_windows_clocks(monkeypatch)
 
     deadline = _START + timedelta(hours=1)
+    source_deadline = _START + timedelta(minutes=12) if with_source_deadline else None
     harness = _open_rdp_terminal_harness(
         tmp_path,
         clock_profile_name="messy_collection",
         include_sysmon=True,
         modeled_source=True,
         session_end_plan=SessionEndPlan(deadline, "action_bundle"),
+        source_session_end_plan=(
+            SessionEndPlan(source_deadline, "action_bundle")
+            if source_deadline is not None
+            else None
+        ),
         production_timing_runtime=True,
     )
     harness.generator.finalize_rdp_session_lifecycles(deadline)
@@ -2317,6 +2354,8 @@ def test_modeled_rdp_source_positive_clock_omits_flow_actor_and_finalizes(
     ]
     assert len(zeek_rows) == 1
     assert datetime.fromtimestamp(zeek_rows[0]["ts"] + zeek_rows[0]["duration"], tz=UTC) < deadline
+    if source_deadline is not None:
+        assert harness.disconnect_at < source_deadline
 
 
 def test_modeled_rdp_compatibility_path_orders_flow_and_logout_before_action_deadline(
