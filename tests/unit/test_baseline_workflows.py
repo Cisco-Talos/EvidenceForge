@@ -1043,6 +1043,20 @@ def test_document_handoff_after_hours(tmp_path: Path, mac_user: str | None) -> N
         deployment.pop("applications")
         deployment["user_applications"][0]["applications"].append("macos-terminal")
         raw["output"]["logs"].append({"format": "macos_endpoint_security"})
+        if mac_user == "bob":
+            editor = "/Applications/Microsoft Excel.app/Contents/MacOS/Microsoft Excel"
+            raw["storyline"].append(
+                {
+                    "id": "morning-review-editor",
+                    "time": "2026-11-03T08:52:00Z",
+                    "actor": "bob",
+                    "system": host,
+                    "activity": "Open the spreadsheet editor before reviewing the roster",
+                    "events": [
+                        {"type": "process", "process_name": editor, "command_line": f'"{editor}"'}
+                    ],
+                }
+            )
 
     # The organization owns the audience. The named overlay supplies a portable graph.
     repository = PackRepository(tmp_path)

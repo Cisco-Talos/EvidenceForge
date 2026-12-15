@@ -4,6 +4,7 @@
 """Only recognized immutable validation snapshots receive compatibility decoding."""
 
 import json
+import re
 from copy import deepcopy
 from pathlib import Path
 from types import SimpleNamespace
@@ -69,6 +70,40 @@ def test_decoder_refuses_changed_rendering(monkeypatch) -> None:
     monkeypatch.setattr(decoder, "load_yaml_text", lambda *args, **kwargs: runtime)
     with pytest.raises(ConfigurationError, match="rendering-compatible"):
         decoder.decode_validation_snapshot(path, legacy)
+
+
+@pytest.mark.parametrize(
+    ("format_name", "field_name", "short_id", "legacy_id"),
+    [
+        ("zeek_conn", "uid", "C42", "1234567890abcdefgh"),
+        ("zeek_files", "fuid", "F42", "F1234567890abcdefgh"),
+    ],
+)
+def test_frozen_zeek_defaults_accept_native_short_ids(
+    monkeypatch: pytest.MonkeyPatch,
+    format_name: str,
+    field_name: str,
+    short_id: str,
+    legacy_id: str,
+) -> None:
+    frozen_path = examples_directory() / "cedar-vale-invoice-phishing" / "1.0.0" / "frozen.json"
+    defaults = json.loads(frozen_path.read_text(encoding="utf-8"))["effective_config"][
+        "packaged_defaults"
+    ]
+    path = get_config_directory() / "formats" / f"{format_name}.yaml"
+    frozen = defaults[f"formats/{path.name}"]
+    original = deepcopy(frozen)
+    effective = SimpleNamespace(ambient_overlay_compat=False, packaged_defaults=defaults)
+    monkeypatch.setattr(provider, "current_effective_config", lambda: effective)
+
+    decoded = decode_validation_snapshot(path, frozen)
+    field = next(item for item in decoded["fields"] if item["name"] == field_name)
+    pattern = field["constraints"]["pattern"]
+    assert re.fullmatch(pattern, short_id)
+    assert re.fullmatch(pattern, legacy_id)
+    assert not re.fullmatch(pattern, "X42")
+    assert decoded["output"] == original["output"]
+    assert frozen == original
 
 
 @pytest.mark.parametrize("version", ["1.0.0", "1.1.0"])

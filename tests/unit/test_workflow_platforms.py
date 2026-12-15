@@ -324,6 +324,20 @@ def test_stock_mail_handoffs_between_platforms(
         for row in raw["storyline"]
         if row["system"] in retained and row["id"] != "alice-resumes-work"
     ]
+    if sender == "macos":
+        editor = "/Applications/Microsoft Excel.app/Contents/MacOS/Microsoft Excel"
+        raw["storyline"].append(
+            {
+                "id": "alice-opens-editor",
+                "time": "2026-11-23T09:06:00Z",
+                "actor": "alice",
+                "system": "WS-ALICE",
+                "activity": "Open the spreadsheet editor before drafting the report",
+                "events": [
+                    {"type": "process", "process_name": editor, "command_line": f'"{editor}"'}
+                ],
+            }
+        )
     raw["time_window"]["duration"] = "2h30m"
     raw["output"]["logs"] = [{"format": "ecar"}, {"format": "zeek"}]
     workflows = raw["baseline_activity"]["workflows"]

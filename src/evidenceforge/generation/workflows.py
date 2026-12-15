@@ -612,6 +612,19 @@ def _advance_workspace(
         return row.model_copy(
             update={"ready_at": boundary, "reason": "waiting_for_workspace_command_window"}
         ), at
+    if actor.platform == "macos":
+        shell_pid = generator.ensure_macos_session_shell(
+            actor.user, actor.system, logon_id, at, allow_deferred_start=True
+        )
+        if shell_pid is not None:
+            shell_ready = generator.process_source_create_bound(actor.system, shell_pid)
+            if shell_ready is not None and shell_ready >= at:
+                return row.model_copy(
+                    update={
+                        "ready_at": shell_ready + _NEXT_TICK,
+                        "reason": "waiting_for_workspace_command_window",
+                    }
+                ), at
     image = actor.build_image if progress.stage == "build" else actor.test_image
     if actor.platform == "windows":
         source = PureWindowsPath(row.file_path)
@@ -988,7 +1001,23 @@ def _advance_step(
             ), at
         received = result.outcome == "received"
         next_step = step.on_received if received else step.on_unavailable
-        ready_at = result.at + _NEXT_TICK
+        available_at = result.at + _NEXT_TICK
+        ready_at = available_at
+        if received and next_step:
+            # Opening or reviewing a downloaded document takes a deliberate user action.
+            # Leave time for the download to become visible before the next file access.
+            ready_at = result.at + timedelta(
+                seconds=sample_workflow_seconds(
+                    engine.timing_runtime,
+                    "attachment_open_delay",
+                    _random(
+                        engine.scenario.generation_seed,
+                        f"{occurrence.occurrence_id}:{occurrence.step}:open",
+                    ),
+                    1,
+                    4,
+                )
+            )
         return occurrence.model_copy(
             update={
                 **result.updates,
@@ -1000,7 +1029,7 @@ def _advance_step(
                 "ready_at": ready_at,
                 "reason": result.outcome,
             }
-        ), ready_at
+        ), available_at
 
     if occurrence.started_at is None:
         occurrence = occurrence.model_copy(update={"started_at": at})

@@ -1,7 +1,7 @@
 schema_version: '1.0'
-current_revision: 696
+current_revision: 697
 history_start_revision: 1
-behavior_surface_sha256: 2e8dc964894afcae1c99032e19e9db1ad1bd9610600548f571b0bbf34488dbea
+behavior_surface_sha256: b22639fd70bc48d31c1df3091b9cb7bbee6b5e7c7b215134504b9159407f141e
 changes:
 - revision: 1
   id: initial-generation-behavior-contract
@@ -7975,3 +7975,23 @@ changes:
   - ecar
   summary: Preserve the physical interval for rejected and unanswered connections
     when the initiating process has an owning session deadline.
+- revision: 697
+  id: restore-frozen-zeek-validation-and-workflow-tool-readiness
+  impact: localized
+  domains:
+  - record-validation
+  - workstation-workflows
+  formats:
+  - zeek_conn
+  - zeek_dns
+  - zeek_files
+  - zeek_http
+  - zeek_ntp
+  - zeek_smtp
+  - zeek_ssl
+  - zeek_x509
+  - ecar
+  - macos_endpoint_security
+  summary: Accept native Zeek identifiers under frozen stock validators and defer
+    workstation workflow steps until their pending tools become observable.
+    Separate attachment download and open with a sampled user-action delay.

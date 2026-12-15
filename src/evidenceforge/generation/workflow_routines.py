@@ -52,6 +52,7 @@ def _routine_tool(
     deadline: datetime,
     logon_id: str,
 ) -> tuple[int, datetime]:
+    """Return the live tool's evidence time or the next scheduled launch."""
     arguments = tuple(split(command)) if actor.platform == "macos" else None
     if arguments is not None:
         command = join(arguments)
@@ -67,7 +68,10 @@ def _routine_tool(
     )
     process = generator.state_manager.get_process(actor.system.hostname, pid) if pid else None
     if process is None:
-        return 0, at
+        pending = generator.next_application_process_start(
+            actor.user, actor.system, image, at, logon_id=logon_id
+        )
+        return 0, pending or at
     return pid, max(at, ensure_utc(process.executed_at or process.start_time)) + timedelta(
         microseconds=1
     )
@@ -101,7 +105,7 @@ def _open_file(
         generator, actor, actor.editor, f'"{actor.editor}" "{path}"', at, deadline, logon_id
     )
     if not pid:
-        return RoutineResult(at, False)
+        return RoutineResult(at, False, retry_at=ready if ready > at else None)
     row = row.model_copy(update={"pid": pid})
     return RoutineResult(ready, open_workflow_attachment(generator, actor, row, ready))
 
@@ -278,7 +282,7 @@ def execute_routine(
         command = f'"{image}" "{locator}"'
     pid, ready = _routine_tool(generator, actor, image, command, at, deadline, logon_id)
     if not pid:
-        return RoutineResult(at, False)
+        return RoutineResult(at, False, retry_at=ready if ready > at else None)
 
     payload = "Item,Status\nReference copy,Available\n" if action == "download" else ""
     response = _http_request(

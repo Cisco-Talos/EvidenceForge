@@ -169,8 +169,10 @@ def test_combined_macos_workstation_exact_recovery(tmp_path: Path) -> None:
     publickey = [row for row in ulf if row["eventMessage"].startswith("Accepted publickey ")]
     refused_image = "/Applications/ExampleRefused.app/Contents/MacOS/ExampleRefused"
     refusals = [row for row in ulf if refused_image in row["eventMessage"]]
+    gui_logins = [row for row in ulf if row["subsystem"] == "com.apple.loginwindow.logging"]
     # Authentication methods retain their actual distinct payloads through one logger.
-    assert len(ulf) == 5 and len(accepted) == len(publickey) == len(refusals) == 1
+    assert len(accepted) == len(publickey) == len(refusals) == 1
+    assert gui_logins and len(ulf) == len(gui_logins) + 3
     assert all(
         row["userID"] == 0
         and row["processImagePath"] == "/usr/libexec/sshd-session"
