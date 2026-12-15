@@ -26,10 +26,27 @@ def _run_resuming_side(bundle: Path) -> None:
     if verified.returncode != 0:
         raise SystemExit(verified.stdout + verified.stderr)
     report = json.loads(verified.stdout)
-    if report["loadability"] != "verified" or "python" not in report["runtime_differences"]:
-        raise SystemExit(f"Python drift did not reach full hydration: {report}")
+    if (
+        report["loadability"] != "verified"
+        or "python" not in report["runtime_differences"]
+        or not report["confirmation_required"]
+    ):
+        raise SystemExit(
+            f"Verification did not report a loadable checkpoint with Python drift: {report}"
+        )
     resumed = subprocess.run(
-        [sys.executable, "-m", "evidenceforge", "generate", "--output", str(bundle), "--resume"],
+        [
+            sys.executable,
+            "-m",
+            "evidenceforge",
+            "generate",
+            "--output",
+            str(bundle),
+            "--resume",
+            "--resume-policy",
+            "attempt",
+        ],
+        stdin=subprocess.DEVNULL,
         check=False,
         capture_output=True,
         text=True,
@@ -44,6 +61,8 @@ def _run_resuming_side(bundle: Path) -> None:
     transition = manifest["resume_provenance"]["transitions"][-1]
     if "python" not in transition["runtime_differences"]:
         raise SystemExit("final manifest omitted Python runtime drift provenance")
+    if transition["confirmation_status"] != "explicit-attempt":
+        raise SystemExit("final manifest omitted explicit runtime drift consent")
 
 
 def _create_under_python_312(repository: Path, bundle: Path, scenario: Path) -> None:
