@@ -1,7 +1,7 @@
 schema_version: '1.0'
-current_revision: 694
+current_revision: 695
 history_start_revision: 1
-behavior_surface_sha256: a7f750e9174060347972e414744a773574b4b6ebb39fe6d985aa804c64a461cc
+behavior_surface_sha256: 9d5242af0a6f23bb51cf13b4259d35a944500256e350e33428dae518a7814288
 changes:
 - revision: 1
   id: initial-generation-behavior-contract
@@ -7945,3 +7945,21 @@ changes:
   - macos_unified_log
   summary: Admit a policy refusal on its exact live initiating execution even when another
     dependent action reserved a later activity frontier.
+- revision: 695
+  id: bound-authored-linux-foreground-and-zeek-uid-validation
+  impact: localized
+  domains:
+  - linux-foreground
+  - zeek-wire-projection
+  formats:
+  - ecar
+  - syslog
+  - bash_history
+  - zeek_conn
+  - zeek_dns
+  - zeek_http
+  - zeek_ntp
+  - zeek_ssl
+  summary: Keep authored Linux foreground work within the collection and retain the native
+    prefix requirement for short Zeek connection identifiers without narrowing accepted
+    legacy identifiers.

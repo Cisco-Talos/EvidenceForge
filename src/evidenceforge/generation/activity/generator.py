@@ -6115,6 +6115,25 @@ class ActivityGenerator:
             requested_time=reserved_time,
             seed_text=command_line,
         )
+        if authoritative_time and (
+            serialized_time is None or not self._is_within_scenario_window(serialized_time)
+        ):
+            # Retry the authored anchor without the already-planned baseline cursor.
+            # The foreground owner still checks shell startup and actual occupancy.
+            anchored_time = self._process_foreground()._reserve_foreground_shell_time(
+                system=system,
+                username=username,
+                logon_id=logon_id,
+                parent_pid=parent_pid,
+                requested_time=authored_candidate,
+                seed_text=command_line,
+                use_cached_reservation=False,
+            )
+            return (
+                anchored_time
+                if anchored_time is not None and self._is_within_scenario_window(anchored_time)
+                else None
+            )
         if serialized_time is None:
             return None
         if authoritative_time:
@@ -10923,7 +10942,7 @@ class ActivityGenerator:
             user=user,
             session=session,
             process_time=time,
-            activity_time=None,
+            activity_time=getattr(self, "_scenario_end_time", None),
             process_name=process_name,
             command_line=command_line,
         )
@@ -10946,8 +10965,8 @@ class ActivityGenerator:
         busy shell cannot simply move the command past that anchor.  Interactive
         terminals and SSH connections can own more than one shell/channel; create a
         sibling shell when every existing shell is reserved by foreground work.
-        A qualified local authored action has no transport deadline, but still
-        consumes the same shell startup, source visibility and foreground rules.
+        A local authored action uses the collection end and the same shell
+        startup, source visibility and foreground rules.
         """
         process_time = ensure_utc(process_time)
         external_deadline = source_visible_by or activity_time

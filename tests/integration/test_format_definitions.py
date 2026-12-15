@@ -28,6 +28,8 @@ Tests that format definitions load correctly and validate sample data.
 import re
 from collections import Counter
 
+import pytest
+
 from evidenceforge.formats import load_all_formats, load_format, validate_event
 
 
@@ -384,11 +386,12 @@ class TestZeekJsonFormat:
             print(f"Validation errors: {result.errors}")
         assert result.valid is True
 
-    def test_validate_incomplete_connection(self):
+    @pytest.mark.parametrize("uid", ["E1f2g3h4i5j6k7l8m9", "C12"])
+    def test_validate_incomplete_connection(self, uid: str) -> None:
         """Test validation of incomplete connection (no duration)."""
         event_data = {
             "ts": "2024-01-15T10:00:10.000000Z",
-            "uid": "E1f2g3h4i5j6k7l8m9",
+            "uid": uid,
             "id.orig_h": "192.168.1.200",
             "id.orig_p": 12345,
             "id.resp_h": "203.0.113.50",
@@ -406,7 +409,7 @@ class TestZeekJsonFormat:
         """Test that invalid UID format is rejected."""
         event_data = {
             "ts": "2024-01-15T10:00:00Z",
-            "uid": "invalid",  # Should be 16 characters
+            "uid": "invalid",
             "id.orig_h": "192.168.1.100",
             "id.orig_p": 49152,
             "id.resp_h": "93.184.216.34",
