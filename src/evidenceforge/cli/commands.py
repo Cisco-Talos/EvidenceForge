@@ -87,7 +87,10 @@ from evidenceforge.composition.sidecars import SIDECAR_REGISTRY
 from evidenceforge.config.context import ConfigurationContextError, select_context
 from evidenceforge.generation import GenerationEngine
 from evidenceforge.generation.checkpoints import IncrementalCheckpointStore
-from evidenceforge.generation.checkpoints.errors import CheckpointError
+from evidenceforge.generation.checkpoints.errors import (
+    CheckpointCompatibilityError,
+    CheckpointError,
+)
 from evidenceforge.generation.checkpoints.fingerprint import (
     ResumeCompatibility,
     classify_resume_compatibility,
@@ -1348,7 +1351,7 @@ def _recover_generation_input(
         preliminary_root = output if output is not None else scenario_file.parent
         preliminary_store = IncrementalCheckpointStore(preliminary_root)
         try:
-            preliminary_recovery = preliminary_store.recover()
+            preliminary_recovery = preliminary_store.recover(read_only=True)
             raw_options = preliminary_recovery.manifest.metadata.get("run_options", {})
             if type(raw_options) is not dict:
                 raise CheckpointError("checkpoint run options are malformed")
@@ -1665,61 +1668,53 @@ def _prepare_resume_policy(
             current_components=fingerprint_components,
             authoritative_resolved_scenario=True,
         )
+        versions = resume_compatibility.engine_versions
         if not resume_compatibility.can_resume:
             detail = resume_compatibility.reason or "hard compatibility fields differ"
-            console.print(
-                f"[bold red]Error:[/bold red] Cannot resume generation: {detail}",
-                style="red",
-            )
-            if resume_compatibility.hard_mismatches:
-                console.print(
-                    "[red]Incompatible fields: "
-                    f"{', '.join(resume_compatibility.hard_mismatches)}[/red]"
-                )
-            raise typer.Exit(EXIT_INPUT_ERROR)
+            fields = ", ".join(resume_compatibility.hard_mismatches)
+            if fields:
+                detail += f" Incompatible fields: {fields}."
+            raise CheckpointCompatibilityError(f"{versions} {detail}")
         if resume_policy == "exact" and resume_compatibility.level != "exact":
-            console.print(
-                "[bold red]Error:[/bold red] --resume-policy exact requires the complete "
-                "original fingerprint, including build and runtime environment",
-                style="red",
+            raise CheckpointCompatibilityError(
+                f"{versions} --resume-policy exact requires the complete original "
+                "fingerprint, including build and runtime environment."
             )
-            raise typer.Exit(EXIT_INPUT_ERROR)
         if resume_compatibility.confirmation_required:
-            affected: list[str] = []
-            if resume_compatibility.behavior_domains:
-                affected.append("domains=" + ",".join(resume_compatibility.behavior_domains))
-            if resume_compatibility.behavior_formats:
-                affected.append("formats=" + ",".join(resume_compatibility.behavior_formats))
-            scope = "; ".join(affected) or "affected output cannot be bounded"
+            fields = ", ".join(resume_compatibility.runtime_differences)
             console.print(
-                "[bold yellow]Behavior warning:[/bold yellow] EvidenceForge behavior drift is "
-                f"{resume_compatibility.behavior_change} ({scope})."
+                f"Warning: {versions} Runtime differences ({fields}) can change the "
+                "remaining output.",
+                style="yellow",
+                markup=False,
+                highlight=False,
             )
-            for summary in resume_compatibility.behavior_summaries:
-                console.print(f"  [yellow]• {summary}[/yellow]")
             if resume_policy == "attempt":
                 resume_confirmation_status = "explicit-attempt"
             elif not _generation_prompt_available():
                 console.print(
-                    "[bold red]Error:[/bold red] Non-interactive compatible resume cannot accept "
-                    "material or unknown behavior drift. Run 'eforge checkpoint verify <bundle>' "
-                    "first, then rerun with '--resume-policy attempt' only if you accept the risk."
+                    "To accept runtime differences from the CLI, run "
+                    "'eforge checkpoint verify <bundle>' to check hydration, then resume with "
+                    "'--resume-policy attempt'.",
+                    markup=False,
                 )
-                raise typer.Exit(EXIT_INPUT_ERROR)
-            elif not typer.confirm(
-                "Continue despite material or unknown EvidenceForge behavior drift?",
-                default=False,
-            ):
-                console.print("[dim]Resume aborted; the checkpoint bundle is unchanged.[/dim]")
+                raise CheckpointCompatibilityError(
+                    f"{versions} Runtime differences require CLI confirmation. Resume in the "
+                    "original runtime environment or regenerate into a new output folder."
+                )
+            elif not typer.confirm("Continue despite these runtime differences?", default=False):
+                console.print("[dim]Resume aborted. The checkpoint bundle is unchanged.[/dim]")
                 raise typer.Exit(EXIT_ABORTED)
             else:
                 resume_confirmation_status = "confirmed"
-        if resume_compatibility.level == "load-compatible":
+        elif resume_compatibility.level == "load-compatible":
             console.print(
-                "[bold yellow]Warning:[/bold yellow] This checkpoint was created by a different "
-                "EvidenceForge build or runtime environment. EvidenceForge will attempt full "
-                "state hydration, but remaining output "
-                "equivalence is not guaranteed. Recovery provenance will be recorded."
+                f"Warning: {versions} The generation fingerprint matches. The full checkpoint "
+                "fingerprint differs and remaining output equivalence is not guaranteed. "
+                "Recovery provenance will be recorded.",
+                style="yellow",
+                markup=False,
+                highlight=False,
             )
     return resume_compatibility, resume_confirmation_status
 
@@ -1830,7 +1825,8 @@ def generate(
     resume_policy: str = typer.Option(
         "compatible",
         "--resume-policy",
-        help="Resume policy: exact, compatible (default), or explicit drift consent via attempt",
+        help="Resume policy: exact, compatible (default), or attempt to accept runtime differences. "
+        "All policies require a matching generation fingerprint.",
     ),
     checkpoint_hours: int | None = typer.Option(
         None,
@@ -2109,13 +2105,24 @@ def generate(
         formats=checkpoint_formats,
         oob_hosts=oob_hosts,
     )
-    resume_compatibility, resume_confirmation_status = _prepare_resume_policy(
-        resume=resume,
-        preliminary_recovery=preliminary_recovery,
-        fingerprint=fingerprint,
-        fingerprint_components=fingerprint_components,
-        resume_policy=resume_policy,
-    )
+    try:
+        resume_compatibility, resume_confirmation_status = _prepare_resume_policy(
+            resume=resume,
+            preliminary_recovery=preliminary_recovery,
+            fingerprint=fingerprint,
+            fingerprint_components=fingerprint_components,
+            resume_policy=resume_policy,
+        )
+    except CheckpointCompatibilityError as error:
+        message = f"Cannot resume generation: {error}"
+        console.print(message, style="red", markup=False, highlight=False)
+        if progress_jsonl is not None:
+            try:
+                with ProgressJSONLWriter(progress_jsonl) as writer:
+                    writer("resume_blocked", {"message": message})
+            except OSError as progress_error:
+                console.print(f"Could not write progress report: {progress_error}", markup=False)
+        raise typer.Exit(EXIT_INPUT_ERROR) from error
     resolved_scenario = serialize_resolved_document(build_resolved_document(compiled))
     checkpoint_store = IncrementalCheckpointStore(
         ground_truth_dir,
@@ -2166,6 +2173,10 @@ def generate(
             checkpoint_recovery = checkpoint_store.recover()
             if resume_compatibility is None:  # pragma: no cover - preliminary resume invariant
                 raise CheckpointError("checkpoint compatibility was not evaluated")
+            if preliminary_recovery is None or (
+                checkpoint_recovery.manifest != preliminary_recovery.manifest
+            ):
+                raise CheckpointError("Recovery point changed during resume. Retry resume.")
             resolved_scenario = checkpoint_store.read_resolved_scenario(checkpoint_recovery)
             checkpoint_controller = IncrementalCheckpointController.for_recovery(
                 store=checkpoint_store,

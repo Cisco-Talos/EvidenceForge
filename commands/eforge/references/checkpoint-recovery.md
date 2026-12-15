@@ -46,16 +46,19 @@ Resume reports three independent axes:
 The backward summary remains `exact`, `load-compatible`, or `incompatible`. Any runtime drift makes
 `output_equivalence` `not-guaranteed`, even when EvidenceForge declares no behavior change.
 
-`--resume-policy compatible` is the default. Python/compiler/implementation, dependencies, OS,
-architecture, cache tag, and byte order are attempted. Declared `none` or `localized` behavior
-continues after successful hydration. Material or unknown behavior asks interactively and defaults
-to no; noninteractive use stops with guidance.
+A matching generation fingerprint is required in CLI and Studio. When the fingerprint is
+missing or differs, report both engine versions and direct the user to the original engine or
+regeneration into a new bundle.
+
+`--resume-policy compatible` is the default. When Python, dependencies, OS, architecture, or other
+runtime components differ, the CLI shows both engine versions and asks interactively, defaulting
+to no. Noninteractive use stops with guidance. Studio requires a matching runtime. The CLI can
+accept runtime drift with `--resume-policy attempt`. Do not supply `attempt` unless the user
+explicitly accepts the runtime differences.
 
 `--resume-policy exact` requires the full original fingerprint and preserves the byte-equivalence
-guarantee. `--resume-policy attempt` is explicit consent for material or unknown output drift. Do
-not supply `attempt` unless the user explicitly accepts that risk. It never bypasses corruption,
-unsafe ownership, missing objects/participants, unsupported schemas/decoders, conflicting explicit
-run inputs, OOB authorization, or hydration failure.
+guarantee. Every policy requires intact checkpoints, supported state schemas, matching explicit
+run inputs, fresh OOB authorization where applicable, and successful hydration.
 
 Omitted scenario and ordinary options adopt the checkpoint's authoritative resolved values. Live
 callbacks are different: a checkpoint never grants authorization. For any checkpoint with OOB
@@ -103,10 +106,7 @@ the source build; compare the recorded build digest.
 
 ## Validation metadata upgrades
 
-Compatible recovery recognizes the exact package-owned validation snapshots from the pre-typed-rule
-2.1.0 baseline. It decodes those validation documents in memory only when their native rendering
-templates still match. Stored checkpoint and resolved input documents remain immutable; arbitrary
-old internal rule syntax remains unsupported. The runtime's exact correctness policy applies when
-subsequently evaluating evidence. This decoder does not bypass checkpoint integrity, hydration,
-provenance, or resume-policy checks. Dependency/build drift still means `not-guaranteed` output
-equivalence, even when a particular resumed run matches uninterrupted evidence byte for byte.
+The validation decoder recognizes exact package-owned documents from the pre-typed-rule 2.1.0
+baseline when the native rendering templates match. Checkpoint resume also requires a matching
+generation fingerprint. Resume older checkpoints with the original engine if their fingerprint
+differs, or regenerate into a new bundle.

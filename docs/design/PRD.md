@@ -602,11 +602,12 @@ ordered phase progress and schema 1.1 run-identity/loadability/behavior diagnost
 cooperatively stops a live checkpoint-enabled run after its current simulated hour and a durable
 recovery commit.
 
-Compatible resume attempts Python, dependency, OS, architecture, cache-tag, compiler, and byte-order
-drift. It continues declared non-material behavior automatically, prompts with a default refusal
-for material or unknown EvidenceForge behavior, and gives noninteractive callers verification plus
-`attempt` guidance. Integrity, ownership, unsupported state schemas, missing participants,
-conflicting explicit run inputs, and fresh matching OOB authorization remain hard boundaries.
+The CLI and Studio require a matching generation fingerprint. On a missing or mismatched
+fingerprint, they report both engine versions and direct the operator to the original engine
+or a full regeneration. When only the runtime differs, the CLI prompts with a default refusal
+or accepts explicit `--resume-policy attempt`. Studio stops on runtime differences. Integrity,
+ownership, supported state schemas, required participants, matching explicit run inputs, and
+fresh matching OOB authorization remain required.
 
 During active hourly generation, the first Ctrl+C requests the same end-of-hour safe stop. It
 creates an off-cadence recovery when checkpointing is enabled and creates none when

@@ -110,9 +110,9 @@ manifest never contains credential secrets or file payloads.
 ## Checkpoint workspace, replacement, and verification
 
 Fresh runs checkpoint every 24 hours unless `--checkpoint-hours 0` is passed. Resume needs
-`--resume`; checkpoint-only resume also needs explicit `--output`. Compatible resume may attempt
-environment drift, but run identity, state schemas, integrity, and fresh OOB authorization remain
-hard boundaries. Move only a stopped root; success removes `.eforge-generation/`.
+`--resume` and, without a scenario path, `--output`. CLI and Studio require a matching
+generation fingerprint. Runtime differences require CLI confirmation or `--resume-policy attempt`.
+Move only a stopped root. Success removes `.eforge-generation/`.
 Use `eforge checkpoint status <root> [--verbose|--json]` for static inspection and `checkpoint
 verify` for isolated hydration. Non-exact resume migrates at the same cursor and retains fallback.
 Provenance records builds, runtime drift, behavior risk/change IDs, policy, confirmation, and cursor.

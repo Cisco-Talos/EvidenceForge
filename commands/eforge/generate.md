@@ -88,7 +88,7 @@ Stop generation before moving the root; success removes the workspace and leaves
 
 For any interrupted-run, drift, verification, migration, OOB-resume, recovery-wheel, or apparently
 stuck hydration question, read `/eforge:references:checkpoint-recovery` before acting. Never supply
-`--resume-policy attempt` unless the user explicitly accepts material or unknown behavior drift.
+`--resume-policy attempt` without a matching generation fingerprint and consent to runtime drift.
 
 ### 5. Generate with normal output first
 

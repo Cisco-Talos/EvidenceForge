@@ -12,6 +12,7 @@ from uuid import uuid4
 
 import psutil
 
+from evidenceforge.desktop.progress import resume_block_message
 from evidenceforge.desktop.state import AppSettings, EvaluationJob, GenerationJob
 from evidenceforge.studio.processes import (
     executable_command,
@@ -190,7 +191,13 @@ def queue_evaluation(
     )
 
 
-def resume_generation(job: GenerationJob, workspace: Path, state_directory: Path) -> None:
+def resume_generation(
+    job: GenerationJob,
+    workspace: Path,
+    state_directory: Path,
+    *,
+    settings: AppSettings | None = None,
+) -> None:
     """Resume a checkpointed run while retaining its bundle and library identity."""
     if process_running(job):
         raise RuntimeError("Generation is still running")
@@ -200,13 +207,9 @@ def resume_generation(job: GenerationJob, workspace: Path, state_directory: Path
     if not checkpoint.recovery_index_entries(read_only=True):
         raise RuntimeError("No recovery checkpoint exists for this run; inspect its partial files")
     progress_file = state_directory / "jobs" / f"{job.id}-resume-{uuid4().hex[:8]}.jsonl"
-    command_prefix = (
-        job.command[: job.command.index("generate")]
-        if "generate" in job.command
-        else _eforge_command()
-    )
+    # The current engine checks its own generation fingerprint with the default CLI policy.
     command = [
-        *command_prefix,
+        *_eforge_command(settings),
         "generate",
         "--project-root",
         str(workspace.resolve()),
@@ -217,6 +220,7 @@ def resume_generation(job: GenerationJob, workspace: Path, state_directory: Path
         str(progress_file),
     ]
     pid, created_at = _start_process(command, cwd=workspace.resolve(), log_file=job.log_file)
+    job.command = command
     job.pid = pid
     job.process_created_at = created_at
     job.progress_history.append(job.progress_file)
@@ -247,6 +251,10 @@ def refresh_status(job: GenerationJob) -> bool:
         return False
     manifest = job.output_root / "GENERATION_MANIFEST.json"
     job.status = "completed" if manifest.is_file() else "stopped"
+    if job.status == "stopped":
+        blocked = resume_block_message(job.progress_file)
+        if blocked is not None:
+            job.status_message = blocked
     return True
 
 

@@ -7,6 +7,7 @@ from pathlib import Path
 
 import typer
 from rich.console import Console
+from rich.markup import escape
 from rich.table import Table
 
 from evidenceforge.generation.checkpoints.control import request_suspension
@@ -115,9 +116,9 @@ def _render_status(report: CheckpointStatusReport, *, verbose: bool) -> None:
     if report.resume_command is not None:
         console.print(f"[bold]Resume:[/bold] {report.resume_command}")
     for warning in report.warnings:
-        console.print(f"[yellow]Warning:[/yellow] {warning}")
+        console.print(f"[yellow]Warning:[/yellow] {escape(warning)}")
     for error in report.errors:
-        console.print(f"[bold red]Error:[/bold red] {error}")
+        console.print(f"[bold red]Error:[/bold red] {escape(str(error))}")
     if not verbose:
         return
 
@@ -256,7 +257,7 @@ def checkpoint_verify(
                 )
             )
         else:
-            console.print(f"[bold red]Error:[/bold red] {error}")
+            console.print(f"[bold red]Error:[/bold red] {escape(str(error))}")
         raise typer.Exit(1) from None
     if json_output:
         typer.echo(json.dumps(report.model_dump(mode="json"), indent=2, sort_keys=True))
@@ -302,7 +303,7 @@ def checkpoint_verify(
                 for key, value in sorted(differences.items()):
                     console.print(f"  {key}: {json.dumps(value, sort_keys=True)}")
     for warning in report.warnings:
-        console.print(f"[yellow]Warning:[/yellow] {warning}")
+        console.print(f"[yellow]Warning:[/yellow] {escape(warning)}")
 
 
 @checkpoint_app.command("suspend")
@@ -326,7 +327,7 @@ def checkpoint_suspend(
     try:
         request = request_suspension(IncrementalCheckpointStore(directory))
     except CheckpointError as error:
-        console.print(f"[bold red]Error:[/bold red] {error}")
+        console.print(f"[bold red]Error:[/bold red] {escape(str(error))}")
         raise typer.Exit(1) from None
     console.print(
         f"[green]✓[/green] Suspension request accepted ({request.request_id[:12]}). "

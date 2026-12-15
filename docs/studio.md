@@ -795,7 +795,10 @@ A failed review refresh requires a fresh review before confirming import.
 Queued generation captures self-contained resolved inputs, including exact packs, includes,
 selected overlays, and embedded corpora. Later authoring affects new runs only. **Regenerate**
 uses the current scenario; checkpoint resume continues the original captured run. Checkpoint
-cadence defaults to 24 simulated hours and can be changed for new runs in Settings.
+cadence defaults to 24 simulated hours and can be changed for new runs in Settings. Studio
+requires matching generation fingerprints and runtime environments. When either differs, the
+job reports both engine versions and explains how to continue with the original engine and
+runtime or regenerate in a new bundle.
 
 Studio compares each run's captured content with the current scenario, not its file bytes. A run
 generated from a draft stays current after you publish that draft unchanged, because publishing

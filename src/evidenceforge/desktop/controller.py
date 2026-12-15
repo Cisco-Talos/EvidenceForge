@@ -24,6 +24,7 @@ from evidenceforge._windows_paths import filesystem_path
 from evidenceforge.desktop.evaluation_errors import evaluation_failure_message
 from evidenceforge.desktop.job_store import ControlIntent, JobStore
 from evidenceforge.desktop.jobs import _start_process, request_suspension, resume_generation
+from evidenceforge.desktop.progress import resume_block_message
 from evidenceforge.desktop.state import EvaluationJob, GenerationJob
 from evidenceforge.evaluation.models import QualityReport
 from evidenceforge.generation.checkpoints.control import read_suspension_record
@@ -249,7 +250,7 @@ def _finish_evaluation(job: EvaluationJob, store: JobStore) -> None:
         job.status_message = evaluation_failure_message(job.log_file, fallback)
 
 
-def _worker_tick(store: JobStore, intent: ControlIntent) -> bool:
+def _worker_tick(store: JobStore, intent: ControlIntent, *, apply_resume: bool = True) -> bool:
     """Apply one durable control intent and reconcile every owned job."""
     changed = False
     generations = store.load_generations()
@@ -279,6 +280,9 @@ def _worker_tick(store: JobStore, intent: ControlIntent) -> bool:
                     )
             else:
                 job.status = "stopped"
+                blocked = resume_block_message(job.progress_file)
+                if blocked is not None:
+                    job.status_message = blocked
         if action == "kill":
             if job.status == "running":
                 _terminate_owned(job)
@@ -352,13 +356,21 @@ def _worker_tick(store: JobStore, intent: ControlIntent) -> bool:
                 except (OSError, ValueError) as error:
                     job.status = "failed"
                     job.status_message = str(error)[:500]
-            elif job.status in {"paused", "stopped"} and action == "resume" and selected:
+            elif (
+                job.status in {"paused", "stopped"}
+                and action == "resume"
+                and selected
+                and apply_resume
+            ):
                 if job.pid == 0 and not (job.output_root / ".eforge-generation").exists():
                     job.status = "queued"
                 else:
                     try:
                         resume_generation(
-                            job, job.workspace or job.scenario.parent, store.directory
+                            job,
+                            job.workspace or job.scenario.parent,
+                            store.directory,
+                            settings=intent.settings,
                         )
                     except (OSError, RuntimeError, ValueError, CheckpointError) as error:
                         job.status_message = f"Resume failed: {error}"
@@ -469,10 +481,13 @@ def run_controller(directory: Path) -> None:
         while True:
             try:
                 intent = store.read_control()
-                if intent.id != last_intent:
+                new_intent = intent.id != last_intent
+                _worker_tick(
+                    store, intent, apply_resume=new_intent and not store.acknowledged(intent.id)
+                )
+                if new_intent:
                     store.acknowledge(intent)
                     last_intent = intent.id
-                _worker_tick(store, intent)
                 if intent.action == "kill":
                     return
                 active = any(

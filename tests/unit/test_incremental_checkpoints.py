@@ -4204,6 +4204,7 @@ def test_controller_commits_only_due_transactional_participants(tmp_path: Path) 
 
 def test_resume_compatibility_allows_build_and_runtime_differences() -> None:
     current = {
+        "behavior_surface_sha256": "d" * 64,
         "checkpoint_schema": "2.0",
         "evidenceforge_build_sha256": "b" * 64,
         "evidenceforge_version": "2.0.0rc2",
@@ -4220,23 +4221,24 @@ def test_resume_compatibility_allows_build_and_runtime_differences() -> None:
         stored_components=stored,
         current_components=current,
     )
-    hard_changed = dict(stored)
-    hard_changed["python"] = "3.12.8"
+    changed_runtime = {**stored, "python": "3.12.8"}
     runtime_drift = classify_resume_compatibility(
         stored_fingerprint="1" * 64,
         current_fingerprint="2" * 64,
-        stored_components=hard_changed,
+        stored_components=changed_runtime,
         current_components=current,
     )
 
     assert compatible.level == "load-compatible"
     assert compatible.output_equivalence == "not-guaranteed"
     assert not compatible.hard_mismatches
+    assert not compatible.confirmation_required
     assert runtime_drift.level == "load-compatible"
     assert runtime_drift.runtime_differences == {
         "python": {"stored": "3.12.8", "current": "3.12.9"}
     }
     assert not runtime_drift.hard_mismatches
+    assert runtime_drift.confirmation_required
 
 
 @pytest.mark.parametrize(
@@ -4251,6 +4253,7 @@ def test_resume_compatibility_allows_build_and_runtime_differences() -> None:
 )
 def test_resume_compatibility_rejects_every_hard_component(hard_field: str) -> None:
     current: dict[str, object] = {
+        "behavior_surface_sha256": "d" * 64,
         "checkpoint_schema": "2.0",
         "dependencies": {"pydantic": "2.13.5"},
         "evidenceforge_build_sha256": "b" * 64,
@@ -4281,19 +4284,6 @@ def test_resume_compatibility_rejects_every_hard_component(hard_field: str) -> N
     assert compatibility.hard_mismatches == (hard_field,)
 
 
-def test_resume_refuses_mixing_legacy_and_native_zeek_sensor_ids() -> None:
-    stored = {"formats": ["zeek"]}
-    current = {**stored, "zeek_sensor_id_encoding": "zeek_96bit"}
-    compatibility = classify_resume_compatibility(
-        stored_fingerprint="1" * 64,
-        current_fingerprint="2" * 64,
-        stored_components=stored,
-        current_components=current,
-    )
-    assert not compatibility.can_resume
-    assert compatibility.hard_mismatches == ("zeek_sensor_id_encoding",)
-
-
 @pytest.mark.parametrize(
     "runtime_field",
     (
@@ -4309,6 +4299,7 @@ def test_resume_refuses_mixing_legacy_and_native_zeek_sensor_ids() -> None:
 )
 def test_resume_compatibility_attempts_every_runtime_component(runtime_field: str) -> None:
     current: dict[str, object] = {
+        "behavior_surface_sha256": "d" * 64,
         "checkpoint_schema": "2.0",
         "dependencies": {"pydantic": "2.13.5"},
         "evidenceforge_build_sha256": "b" * 64,
@@ -4337,6 +4328,7 @@ def test_resume_compatibility_attempts_every_runtime_component(runtime_field: st
 
     assert compatibility.level == "load-compatible"
     assert runtime_field in compatibility.runtime_differences
+    assert compatibility.confirmation_required
     assert not compatibility.hard_mismatches
 
 

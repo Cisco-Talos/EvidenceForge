@@ -598,7 +598,13 @@ def test_resume_reports_only_current_attempt(
     monkeypatch.setattr(
         "evidenceforge.desktop.jobs._start_process", lambda command, cwd, log_file: (99, 1.0)
     )
+    monkeypatch.setattr(
+        "evidenceforge.desktop.jobs._eforge_command", lambda settings: ["current-engine"]
+    )
+    job.command = ["previous-engine", "generate"]
     resume_generation(job, workspace, tmp_path / "private")
+    assert job.command[0] == "current-engine"
+    assert "--resume-policy" not in job.command
     assert job.progress_history == [original]
     if legacy_job:
         job.progress_history = []

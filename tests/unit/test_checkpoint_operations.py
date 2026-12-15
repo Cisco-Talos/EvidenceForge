@@ -7,9 +7,10 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from unittest.mock import patch
 
-from pytest import MonkeyPatch
+from pytest import MonkeyPatch, mark
 from typer.testing import CliRunner
 
+from evidenceforge import __version__
 from evidenceforge.cli import checkpoint_commands
 from evidenceforge.cli.commands import app
 from evidenceforge.composition import CompiledScenario, EffectiveConfig, compile_scenario
@@ -276,7 +277,35 @@ def test_checkpoint_verify_cli_reports_full_hydration(
     assert payload["dangling_process_parent_count"] == 47
 
 
-def test_checkpoint_verify_reports_an_unsupported_windows_renderer_as_json(tmp_path: Path) -> None:
+def test_status_and_verify_report_incompatible_generation_fingerprint(tmp_path: Path) -> None:
+    output = tmp_path / "bundle"
+    store, controller, participant = _controller(
+        output, Path("tests/fixtures/scenarios/minimal.yaml")
+    )
+    controller.fingerprint_components["behavior_surface_sha256"] = "0" * 64
+    controller.fingerprint_components["evidenceforge_version"] = "3.0.0"
+    controller.commit(cursor=_cursor(6), participants=(participant,))
+
+    status = inspect_checkpoint(output)
+    assert status.compatibility_level == "incompatible"
+    assert not status.confirmation_required
+    assert any(
+        "Checkpoint engine version 3.0.0." in error
+        and f"Current engine version {__version__}." in error
+        and "regenerate" in error
+        for error in status.errors
+    )
+
+    result = runner.invoke(app, ["checkpoint", "verify", str(output), "--json"])
+    assert result.exit_code == 1, result.stdout
+    payload = json.loads(result.stdout)
+    assert "generation fingerprint differs" in payload["error"]
+    assert payload["loadability"] == "failed"
+    assert payload["restore_verified"] is False
+    assert len(store.recovery_index_entries()) == 1
+
+
+def test_verify_reports_an_unsupported_exact_renderer_as_json(tmp_path: Path) -> None:
     output = tmp_path / "bundle"
     store, controller, participant = _controller(
         output, Path("tests/fixtures/scenarios/minimal.yaml")
@@ -284,7 +313,7 @@ def test_checkpoint_verify_reports_an_unsupported_windows_renderer_as_json(tmp_p
     controller.commit(cursor=_cursor(6), participants=(participant,))
     message = "Windows Security format has no package-owned exact renderer"
     with patch(
-        "evidenceforge.generation.emitters.windows.windows_exact_renderer_identity",
+        "evidenceforge.generation.checkpoints.verify.GenerationEngine.verify_checkpoint_recovery",
         side_effect=ExactPublicationError(message),
     ):
         result = runner.invoke(app, ["checkpoint", "verify", str(output), "--json"])
@@ -292,7 +321,6 @@ def test_checkpoint_verify_reports_an_unsupported_windows_renderer_as_json(tmp_p
     assert result.exit_code == 1, result.stdout
     payload = json.loads(result.stdout)
     assert payload["error"] == message
-    assert payload["loadability"] == "failed"
     assert payload["restore_verified"] is False
     assert len(store.recovery_index_entries()) == 1
 
@@ -409,7 +437,11 @@ def test_generate_default_policy_warns_before_load_compatible_hydration(
 
     normalized = " ".join(result.stdout.split())
     assert result.exit_code != 0
-    assert "different EvidenceForge build" in normalized
+    assert (
+        f"Checkpoint engine version {__version__}. Current engine version {__version__}."
+        in normalized
+    )
+    assert "generation fingerprint matches" in normalized
     assert "output equivalence is not guaranteed" in normalized
     assert "injected stop" in normalized
     assert [sequence for sequence, _digest in store.recovery_index_entries()] == [0]
@@ -533,25 +565,18 @@ def test_generate_resume_rejects_changed_seed_before_hydration(tmp_path: Path) -
     assert [sequence for sequence, _digest in store.recovery_index_entries()] == [0]
 
 
-def test_generate_compatible_defaults_to_refusing_unknown_behavior_drift(
+def test_generate_compatible_defaults_to_refusing_runtime_differences(
     tmp_path: Path,
-    monkeypatch: MonkeyPatch,
 ) -> None:
     output = tmp_path / "bundle"
     store, controller, participant = _controller(
         output,
         Path("tests/fixtures/scenarios/minimal.yaml"),
     )
-    controller.fingerprint_components = {
-        key: value
-        for key, value in controller.fingerprint_components.items()
-        if not key.startswith("behavior_")
-    }
+    controller.fingerprint = "f" * 64
+    controller.fingerprint_components["python"] = "3.11.0"
+    controller.fingerprint_components["evidenceforge_version"] = "3.0.0"
     controller.commit(cursor=_cursor(6), participants=(participant,))
-    monkeypatch.setattr(
-        "evidenceforge.generation.checkpoints.fingerprint.installed_build_digest",
-        lambda: "f" * 64,
-    )
 
     result = runner.invoke(
         app,
@@ -561,7 +586,8 @@ def test_generate_compatible_defaults_to_refusing_unknown_behavior_drift(
 
     normalized = " ".join(result.stdout.split())
     assert result.exit_code == 3
-    assert "behavior drift is unknown" in normalized
+    assert "Runtime differences (python)" in normalized
+    assert f"Checkpoint engine version 3.0.0. Current engine version {__version__}." in normalized
     assert "[y/N]" in result.stdout
     assert [sequence for sequence, _digest in store.recovery_index_entries()] == [0]
 
@@ -575,46 +601,40 @@ def test_generate_noninteractive_compatible_explains_attempt_consent(
         output,
         Path("tests/fixtures/scenarios/minimal.yaml"),
     )
-    controller.fingerprint_components = {
-        key: value
-        for key, value in controller.fingerprint_components.items()
-        if not key.startswith("behavior_")
-    }
+    controller.fingerprint = "f" * 64
+    controller.fingerprint_components["python"] = "3.11.0"
+    controller.fingerprint_components["evidenceforge_version"] = "3.0.0"
     controller.commit(cursor=_cursor(6), participants=(participant,))
-    monkeypatch.setattr(
-        "evidenceforge.generation.checkpoints.fingerprint.installed_build_digest",
-        lambda: "f" * 64,
-    )
     monkeypatch.setattr("evidenceforge.cli.commands._generation_prompt_available", lambda: False)
 
-    result = runner.invoke(app, ["generate", "--output", str(output), "--resume"])
+    progress = tmp_path / "progress.jsonl"
+    result = runner.invoke(
+        app,
+        ["generate", "--output", str(output), "--resume", "--progress-jsonl", str(progress)],
+    )
 
     normalized = " ".join(result.stdout.split())
     assert result.exit_code == 1
     assert "checkpoint verify" in normalized
     assert "--resume-policy attempt" in normalized
+    event = json.loads(progress.read_text())
+    assert event["event"] == "resume_blocked"
+    assert "Runtime differences require CLI confirmation" in event["data"]["message"]
     assert [sequence for sequence, _digest in store.recovery_index_entries()] == [0]
 
 
-def test_generate_attempt_explicitly_accepts_unknown_behavior_drift(
+def test_generate_attempt_explicitly_accepts_runtime_differences(
     tmp_path: Path,
-    monkeypatch: MonkeyPatch,
 ) -> None:
     output = tmp_path / "bundle"
     store, controller, participant = _controller(
         output,
         Path("tests/fixtures/scenarios/minimal.yaml"),
     )
-    controller.fingerprint_components = {
-        key: value
-        for key, value in controller.fingerprint_components.items()
-        if not key.startswith("behavior_")
-    }
+    controller.fingerprint = "f" * 64
+    controller.fingerprint_components["python"] = "3.11.0"
+    controller.fingerprint_components["evidenceforge_version"] = "3.0.0"
     controller.commit(cursor=_cursor(6), participants=(participant,))
-    monkeypatch.setattr(
-        "evidenceforge.generation.checkpoints.fingerprint.installed_build_digest",
-        lambda: "f" * 64,
-    )
 
     with patch(
         "evidenceforge.cli.commands.GenerationEngine",
@@ -636,6 +656,49 @@ def test_generate_attempt_explicitly_accepts_unknown_behavior_drift(
     assert result.exit_code == 21
     assert "Continue despite" not in normalized
     assert "injected after explicit attempt consent" in normalized
+    assert [sequence for sequence, _digest in store.recovery_index_entries()] == [0]
+
+
+@mark.parametrize("surface", [None, "0" * 64])
+def test_generate_attempt_cannot_bypass_generation_fingerprint(
+    tmp_path: Path, surface: str | None
+) -> None:
+    output = tmp_path / "bundle"
+    store, checkpoint, participant = _controller(
+        output, Path("tests/fixtures/scenarios/minimal.yaml")
+    )
+    if surface is None:
+        checkpoint.fingerprint_components.pop("behavior_surface_sha256")
+    else:
+        checkpoint.fingerprint_components["behavior_surface_sha256"] = surface
+    checkpoint.fingerprint_components["evidenceforge_version"] = "3.0.0"
+    checkpoint.commit(cursor=_cursor(6), participants=(participant,))
+    progress = tmp_path / "progress.jsonl"
+
+    with patch("evidenceforge.cli.commands.GenerationEngine") as engine:
+        result = runner.invoke(
+            app,
+            [
+                "generate",
+                "--output",
+                str(output),
+                "--resume",
+                "--resume-policy",
+                "attempt",
+                "--progress-jsonl",
+                str(progress),
+            ],
+        )
+
+    normalized = " ".join(result.stdout.split())
+    assert result.exit_code == 1
+    assert "generation fingerprint" in normalized
+    assert "regenerate into a new output folder" in normalized
+    assert f"Checkpoint engine version 3.0.0. Current engine version {__version__}." in normalized
+    engine.assert_not_called()
+    event = json.loads(progress.read_text())
+    assert event["event"] == "resume_blocked"
+    assert "generation fingerprint" in event["data"]["message"]
     assert [sequence for sequence, _digest in store.recovery_index_entries()] == [0]
 
 

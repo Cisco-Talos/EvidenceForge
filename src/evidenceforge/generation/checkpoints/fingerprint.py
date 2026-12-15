@@ -6,6 +6,7 @@ import hashlib
 import importlib.metadata
 import json
 import platform
+import re
 import sys
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -14,19 +15,12 @@ from typing import Any, Literal
 from evidenceforge import __version__
 from evidenceforge.composition.identity import semantic_resolved_payload
 from evidenceforge.composition.models import CompiledScenario
-from evidenceforge.events.ground_truth_occurrence import (
-    CURRENT_SENSOR_IDENTIFIER_ENCODING,
-    CURRENT_WINDOWS_SMB_HANDLE_ENCODING,
-)
-from evidenceforge.models.exceptions import ConfigurationError
 
 from .behavior import (
     BehaviorChange,
-    BehaviorClassification,
     behavior_fingerprint_components,
     classify_behavior_change,
 )
-from .errors import CheckpointCompatibilityError
 from .models import CHECKPOINT_SCHEMA_VERSION
 
 _RUNTIME_DISTRIBUTIONS = (
@@ -59,9 +53,11 @@ _BEHAVIOR_FIELDS = frozenset(
         "behavior_surface_sha256",
     }
 )
-_WINDOWS_SECURITY_RENDERER = "windows_security_renderer"
-_WINDOWS_SMB_HANDLE_ENCODING = "windows_smb_handle_encoding"
-_ZEEK_SENSOR_ID_ENCODING = "zeek_sensor_id_encoding"
+# Older manifests record these fields. The generation fingerprint now covers their output.
+_RETIRED_RENDERER_FIELDS = frozenset(
+    {"windows_security_renderer", "windows_smb_handle_encoding", "zeek_sensor_id_encoding"}
+)
+_GENERATION_FINGERPRINT = "behavior_surface_sha256"
 _RUN_IDENTITY_FIELDS = frozenset(
     {
         "checkpoint_schema",
@@ -69,9 +65,6 @@ _RUN_IDENTITY_FIELDS = frozenset(
         "oob_hosts",
         "output_target",
         "resolved_sha256",
-        _WINDOWS_SECURITY_RENDERER,
-        _WINDOWS_SMB_HANDLE_ENCODING,
-        _ZEEK_SENSOR_ID_ENCODING,
     }
 )
 
@@ -96,6 +89,16 @@ class ResumeCompatibility:
     behavior_differences: dict[str, dict[str, object]] = field(default_factory=dict)
     state_contract_differences: dict[str, dict[str, object]] = field(default_factory=dict)
     reason: str | None = None
+    checkpoint_engine_version: str = "unknown"
+    current_engine_version: str = "unknown"
+
+    @property
+    def engine_versions(self) -> str:
+        """Identify both engines in compatibility diagnostics."""
+        return (
+            f"Checkpoint engine version {self.checkpoint_engine_version}. "
+            f"Current engine version {self.current_engine_version}."
+        )
 
     @property
     def can_resume(self) -> bool:
@@ -112,151 +115,125 @@ def classify_resume_compatibility(
     current_components: dict[str, object],
     authoritative_resolved_scenario: bool = False,
 ) -> ResumeCompatibility:
-    """Classify immutable identity, attemptable drift, and behavior risk."""
+    """Require matching generation behavior and classify runtime and state differences."""
 
-    if type(stored_components) is not dict:
-        if stored_fingerprint == current_fingerprint:
+    stored = stored_components if type(stored_components) is dict else {}
+    versions = {
+        "checkpoint_engine_version": _engine_version(stored),
+        "current_engine_version": _engine_version(current_components),
+    }
+    mismatches = {
+        key: {"stored": stored.get(key), "current": current_components.get(key)}
+        for key in sorted(set(stored) | set(current_components))
+        if stored.get(key) != current_components.get(key)
+    }
+    run_differences = {
+        key: value
+        for key, value in mismatches.items()
+        if key in _RUN_IDENTITY_FIELDS
+        and not (authoritative_resolved_scenario and key == "resolved_sha256")
+    }
+    runtime_differences = {
+        key: value for key, value in mismatches.items() if key in _RUNTIME_FIELDS
+    }
+    behavior_differences = {
+        key: value for key, value in mismatches.items() if key in _BEHAVIOR_FIELDS | _BUILD_FIELDS
+    }
+    known = (
+        _RUN_IDENTITY_FIELDS
+        | _RUNTIME_FIELDS
+        | _BEHAVIOR_FIELDS
+        | _BUILD_FIELDS
+        | _RETIRED_RENDERER_FIELDS
+    )
+    state_contract_differences = {
+        key: value for key, value in mismatches.items() if key not in known
+    }
+    differences = {
+        "component_mismatches": mismatches,
+        "run_differences": run_differences,
+        "runtime_differences": runtime_differences,
+        "behavior_differences": behavior_differences,
+        "state_contract_differences": state_contract_differences,
+    }
+    generation_fingerprint = stored.get(_GENERATION_FINGERPRINT)
+    generation_error = None
+    if not isinstance(generation_fingerprint, str) or not re.fullmatch(
+        r"[0-9a-f]{64}", generation_fingerprint
+    ):
+        generation_error = "checkpoint has no valid generation fingerprint"
+    elif generation_fingerprint != current_components.get(_GENERATION_FINGERPRINT):
+        generation_error = "checkpoint generation fingerprint differs from the current engine"
+
+    hard = set(run_differences) | set(state_contract_differences)
+    reason = None
+    if generation_error:
+        hard.add(_GENERATION_FINGERPRINT)
+        reason = (
+            f"{generation_error}. Resume with the original engine or regenerate into a new "
+            "output folder."
+        )
+    elif stored_fingerprint == current_fingerprint:
+        if not mismatches:
             return ResumeCompatibility(
                 level="exact",
                 output_equivalence="exact",
                 component_mismatches={},
                 run_identity="matched",
                 behavior_change="exact",
+                **versions,
             )
-        return ResumeCompatibility(
-            level="load-compatible",
-            output_equivalence="not-guaranteed",
-            component_mismatches={},
-            behavior_change="unknown",
-            confirmation_required=True,
-            reason="checkpoint lacks fingerprint components required for compatibility checking",
-        )
-    mismatches = {
-        key: {
-            "stored": stored_components.get(key),
-            "current": current_components.get(key),
-        }
-        for key in sorted(set(stored_components) | set(current_components))
-        if stored_components.get(key) != current_components.get(key)
-    }
-    renderer_identity_missing = (
-        _WINDOWS_SECURITY_RENDERER not in stored_components
-        and _WINDOWS_SECURITY_RENDERER in current_components
+        hard.update(mismatches)
+        reason = "checkpoint fingerprint and component metadata disagree"
+    elif hard:
+        reason = "checkpoint immutable run identity or state contracts differ"
+    elif not mismatches:
+        reason = "checkpoint fingerprint changed without a diagnosable component difference"
+
+    behavior = classify_behavior_change(
+        same_build=(
+            generation_error is None
+            and stored.get("evidenceforge_build_sha256")
+            == current_components.get("evidenceforge_build_sha256")
+        ),
+        stored_components=stored,
     )
-    run_differences = {
-        key: value
-        for key, value in mismatches.items()
-        if key in _RUN_IDENTITY_FIELDS
-        and not (authoritative_resolved_scenario and key == "resolved_sha256")
-        and not (renderer_identity_missing and key == _WINDOWS_SECURITY_RENDERER)
+    behavior_details = {
+        "behavior_change": behavior.change,
+        "behavior_change_ids": behavior.change_ids,
+        "behavior_domains": behavior.domains,
+        "behavior_formats": behavior.formats,
+        "behavior_summaries": behavior.summaries,
     }
-    runtime_differences = {
-        key: value for key, value in mismatches.items() if key in _RUNTIME_FIELDS
-    }
-    behavior_differences = {
-        key: value
-        for key, value in mismatches.items()
-        if key in _BEHAVIOR_FIELDS
-        or key in _BUILD_FIELDS
-        or (renderer_identity_missing and key == _WINDOWS_SECURITY_RENDERER)
-    }
-    known = _RUN_IDENTITY_FIELDS | _RUNTIME_FIELDS | _BEHAVIOR_FIELDS | _BUILD_FIELDS
-    state_contract_differences = {
-        key: value for key, value in mismatches.items() if key not in known
-    }
-    hard = tuple(sorted(set(run_differences) | set(state_contract_differences)))
-    same_build = stored_components.get("evidenceforge_build_sha256") == current_components.get(
-        "evidenceforge_build_sha256"
-    )
-    behavior: BehaviorClassification = classify_behavior_change(
-        same_build=same_build,
-        stored_components=stored_components,
-    )
-    current_renderer = current_components.get(_WINDOWS_SECURITY_RENDERER)
-    if (
-        renderer_identity_missing
-        and isinstance(current_renderer, str)
-        and current_renderer.startswith("windows-security-legacy-")
-        and behavior.change not in {"material", "unknown"}
-    ):
-        behavior = behavior.model_copy(
-            update={
-                "change": "material",
-                "reason": (
-                    "checkpoint predates Windows Security renderer identity and the frozen "
-                    "format selects a historical renderer"
-                ),
-            }
-        )
-    categories = {
-        "run_differences": run_differences,
-        "runtime_differences": runtime_differences,
-        "behavior_differences": behavior_differences,
-        "state_contract_differences": state_contract_differences,
-    }
-    if stored_fingerprint == current_fingerprint:
-        if mismatches:
-            return ResumeCompatibility(
-                level="incompatible",
-                output_equivalence="incompatible",
-                component_mismatches=mismatches,
-                hard_mismatches=tuple(sorted(mismatches)),
-                run_identity="mismatched",
-                behavior_change="unknown",
-                **categories,
-                reason="checkpoint fingerprint and component metadata disagree",
-            )
-        return ResumeCompatibility(
-            level="exact",
-            output_equivalence="exact",
-            component_mismatches={},
-            run_identity="matched",
-            behavior_change="exact",
-            run_differences={},
-            runtime_differences={},
-            behavior_differences={},
-            state_contract_differences={},
-        )
-    if hard:
+    if reason is not None:
         return ResumeCompatibility(
             level="incompatible",
             output_equivalence="incompatible",
-            component_mismatches=mismatches,
-            hard_mismatches=hard,
-            run_identity="mismatched" if run_differences else "matched",
-            behavior_change=behavior.change,
-            behavior_change_ids=behavior.change_ids,
-            behavior_domains=behavior.domains,
-            behavior_formats=behavior.formats,
-            behavior_summaries=behavior.summaries,
-            **categories,
-            reason="checkpoint immutable run identity or state contracts differ",
+            hard_mismatches=tuple(sorted(hard)),
+            run_identity=(
+                "not-checked" if not stored else "mismatched" if run_differences else "matched"
+            ),
+            reason=reason,
+            **behavior_details,
+            **differences,
+            **versions,
         )
-    if not mismatches:
-        return ResumeCompatibility(
-            level="incompatible",
-            output_equivalence="incompatible",
-            component_mismatches={},
-            run_identity="not-checked",
-            behavior_change="unknown",
-            confirmation_required=True,
-            **categories,
-            reason="checkpoint fingerprint changed without a diagnosable component difference",
-        )
+
     return ResumeCompatibility(
         level="load-compatible",
         output_equivalence="not-guaranteed",
-        component_mismatches=mismatches,
         run_identity="matched",
-        behavior_change=behavior.change,
-        confirmation_required=behavior.change in {"material", "unknown"},
-        behavior_change_ids=behavior.change_ids,
-        behavior_domains=behavior.domains,
-        behavior_formats=behavior.formats,
-        behavior_summaries=behavior.summaries,
-        **categories,
+        confirmation_required=bool(runtime_differences),
         reason=behavior.reason,
+        **behavior_details,
+        **differences,
+        **versions,
     )
+
+
+def _engine_version(components: dict[str, object]) -> str:
+    version = components.get("evidenceforge_version")
+    return version if isinstance(version, str) and version else "unknown"
 
 
 def installed_build_digest() -> str:
@@ -286,24 +263,6 @@ def _dependency_versions() -> dict[str, str]:
     return versions
 
 
-def _windows_security_renderer(compiled: CompiledScenario, formats: list[str]) -> str | None:
-    from evidenceforge.events.dispatcher import expand_formats
-
-    if "windows_event_security" not in expand_formats(formats):
-        return None
-
-    from evidenceforge.config.provider import effective_config_scope
-    from evidenceforge.formats.loader import load_format
-    from evidenceforge.generation.emitters.base import ExactPublicationError
-    from evidenceforge.generation.emitters.windows import windows_exact_renderer_identity
-
-    with effective_config_scope(compiled.effective_config, refresh_legacy_globals=False):
-        try:
-            return windows_exact_renderer_identity(load_format("windows_event_security"))
-        except (ConfigurationError, ExactPublicationError) as error:
-            raise CheckpointCompatibilityError(str(error)) from error
-
-
 def run_fingerprint(
     compiled: CompiledScenario,
     *,
@@ -331,7 +290,7 @@ def run_fingerprint_payload(
 ) -> dict[str, Any]:
     """Return the canonical compatibility inputs used by ``run_fingerprint``."""
 
-    payload = {
+    return {
         **behavior_fingerprint_components(),
         "checkpoint_schema": CHECKPOINT_SCHEMA_VERSION,
         "dependencies": _dependency_versions(),
@@ -349,13 +308,6 @@ def run_fingerprint_payload(
         "resolved": semantic_resolved_payload(compiled),
         "sys_byteorder": sys.byteorder,
     }
-    renderer = _windows_security_renderer(compiled, formats)
-    if renderer is not None:
-        payload[_WINDOWS_SECURITY_RENDERER] = renderer
-        payload[_WINDOWS_SMB_HANDLE_ENCODING] = CURRENT_WINDOWS_SMB_HANDLE_ENCODING
-    if any(name == "zeek" or name.startswith("zeek_") for name in formats):
-        payload[_ZEEK_SENSOR_ID_ENCODING] = CURRENT_SENSOR_IDENTIFIER_ENCODING
-    return payload
 
 
 def run_fingerprint_components(

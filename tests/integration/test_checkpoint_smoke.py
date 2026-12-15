@@ -220,12 +220,10 @@ def test_historical_windows_format_survives_exact_cli_resume(
         timestamp = event.find("./{*}System/{*}TimeCreated")
         assert timestamp is not None
         logon_times.append(datetime.fromisoformat(timestamp.attrib["SystemTime"]))
-    renderer = (
-        "windows-security-legacy-4624-v1:"
-        "9105da9f0bac0972d9bf29c11e121097f935cfeb5149e6c962497483aba7a87d"
-    )
-    assert status["diagnostics"]["stored_components"]["windows_security_renderer"] == renderer
-    assert status["diagnostics"]["current_components"]["windows_security_renderer"] == renderer
+    stored = status["diagnostics"]["stored_components"]
+    current = status["diagnostics"]["current_components"]
+    assert stored["behavior_surface_sha256"] == current["behavior_surface_sha256"]
+    assert "windows_security_renderer" not in stored
 
     # Compare the full artifact inventory and bytes apart from the runtime log and manifest.
     # Compare verified manifests separately, allowing their timestamps and tested resume history.

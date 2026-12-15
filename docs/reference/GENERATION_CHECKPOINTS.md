@@ -110,20 +110,22 @@ output root may be moved or copied before resume because checkpoint metadata con
 paths and its resolved input and immutable segments are self-contained. Stop the generator before
 copying the root; copying an active workspace can capture an inconsistent set of files.
 
-Resume separates immutable run identity, serialized-state loadability, and expected output drift.
-`compatibility_level` remains the backward-oriented `exact|load-compatible|incompatible` summary;
-status and verification schema 1.1 also report `run_identity`, `loadability`, `behavior_change`,
-`confirmation_required`, and categorized run, runtime, behavior, and state-contract differences.
+The CLI and Studio require the checkpoint's generation fingerprint to match the current engine.
+This fingerprint covers the code and resources that produce evidence. If it is missing or
+differs, resume stops and reports both engine versions. Use the original engine or regenerate
+into a new output folder.
 
-| Policy | Runtime/environment drift | Material or unknown EvidenceForge behavior |
+| Policy | Runtime matches | Runtime differs |
 |---|---|---|
-| `exact` | Reject | Reject; the complete original fingerprint is required |
-| `compatible` (default) | Attempt hydration | Ask interactively, default no; noninteractive use stops with verification guidance |
-| `attempt` | Attempt hydration | Explicitly accepted without a prompt |
+| CLI `exact` | Requires the complete original fingerprint | Stops |
+| CLI `compatible` (default) | Resumes after successful hydration | Shows both engine versions and prompts interactively, defaulting to no. Noninteractive use stops. |
+| CLI `attempt` | Resumes after successful hydration | Shows both engine versions and proceeds to hydration |
+| Studio | Resumes after successful hydration | Stops and shows both engine versions |
 
-Python version/compiler/implementation, dependency versions, OS, architecture, interpreter cache
-tag, and byte order are attemptable drift. Successful hydration permits continuation, but output
-equivalence becomes `not-guaranteed`. `attempt` is consent to output risk, not a safety bypass.
+Runtime differences include Python version, compiler and implementation, dependencies, OS,
+architecture, interpreter cache tag, and byte order. A different build may still resume when
+the generation fingerprint and runtime match. For any compatible resume with a different full
+fingerprint, output equivalence is `not-guaranteed`.
 
 Corruption, unsafe paths or ownership, missing checkpoint objects or participants, unsupported
 checkpoint/participant schemas without an explicit decoder, and hydration failures always stop.
@@ -135,14 +137,10 @@ Live callbacks are a separate authorization boundary. A checkpoint never grants 
 If it records non-empty OOB hosts, every host must be supplied again with matching `--oob-host`
 options; new or different hosts conflict with run identity.
 
-EvidenceForge behavior risk comes from validated packaged `config/generation_behavior.yaml`
-history. Exact builds are `exact`; different builds at the same revision are `none-declared`;
-intervening `none`/`localized` records aggregate to `localized`; any intervening material record is
-`material`. Missing history, gaps, downgrade, malformed metadata, or legacy build lineage are
-`unknown`. For `material` or `unknown`, compatible interactive resume describes affected
-domains/formats and defaults to refusal. Noninteractive use must run read-only verification and
-then explicitly choose `--resume-policy attempt` if the risk is acceptable. `checkpoint verify`
-always attempts statically load-compatible state because it is read-only.
+Status and verification report immutable run identity, state loadability, and declared behavior
+history. The `compatibility_level` summary is `exact`, `load-compatible`, or `incompatible`.
+Read-only `checkpoint verify` attempts isolated hydration for statically load-compatible
+checkpoints even when runtime differences would require confirmation for resume.
 
 After a load-compatible recovery fully hydrates, EvidenceForge atomically publishes a migration
 checkpoint at the same cursor before generating another simulated hour. The original recovery
@@ -206,9 +204,6 @@ in memory, preserving the stored resolved snapshot and verifying identical nativ
 templates. Other old internal rule documents receive the existing actionable contract error.
 This is a bounded decoder for package-owned metadata, not a user configuration migration surface.
 
-`exact` still requires the original fingerprint and rejects drift without changing recovery state.
-Default `compatible` performs normal isolated hydration and records the dependency/build transition
-before continuing. The removed JSON Logic dependency remains visible in migration provenance.
-The output-equivalence classification remains `not-guaranteed`; observed byte equality in a
-regression test does not strengthen that guarantee. Corrupt, unsupported, and conflicting recovery
-states retain their existing refusal behavior.
+The generation fingerprint requirement also applies to checkpoints from this baseline. Use the
+original engine to resume a checkpoint whose generation fingerprint differs, or regenerate the
+bundle with the current engine.

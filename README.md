@@ -313,11 +313,11 @@ the project root to use its packs and overlays; `--project-root` explicitly over
 working-directory context. Use `--destination` to check the filesystem where output will be saved. Its JSON report includes estimate ranges, resource pressure, and a
 machine snapshot. Prediction availability does not certify scenario validity; validate separately.
 
-Resume defaults to `--resume-policy compatible`. It attempts environment drift such as Python,
-dependency, OS, and architecture changes, while preserving hard integrity, state-schema, immutable
-run-input, and fresh OOB-authorization boundaries. Material or unknown EvidenceForge behavior
-changes require interactive confirmation (default no) or explicit `--resume-policy attempt` after
-read-only verification; exact policy retains the byte-equivalent fingerprint requirement.
+The CLI and Studio require a matching generation fingerprint to resume. If the fingerprint is
+missing or differs, use the original engine or regenerate into a new output folder. The default
+CLI policy, `compatible`, asks for confirmation when the runtime differs and shows both engine
+versions. Use `--resume-policy attempt` to accept that risk in CLI automation. Studio requires a
+matching runtime. `--resume-policy exact` requires the complete original fingerprint.
 
 See [Generation Checkpoints and Resume](docs/reference/GENERATION_CHECKPOINTS.md) for recovery and
 filesystem-safety details, and the [Output Target Ingest Guides](docs/output-targets/README.md) for
