@@ -67,6 +67,7 @@ from evidenceforge.generation.state_manager import StateManager
 from evidenceforge.models.exceptions import EventContractError, StateError
 from evidenceforge.models.http import HttpMultipartEntitySpec
 from evidenceforge.models.scenario import System, User
+from evidenceforge.models.state import SessionEndPlan
 
 _START = datetime(2026, 7, 14, 12, 0, tzinfo=UTC)
 
@@ -448,6 +449,71 @@ def test_failed_transport_keeps_internal_close_but_source_native_duration_missin
     assert projected.network.conn_state == "S0"
     assert projected.network.duration is None
     assert projected.network.closed_at is None
+
+
+@pytest.mark.parametrize(("conn_state", "projected_duration"), [("REJ", 0.25), ("S0", None)])
+def test_session_deadline_does_not_extend_failed_tcp_attempt(
+    conn_state: str, projected_duration: float | None
+) -> None:
+    generator, state, emitter = _generator()
+    source = System(hostname="CLIENT", ip="10.0.0.10", os="Ubuntu 24.04", type="workstation")
+    generator._ip_to_system = {source.ip: source}
+    logon_id = "0x123"
+    state.register_session(
+        logon_id=logon_id,
+        username="analyst",
+        system=source.hostname,
+        logon_type=2,
+        source_ip="-",
+        start_time=_START - timedelta(minutes=15),
+        session_kind="interactive",
+    )
+    assert state.plan_session_end(
+        logon_id,
+        SessionEndPlan(
+            canonical_end=_START + timedelta(minutes=39),
+            authority="explicit_storyline",
+            storyline_event_id="end-session",
+        ),
+    )
+    pid = state.create_process(
+        system=source.hostname,
+        parent_pid=0,
+        image="/usr/bin/python3",
+        command_line="/usr/bin/python3 report.py",
+        username="analyst",
+        integrity_level="Medium",
+        logon_id=logon_id,
+    )
+    process = state.get_process(source.hostname, pid)
+    assert process is not None and process.start_time is not None
+    connection_start = process.start_time + timedelta(seconds=2)
+    capture = NetworkConnectionIdentityCapture()
+    generator.generate_connection(
+        src_ip=source.ip,
+        src_port=50_019,
+        dst_ip="203.0.113.20",
+        time=connection_start,
+        dst_port=8443,
+        proto="tcp",
+        service="",
+        duration=0.25,
+        orig_bytes=0,
+        resp_bytes=0,
+        conn_state=conn_state,
+        pid=pid,
+        source_system=source,
+        suppress_prereq_dns=True,
+        suppress_application_side_effects=True,
+        identity_capture=capture,
+    )
+
+    canonical = capture.require()
+    assert canonical.initiating_pid == pid
+    assert canonical.duration == pytest.approx(0.25)
+    projected = emitter.emit.call_args.args[0]
+    assert projected.network.conn_state == conn_state
+    assert projected.network.duration == projected_duration
 
 
 def test_network_process_activity_and_hold_require_live_lifecycle_identity() -> None:

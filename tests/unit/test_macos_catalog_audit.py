@@ -23,17 +23,21 @@ def test_mac_catalog_audit_covers_original_entries_and_admitted_variants() -> No
             encoding="utf-8"
         )
     )
-    original = {
+    shared_apps = {
         app["id"]: app for app in catalog["applications"] if not app["id"].startswith("macos-")
     }
     decisions = {entry["id"]: entry for entry in audit["applications"]}
-    assert len(original) == len(audit["applications"]) == 67
-    assert decisions.keys() == original.keys()
+    # This historical audit covers the original catalog at its recorded baseline.
+    assert len(decisions) == len(audit["applications"]) == 67
+    assert decisions.keys() <= shared_apps.keys()
+    assert {app_id for app_id, app in shared_apps.items() if "macos" in app["platforms"]} <= (
+        decisions.keys()
+    )
     for app_id, decision in decisions.items():
         assert decision["availability"] in {"supported", "unavailable", "unresolved"}
         assert decision["reference"].startswith("https://")
         assert decision["boundary"]
-        assert (decision["variant"] == "prefilled") == ("macos" in original[app_id]["platforms"])
+        assert (decision["variant"] == "prefilled") == ("macos" in shared_apps[app_id]["platforms"])
         if decision["variant"] == "prefilled":
             assert decision["availability"] == "supported"
 

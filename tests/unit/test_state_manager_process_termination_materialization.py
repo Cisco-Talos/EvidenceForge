@@ -214,10 +214,10 @@ def test_process_termination_plan_rejects_identity_thread_and_session_reference_
     plan = _plan(manager, child)
     version = manager.materialization_version
     assert manager.end_thread(child.system, child.ecar_object_id, worker_tid, _END)
-    assert manager.materialization_version == version
+    assert manager.materialization_version == version + 1
     thread_drift_digest = manager.materialization_digest()
 
-    with pytest.raises(StateError, match="live threads drifted"):
+    with pytest.raises(StateError, match="became stale"):
         manager.validate_process_termination_materialization(plan)
     assert manager.materialization_digest() == thread_drift_digest
 

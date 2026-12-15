@@ -1,7 +1,7 @@
 schema_version: '1.0'
-current_revision: 695
+current_revision: 696
 history_start_revision: 1
-behavior_surface_sha256: 9d5242af0a6f23bb51cf13b4259d35a944500256e350e33428dae518a7814288
+behavior_surface_sha256: 2e8dc964894afcae1c99032e19e9db1ad1bd9610600548f571b0bbf34488dbea
 changes:
 - revision: 1
   id: initial-generation-behavior-contract
@@ -7963,3 +7963,15 @@ changes:
   summary: Keep authored Linux foreground work within the collection and retain the native
     prefix requirement for short Zeek connection identifiers without narrowing accepted
     legacy identifiers.
+- revision: 696
+  id: bound-failed-transport-to-packet-span
+  impact: localized
+  domains:
+  - tcp-transport
+  - session-lifecycle
+  formats:
+  - zeek_conn
+  - cisco_asa
+  - ecar
+  summary: Preserve the physical interval for rejected and unanswered connections
+    when the initiating process has an owning session deadline.

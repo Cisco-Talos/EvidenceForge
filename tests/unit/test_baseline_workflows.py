@@ -845,6 +845,16 @@ def test_default_mail_workflows_emit_smtp_with_optional_eml(
     tmp_path: Path, export_eml: bool
 ) -> None:
     raw = _payload()
+    raw["storyline"] = [
+        {
+            "id": "bob-workstation-login",
+            "time": "2024-01-15T10:30:00Z",
+            "actor": "bob",
+            "system": "WS-BOB",
+            "activity": "Start Bob's workstation session before the mail workflows",
+            "events": [{"type": "logon", "logon_type": 2}],
+        }
+    ]
     email = raw["environment"]["email"]
     email["background_messages_per_user_per_day"] = 4
     email.pop("artifacts")

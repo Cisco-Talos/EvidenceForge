@@ -4803,13 +4803,16 @@ class NetworkTransactionPlanner:
                     pid = -1
                     resolved_process = None
                     process_image = None
-            duration = self._cap_to_owning_session(
-                start=time,
-                duration=duration,
-                source_system=endpoints.resolved_source_system,
-                pid=pid,
-                stable_id=facts.stable_id,
-            )
+            # Finalization restores the physical interval for failed attempts before
+            # capping it. Using the deadline here would fill the source duration gap.
+            if duration is not None or conn_state not in {"REJ", "S0"}:
+                duration = self._cap_to_owning_session(
+                    start=time,
+                    duration=duration,
+                    source_system=endpoints.resolved_source_system,
+                    pid=pid,
+                    stable_id=facts.stable_id,
+                )
         # Port-based service correction (Zeek detects service from payload, not scenario labels)
         _PORT_SERVICE = {
             80: "http",
