@@ -75,68 +75,20 @@ systems and sensors.
   while the generation engine makes no LLM calls. The same scenario, seed, formats, and version
   reproduce the same dataset without API costs or model variability.
 
-## What's New in EvidenceForge 3.1.0
+## What's New in EvidenceForge 3.2.0
 
-EvidenceForge 3.1 cuts the time it takes to generate and evaluate large security datasets.
-
-- **Faster log generation.** In our testing, generating about **2.2 million records** for a
-  **48-hour scenario with 85 simulated hosts** took **51 minutes**, down from **2 hours 3 minutes**,
-  a **59% reduction**. A **six-hour mixed-OS scenario with 23 hosts** and about **140,000 records**
-  went from **12 minutes 47 seconds to 3 minutes 33 seconds**, a **72% reduction**.
-- **Faster evaluation.** In a separate test, `eforge eval` processed a **2.2 million-record bundle**
-  in **12 minutes 19 seconds**, down from **14 minutes 4 seconds**, a **12.5% reduction** with
-  matching evaluation results.
-
-Scenario authors can now model overnight shifts and configure Windows account domains
-independently of DNS domains. This release also includes bug fixes. [See the changelog](CHANGELOG.md)
-
-## What's New in 2.0
-
-- **Greater realism across sources**. Endpoint, identity, network, application, and IDS evidence
-  now agrees more closely on actors, credentials, processes, timing, network sessions, artifacts,
-  and lifecycle boundaries. Analysts can follow investigative pivots with fewer synthetic
-  contradictions and more source-native behavior.
-
-- **Full cross-platform SMB2/3 activity**. Model stateful file-share activity across Windows and
-  Linux clients and Windows or Samba servers, including storage topology, authentication,
-  mappings, mounts, access controls, persistent sessions, and file operations. Correlated Windows
-  Security, EDR, Samba audit, network traffic, and Zeek `smb_mapping`, `smb_files`, and `files` logs
-  provide complete SMB investigations instead of inferred port 445 activity.
-
-- **Resumable large-scale generation**. Automatic incremental checkpoints, graceful suspension,
-  integrity verification, and compatibility-aware recovery make long or multi-week runs easier to
-  operate. Interrupted jobs can resume safely without starting over, while improved progress
-  reporting, resource forecasting, and performance make large datasets more practical.
-
-- **Reusable environment packs**. Industry packs capture sector-specific applications, roles,
-  traffic, and activity patterns, while organization packs define a consistent environment,
-  including its identities, assets, services, storage, and background noise. Teams can share these
-  packs, and reusing an organization pack across scenarios makes the resulting datasets look like
-  different incidents collected from the same real environment.
-
-- **Composable Scenario 2.0 environments**. Scenarios can combine reusable packs with
-  scenario-specific content and nested YAML includes. Users can separate stable organizational
-  context from individual storylines, customize only what an exercise requires, and avoid
-  rebuilding the same environment for every dataset.
-
-- **Self-describing output bundles**. Every generated bundle includes its authoritative resolved
-  scenario and generation manifest, recording the effective composition, formats, seed, digests,
-  and provenance. Bundles can be evaluated without separately locating the original scenario and
-  retain the information needed to understand or reproduce the run.
-
-- **Faster, clearer scenario authoring**. Focused `eforge schema` commands provide exact
-  installed-version field definitions and minimal examples, while runtime inventories expose valid
-  roles, personas, formats, and IDS signatures. Grouped validation diagnostics and dedicated agent
-  skills help authors find and repair the relevant object without navigating the entire scenario
-  schema.
-
-- **Earlier detection of invisible or impossible behavior**. Validation now considers deployed
-  sources, host roles, sensor placement, observation settings, collection windows, and selected
-  output formats before generation begins. Blocking evidence gaps fail early, while intentionally
-  valid but entirely invisible activity receives an actionable warning before users commit time
-  and resources to a run.
-
-[See the complete changelog](CHANGELOG.md) for detailed release history.
+- **More realistic background activity.** Choose from 24 built-in workflows.
+  Five run by default on eligible workstations, and five server maintenance
+  and diagnostic workflows are opt-in. Packs and scenarios can tune or
+  disable individual defaults.
+- **Evaluation criteria you can customize.** Set criteria in packs or scenarios.
+  Studio lets you preview individual checks, compare draft criteria against
+  the same evidence, and inspect verdicts, findings, and record counts by source.
+- **Clearer checkpoint recovery.** The CLI and Studio require a matching
+  generation fingerprint. If it differs or is missing, they show both engine
+  versions and explain how to recover.
+- **More consistent evidence.** Improved network, endpoint, and service
+  telemetry, including Zeek identifiers and Windows SMB audit records.
 
 ## Supported Log Formats
 
