@@ -1,7 +1,7 @@
 schema_version: '1.0'
-current_revision: 701
+current_revision: 702
 history_start_revision: 1
-behavior_surface_sha256: ea9dd602df496fcab514cfb90ab70ab9e729d9cdfd56e6a436ba7fa2510084a1
+behavior_surface_sha256: 9ca80025a3d321aa52049d441db8810c8e89e81efb1f36886b6eac6d814a0d13
 changes:
 - revision: 1
   id: initial-generation-behavior-contract
@@ -8023,3 +8023,10 @@ changes:
   formats: [cisco_asa, zeek_conn, snort_alert]
   summary: Attribute routed denials to the enforcing firewall and preserve the
     upstream connection and passive capture expectations.
+- revision: 702
+  id: routed-firewall-translation-scope
+  impact: material
+  domains: [network-observation, sensor-routing]
+  formats: [cisco_asa, zeek_conn, snort_alert]
+  summary: Use appliance identity for routed denials and emit NAT lifecycle
+    evidence only at the translating firewall. Transit firewalls see their local tuple.

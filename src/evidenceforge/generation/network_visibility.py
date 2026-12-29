@@ -201,8 +201,9 @@ class NetworkVisibilityEngine:
                 continue
             forced_deny = denied_entities is not None and (
                 not denied_entities
-                or {sensor.name.casefold(), (sensor.hostname or sensor.name).casefold()}
-                & {name.casefold() for name in denied_entities}
+                # Enforcement receipts contain appliance hosts, never logical aliases.
+                or (sensor.hostname or sensor.name).casefold()
+                in {name.casefold() for name in denied_entities}
             )
             action, rule = (
                 resolve_firewall_policy(src, dst, dst_port, sensor, self.routing.segments)
@@ -287,6 +288,56 @@ class NetworkVisibilityEngine:
                     )
         return self._interface_for(sensor, src_ip), self._interface_for(sensor, dst_ip)
 
+    def _nat_owner(
+        self, src_ip: str, dst_ip: str, nat: NatContext, flow: RoutedConnection | None
+    ) -> tuple[str | None, bool]:
+        """Find the first applicable translation in forwarding order without allocating PAT."""
+        public_dst = nat.pre_nat_dst_ip or dst_ip
+        inbound = nat.nat_type == "static" and nat.mapped_dst_ip != public_dst
+        if inbound:
+            return self._vip_firewall.get(public_dst), True
+        if self.routing is not None and flow is not None:
+            candidates = [
+                self.routes.by_name[name.casefold()]
+                for hop in flow.forward.hops
+                if (name := self.routing.firewalls.get(hop.forwarder))
+            ]
+        else:
+            segments = self._resolve_ip_segments(src_ip) | self._resolve_ip_segments(dst_ip)
+            candidates = [
+                item for item in self._sensors if segments.intersection(item.monitoring_segments)
+            ]
+        for firewall in candidates:
+            if firewall.type == "firewall" and any(
+                rule.type == nat.nat_type
+                and rule.mapped_ip == nat.mapped_src_ip
+                and (
+                    rule.real_ip == src_ip
+                    if rule.type == "static"
+                    else self._ip_matches_src(src_ip, rule)
+                )
+                for rule in firewall.nat_rules
+            ):
+                return firewall.name, False
+        return None, False
+
+    def firewall_nat_role(
+        self, sensor: NetworkSensor, src_ip: str, dst_ip: str, nat: NatContext
+    ) -> str:
+        """Return the address side observed by a firewall, or its translation role."""
+        flow = self.routed_connection(src_ip, dst_ip)
+        owner, external = self._nat_owner(src_ip, dst_ip, nat, flow)
+        if sensor.name == owner:
+            return "translator"
+        if flow is not None and self.routing is not None:
+            for hop in flow.forward.hops:
+                name = self.routing.firewalls.get(hop.forwarder)
+                if name == sensor.name:
+                    return "outside" if external else "inside"
+                if owner and name == owner:
+                    external = not external
+        return "inside"
+
     def tap_uses_external_tuple(
         self, sensor: NetworkSensor, src_ip: str, dst_ip: str, nat: NatContext
     ) -> bool:
@@ -296,27 +347,7 @@ class NetworkVisibilityEngine:
         flow = self.routed_connection(src_ip, dst_ip)
         if flow is None:
             return False
-        pre_nat_dst = nat.pre_nat_dst_ip or dst_ip
-        destination_nat = nat.nat_type == "static" and nat.mapped_dst_ip != pre_nat_dst
-        if destination_nat:
-            translator = self._vip_firewall.get(pre_nat_dst)
-        else:
-            translator = None
-            for hop in flow.forward.hops:
-                name = self.routing.firewalls.get(hop.forwarder)
-                firewall = self.get_sensor(name) if name else None
-                if firewall is not None and any(
-                    rule.type == nat.nat_type
-                    and rule.mapped_ip == nat.mapped_src_ip
-                    and (
-                        rule.real_ip == src_ip
-                        if rule.type == "static"
-                        else self._ip_matches_src(src_ip, rule)
-                    )
-                    for rule in firewall.nat_rules
-                ):
-                    translator = name
-                    break
+        translator, destination_nat = self._nat_owner(src_ip, dst_ip, nat, flow)
         if translator is None:
             return False
         for path, before_translation in (

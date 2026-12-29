@@ -71,13 +71,14 @@ do not run the full evaluation a second time for text output.
 
 ## 3. Interpret the report dynamically
 
-Check Ground Truth Agreement and IDS integrity by source and path. Preserve originals.
-Report `unverifiable_legacy_capture` and recommend regeneration for individual attribution.
-Keep checking identifiable sensors in mixed legacy bundles. For `unexpected_capture_evidence`,
-check path, enablement, formats, capabilities and gaps between collection windows even for
-unrelated UIDs. Compare `capture_nat_disagreement` and `capture_format_disagreement` with
-canonical facts and present formats. For `capture_tuple_disagreement` or native mismatches,
-verify TAP placement, PAT selector and endpoints using `/eforge:references:evidence-network-ids`.
+Check Ground Truth Agreement and IDS integrity per capture. Preserve originals.
+For `unverifiable_legacy_capture`, recommend regeneration. Still check identifiable sensors.
+For `unexpected_capture_evidence`, check paths, capabilities, enabled formats and collection
+windows clipped to the run. For `unconfigured_pat`, verify the firewall's source selector
+and public IP. Compare `unknown_capture_view` and `capture_format_disagreement` with the
+inventory and present projections. For `capture_nat_disagreement`, `capture_tuple_disagreement`
+or native mismatches, verify translation ownership, local endpoints and Zeek file
+connection UIDs with `/eforge:references:evidence-network-ids`.
 
 Do not hard-code the number of sub-scores, gate names, or thresholds. Follow the JSON report.
 

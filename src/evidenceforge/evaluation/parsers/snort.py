@@ -29,6 +29,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 from . import LogParser, ParsedRecord, iter_bounded_text_lines, register_parser
+from .sensor_time import parse_sensor_time, sensor_interval
 
 # Snort fast alert format:
 # MM/DD-HH:MM:SS.ffffff [**] [gid:sid:rev] message [**] [Classification: class] [Priority: pri] {PROTO} src:port -> dst:port
@@ -54,13 +55,20 @@ class SnortAlertParser(LogParser):
         seed_year = self.scenario.time_window.start.year if self.scenario is not None else None
         if seed_year is None:
             seed_year = datetime.now(UTC).year
+        interval = sensor_interval(self.scenario)
         for line_num, line in iter_bounded_text_lines(path):
             line = line.rstrip("\n")
             if not line:
                 continue
-            yield self._parse_line(line, line_num, seed_year)
+            yield self._parse_line(line, line_num, seed_year, interval)
 
-    def _parse_line(self, raw: str, line_num: int, seed_year: int) -> ParsedRecord:
+    def _parse_line(
+        self,
+        raw: str,
+        line_num: int,
+        seed_year: int,
+        interval: tuple[datetime, datetime] | None = None,
+    ) -> ParsedRecord:
         fields: dict = {}
         errors: list[str] = []
         timestamp = None
@@ -83,8 +91,7 @@ class SnortAlertParser(LogParser):
 
         # Parse timestamp (MM/DD-HH:MM:SS.ffffff — no year)
         try:
-            ts_with_year = f"{seed_year}/{ts_str}"
-            timestamp = datetime.strptime(ts_with_year, "%Y/%m/%d-%H:%M:%S.%f").replace(tzinfo=UTC)
+            timestamp = parse_sensor_time(ts_str, "%m/%d-%H:%M:%S.%f", seed_year, interval)
         except ValueError:
             errors.append(f"Invalid timestamp: {ts_str}")
 

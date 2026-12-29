@@ -851,7 +851,10 @@ the layout, even when a sibling is disabled, off-path or excluded from output.
 Keep the effective hostname within 255 ASCII bytes. When the same tool repeats on
 that host, each logical name must fit in 247 bytes to leave room for `capture-`.
 If two firewalls use the same PAT address, check the source segment, IP or CIDR
-on each rule to determine where the flow is translated. For a denial, follow the route
+on each rule to determine where the flow is translated. Only the translating firewall
+records the mapping. Other firewalls log the tuple on their side of the translation.
+Routing identifies firewalls by sensor name. An enforcement receipt identifies the
+appliance by hostname, falling back to the sensor name. For a denial, follow the route
 to the enforcing firewall. Devices earlier on the route may still observe the attempt.
 Collection windows and companion records are evaluated separately for each capture.
 

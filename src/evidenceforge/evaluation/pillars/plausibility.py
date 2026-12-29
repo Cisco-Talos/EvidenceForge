@@ -1028,6 +1028,14 @@ def _cosine_similarity(a: Counter, b: Counter) -> float:
 # Field-agreement helpers (extracted from cross_source.py)
 
 
+def _file_connection_conflicts(file: ParsedRecord | None, parent: ParsedRecord) -> bool:
+    """Check a native file join when the sample includes connection provenance."""
+    if file is None or "conn_uids" not in file.fields:
+        return False
+    connections = file.fields["conn_uids"]
+    return not isinstance(connections, list) or parent.fields.get("uid") not in connections
+
+
 def _score_email_evidence_consistency(
     records: RecordCorpus,
 ) -> tuple[int, int, list[str]]:
@@ -1037,9 +1045,10 @@ def _score_email_evidence_consistency(
         (record.source_instance, record.fields.get("uid"))
         for record in records.get("zeek_conn", [])
     )
-    file_fuids = bounded_set(
-        (record.source_instance, record.fields.get("fuid"))
+    files = bounded_map(
+        ((record.source_instance, record.fields["fuid"]), record)
         for record in records.get("zeek_files", [])
+        if record.fields.get("fuid")
     )
     artifacts_by_msg_id = bounded_map(
         (record.fields.get("message_id"), record)
@@ -1064,10 +1073,14 @@ def _score_email_evidence_consistency(
         if isinstance(fuids, list):
             for fuid in fuids:
                 matched += 1
-                if (smtp.source_instance, fuid) in file_fuids:
+                file = files.get((smtp.source_instance, fuid))
+                if file is not None and not _file_connection_conflicts(file, smtp):
                     agreeing += 1
                 elif len(failures) < 10:
-                    failures.append(f"email SMTP fuid {fuid} has no matching zeek_files row")
+                    if file is None:
+                        failures.append(f"email SMTP fuid {fuid} has no matching zeek_files row")
+                    else:
+                        failures.append(f"email SMTP fuid {fuid} belongs to another connection")
 
         msg_id = smtp.fields.get("msg_id")
         artifact = artifacts_by_msg_id.get(msg_id)
@@ -1309,6 +1322,14 @@ def _score_cryptographic_protocol_consistency(
     for record in records.get("zeek_ssl", []):
         fuids = record.fields.get("cert_chain_fuids") or []
         if not isinstance(fuids, list) or not fuids:
+            continue
+        if any(
+            _file_connection_conflicts(files_by_id.get((record.source_instance, str(fuid))), record)
+            for fuid in fuids
+        ):
+            matched += 1
+            if len(failures) < 10:
+                failures.append("TLS certificate reference belongs to another connection")
             continue
         # A partial input sample cannot establish chain composition. This is
         # common when evaluating a filtered source slice, so only score fully

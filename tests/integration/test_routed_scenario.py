@@ -334,7 +334,16 @@ def _check_shared_evidence_faults(bundle: Path) -> None:
     views["zeek:zeek-outside"] = original.model_copy(update={"visible_formats": []})
     damaged = _audit((bundle, scenario, document, rows, records), bundle.parent / "empty-formats")
     assert damaged.failure_counts["capture_format_disagreement"]
+    views["zeek:zeek-outside"] = original.model_copy(
+        update={"visible_formats": [*original.visible_formats, "snort_alert", "cisco_asa"]}
+    )
+    damaged = _audit((bundle, scenario, document, rows, records), bundle.parent / "foreign-formats")
+    assert damaged.failure_counts["capture_format_disagreement"]
     views["zeek:zeek-outside"] = original
+    views["zeek:ghost"] = original
+    damaged = _audit((bundle, scenario, document, rows, records), bundle.parent / "ghost")
+    assert damaged.failure_counts["unknown_capture_view"]
+    del views["zeek:ghost"]
     del rows[0].source_views["ids:ids-outside"]
     missing = _audit((bundle, scenario, document, rows, records), bundle.parent / "missing-view")
     assert missing.failure_counts["missing_capture_view"]
@@ -711,13 +720,15 @@ def _two_firewalls(tmp_path: Path) -> tuple[Path, dict]:
 
 
 @pytest.mark.slow
-def test_later_firewall_denial_retains_permitted_prefix(tmp_path: Path) -> None:
+@pytest.mark.parametrize("edge_host", ["edge", "internal-fw"])
+def test_later_firewall_denial_retains_permitted_prefix(tmp_path: Path, edge_host: str) -> None:
     path, data = _two_firewalls(tmp_path)
+    data["environment"]["network"]["sensors"][0]["hostname"] = edge_host
     events = yaml.safe_load(FIXTURE.read_text())["storyline"][0]["events"]
     data["storyline"][0]["events"] = [next(e for e in events if e.get("uri") == "/outbound-denied")]
     root = _generate_capture_case(path, data)
     internal = (root / "data/insidefw/cisco_asa.log").read_text()
-    edge = (root / "data/edge/cisco_asa.log").read_text()
+    edge = (root / "data" / edge_host / "cisco_asa.log").read_text()
     endpoint = "198.51.100.30/8080"
     assert any("302013" in line and endpoint in line for line in internal.splitlines())
     assert any("106023" in line and endpoint in line for line in edge.splitlines())
@@ -732,11 +743,75 @@ def test_later_firewall_denial_retains_permitted_prefix(tmp_path: Path) -> None:
 
 
 @pytest.mark.slow
-def test_pat_pool_reuse_does_not_move_the_translation_boundary(tmp_path: Path) -> None:
+@pytest.mark.parametrize("scope", [None, "mfg-clients", "hq-clients"])
+def test_pat_pool_reuse_does_not_move_the_translation_boundary(
+    tmp_path: Path, scope: str | None
+) -> None:
+    from tests.integration.test_ground_truth_reconciliation import _truth
+
     path, data = _two_firewalls(tmp_path)
+    first = data["environment"]["network"]["sensors"][-1]
+    if scope is None:
+        first.pop("nat_rules")
+    else:
+        first["nat_rules"][0]["src"] = [scope]
     root = _generate_capture_case(path, data)
-    # The HQ client doesn't match the first firewall's PAT rule.
-    assert "10.40.10.10:" in (root / "data/monitor/capture-ids-core/snort_alert.log").read_text()
+    _, rows = _truth(root)
+    first_translates = scope == "hq-clients"
+    for name, host, translates in (
+        ("internal-fw", "insidefw", first_translates),
+        ("edge-asa", "edge", not first_translates),
+    ):
+        view = rows[0].source_views[f"asa:{name}"]
+        assert (view.nat is not None) is translates
+        lines = (root / "data" / host / "cisco_asa.log").read_text().splitlines()
+        built = next(line for line in lines if "302013" in line and "198.51.100.30/80 " in line)
+        if translates:
+            assert "10.40.10.10/" in built and "192.0.2.1/" in built
+            for code in ("305011", "305012"):
+                assert any(code in line and f"/{view.nat.global_port}" in line for line in lines)
+        else:
+            assert ("192.0.2.1/" in built) is first_translates
+            assert ("10.40.10.10/" in built) is not first_translates
+            port = rows[0].facts["network"]["src_port"]
+            assert not any(
+                ("305011" in line or "305012" in line) and f"10.40.10.10/{port} " in line
+                for line in lines
+            )
+    if scope is None:
+        from evidenceforge.evaluation.engine import EvaluationEngine
+        from evidenceforge.models.scenario import Scenario
+        from tests.integration.test_ground_truth_source_agreement import _audit
+
+        scenario = Scenario.model_validate(
+            yaml.safe_load((root / "RESOLVED_SCENARIO.yaml").read_text())["scenario"]
+        )
+        doc, occurrences = _truth(root)
+        records, _ = EvaluationEngine(root / "data", scenario)._parse_all_logs()
+        views = occurrences[0].source_views
+        mapping = views["asa:edge-asa"].nat
+        extra = [
+            record.model_copy(
+                update={"source_instance": "insidefw", "source_path": "insidefw/cisco_asa.log"}
+            )
+            for record in records["cisco_asa"]
+            if record.fields.get("msg_id") in {305011, 305012}
+            and record.fields.get("mapped_port") == mapping.global_port
+        ]
+        assert len(extra) == 2
+        injected = {**records, "cisco_asa": [*records["cisco_asa"], *extra]}
+        damaged = _audit((root, scenario, doc, occurrences, injected), tmp_path / "extra-pat")
+        assert any(
+            finding["details"] == {"reason": "unconfigured_pat", "records": 2}
+            for finding in damaged.findings
+        )
+        views["asa:internal-fw"] = views["asa:internal-fw"].model_copy(
+            update={"nat": views["asa:edge-asa"].nat}
+        )
+        damaged = _audit((root, scenario, doc, occurrences, records), tmp_path / "wrong-owner")
+        assert damaged.failure_counts["capture_nat_disagreement"]
+    expected_src = "192.0.2.1:" if first_translates else "10.40.10.10:"
+    assert expected_src in (root / "data/monitor/capture-ids-core/snort_alert.log").read_text()
     assert "192.0.2.1:" in (root / "data/monitor/capture-ids-outside/snort_alert.log").read_text()
     agreement = _capture_agreement(root)
     assert agreement["score"] == 100, agreement["findings"]
@@ -855,6 +930,11 @@ def test_foreign_uids_do_not_hide_ineligible_capture_output(tmp_path: Path, shar
     )
     with (folder / "http.json").open("a") as stream:
         stream.write(http + "\n")
+        for offset in (-3600, 3600):
+            unrelated = json.loads(http)
+            unrelated["uid"] += str(abs(offset)) + ("A" if offset < 0 else "B")
+            unrelated["ts"] += offset
+            stream.write(json.dumps(unrelated) + "\n")
     for name in ["zeek-core", "zeek-wan", "zeek-dmz"]:
         folder = base / (prefix + name)
         folder.mkdir(exist_ok=True)
@@ -863,6 +943,13 @@ def test_foreign_uids_do_not_hide_ineligible_capture_output(tmp_path: Path, shar
     report = EvaluationEngine(base, scenario).run()
     agreement = report.supplementary["ground_truth_agreement"]
     assert agreement["score"] < 100
+    partial_finding = next(
+        f
+        for f in agreement["findings"]
+        if f.get("source_instance") == "zeek:zeek-partial"
+        and f["rule"] == "unexpected_capture_evidence"
+    )
+    assert partial_finding["details"]["records"] == 3
     assert {
         f["source_instance"]: f["details"]["reason"]
         for f in agreement["findings"]
@@ -913,3 +1000,45 @@ def test_legacy_shared_exemption_is_local_to_ambiguous_captures(tmp_path: Path) 
     outside.source_path = "unconfigured/http.json"
     damaged, _ = evaluate_ground_truth(root, doc, scenario, records)
     assert damaged.failure_counts["unexpected_capture_evidence"] == 1
+
+
+@pytest.mark.slow
+def test_new_year_partial_sensor_windows(tmp_path: Path) -> None:
+    path = _shared_scenario(tmp_path, split=True, reverse=False)
+    data = yaml.safe_load(path.read_text())
+    data["time_window"]["start"] = "2026-12-31T23:58:00Z"
+    data["environment"]["observation_overrides"] = [
+        {
+            "source_instance": source,
+            "windows": [{"start": "2027-01-01T00:00:01Z", "end": "2027-01-01T00:09:00Z"}],
+        }
+        for source in ("asa:edge-asa", "ids:ids-core")
+    ]
+    root = _generate_capture_case(path, data)
+    assert "Jan  1" in (root / "data/edge/cisco_asa.log").read_text()
+    assert "01/01-" in (root / "data/monitor/capture-ids-core/snort_alert.log").read_text()
+    report = _capture_agreement(root)
+    assert report["score"] == 100, report["findings"]
+
+
+@pytest.mark.slow
+def test_static_translation_only_on_owner_with_transit_firewall(tmp_path: Path) -> None:
+    from tests.integration.test_ground_truth_reconciliation import _truth
+
+    path, data = _two_firewalls(tmp_path)
+    edge = data["environment"]["network"]["sensors"][0]
+    edge["nat_rules"][1]["real_ip"] = "10.40.20.10"
+    events = yaml.safe_load(FIXTURE.read_text())["storyline"][0]["events"]
+    data["storyline"][0]["events"] = [next(e for e in events if e.get("uri") == "/dmz")]
+    root = _generate_capture_case(path, data)
+    _, rows = _truth(root)
+    views = rows[0].source_views
+    assert views["asa:edge-asa"].nat.direction == "destination"
+    assert views["asa:internal-fw"].nat is None
+    internal = (root / "data/insidefw/cisco_asa.log").read_text()
+    built = next(
+        line for line in internal.splitlines() if "302013" in line and "198.51.100.30/" in line
+    )
+    assert "10.40.20.10/80" in built and "192.0.2.2/" not in built
+    agreement = _capture_agreement(root)
+    assert agreement["score"] == 100, agreement["findings"]

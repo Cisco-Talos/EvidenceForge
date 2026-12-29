@@ -121,3 +121,30 @@ was outside this feature check.
 - Selected suites passed, including all 24 routed integration cases and 156
   skill, CLI and behavior checks. The 22 Zeek sample tests skipped because
   the ignored sample data was unavailable. The release suite was out of scope.
+
+## Fourth review follow-up
+
+- Generation behavior revision 702 keeps enforcement tied to the physical
+  appliance even when its hostname matches another sensor's name. Only the
+  translating firewall owns the NAT receipt and lifecycle. Tests cover PAT on
+  either hop, reused pools, a firewall with no rules, static inbound translation,
+  and injected NAT receipts and native translation records.
+- Evaluation uses UTC run dates for yearless Snort and ASA rows and clips
+  collection windows to the run. A native ICMP build can admit one matching
+  teardown beyond the cutoff. Companion tests check SMTP and TLS file ownership
+  by connection on the same capture, including forced spill. Extra formats and
+  undeclared source views now fail the receipt audit.
+- The field-office request exposed an additional ASA parser issue. A hyphen in
+  an interface name left the 106023 endpoints unparsed. Accepting the same
+  interface labels as Built records raised the original temporary bundle's
+  agreement from 83.33% to 100% without changing its data.
+- Two six-minute runs against an isolated copy of Halcyon Trust with seed 17
+  produced 22 identical data files covering all eight passive captures. Only
+  the edge logged PAT (45 builds and 45 teardowns). Evaluation passed on 2,964
+  records with 100% agreement and 39/39 IDS checks. Advisory targets missed
+  for user diversity, anomaly rate, burstiness and volume adequacy.
+- The copied Lab 1.1 draft validated without warnings. Its existing 7,687-record
+  bundle passed with 100% agreement. The original 62 draft files retained their
+  SHA-256 checksums. No scenario schema or input migration is required.
+- Selected routing, visibility, checkpoint, parser, ground-truth, skill and CLI
+  suites passed. The full release and soak suites were outside this verification.

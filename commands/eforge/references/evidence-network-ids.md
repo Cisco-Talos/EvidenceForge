@@ -14,17 +14,14 @@ For HTTP bodies, SMTP artifacts, web servers and proxies, see `/eforge:reference
 
 ## Zeek
 
-Read NDJSON at `<zeek-directory>/<logtype>.json`. Visibility follows placement, direction
-and collection policy. Repeated captures per tool use `data/<hostname>/capture-<name>/`
-even with disabled siblings. Join UIDs/FUIDs within captures. Compare NAT views and
-digests by `zeek:<name>` or `ids:<name>`. Legacy shared hostnames cannot prove ownership.
+Read NDJSON at `<zeek-directory>/<logtype>.json`. Placement, direction and policy
+control visibility. Repeated captures per tool use `data/<hostname>/capture-<name>/`
+even with disabled siblings. Compare NAT views and digests by `zeek:<name>` or
+`ids:<name>`. Legacy shared hostnames cannot prove ownership.
 
-HTTP/SMTP file references and SSL certificate references require same-capture companions
-within the cutoff, including X.509 for certificates. Verify protocol-only `id.orig_h`,
-`id.orig_p`, `id.resp_h` and `id.resp_p` against the TAP's tuple. Match PAT source
-selectors before checking translated ports on reused addresses. Join SMTP, OCSP and
-certificate IDs by capture. Only the enforcing firewall logs 106023. Earlier
-firewalls can log Built and Teardown.
+Join UIDs, FUIDs, OCSP and X.509 within captures and cutoffs. SMTP and TLS parent
+UIDs must match available file `conn_uids`. Check protocol-only `id.orig_h`, `id.orig_p`,
+`id.resp_h` and `id.resp_p` against TAP placement and PAT source selectors.
 
 | Zeek log | File | Contract |
 | --- | --- | --- |
@@ -111,8 +108,11 @@ is required.
 | 305011 / 305012 | NAT translation built / teardown. |
 | 733100 | Automatic rate-based threat-detection scan alert. |
 
-NAT rows accompany permitted boundary-crossing connections, and inside/outside Zeek sensors see
-their appropriate pre-/post-NAT address. Baseline deny noise follows the firewall's `deny_ratio`;
-high-rate scans can trigger 733100. Denied traffic is visible only on the firewall source side.
-The message model omits some device details such as IDFW user, internal port numbers, and rx-ring
-metadata.
+Only the enforcing appliance logs 106023, even on a logical name collision.
+Only the translator logs dynamic NAT. Other firewalls and TAPs see their local tuple.
+ASA admission uses build time. Pair ICMP closes by appliance, endpoints and echo
+reference. Resolve yearless ASA/Snort dates against the UTC run or explicit ASA year.
+
+Baseline denies follow `deny_ratio`. High-rate scans can trigger 733100. Upstream
+firewalls can log Built and Teardown for denied attempts. ASA omits IDFW user,
+internal port numbers and rx-ring metadata.

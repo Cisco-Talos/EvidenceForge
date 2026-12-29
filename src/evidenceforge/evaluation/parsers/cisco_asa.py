@@ -29,6 +29,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 from . import LogParser, ParsedRecord, iter_bounded_text_lines, register_parser
+from .sensor_time import parse_sensor_time, sensor_interval
 
 # ASA syslog header: <pri>Mon DD HH:MM:SS hostname %ASA-sev-msgid: message
 ASA_HEADER = re.compile(
@@ -72,8 +73,8 @@ TEARDOWN_ICMP = re.compile(r"Teardown\s+ICMP\s+connection\s+for\s+faddr\s+" + _I
 
 # Deny: "Deny tcp src outside:104.248.71.33/44231 dst inside:10.0.10.50/445 ..."
 DENY = re.compile(
-    r"Deny\s+(\w+)\s+src\s+(\w+):(\S+?)(?:/(\d+))?\s+"
-    r"dst\s+(\w+):(\S+?)(?:/(\d+))?\s+"
+    r"Deny\s+(\w+)\s+src\s+([\w.-]+):(\S+?)(?:/(\d+))?\s+"
+    r"dst\s+([\w.-]+):(\S+?)(?:/(\d+))?\s+"
     r"(?:\(type\s+(\d+),\s*code\s+(\d+)\)\s+)?"
     r'by\s+access-group\s+"([^"]+)"'
 )
@@ -145,13 +146,16 @@ class CiscoAsaParser(LogParser):
         # A teardown has native foreign/local endpoints, but no initiation direction.
         # Bound remembered builds; unmatched/evicted closes remain explicitly native.
         tracked_builds: dict[tuple[str, int], dict] = {}
-        tracked_icmp_directions: dict[tuple[str, str | None, str | None, str | None, int], str] = {}
+        tracked_icmp: dict[
+            tuple[str, str | None, str | None, str | None, int], tuple[str, datetime | None]
+        ] = {}
         maximum_tracked_builds = 65_536
+        interval = None if _path_year(path) is not None else sensor_interval(self.scenario)
         for line_num, line in iter_bounded_text_lines(path):
             line = line.rstrip("\n")
             if not line:
                 continue
-            record = self._parse_line(line, line_num, seed_year)
+            record = self._parse_line(line, line_num, seed_year, interval)
             fields = record.fields
             if fields.get("msg_id") in (302020, 302021) and "local_ip" in fields:
                 # Reuse the build direction only for the same native addresses and number.
@@ -163,12 +167,19 @@ class CiscoAsaParser(LogParser):
                     fields["icmp_foreign_number"],
                 )
                 if fields["msg_id"] == 302020:
-                    if len(tracked_icmp_directions) >= maximum_tracked_builds:
-                        tracked_icmp_directions.pop(next(iter(tracked_icmp_directions)))
-                    tracked_icmp_directions.pop(icmp_key, None)
-                    tracked_icmp_directions[icmp_key] = fields["direction"]
-                elif icmp_key in tracked_icmp_directions:
-                    self._normalize_icmp_endpoints(fields, tracked_icmp_directions[icmp_key])
+                    tracked_icmp.pop(icmp_key, None)
+                    if len(tracked_icmp) >= maximum_tracked_builds:
+                        tracked_icmp.pop(next(iter(tracked_icmp)))
+                    tracked_icmp[icmp_key] = fields["direction"], record.timestamp
+                elif built_icmp := tracked_icmp.pop(icmp_key, None):
+                    direction, opened = built_icmp
+                    self._normalize_icmp_endpoints(fields, direction)
+                    if (
+                        opened is not None
+                        and record.timestamp is not None
+                        and opened <= record.timestamp
+                    ):
+                        fields["icmp_build_epoch"] = opened.timestamp()
             connection_id = fields.get("connection_id")
             if connection_id is not None:
                 key = (fields["hostname"], connection_id)
@@ -188,7 +199,13 @@ class CiscoAsaParser(LogParser):
                         self._normalize_native_endpoints(fields, built["direction"])
             yield record
 
-    def _parse_line(self, raw: str, line_num: int, seed_year: int) -> ParsedRecord:
+    def _parse_line(
+        self,
+        raw: str,
+        line_num: int,
+        seed_year: int,
+        interval: tuple[datetime, datetime] | None = None,
+    ) -> ParsedRecord:
         fields: dict = {}
         errors: list[str] = []
         timestamp = None
@@ -209,9 +226,7 @@ class CiscoAsaParser(LogParser):
 
         # Parse timestamp (no year — generated output stores the year in the parent dir).
         try:
-            ts_with_year = f"{seed_year} {ts_str}"
-            # The generated RFC3164 family renders UTC without an offset.
-            timestamp = datetime.strptime(ts_with_year, "%Y %b %d %H:%M:%S").replace(tzinfo=UTC)
+            timestamp = parse_sensor_time(ts_str, "%b %d %H:%M:%S", seed_year, interval)
         except ValueError:
             errors.append(f"Invalid timestamp: {ts_str}")
 

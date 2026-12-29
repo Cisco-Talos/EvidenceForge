@@ -47,6 +47,20 @@ def test_companion_joins_preserve_capture_ownership(tmp_path: Path, budget: int)
                 records[fmt][0].source_instance = "zeek:outside"
             assert _score_email_evidence_consistency(records) == (2, 2, [])
             assert _score_cryptographic_protocol_consistency(records) == (1, 1, [])
+            records["zeek_ssl"][0].fields["uid"] = "C1"
+            records["zeek_files"] = [
+                _record("zeek_files", "zeek:outside", fuid=fuid, conn_uids=["C2"])
+                for fuid in ("F1", "F2")
+            ]
+            assert _score_email_evidence_consistency(records)[:2] == (2, 1)
+            assert _score_cryptographic_protocol_consistency(records)[:2] == (1, 0)
+            # Spilled rows are immutable snapshots. Supply fresh companion records.
+            records["zeek_files"] = [
+                _record("zeek_files", "zeek:outside", fuid=fuid, conn_uids=["C2", "C1"])
+                for fuid in ("F1", "F2")
+            ]
+            assert _score_email_evidence_consistency(records) == (2, 2, [])
+            assert _score_cryptographic_protocol_consistency(records) == (1, 1, [])
             # A genuinely incomplete sample has no evidence of misattribution.
             records["zeek_x509"] = []
             assert _score_cryptographic_protocol_consistency(records) == (0, 0, [])
@@ -122,3 +136,97 @@ def test_native_capture_window_boundaries(
             )
     finally:
         workspace.close()
+
+
+@pytest.mark.parametrize("budget", [1, 10_000_000])
+def test_asa_icmp_window_uses_matching_build_once(tmp_path: Path, budget: int) -> None:
+    from evidenceforge.evaluation.parsers.cisco_asa import CiscoAsaParser
+
+    scenario = Scenario(
+        **load_yaml(Path(__file__).parents[1] / "fixtures/scenarios/retail-store-ftp-attack.yaml")
+    )
+    start = datetime(2026, 1, 1, tzinfo=UTC)
+    log = tmp_path / "2026" / "cisco_asa.log"
+    log.parent.mkdir()
+    endpoints = "for faddr 198.51.100.7/354 gaddr 10.0.3.10/0 laddr 10.0.3.10/0 type 8 code 0"
+    build = "<166>Jan  1 00:00:11 tap %ASA-6-302020: Built outbound ICMP connection "
+    close = "<166>Jan  1 00:00:13 tap %ASA-6-302021: Teardown ICMP connection "
+    log.write_text(
+        "\n".join(
+            [
+                build + endpoints,
+                close + endpoints.replace("/354", "/355"),
+                close + endpoints,
+                close + endpoints,
+            ]
+        )
+    )
+    records = list(CiscoAsaParser().parse_file(log))
+    assert len(records) == 4
+    assert [record.fields.get("icmp_build_epoch") for record in records] == [
+        None,
+        None,
+        start.timestamp() + 11,
+        None,
+    ]
+    source = SourceInstanceDeployment(
+        identity=SourceInstanceIdentity("asa:tap", "tap", "asa"),
+        formats=("cisco_asa",),
+        policy=SourceCollectionPolicy(
+            windows=(CollectionWindow(end=start + timedelta(seconds=12)),)
+        ),
+    )
+    sensor = NetworkSensor(
+        name="tap", type="firewall", monitoring_segments=["lan"], log_formats=["cisco_asa"]
+    )
+    workspace = EvaluationWorkspace(budget, tmp_path)
+    try:
+        with evaluation_workspace(workspace):
+            for record in records:
+                record.source_instance = "tap"
+            index = _RecordIndex(
+                {"cisco_asa": [workspace.add_record(r) for r in records]}, scenario
+            )
+            assert (
+                _outside_capture_windows(
+                    index, "tap", "cisco_asa", source, sensor, start, start + timedelta(minutes=1)
+                )
+                == 2
+            )
+    finally:
+        workspace.close()
+
+
+@pytest.mark.parametrize("fmt", ["snort_alert", "cisco_asa"])
+def test_yearless_timestamps_support_sparse_and_reordered_records(tmp_path: Path, fmt: str) -> None:
+    from types import SimpleNamespace
+
+    from evidenceforge.evaluation.parsers.cisco_asa import CiscoAsaParser
+    from evidenceforge.evaluation.parsers.snort import SnortAlertParser
+    from evidenceforge.models.scenario import TimeWindow
+
+    log = tmp_path / (fmt + ".log")
+    if fmt == "snort_alert":
+        parser = SnortAlertParser()
+        template = (
+            "{}-00:01:02.000000 [**] [1:100:1] Fixture [**] [Classification: Test] "
+            "[Priority: 3] {TCP} 10.1.1.1:443 -> 10.2.2.2:5678"
+        )
+        dates = ["01/01", "12/31", "02/29"]
+    else:
+        parser = CiscoAsaParser()
+        template = (
+            "<164>{} 00:01:02 tap %ASA-4-106023: Deny tcp src inside:10.1.1.1/443 "
+            'dst outside:10.2.2.2/5678 by access-group "inside_in"'
+        )
+        dates = ["Jan  1", "Dec 31", "Feb 29"]
+    log.write_text("\n".join(template.replace("{}", date) for date in dates))
+    parser.scenario = SimpleNamespace(
+        time_window=TimeWindow(start=datetime(2027, 12, 31, tzinfo=UTC), duration="62d")
+    )
+    records = list(parser.parse_file(log))
+    assert [record.timestamp for record in records] == [
+        datetime(2028, 1, 1, 0, 1, 2, tzinfo=UTC),
+        datetime(2027, 12, 31, 0, 1, 2, tzinfo=UTC),
+        datetime(2028, 2, 29, 0, 1, 2, tzinfo=UTC),
+    ]

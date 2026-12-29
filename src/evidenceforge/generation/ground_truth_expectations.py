@@ -541,7 +541,7 @@ class GroundTruthExpectationPlanner:
                                     src_ip=view.tuple_view.src_ip,
                                     dst_ip=view.tuple_view.dst_ip,
                                 )
-                                if fmt in {"zeek_conn", "snort_alert"}:
+                                if fmt in {"zeek_conn", "snort_alert", "cisco_asa"}:
                                     for endpoint in ("src_port", "dst_port"):
                                         observed_port = getattr(view.tuple_view, endpoint)
                                         if observed_port != getattr(network, endpoint):

@@ -42,7 +42,8 @@ For network collectors the owner is the logical sensor name. On a shared applian
 `source_instance: zeek:inside` with `enabled: false` disables only the inside Zeek capture.
 The sibling `zeek:outside` and `ids:inside-ids` retain their own settings. The optional
 `system` guard checks the appliance hostname. Check each interval independently.
-A gap between windows excludes new observations. A file or certificate can miss
+Intersect each interval with the run's half-open output window. An omitted start or end
+inherits the corresponding run boundary. A gap between windows excludes new observations. A file or certificate can miss
 the final cutoff even when the parent record fits.
 
 Each `environment.observation_overrides` entry requires exact `source_instance` and at least one

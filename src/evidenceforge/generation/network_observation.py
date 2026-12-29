@@ -2541,7 +2541,17 @@ class NetworkObservationPlanner:
                 formats = formats & {"zeek_conn"}
                 if not formats:
                     continue
-            tuple_view, local_orig, local_resp = self._sensor_view(event, sensor)
+            firewall_role = None
+            if (
+                event.nat is not None
+                and sensor is not None
+                and sensor.type == "firewall"
+                and self.visibility_engine is not None
+            ):
+                firewall_role = self.visibility_engine.firewall_nat_role(
+                    sensor, transaction.src_ip, transaction.dst_ip, event.nat
+                )
+            tuple_view, local_orig, local_resp = self._sensor_view(event, sensor, firewall_role)
             clock = self._sensor_clock_inputs(
                 (sensor.hostname or sensor.name) if sensor else sensor_identity, timing
             )
@@ -2694,7 +2704,9 @@ class NetworkObservationPlanner:
                         observed_start,
                         observed_close,
                         firewall_teardown,
-                    ),
+                    )
+                    if firewall_role in (None, "translator")
+                    else None,
                     source_times=source_times,
                     source_durations=source_durations,
                     tcp_stream=plan_tcp_stream_extent(
@@ -3080,6 +3092,7 @@ class NetworkObservationPlanner:
         self,
         event: CanonicalOccurrence,
         sensor: NetworkSensor | None,
+        firewall_role: str | None,
     ) -> tuple[NetworkTuple, bool, bool]:
         """Derive one sensor's tuple and locality directly from topology and NAT truth."""
 
@@ -3098,7 +3111,7 @@ class NetworkObservationPlanner:
         if (
             nat is None
             or sensor is None
-            or sensor.type == "firewall"
+            or firewall_role == "translator"
             or self.visibility_engine is None
         ):
             return tuple_view, local_orig, local_resp
@@ -3110,6 +3123,8 @@ class NetworkObservationPlanner:
             if sensor.link_tap is not None
             else None
         )
+        if firewall_role is not None:
+            external_tap = firewall_role == "outside"
         sensor_segments = set(sensor.monitoring_segments)
         inbound = nat.nat_type == "static" and bool(
             nat.pre_nat_dst_ip or (nat.mapped_dst_ip and nat.mapped_dst_ip != transaction.dst_ip)

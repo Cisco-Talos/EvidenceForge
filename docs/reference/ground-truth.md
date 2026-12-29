@@ -226,18 +226,27 @@ of the translation produces `capture_tuple_disagreement`, even if the generated 
 and native record agree. A source view that contradicts the canonical mapping's type,
 direction or local/global endpoints produces `capture_nat_disagreement`. A present
 projection missing from that view's format list produces `capture_format_disagreement`.
-A captured format can still be excluded at the final timestamp cutoff.
+The same finding covers duplicate or undeployed formats on a receipt.
+An undeclared sensor receipt produces `unknown_capture_view`. A captured format
+can still be excluded at the final timestamp cutoff. For ASA, the evaluator
+identifies the translating firewall from the path and matching rule, checks
+the mapping there and checks the transit tuple at other firewalls.
 
 For standalone and shared captures with attributable paths, evaluation also counts
 records by capture and format across the whole run. Unknown directories, disabled sources,
 undeployed formats, missing collection capabilities and policies with no collection window
 overlapping the run produce `unexpected_capture_evidence` even when none of the UIDs
-match an authored action. A partially active source can also produce this finding with
+match an authored action. ASA 305011 and 305012 dynamic PAT rows without a matching
+source selector and public address on that firewall produce the same finding with
+reason `unconfigured_pat`. A partially active source can also produce this finding with
 reason `outside_collection_window`. The count includes only records incompatible with
 every active interval. The audit allows for sensor clock skew at opening, uses the
 Zeek connection close for the exclusive cutoff and accounts for ASA's whole-second
-timestamps and teardown durations. A source and format already charged for contradictory
-evidence receive no second penalty.
+timestamps and teardown durations. An ICMP teardown has no duration. Its
+admission uses a matching build on the same appliance with the same endpoints
+and echo reference. Each build can justify one teardown. The run bounds also
+apply to open-ended and unrestricted collection windows. A source and format
+already charged for contradictory evidence receive no second penalty.
 
 Evaluation verifies three layers without running a renderer: typed authored actions and their
 required canonical consequences; source expectation completeness and policy justification;

@@ -73,7 +73,7 @@ from .parsers import ParsedRecord, RecordCorpus
 from .pivot_fields import PROCESS_ACCOUNT_PIVOTS, PivotFields, pivot_namespace
 from .process_commands import process_commands_agree
 from .record_assignment import Candidate, Claim, assign_records
-from .routed_placement import RoutedPlacement
+from .routed_placement import RoutedPlacement, translation_candidates
 from .storage import (
     SpillGroups,
     SpillSequence,
@@ -175,6 +175,8 @@ class _RecordIndex:
         # Count per configured path and format, including rows outside authored
         # occurrences. The parser collapses all unknown paths to one sentinel.
         self.capture_counts: Counter[tuple[str, str]] = Counter()
+        self.unconfigured_pat: Counter[str] = Counter()
+        self._pat_owners: dict[tuple[str, str], set[str]] = {}
         self.times = {}
         self.timestamps = bounded_map()
         self._scenario = scenario
@@ -211,6 +213,12 @@ class _RecordIndex:
         if SOURCE_FORMATS.get(fmt, ("", ""))[1] == "sensor" and record.source_instance:
             host = record.source_instance.casefold()
             self.capture_counts[host, fmt] += 1
+            if (
+                fmt == "cisco_asa"
+                and record.fields.get("msg_id") in {305011, 305012}
+                and record.fields.get("nat_type") == "dynamic"
+            ):
+                self._check_pat_owner(host, record.fields)
         sort_time = 0.0
         if record.timestamp is not None:
             timestamp = record.timestamp
@@ -244,6 +252,35 @@ class _RecordIndex:
                     record,
                     sort=sort_time,
                 )
+
+    def _check_pat_owner(self, host: str, fields: dict) -> None:
+        """Check native translation rows even when no authored action selects them."""
+        sensor = self.routes.by_key.get(host)
+        config = self._scenario.environment.network
+        if sensor is None or config is None:
+            return
+        real, mapped = fields.get("real_ip"), fields.get("mapped_ip")
+        if not real or not mapped:
+            self.unconfigured_pat[host] += 1
+            return
+        key = (real, mapped)
+        if key not in self._pat_owners:
+            if len(self._pat_owners) >= 1024:
+                self._pat_owners.clear()
+            try:
+                source = ipaddress.ip_address(real)
+            except ValueError:
+                self.unconfigured_pat[host] += 1
+                return
+            self._pat_owners[key] = translation_candidates(
+                config,
+                source,
+                _segments(self._scenario, real),
+                mapped,
+                nat_type="dynamic_pat",
+            )
+        if sensor.name not in self._pat_owners[key]:
+            self.unconfigured_pat[host] += 1
 
     def host(self, value: str) -> str:
         return self.aliases.get(value.casefold(), value.casefold())
@@ -1158,8 +1195,6 @@ def _outside_capture_windows(
 ) -> int:
     """Count impossible observations even if their IDs match no authored action."""
     windows = source.policy.windows
-    if any(window.start is None and window.end is None for window in windows):
-        return 0
     # Collection opens on canonical time, so a slow appliance may timestamp
     # the first packet just before the opening. The final cutoff is exclusive.
     rules = load_timing_profiles()["network_sensor_observation"]
@@ -1175,8 +1210,8 @@ def _outside_capture_windows(
     )
     intervals = [
         (
-            (window.start - start).total_seconds() - skew if window.start else None,
-            (window.end - start).total_seconds() if window.end else None,
+            max(0.0, (window.start - start).total_seconds() - skew) if window.start else 0.0,
+            (min(end, window.end or end) - start).total_seconds(),
         )
         for window in windows
         if (window.start is None or window.start < end)
@@ -1196,19 +1231,59 @@ def _outside_capture_windows(
         elif fmt == "cisco_asa":
             # ASA admits a lifecycle at build time. Both its timestamps and
             # its teardown duration are truncated to whole seconds.
-            if record.fields.get("msg_id") in {302014, 302016, 302021, 305012}:
+            if record.fields.get("msg_id") == 302021:
+                # ICMP has no duration. Only an exact, consumed native build
+                # on this appliance can admit a close after the cutoff.
+                built = record.fields.get("icmp_build_epoch")
+                if isinstance(built, (int, float)):
+                    opened = admission = built - start.timestamp()
+            elif record.fields.get("msg_id") in {302014, 302016, 305012}:
                 duration = str(record.fields.get("duration", ""))
                 if re.fullmatch(r"[0-9]{1,9}:[0-9]{2}:[0-9]{2}", duration):
                     hours, minutes, seconds = map(int, duration.split(":"))
                     opened -= hours * 3600 + minutes * 60 + seconds
                     admission = opened - 1
-            opened += 1
-        if not any(
-            (lower is None or opened >= lower) and (upper is None or admission < upper)
-            for lower, upper in intervals
-        ):
+            # A second-truncated build is strictly earlier than the next tick.
+            if any(opened + 1 > lower and admission < upper for lower, upper in intervals):
+                continue
+            outside += 1
+            continue
+        if not any(opened >= lower and admission < upper for lower, upper in intervals):
             outside += 1
     return outside
+
+
+def _firewall_nat_role(scenario: Scenario, sensor: NetworkSensor, facts: dict) -> str:
+    network, nat = facts["network"], facts["nat"]
+    config = scenario.environment.network
+    assert config is not None
+    src = network["src_ip"]
+    dst = nat.get("pre_nat_dst_ip") or network["dst_ip"]
+    inbound = nat["nat_type"] == "static" and nat["mapped_dst_ip"] != dst
+    public = dst if inbound else nat["mapped_src_ip"]
+    if config.routing:
+        return _routed_placement(scenario).firewall_nat_role(
+            sensor.name, src, dst, public, inbound=inbound, nat_type=nat["nat_type"]
+        )
+    segments = _segments(scenario, src)
+    candidates = translation_candidates(
+        config,
+        ipaddress.ip_address(nat["mapped_dst_ip"] if inbound else src),
+        segments,
+        public,
+        nat["nat_type"],
+    )
+    reachable = segments | _segments(scenario, dst)
+    owner = next(
+        (
+            item.name
+            for item in config.sensors
+            if item.name in candidates
+            and (inbound or reachable.intersection(item.monitoring_segments))
+        ),
+        None,
+    )
+    return "translator" if owner == sensor.name else "inside"
 
 
 def _capture_nat_matches(facts: dict, view: GroundTruthNatView | None) -> bool:
@@ -1251,7 +1326,7 @@ def _expected_capture_tuple(
     nat = facts.get("nat") or {}
     fields = ["src_ip", "dst_ip"]
     if (
-        format_name == "zeek_conn"
+        format_name in {"zeek_conn", "cisco_asa"}
         or format_name in _ZEEK_PROTOCOL_TUPLES
         or (format_name == "snort_alert" and network.get("protocol", "").lower() in {"tcp", "udp"})
     ):
@@ -1265,7 +1340,12 @@ def _expected_capture_tuple(
         )
         public_dst = nat.get("pre_nat_dst_ip") or network["dst_ip"]
         local_dst = nat.get("mapped_dst_ip") or network["dst_ip"]
-        if sensor.link_tap is not None:
+        if sensor.type == "firewall":
+            role = _firewall_nat_role(scenario, sensor, facts)
+            if role == "translator":
+                return expected
+            external = role == "outside"
+        elif sensor.link_tap is not None:
             external = _routed_placement(scenario).external_tap(
                 sensor.link_tap.link,
                 network["src_ip"],
@@ -1386,7 +1466,7 @@ def _expectation_errors(
         if (
             network
             and expectation.expected == "present"
-            and sensor.type != "firewall"
+            and (sensor.type != "firewall" or row.facts.get("nat"))
             and not ambiguous_legacy
             and expectation.source_instance not in row.source_views
         ):
@@ -1430,14 +1510,21 @@ def _expectation_errors(
         from evidenceforge.evaluation.ground_truth_capture import capture_errors
 
         view = row.source_views[expectation.source_instance]
+        sensor = routes.by_source.get(expectation.source_instance)
         rules = load_timing_profiles().get("network_sensor_observation", {})
         errors.extend(capture_errors(row, view, rules, scenario.generation_seed))
         if not ambiguous_legacy and row.facts.get("network"):
             if expectation.expected == "present" and expectation.format not in view.visible_formats:
                 errors.append("capture_format_disagreement")
-            if not _capture_nat_matches(row.facts, view.nat):
+            transit = (
+                sensor is not None
+                and sensor.type == "firewall"
+                and row.facts.get("nat")
+                and _firewall_nat_role(scenario, sensor, row.facts) != "translator"
+            )
+            nat_matches = view.nat is None if transit else _capture_nat_matches(row.facts, view.nat)
+            if not nat_matches:
                 errors.append("capture_nat_disagreement")
-        sensor = routes.by_source.get(expectation.source_instance)
         if (
             sensor is None
             or view.profile != (sensor.capture_profile or rules.get("default_profile"))
@@ -1710,6 +1797,9 @@ def _verify_observations(
         else _RecordIndex(records, scenario)
     )
     inventory = _source_inventory(scenario)
+    selected_formats = set(
+        DEFAULT_SOURCE_CATALOG.expand(item["format"] for item in scenario.output.logs)
+    )
     routed = bool(scenario.environment.network and scenario.environment.network.routing)
     observed_smb_intents: set[str] = set()
     smb_formats = AUTHORED_SMB_EVIDENCE.format_names
@@ -2283,6 +2373,23 @@ def _verify_observations(
                     )
                     for role in roles:
                         expected_pairs.add((source.identity.source_instance, fmt, role))
+        for identity, view in row.source_views.items():
+            source = inventory.get(identity)
+            if identity not in routes.by_source or source is None:
+                action.incorrect += 1
+                fail(action, "unknown_capture_view", row, details=identity)
+                continue
+            visible = set(view.visible_formats)
+            # A planned format can miss a later cutoff, but must still be a
+            # selected candidate for this capture and occurrence.
+            if (
+                len(visible) != len(view.visible_formats)
+                or not visible.issubset(source.formats)
+                or not visible.issubset(selected_formats)
+                or not visible.issubset(formats)
+            ):
+                action.incorrect += 1
+                fail(action, "capture_format_disagreement", row, details=identity)
         actual_pairs = [
             (item.source_instance, item.format, item.role) for item in row.source_expectations
         ]
@@ -2470,7 +2577,7 @@ def _verify_observations(
                 sensor = routes.by_source.get(expectation.source_instance)
                 if (
                     sensor is not None
-                    and sensor.type != "firewall"
+                    and (sensor.type != "firewall" or row.facts.get("nat"))
                     and expectation.expected == "present"
                     and not ambiguous
                     and row.facts.get("network")
@@ -3083,9 +3190,6 @@ def _verify_observations(
         from evidenceforge.utils.time import resolve_time_window
 
         start, end = resolve_time_window(scenario.time_window)
-        selected_formats = DEFAULT_SOURCE_CATALOG.expand(
-            item["format"] for item in scenario.output.logs
-        )
         for (key, fmt), count in sorted(index.capture_counts.items()):
             if (key, fmt) in unexpected_projections:
                 # Already charged as an unexpected projection in its action.
@@ -3128,6 +3232,9 @@ def _verify_observations(
                 for window in source.policy.windows
             ):
                 reason = "inactive_collection_window"
+            elif fmt == "cisco_asa" and index.unconfigured_pat[key]:
+                reason = "unconfigured_pat"
+                count = index.unconfigured_pat[key]
             elif outside := _outside_capture_windows(index, key, fmt, source, sensor, start, end):
                 reason = "outside_collection_window"
                 count = outside

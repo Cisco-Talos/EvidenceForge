@@ -41,6 +41,8 @@ Generation behavior revision 698 separates logical captures on shared appliances
 Revisions 699 and 700 limit Zeek companion references to records visible on the
 same capture within its final collection and output windows. Revision 701
 attributes routed denials to the enforcing appliance and retains upstream observations.
+Revision 702 resolves name and hostname collisions and restricts ASA translation
+records to the firewall applying the mapping.
 Preserve an older checkpoint with its original runtime for exact recovery. Use a
 fresh output root to regenerate with separate capture paths and receipts.
 

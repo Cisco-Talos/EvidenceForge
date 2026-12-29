@@ -770,8 +770,18 @@ def native_requirements(
             "dst_ip": network.get("dst_ip"),
             "dst_port": network.get("dst_port"),
         }
-        built_required = dict(required)
         nat = (source_view or {}).get("nat") if not denied else None
+        if facts.get("nat") and not nat and not denied:
+            # A transit firewall sees only the tuple on its side of the translator.
+            for field in required:
+                if field in identifiers:
+                    required[field] = (
+                        int(identifiers[field]) if field.endswith("_port") else identifiers[field]
+                    )
+        built_required = dict(required)
+        if facts.get("nat") and not nat and not denied and protocol in {"tcp", "udp"}:
+            # ASA repeats the real endpoints in the mapped slots on a transit hop.
+            built_required.update({f"mapped_{field}": value for field, value in required.items()})
         if nat:
             # The firewall's own translation view owns which address is real and which
             # is mapped: Built rows show both, teardown rows only the real endpoints.

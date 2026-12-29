@@ -43,6 +43,37 @@ class _Flow:
     delivered: bool
 
 
+def translation_candidates(
+    network: NetworkConfig,
+    real: Address,
+    segments: set[str],
+    mapped_ip: str,
+    nat_type: str,
+) -> set[str]:
+    """Identify matching rules independently of the generator's allocation state."""
+
+    def matches(selectors: list[str]) -> bool:
+        for selector in selectors:
+            if selector in segments:
+                return True
+            try:
+                if real in ip_network(selector, strict=False):
+                    return True
+            except ValueError:
+                continue
+        return False
+
+    return {
+        sensor.name
+        for sensor in network.sensors
+        if sensor.type == "firewall"
+        for rule in sensor.nat_rules
+        if rule.type == nat_type
+        and rule.mapped_ip == mapped_ip
+        and (rule.real_ip == str(real) if rule.type == "static" else matches(rule.src))
+    }
+
+
 class RoutedPlacement:
     """Which sensors an authored routed topology places on a flow's path."""
 
@@ -167,39 +198,19 @@ class RoutedPlacement:
             return _Flow(tuple(hops), bool(arrived))
         return _Flow(tuple(hops), False)  # Routing loop.
 
-    def _pat_source_matches(self, source: Address, selectors: list[str]) -> bool:
-        """Match the source subnet, host or CIDR independently of generation."""
-        segment = self._segment(source)
-        for selector in selectors:
-            if selector == segment:
-                return True
-            try:
-                if source in ip_network(selector, strict=False):
-                    return True
-            except ValueError:
-                # A segment name that did not match this source.
-                continue
-        return False
-
-    def external_tap(
-        self, link: str, src_ip: str, dst_ip: str, mapped_ip: str, *, inbound: bool, nat_type: str
-    ) -> bool:
-        """Locate a TAP relative to the firewall owning the public address."""
+    def _translation_path(
+        self, src_ip: str, dst_ip: str, mapped_ip: str, inbound: bool, nat_type: str
+    ) -> tuple[Address, Address, _Flow, str | None]:
         source = ip_address(src_ip)
         destination = ip_address(self._published.get(dst_ip, (dst_ip, ""))[0])
-        translators = {
-            sensor.name
-            for sensor in self._network.sensors
-            if sensor.type == "firewall"
-            for rule in sensor.nat_rules
-            if rule.type == nat_type
-            and rule.mapped_ip == mapped_ip
-            and (
-                rule.real_ip == str(destination if inbound else source)
-                if rule.type == "static"
-                else self._pat_source_matches(source, rule.src)
-            )
-        }
+        segment = self._segment(source)
+        translators = translation_candidates(
+            self._network,
+            destination if inbound else source,
+            {segment} if segment else set(),
+            mapped_ip,
+            nat_type,
+        )
         forward = self._trace(source, destination)
         translator = next(
             (
@@ -208,6 +219,33 @@ class RoutedPlacement:
                 if (name := self._firewall.get(device or "")) in translators
             ),
             None,
+        )
+        return source, destination, forward, translator
+
+    def firewall_nat_role(
+        self, name: str, src_ip: str, dst_ip: str, mapped_ip: str, *, inbound: bool, nat_type: str
+    ) -> str:
+        """Reconstruct a firewall's position relative to the first applicable translation."""
+        _, _, forward, translator = self._translation_path(
+            src_ip, dst_ip, mapped_ip, inbound, nat_type
+        )
+        if name == translator:
+            return "translator"
+        external = inbound
+        for _, device in forward.hops:
+            current = self._firewall.get(device or "")
+            if current == name:
+                return "outside" if external else "inside"
+            if translator and current == translator:
+                external = not external
+        return "inside"
+
+    def external_tap(
+        self, link: str, src_ip: str, dst_ip: str, mapped_ip: str, *, inbound: bool, nat_type: str
+    ) -> bool:
+        """Locate a TAP relative to the firewall owning the public address."""
+        source, destination, forward, translator = self._translation_path(
+            src_ip, dst_ip, mapped_ip, inbound, nat_type
         )
         if translator is None:
             return False

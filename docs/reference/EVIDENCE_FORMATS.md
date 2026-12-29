@@ -322,7 +322,9 @@ can appear without its file vector when collection ends just before the file obs
 A sibling's collection settings cannot supply these references. Evaluation joins
 SMTP connection and file IDs, OCSP responses and certificate chains within the same
 logical capture. A chain seen only by another capture cannot verify the observed TLS
-session. An unavailable certificate in a partial sample leaves the chain unscored.
+session. When a file records `conn_uids`, that list must include the UID from the
+referencing SMTP or TLS row. A contradictory file is a failure even when the
+X.509 sample is partial. Missing certificate evidence alone leaves a chain unscored.
 
 **Format:** NDJSON (one JSON object per line)
 
@@ -561,6 +563,16 @@ without a matching firewall entry is a validation error.
 On a routed path through two firewalls, a denial on the second appliance produces
 106023 there. The first appliance can log its own Built and Teardown records for
 the attempt. Captures between the two can observe the unanswered packets.
+The enforcing hostname can coincide with a different firewall's logical name.
+
+Only the firewall applying PAT emits 305011 and 305012. A transit firewall
+records the tuple visible on its own side, including the mapped source port
+when it forwards traffic after translation. For static inbound translation the
+public address is visible before the translating firewall and the real address after it.
+
+The evaluator resolves yearless ASA and Snort timestamps against the UTC run
+interval, including a capture that first logged in January after a December start.
+An explicit ASA year directory takes precedence.
 
 | Message ID | Severity | Protocol | Description |
 |------------|----------|----------|-------------|
