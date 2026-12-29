@@ -89,7 +89,7 @@ output/
       <year>/windows_event_security_snare.log # Windows Security Snare/RFC3164 (sof-elk target)
       <year>/windows_event_sysmon_snare.log   # Sysmon Snare/RFC3164 (sof-elk target)
       <year>/syslog.log                    # Linux syslog (sof-elk target; RFC3164)
-    <sensor-name>/                         # Per-sensor directories (network)
+    <zeek-directory>/                         # Per-sensor directories (network)
       conn.json                            # Zeek conn.log (NDJSON)
       dns.json                             # Zeek dns.log
       http.json                            # Zeek http.log
@@ -97,7 +97,7 @@ output/
       ssl.json                             # Zeek ssl.log
       files.json                           # Zeek files.log
       ...                                  # Other Zeek logs
-    <ids-sensor-name>/                     # Per-IDS-sensor directories
+    <ids-directory>/                     # Per-IDS-sensor directories
       snort_alert.log                      # Snort/Suricata IDS alerts
     <fw-hostname>/                         # Per-firewall-sensor directories
       cisco_asa.log                        # Cisco ASA firewall syslog (default/splunk target)
@@ -307,7 +307,13 @@ Snare syslog only and `eforge eval` maps both variants back to the canonical
 
 ## Zeek Network Logs
 
-**File:** `<sensor-name>/<logtype>.json`
+**File:** `<zeek-directory>/<logtype>.json`
+
+The Zeek and IDS directories are relative to `data/`. Use the lowercase appliance
+hostname (defaulting to the sensor name) for one capture of a tool. Two or more
+configured captures of that tool on the same appliance use
+`<hostname>/capture-<name>/` apiece, even when one is disabled. Zeek and Snort
+can share the host directory because their filenames differ.
 **Format:** NDJSON (one JSON object per line)
 
 Zeek logs are per sensor. Which connections appear depends on sensor placement (SPAN/TAP), monitored segments, and direction. Records for the same connection share its UID within each sensor. Connection UIDs and file FUIDs use Zeek's default 96-bit encoding. If no Zeek sensors are configured, EvidenceForge does not emit Zeek logs.
@@ -327,8 +333,8 @@ Zeek logs are per sensor. Which connections appear depends on sensor placement (
 | weird.log | `weird.json` | Protocol anomalies | Unusual network behavior. Automatic weird generation is currently disabled pending a data-driven Zeek weird compatibility model; explicitly supplied `WeirdContext` events still render. |
 | pe.log | `pe.json` | Portable Executable | Windows binary metadata over network. |
 | ocsp.log | `ocsp.json` | OCSP responses | Certificate revocation responses whose `id` joins to `files.log` `fuid`, matching Zeek file-analysis semantics. |
-| packet_filter.log | `packet_filter.json` | BPF filter changes | Zeek packet filter status. |
-| reporter.log | `reporter.json` | Zeek internal messages | Zeek operational status. |
+| packet_filter.log | `packet_filter.json` | BPF filter changes | One startup filter record per enabled capture. The node field identifies its appliance. |
+| reporter.log | `reporter.json` | Zeek internal messages | Startup messages for this capture only. |
 
 The SMB field and visibility semantics follow the upstream
 [Zeek SMB log contract](https://docs.zeek.org/en/lts/logs/smb.html); exact fields remain
@@ -474,7 +480,7 @@ An exact two-token numeric `sleep` command (for example, `sleep 30`, `sleep 30.5
 
 ## Snort/Suricata IDS Alerts
 
-**File:** `snort_alert.log`
+**File:** `<ids-directory>/snort_alert.log` (see the Zeek directory rules above)
 **Format:** Snort fast alert format
 
 Network intrusion detection alerts. Baseline generates false-positive alerts (e.g., ICMP PING, SSH scan, policy violations) correlated with Zeek conn records via canonical CanonicalOccurrence dispatch. Storyline generates true-positive alerts for malicious connections. IDS signature-to-context construction is owned by the internal IDS alert action bundle so Snort/Suricata rows render canonical network/DNS/HTTP evidence rather than independently inventing alert payloads.

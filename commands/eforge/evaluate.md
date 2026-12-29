@@ -75,6 +75,11 @@ Treat these exits as distinct outcomes:
 
 ## 3. Interpret the report dynamically
 
+Compare shared-appliance evidence by exact source and file path. Check expected
+absences and IDS integrity alongside Ground Truth Agreement. Report any
+`unverifiable_legacy_capture` limitation and recommend a fresh run when individual
+ownership matters. Preserve the original bundle.
+
 Do not hard-code the number of sub-scores, gate names, or thresholds. The JSON report is
 authoritative for the installed EvidenceForge version. Interpret it in this order:
 

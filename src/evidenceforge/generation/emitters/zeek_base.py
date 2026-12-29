@@ -22,15 +22,9 @@
 
 """Base class for network sensor emitters with per-sensor directory multiplexing.
 
-Network sensors each get their own output directory. This base class follows
-the BashHistoryEmitter multiplexing pattern: a single emitter instance per
-format, with internal routing to per-sensor subdirectories.
-
-Output structure:
-    base_dir/<sensor_hostname>/conn.json
-    base_dir/<sensor_hostname>/dns.json
-    base_dir/<sensor_hostname>/ssl.json
-    ...
+Each format has a single emitter with one writer per capture. Co-located
+captures of the same tool use <hostname>/capture-<name>/ directories.
+Other captures retain the <hostname>/ directory.
 
 When no sensors are configured, directory-mode generation does not write
 sensor logs. Direct file paths remain supported for focused tests and callers
@@ -481,20 +475,35 @@ class SensorMultiplexEmitter(LogEmitter):
         self._direct_file_mode = not sensor_hostnames and output_path.suffix != ""
         self._base_dir = output_path.parent if self._direct_file_mode else output_path
         self._direct_file_path = output_path if self._direct_file_mode else None
+        self._sensor_directories: dict[str, tuple[str, ...]] = {}
         self._sensor_hostnames = sensor_hostnames or []
         self._writers: dict[str, _SingleZeekWriter] = {}
         self._writers_lock = Lock()
         self._buffer_size = buffer_size
         super().__init__(format_def, output_path, buffer_size, threaded)
 
+    def configure_sensor_directories(self, directories: dict[str, tuple[str, ...]]) -> None:
+        """Bind opaque capture keys to safe, inventory-owned relative directories."""
+        for parts in directories.values():
+            if not parts or any(
+                not part or sanitize_path_component(part) != part for part in parts
+            ):
+                raise ValueError("Invalid sensor output directory")
+        self._sensor_directories = dict(directories)
+
     def _safe_writer_key(self, sensor_hostname: str) -> str:
         """Return the writer key for a routed sensor value."""
+        if self._sensor_directories:
+            if sensor_hostname not in self._sensor_directories:
+                raise ValueError(f"Undeclared sensor output route {sensor_hostname!r}")
+            return sensor_hostname
         return sanitize_path_component(sensor_hostname)
 
     def _writer_path_for_key(self, safe_writer_key: str) -> Path:
         """Return the output path for a writer key."""
         if safe_writer_key:
-            return self._base_dir / safe_writer_key / self._log_filename
+            parts = self._sensor_directories.get(safe_writer_key, (safe_writer_key,))
+            return self._base_dir.joinpath(*parts) / self._log_filename
         if self._direct_file_path:
             # Direct file mode (test/simple usage): output_path was a file
             return self._direct_file_path

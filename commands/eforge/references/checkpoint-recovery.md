@@ -37,6 +37,10 @@ examples and detailed drift records.
 
 ## Interpret Compatibility
 
+Generation behavior revision 698 separates logical captures on shared appliances.
+Preserve an older checkpoint with its original runtime for exact recovery. Use a
+fresh output root to regenerate with separate capture paths and receipts.
+
 Resume reports three independent axes:
 
 - `run_identity`: authoritative scenario/seed/formats/target/OOB inputs match or conflict.

@@ -54,6 +54,7 @@ from evidenceforge.events.collection_policy import (
     ProjectionAdmission,
     ProjectionEnvelope,
     ProjectionRole,
+    SourceInstanceIdentity,
 )
 from evidenceforge.events.content_identity import (
     LocalArtifactBinaryIdentity,
@@ -102,6 +103,7 @@ from evidenceforge.events.observation import (
     source_family_for_format,
 )
 from evidenceforge.events.process_executable import ProcessExecutableVersion
+from evidenceforge.events.sensor_routes import sensor_id
 from evidenceforge.events.source_catalog import DEFAULT_SOURCE_CATALOG, SourceOwnerKind
 from evidenceforge.models.exceptions import EventContractError, StateError
 from evidenceforge.utils.rng import stable_uuid
@@ -17834,7 +17836,7 @@ class EventDispatcher:
             if event.network is not None:
                 identifiers["zeek_uid"] = event.network.zeek_uid
                 for view in target.network_observations or event.network_observations:
-                    if view.sensor_identity.casefold() == envelope.source.hostname.casefold():
+                    if view.sensor_identity.casefold() == self._capture_key(envelope.source):
                         identifiers["zeek_uid"] = view.connection_uid
                         identifiers["src_ip"] = view.tuple_view.src_ip
                         identifiers["dst_ip"] = view.tuple_view.dst_ip
@@ -18135,18 +18137,6 @@ class EventDispatcher:
             for owner_name, role in routes:
                 source_instance = exact_source_instance_id(descriptor.family, owner_name)
                 ordinal = deployment.ordinal_for_instance(source_instance)
-                if ordinal is None and descriptor.owner is SourceOwnerKind.SENSOR:
-                    sensor = (
-                        self.visibility_engine.get_sensor(owner_name)
-                        if self.visibility_engine is not None
-                        else None
-                    )
-                    if sensor is not None:
-                        source_instance = exact_source_instance_id(
-                            descriptor.family,
-                            sensor.name,
-                        )
-                        ordinal = deployment.ordinal_for_instance(source_instance)
                 if ordinal is None or ordinal in seen_ordinals:
                     filtered_formats.add(format_name)
                     continue
@@ -18280,7 +18270,7 @@ class EventDispatcher:
         routes_by_owner: dict[str, tuple[str, str]] = {}
         for sensor_identity in event._sensor_hostnames_by_format.get(format_name, ()):
             sensor = (
-                self.visibility_engine.get_sensor(sensor_identity)
+                self.visibility_engine.get_capture(sensor_identity)
                 if self.visibility_engine is not None
                 else None
             )
@@ -18410,6 +18400,12 @@ class EventDispatcher:
             for target in targets
         ]
 
+    def _capture_key(self, source: SourceInstanceIdentity) -> str:
+        """Translate a deployed source into its frozen observation and writer key."""
+        if self.visibility_engine is None:
+            return source.hostname
+        return self.visibility_engine.routes.keys.get(source.source_instance, source.hostname)
+
     def _apply_projection_topology(
         self,
         event: CanonicalOccurrence,
@@ -18428,16 +18424,7 @@ class EventDispatcher:
             visible = True
             if target.role is ProjectionRole.SENSOR:
                 routed = routed_by_format.get(target.format_name, frozenset())
-                visible = envelope.source.hostname in routed
-                if not visible and self.visibility_engine is not None:
-                    sensor = self.visibility_engine.get_sensor(envelope.source.hostname)
-                    visible = bool(
-                        sensor is not None
-                        and (
-                            sensor.name.casefold() in routed
-                            or str(sensor.hostname or "").casefold() in routed
-                        )
-                    )
+                visible = self._capture_key(envelope.source) in routed
             result.append(replace(target, topology_visible=visible))
         return result
 
@@ -18585,7 +18572,6 @@ class EventDispatcher:
         event = replace(event, _observed_formats=frozenset(observed_formats))
         if event.network is not None:
             formats_by_sensor: dict[str, set[str]] = {}
-            sensor_identity_by_key: dict[str, str] = {}
             for target in targets:
                 envelope = target.envelope
                 decision = target.decision
@@ -18598,8 +18584,7 @@ class EventDispatcher:
                     or decision.status == "dropped"
                 ):
                     continue
-                sensor_key = envelope.source.hostname.casefold()
-                sensor_identity_by_key.setdefault(sensor_key, envelope.source.hostname)
+                sensor_key = self._capture_key(envelope.source)
                 formats_by_sensor.setdefault(sensor_key, set()).add(target.format_name)
             if event.network_observations_planned:
                 planned = event.network_observations
@@ -18607,10 +18592,7 @@ class EventDispatcher:
                 planned = self.network_observation_planner.plan(
                     event,
                     observed_formats,
-                    sensor_formats={
-                        sensor_identity_by_key[sensor_key]: formats
-                        for sensor_key, formats in formats_by_sensor.items()
-                    },
+                    sensor_formats=formats_by_sensor,
                 )
             observations: list[NetworkSensorObservation] = []
             for observation in planned:
@@ -18665,7 +18647,7 @@ class EventDispatcher:
             )
             target_observations = event.network_observations
             if target.role is ProjectionRole.SENSOR:
-                sensor_identity = envelope.source.hostname
+                sensor_identity = self._capture_key(envelope.source)
                 target_observations = tuple(
                     self._delay_sensor_observation(observation, decision.delay)
                     for observation in event.network_observations
@@ -18724,7 +18706,7 @@ class EventDispatcher:
                 and type(target.emitter) is CiscoAsaEmitter
                 and target.projected_timestamp is None
             ):
-                sensor_key = envelope.source.hostname.casefold()
+                sensor_key = self._capture_key(envelope.source)
                 observations = tuple(
                     observation
                     for observation in event.network_observations
@@ -19514,7 +19496,7 @@ class EventDispatcher:
             )
         format_to_sensors: dict[str, list[str]] = {}
         for sensor in sensors:
-            hostname = sensor.hostname or sensor.name
+            hostname = self.visibility_engine.routes.keys[sensor_id(sensor)]
             for format_name in expand_formats(sensor.log_formats):
                 format_to_sensors.setdefault(format_name, []).append(hostname)
         event._sensor_hostnames_by_format = format_to_sensors

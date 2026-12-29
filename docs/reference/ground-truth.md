@@ -194,6 +194,14 @@ historical attribution leaves the campaign/background split uncertain.
 
 ## Ground Truth Agreement (schema 5)
 
+On shared appliances, `expectation_contract.sources` records a `capture_key` for each
+sensor source. The physical `source_host` can repeat. Use `source_instance` to select the
+corresponding `source_views` entry. Evaluation reconstructs the file owner from the
+resolved inventory, format family and complete directory path. It independently checks
+placement and scopes alert counts and digests to the capture. Older shared-host bundles
+remain readable. A present capture without proof of ownership is reported as
+`unverifiable_legacy_capture`. Regenerate into a fresh bundle for individual attribution.
+
 Evaluation verifies three layers without running a renderer: typed authored actions and their
 required canonical consequences; source expectation completeness and policy justification;
 and independently parsed emitted records. Declarative semantic contracts are package-owned in

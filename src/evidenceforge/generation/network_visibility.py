@@ -34,6 +34,7 @@ import random
 from dataclasses import dataclass
 
 from evidenceforge.events.contexts import NatContext
+from evidenceforge.events.sensor_routes import SensorRoutes
 from evidenceforge.generation.firewall_policy import resolve_firewall_policy
 from evidenceforge.generation.routing import Path, RoutingTable
 from evidenceforge.models.scenario import (
@@ -78,6 +79,7 @@ class NetworkVisibilityEngine:
                            all connections are visible (backward compat).
             systems: List of systems in the environment (for IP→segment mapping).
         """
+        self.routes = SensorRoutes(network_config.sensors if network_config else [])
         self._enabled = network_config is not None
         self._segment_networks: dict[str, ipaddress.IPv4Network | ipaddress.IPv6Network] = {}
         self._ip_to_segments: dict[str, set[str]] = {}
@@ -109,24 +111,17 @@ class NetworkVisibilityEngine:
         return self._enabled
 
     def get_sensor(self, hostname: str) -> NetworkSensor | None:
-        """Return the configured sensor identified by hostname or logical name.
+        """Prefer logical names for authored references, then unambiguous hosts."""
+        key = hostname.strip().casefold()
+        return self.routes.by_name.get(key) or self.routes.unique_hosts.get(key)
 
-        Deployed source identities fold hostname case, so lookups are case-insensitive.
-        """
-
-        key = hostname.casefold()
-        return next(
-            (
-                sensor
-                for sensor in self._sensors
-                if key in {sensor.name.casefold(), (sensor.hostname or sensor.name).casefold()}
-            ),
-            None,
-        )
+    def get_capture(self, key: str) -> NetworkSensor | None:
+        """Resolve a frozen capture key without confusing host and name aliases."""
+        return self.routes.by_key.get(key.casefold()) or self.get_sensor(key)
 
     def sensor_interface(self, hostname: str, ip: str) -> str:
         """Resolve a sensor's native interface from the canonical real-address topology."""
-        sensor = self.get_sensor(hostname)
+        sensor = self.get_capture(hostname)
         if sensor is None:
             return ""
         return self._interface_for(sensor, ip)
@@ -278,7 +273,7 @@ class NetworkVisibilityEngine:
 
     def forwarding_interfaces(self, hostname: str, src_ip: str, dst_ip: str) -> tuple[str, str]:
         """Get the actual ingress and egress interface names at one firewall."""
-        sensor = self.get_sensor(hostname)
+        sensor = self.get_capture(hostname)
         if sensor is None:
             return "", ""
         if self.routing is not None:
@@ -346,7 +341,7 @@ class NetworkVisibilityEngine:
     ) -> str:
         """Return the sensor's topological role for one canonical connection."""
 
-        sensor = self.get_sensor(hostname)
+        sensor = self.get_capture(hostname)
         if sensor is None:
             return "unspecified"
         if link_local:

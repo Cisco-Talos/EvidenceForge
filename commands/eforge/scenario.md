@@ -65,9 +65,8 @@ Read references as needed.
   baseline, formats, or observation behavior changes.
 - `/eforge:references:scenario-environment-identities` — when users, systems, groups, platform
   accounts, stale accounts, or network identities change.
-- `/eforge:references:scenario-environment-network` — when segments, routed links (including WAN
-  and VPN), sensor placement, shared sensor hostnames, firewall policy, NAT, or public
-  reachability changes.
+- `/eforge:references:scenario-environment-network` — segments, routed links (WAN and VPN),
+  sensor placement, unique capture names, shared sensor hostnames, firewall policy, NAT and public reachability.
 - `/eforge:references:scenario-environment-overrides` — only for exact Scenario 2.0 deployment or
   source-observation overrides.
 - `/eforge:references:scenario-baseline-output` — when time, baseline shaping, observation profile,

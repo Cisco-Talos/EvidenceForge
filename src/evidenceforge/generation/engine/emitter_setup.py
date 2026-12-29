@@ -50,6 +50,7 @@ from evidenceforge.events.process_executable import (
     ProcessExecutableVersion,
     validate_process_executable_version,
 )
+from evidenceforge.events.sensor_routes import SensorRoutes, sensor_id
 from evidenceforge.formats import load_format
 from evidenceforge.generation.actions import dhcp_renewal_interval_seconds
 from evidenceforge.generation.activity.edr_pools import normalize_defender_platform_path
@@ -428,13 +429,12 @@ class EmitterSetupMixin:
 
         emitter_classes = _build_emitter_classes()
 
-        # Build per-format sensor hostname mapping (expand group names)
+        network = self.scenario.environment.network
+        routes = SensorRoutes(network.sensors if network else [])
         _sensor_hostnames_by_format: dict[str, list[str]] = {}
-        if self.scenario.environment.network and self.scenario.environment.network.sensors:
-            for s in self.scenario.environment.network.sensors:
-                hostname = canonical_source_hostname(s.hostname or s.name)
-                for fmt in expand_formats(s.log_formats):
-                    _sensor_hostnames_by_format.setdefault(fmt, []).append(hostname)
+        for key, sensor in routes.by_key.items():
+            for fmt in expand_formats(sensor.log_formats):
+                _sensor_hostnames_by_format.setdefault(fmt, []).append(key)
 
         for format_name in sorted(formats_to_generate):
             if format_name not in emitter_classes:
@@ -453,6 +453,10 @@ class EmitterSetupMixin:
                     threaded=True,
                     sensor_hostnames=sensor_hostnames,
                 )
+                if format_name != "cisco_asa":
+                    emitter.configure_sensor_directories(
+                        {key: routes.directories[key] for key in sensor_hostnames}
+                    )
             elif format_name in _HOST_FORMATS:
                 emitter_kwargs: dict[str, object] = {"threaded": True}
                 if format_name in {"windows_event_security", "windows_event_sysmon"}:
@@ -479,7 +483,7 @@ class EmitterSetupMixin:
                     for seg in self.scenario.environment.network.segments
                 ]
                 for sensor in self.scenario.environment.network.sensors:
-                    if sensor.interfaces:
+                    if sensor.type == "firewall" and sensor.interfaces:
                         hostname = canonical_source_hostname(sensor.hostname or sensor.name)
                         asa_emitter._sensor_interfaces[hostname] = sensor.interfaces
                         asa_emitter._sensor_security_levels[hostname] = (
@@ -539,11 +543,13 @@ class EmitterSetupMixin:
         from evidenceforge.events.dispatcher import expand_formats
 
         rng = random.Random(_stable_seed("sensor_startup"))
-        for sensor in self.scenario.environment.network.sensors:
+        sensors = self.scenario.environment.network.sensors
+        routes = SensorRoutes(sensors)
+        for sensor in sorted(sensors, key=sensor_id) if routes.shared else sensors:
             sensor_fmts = expand_formats(sensor.log_formats)
             if not any(f.startswith("zeek_") for f in sensor_fmts):
                 continue
-            hostname = sensor.hostname or sensor.name
+            capture_key = routes.keys[sensor_id(sensor)]
             ts = self.start_time + timedelta(seconds=rng.uniform(0.1, 2.0))
 
             reporter_msgs: list[tuple[str, str]] = []
@@ -559,7 +565,8 @@ class EmitterSetupMixin:
                     )
 
             self.activity_generator.generate_sensor_startup(
-                sensor_hostname=hostname,
+                sensor_hostname=canonical_source_hostname(sensor.hostname or sensor.name),
+                capture_key=capture_key,
                 time=ts,
                 reporter_messages=reporter_msgs if reporter_msgs else None,
             )

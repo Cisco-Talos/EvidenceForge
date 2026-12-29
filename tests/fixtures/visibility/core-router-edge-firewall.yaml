@@ -28,9 +28,9 @@ network:
       core:
         - {destination: 0.0.0.0/0, next_hop: 10.1.254.1}
   sensors:
-    - {type: network, name: office-span, monitoring_segments: [office], placement: span, log_formats: [zeek]}
-    - {type: network, name: transit-zeek, placement: tap, link_tap: {link: transit}, log_formats: [zeek]}
-    - {type: ids, name: transit-ids, placement: tap, link_tap: {link: transit, scope: internet}, log_formats: [snort_alert]}
+    - {type: network, name: office-span, hostname: MONITOR, monitoring_segments: [office], placement: span, log_formats: [zeek]}
+    - {type: network, name: transit-zeek, hostname: monitor, placement: tap, link_tap: {link: transit}, log_formats: [zeek]}
+    - {type: ids, name: transit-ids, hostname: monitor, placement: tap, link_tap: {link: transit, scope: internet}, log_formats: [snort_alert]}
     - type: firewall
       name: edge-fw
       monitoring_segments: [office, servers, transit]

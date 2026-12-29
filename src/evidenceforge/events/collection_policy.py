@@ -35,11 +35,7 @@ def canonical_source_hostname(value: str) -> str:
 
 
 def sensor_source_hostname(hostname: str | None, name: str) -> str:
-    """Return a network sensor's deployed source identity.
-
-    Sensor-local identifiers (Zeek UIDs, file IDs) and recorded capture views derive from
-    this exact spelling, so every consumer must use it rather than the authored casing.
-    """
+    """Return the physical appliance hostname. Shared capture keys live in SensorRoutes."""
 
     return canonical_source_hostname(hostname or name)
 

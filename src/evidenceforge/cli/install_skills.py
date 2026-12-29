@@ -160,6 +160,7 @@ _CHATGPT_REFERENCES_BY_SKILL = {
         "references/artifact-lifecycle.md",
         "references/record-validation.md",
         "references/project-context.md",
+        "references/scenario-environment-network.md",
         "references/validation-safety.md",
         "references/validation-storage.md",
         "references/workflow-authoring.md",

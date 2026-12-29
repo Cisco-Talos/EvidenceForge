@@ -833,13 +833,21 @@ network:
   # sensors may be omitted when output.logs only requests host/proxy formats
 ```
 
-Add sensors when output logs need packet/flow, IDS, or firewall evidence. Give each
-network or IDS capture a distinct `name`. The optional `hostname` identifies its appliance.
-Studio can display several captures on one appliance, including separate TAPs on different
-links. The diagram includes inherited sensors even when their formats are excluded from
-`output.logs`. When exporting sensor logs, check the resulting files and attribution.
-Some generation and evaluation lookups use the hostname alone and can confuse captures
-on a shared appliance.
+Studio shows configured captures, including those inherited from the organization
+pack, even when `output.logs` omits their formats.
+
+Use a unique sensor `name` for every capture, ignoring case. Several captures can share
+the same appliance `hostname`. When omitted, the hostname defaults to the name.
+A Zeek TAP named `edge-zeek` and an IDS TAP named `edge-ids` on `edge01` use
+`zeek:edge-zeek` and `ids:edge-ids` for observation overrides. Each has its own
+placement, capture profile, collection policy and evidence. Define one firewall per appliance.
+
+Output uses lowercase directory names. One capture per tool keeps the usual paths,
+such as `data/edge01/conn.json` and `data/edge01/snort_alert.log`. With two Zeek
+captures named `inside` and `outside` on that appliance, the paths become
+`data/edge01/capture-inside/conn.json` and `data/edge01/capture-outside/conn.json`.
+The same rule applies independently to IDS. The full configured inventory determines
+the layout, even when a sibling is disabled, off-path or excluded from output.
 
 ```yaml
 network:

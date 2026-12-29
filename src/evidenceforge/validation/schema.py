@@ -41,6 +41,7 @@ from typing import Any
 
 import yaml
 
+from evidenceforge.events.sensor_routes import SensorRoutes
 from evidenceforge.models import Scenario
 from evidenceforge.models.exceptions import PathSafetyError
 from evidenceforge.models.ids import policy_fingerprint
@@ -2883,6 +2884,17 @@ class ScenarioValidator:
             return
 
         from evidenceforge.events.dispatcher import FORMAT_GROUPS
+
+        routes = SensorRoutes(self.scenario.environment.network.sensors)
+        for index, message in routes.errors.items():
+            self.issues.append(
+                ValidationIssue(
+                    severity="error",
+                    field_path=f"environment.network.sensors.{index}",
+                    message=message,
+                    suggestion="Use unique logical names, safe path components, and one firewall per appliance.",
+                )
+            )
 
         # Valid sensor log_formats: group aliases plus concrete emitter names.
         # This preserves "zeek" as the full-group alias while allowing narrow

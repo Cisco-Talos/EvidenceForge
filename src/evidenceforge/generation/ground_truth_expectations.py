@@ -7,7 +7,6 @@ import json
 import random
 from typing import TYPE_CHECKING
 
-from evidenceforge.events.collection_policy import canonical_source_hostname, sensor_source_hostname
 from evidenceforge.events.evidence_projection import (
     candidate_formats,
     file_analyzer_visible,
@@ -27,6 +26,7 @@ from evidenceforge.events.ground_truth_occurrence import (
     GroundTruthSensorView,
     GroundTruthSourceExpectation,
 )
+from evidenceforge.events.sensor_routes import SensorRoutes, sensor_id
 from evidenceforge.events.source_catalog import DEFAULT_SOURCE_CATALOG, SourceOwnerKind
 from evidenceforge.generation.source_deployment_compiler import compile_scenario_source_deployment
 from evidenceforge.generation.source_timing import endpoint_event_render_key
@@ -90,9 +90,7 @@ class GroundTruthExpectationPlanner:
         for source in inventory:
             for fmt in source.formats:
                 self.by_format.setdefault(fmt, []).append(source)
-        self.sensors = {
-            str(sensor.hostname or sensor.name).casefold(): sensor for sensor in sensors
-        }
+        self.routes = SensorRoutes(sensors)
         self.start, self.end = resolve_time_window(scenario.time_window)
         self.contract = GroundTruthExpectationContract(
             scenario_sha256=scenario_contract_digest(scenario),
@@ -104,6 +102,11 @@ class GroundTruthExpectationPlanner:
                 identity: {
                     "hostname": source.identity.hostname,
                     "family": source.identity.family,
+                    **(
+                        {"capture_key": self.routes.keys[identity]}
+                        if self.routes.shared and identity in self.routes.keys
+                        else {}
+                    ),
                     "formats": list(source.formats),
                     "enabled": source.policy.enabled,
                     "capabilities": int(source.policy.capabilities),
@@ -153,63 +156,65 @@ class GroundTruthExpectationPlanner:
         actual = {}
         views: dict[str, GroundTruthSensorView] = {}
         network = event.network
-        for source_id, source in self.sources.items():
-            for view in event.network_observations:
-                if source.identity.hostname.casefold() == view.sensor_identity.casefold():
-                    views[source_id] = GroundTruthSensorView(
-                        sensor_identity=view.sensor_identity,
-                        profile=view.capture_profile,
-                        path_role=view.path_role,
-                        packet_projection_version=2,
-                        zeek_dns_wire_values="zeek_dns" in view.visible_formats,
-                        zeek_udp_conn_state=native_zeek_connection_state(
-                            network.protocol,
-                            network.conn_state,
-                            orig_packets=view.traffic.orig.packets,
-                            resp_packets=view.traffic.resp.packets,
-                        )
-                        if network is not None
-                        and network.protocol == "udp"
-                        and "zeek_conn" in view.visible_formats
-                        else None,
-                        traffic={
-                            **{
-                                direction: {
-                                    key: getattr(getattr(view.traffic, direction), key)
-                                    for key in ("payload_bytes", "packets", "ip_bytes")
-                                }
-                                for direction in ("orig", "resp")
-                            },
-                            "missed_orig_bytes": view.traffic.missed_orig_bytes,
-                            "missed_resp_bytes": view.traffic.missed_resp_bytes,
-                        },
-                        files=[
-                            {
-                                "canonical_id": item.canonical_id,
-                                "seen_bytes": item.seen_bytes,
-                                "total_bytes": item.total_bytes,
-                                "missing_bytes": item.missing_bytes,
-                                "analyzers_visible": item.analyzers_visible,
-                            }
-                            for item in view.file_observations
-                        ],
-                        source_times=dict(view.source_times),
-                        visible_formats=sorted(view.visible_formats),
-                        start_time=view.observed_start_time,
-                        close_time=view.observed_close_time,
-                        firewall_teardown_time=view.firewall_teardown_time,
-                        firewall_teardown_observed=view.firewall_teardown_observed,
-                        nat=GroundTruthNatView(
-                            nat_type=view.nat.nat_type,
-                            direction=view.nat.direction,
-                            local_ip=view.nat.local_ip,
-                            local_port=view.nat.local_port,
-                            global_ip=view.nat.global_ip,
-                            global_port=view.nat.global_port,
-                        )
-                        if view.nat is not None
-                        else None,
-                    )
+        for view in event.network_observations:
+            sensor = self.routes.by_key.get(view.sensor_identity.casefold())
+            if sensor is None:
+                continue
+            source_id = sensor_id(sensor)
+            views[source_id] = GroundTruthSensorView(
+                sensor_identity=view.sensor_identity,
+                profile=view.capture_profile,
+                path_role=view.path_role,
+                packet_projection_version=2,
+                zeek_dns_wire_values="zeek_dns" in view.visible_formats,
+                zeek_udp_conn_state=native_zeek_connection_state(
+                    network.protocol,
+                    network.conn_state,
+                    orig_packets=view.traffic.orig.packets,
+                    resp_packets=view.traffic.resp.packets,
+                )
+                if network is not None
+                and network.protocol == "udp"
+                and "zeek_conn" in view.visible_formats
+                else None,
+                traffic={
+                    **{
+                        direction: {
+                            key: getattr(getattr(view.traffic, direction), key)
+                            for key in ("payload_bytes", "packets", "ip_bytes")
+                        }
+                        for direction in ("orig", "resp")
+                    },
+                    "missed_orig_bytes": view.traffic.missed_orig_bytes,
+                    "missed_resp_bytes": view.traffic.missed_resp_bytes,
+                },
+                files=[
+                    {
+                        "canonical_id": item.canonical_id,
+                        "seen_bytes": item.seen_bytes,
+                        "total_bytes": item.total_bytes,
+                        "missing_bytes": item.missing_bytes,
+                        "analyzers_visible": item.analyzers_visible,
+                    }
+                    for item in view.file_observations
+                ],
+                source_times=dict(view.source_times),
+                visible_formats=sorted(view.visible_formats),
+                start_time=view.observed_start_time,
+                close_time=view.observed_close_time,
+                firewall_teardown_time=view.firewall_teardown_time,
+                firewall_teardown_observed=view.firewall_teardown_observed,
+                nat=GroundTruthNatView(
+                    nat_type=view.nat.nat_type,
+                    direction=view.nat.direction,
+                    local_ip=view.nat.local_ip,
+                    local_port=view.nat.local_port,
+                    global_ip=view.nat.global_ip,
+                    global_port=view.nat.global_port,
+                )
+                if view.nat is not None
+                else None,
+            )
         for target in projection.compiled_targets:
             envelope = target.envelope
             actual[(envelope.source.source_instance, target.format_name, target.role.value)] = (
@@ -225,7 +230,7 @@ class GroundTruthExpectationPlanner:
         observed_path = set()
         if network is not None and visibility is not None:
             ordinary = {
-                str(s.hostname or s.name).casefold()
+                sensor_id(s)
                 for s in visibility.get_observing_sensors(network.src_ip, network.dst_ip)
             }
             eligible = (
@@ -237,7 +242,7 @@ class GroundTruthExpectationPlanner:
                     else visibility.get_observing_sensors(network.src_ip, network.dst_ip)
                 )
             )
-            observed_path = {str(s.hostname or s.name).casefold() for s in eligible}
+            observed_path = {sensor_id(s) for s in eligible}
         for fmt in sorted(formats):
             descriptor = DEFAULT_SOURCE_CATALOG.descriptor(fmt)
             routes: dict[str, list[str]] = {}
@@ -274,6 +279,7 @@ class GroundTruthExpectationPlanner:
             for source in candidates:
                 source_id = source.identity.source_instance
                 host = source.identity.hostname
+                capture_key = self.routes.keys.get(source_id, host)
                 for role in routes.get(host.casefold(), ["sensor"]):
                     target = actual.get((source_id, fmt, role))
                     timing_plan = (
@@ -294,13 +300,11 @@ class GroundTruthExpectationPlanner:
 
                     condition("deployment", source.policy.enabled, "source_disabled")
                     path_visible = (
-                        descriptor.owner is SourceOwnerKind.HOST or host.casefold() in observed_path
+                        descriptor.owner is SourceOwnerKind.HOST or source_id in observed_path
                     )
                     path_reason = (
                         "prevented_upstream"
-                        if host.casefold() in ordinary
-                        and not path_visible
-                        and event.firewall is not None
+                        if source_id in ordinary and not path_visible and event.firewall is not None
                         else "topology_exclusion"
                     )
                     if event.local_only and descriptor.owner is SourceOwnerKind.SENSOR:
@@ -388,7 +392,7 @@ class GroundTruthExpectationPlanner:
                         close_times = [
                             view.observed_close_time
                             for view in window_views
-                            if view.sensor_identity.casefold() == host.casefold()
+                            if view.sensor_identity.casefold() == capture_key
                             and view.observed_close_time is not None
                         ]
                         admission_time = max(
@@ -503,14 +507,8 @@ class GroundTruthExpectationPlanner:
                                 derive_sensor_identifier,
                             )
 
-                            sensor = self.sensors.get(host.casefold())
-                            identity = (
-                                sensor_source_hostname(sensor.hostname, sensor.name)
-                                if sensor is not None
-                                else canonical_source_hostname(host)
-                            )
                             identifiers["zeek_uid"] = derive_sensor_identifier(
-                                network.zeek_uid, identity
+                                network.zeek_uid, capture_key
                             )
                             for item in [
                                 *facts.get("file_transfers", []),
@@ -521,20 +519,23 @@ class GroundTruthExpectationPlanner:
                                 canonical = item.get("fuid") or item.get("id")
                                 if canonical:
                                     identifiers["file:" + canonical] = derive_sensor_identifier(
-                                        canonical, identity
+                                        canonical, capture_key
                                     )
                         for view in (
                             (target.network_observations or event.network_observations)
                             if target is not None
                             else event.network_observations
                         ):
-                            if view.sensor_identity.casefold() == host.casefold():
+                            if (
+                                descriptor.owner is SourceOwnerKind.SENSOR
+                                and view.sensor_identity.casefold() == capture_key
+                            ):
                                 identifiers.update(
                                     zeek_uid=view.connection_uid,
                                     src_ip=view.tuple_view.src_ip,
                                     dst_ip=view.tuple_view.dst_ip,
                                 )
-                                if fmt == "zeek_conn":
+                                if fmt in {"zeek_conn", "snort_alert"}:
                                     for endpoint in ("src_port", "dst_port"):
                                         observed_port = getattr(view.tuple_view, endpoint)
                                         if observed_port != getattr(network, endpoint):

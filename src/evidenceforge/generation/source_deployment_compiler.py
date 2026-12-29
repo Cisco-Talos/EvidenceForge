@@ -27,6 +27,7 @@ from evidenceforge.events.collection_policy import (
     SourceCollectionPolicy,
     SourceInstanceIdentity,
 )
+from evidenceforge.events.sensor_routes import SensorRoutes
 from evidenceforge.events.source_catalog import (
     DEFAULT_SOURCE_CATALOG,
     SourceCatalog,
@@ -223,6 +224,11 @@ def _drafts_for_sensors(
     if network is None:
         return []
 
+    routes = SensorRoutes(network.sensors)
+    if routes.errors:
+        raise SourceDeploymentCompilationError(
+            "ambiguous source-instance identities: " + "; ".join(routes.errors.values())
+        )
     sensors = sorted(
         network.sensors,
         key=lambda sensor: (

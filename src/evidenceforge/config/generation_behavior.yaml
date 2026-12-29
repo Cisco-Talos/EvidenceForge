@@ -1,7 +1,7 @@
 schema_version: '1.0'
-current_revision: 697
+current_revision: 698
 history_start_revision: 1
-behavior_surface_sha256: b22639fd70bc48d31c1df3091b9cb7bbee6b5e7c7b215134504b9159407f141e
+behavior_surface_sha256: 9437ace20bef0e560c41ab52209a28bcb6f2d73f2e742a4ab42130ed04e52fe7
 changes:
 - revision: 1
   id: initial-generation-behavior-contract
@@ -7995,3 +7995,10 @@ changes:
   summary: Accept native Zeek identifiers under frozen stock validators and defer
     workstation workflow steps until their pending tools become observable.
     Separate attachment download and open with a sampled user-action delay.
+- revision: 698
+  id: shared-appliance-capture-identity
+  impact: material
+  domains: [network-observation, sensor-routing, ground-truth]
+  formats: [zeek, snort_alert, cisco_asa]
+  summary: Preserve logical captures on shared appliances through placement, observation,
+    output ownership, IDS policy and evidence attribution. Split same-family capture paths.

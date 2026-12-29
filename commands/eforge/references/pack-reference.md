@@ -804,6 +804,10 @@ baseline_activity:
 These are typed partial canonical `environment` and `baseline_activity` fragments. Use the exact
 scenario schema reference loaded by the organization-pack authoring workflow for nested fields.
 
+Keep shared appliance hostnames in the pack. Each sensor needs a unique logical name
+across the composed environment, ignoring case. Use the name in exact source settings
+such as `ids:edge-ids`. Test placement and overrides with a disposable consumer.
+
 An organization model may own stable exact-host deployment defaults and exact-source collection
 policy for systems and collectors it defines. `deployment_overrides.system` and
 `observation_overrides.source_instance` are exact, case-insensitive composition keys; optional

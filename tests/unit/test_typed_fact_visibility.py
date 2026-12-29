@@ -161,3 +161,30 @@ def test_authored_dhcp_fact_requires_a_sensor_on_its_broadcast_segment(tmp_path:
         item.behavior_id == "typed_fact_dhcp_lease" and item.severity == "warning"
         for item in analyze_evidence_reachability(scenario)
     )
+
+
+def test_shared_off_path_capture_cannot_cover_disabled_tap(tmp_path: Path) -> None:
+    scenario = _scenario(tmp_path, [{**_download(), "status_code": 403}], formats=["zeek"])
+    network = scenario.environment.network
+    network.segments.append(NetworkSegment(name="other", cidr="10.0.99.0/24", exposure="internal"))
+    tap = network.sensors[0]
+    tap.hostname = "probe"
+    network.sensors.append(
+        tap.model_copy(
+            update={"name": "other", "hostname": "PROBE", "monitoring_segments": ["other"]}
+        )
+    )
+    scenario.environment.observation_overrides = [
+        SourceObservationOverride(source_instance="zeek:client-tap", enabled=False)
+    ]
+    for _ in range(2):
+        assert any(
+            item.behavior_id == "typed_fact_http_result" and item.severity == "warning"
+            for item in analyze_evidence_reachability(scenario)
+        )
+        network.sensors.reverse()
+    scenario.environment.observation_overrides = []
+    assert not any(
+        item.behavior_id == "typed_fact_http_result" and item.severity == "warning"
+        for item in analyze_evidence_reachability(scenario)
+    )

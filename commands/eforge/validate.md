@@ -68,6 +68,8 @@ schema, catalog, dependency, digest or collision work to `/eforge pack`; keep ma
 
 ## Interpret compactly
 
+For shared appliances, check each capture by name using `/eforge:references:scenario-environment-network`.
+
 Read structured severity, field path, message, suggestion, and declaring source when present.
 Inspect only the implicated authored fragment rather than loading every include or reference.
 

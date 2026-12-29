@@ -299,7 +299,10 @@ def test_duplicate_matching_record_is_one_failed_projection(
     assert result.failure_counts["missing_or_duplicate_evidence"] == 1
 
 
-def test_expected_absence_in_one_source_does_not_excuse_another(tmp_path: Path) -> None:
+@pytest.mark.parametrize("shared", [False, True])
+def test_expected_absence_in_one_source_does_not_excuse_another(
+    tmp_path: Path, shared: bool
+) -> None:
     from evidenceforge.models.scenario import SourceObservationOverride
 
     scenario = _scenario(tmp_path, [_download()], formats=["zeek", "ecar"])
@@ -309,6 +312,10 @@ def test_expected_absence_in_one_source_does_not_excuse_another(tmp_path: Path) 
             type="network", name="lost-tap", monitoring_segments=["clients"], log_formats=["zeek"]
         )
     )
+    if shared:
+        for sensor in scenario.environment.network.sensors:
+            sensor.hostname = "PROBE"
+        scenario.environment.network.sensors[0].capture_profile = "well_synced"
     scenario.environment.observation_overrides = [
         SourceObservationOverride(source_instance="zeek:lost-tap", missingness=1)
     ]
@@ -331,7 +338,7 @@ def test_expected_absence_in_one_source_does_not_excuse_another(tmp_path: Path) 
         if item.source_instance == "zeek:lost-tap" and item.format == "zeek_http"
     )
     unexpected = records["zeek_http"][0].model_copy(deep=True)
-    unexpected.source_instance = "lost-tap"
+    unexpected.source_instance = "zeek:lost-tap" if shared else "lost-tap"
     unexpected.source_host = None
     unexpected.fields["uid"] = excluded.identifiers["zeek_uid"]
     unexpected.fields["status_code"] = 599

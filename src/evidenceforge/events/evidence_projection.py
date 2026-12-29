@@ -845,10 +845,20 @@ def native_requirements(
         if username:
             selector["username"] = username
     elif format_name == "snort_alert":
+        # Older receipts only asserted the destination. Shared captures must
+        # also distinguish the two transport tuples on either side of NAT.
+        required = {"dst_ip": network.get("dst_ip")}
+        if (source_view or {}).get("sensor_identity", "").startswith("ids:"):
+            required["src_ip"] = network.get("src_ip")
+            if str(network.get("protocol", "")).lower() in {"tcp", "udp"}:
+                for endpoint in ("src_port", "dst_port"):
+                    port = identifiers.get(endpoint, network.get(endpoint))
+                    if port is not None:
+                        required[endpoint] = int(port)
         return [
             NativeEvidenceRequirement(
                 selector={"sid": item["sid"]},
-                required={"dst_ip": network.get("dst_ip")},
+                required=required,
                 maximum=None,
                 timing="interval",
             )

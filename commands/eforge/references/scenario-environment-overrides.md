@@ -38,6 +38,11 @@ names may use source-native text but cannot contain wildcard selectors.
 
 ## Observation overrides
 
+For network collectors the owner is the logical sensor name. On a shared appliance,
+`source_instance: zeek:inside` with `enabled: false` disables only the inside Zeek capture.
+The sibling `zeek:outside` and `ids:inside-ids` retain their own settings. The optional
+`system` guard checks the appliance hostname.
+
 Each `environment.observation_overrides` entry requires exact `source_instance` and at least one
 actual patch field. Optional `system` and `family` are identity guards, not selectors. Supported
 patch fields are `enabled`, `capabilities`, `missingness`, `format_missingness`, `optional_fields`,

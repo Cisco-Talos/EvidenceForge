@@ -2511,7 +2511,7 @@ class NetworkObservationPlanner:
         observations: list[NetworkSensorObservation] = []
         for sensor_identity, formats in sorted(planned_sensor_formats.items()):
             sensor = (
-                self.visibility_engine.get_sensor(sensor_identity)
+                self.visibility_engine.get_capture(sensor_identity)
                 if self.visibility_engine is not None
                 else None
             )
@@ -2542,7 +2542,9 @@ class NetworkObservationPlanner:
                 if not formats:
                     continue
             tuple_view, local_orig, local_resp = self._sensor_view(event, sensor)
-            clock = self._sensor_clock_inputs(sensor_identity, timing)
+            clock = self._sensor_clock_inputs(
+                (sensor.hostname or sensor.name) if sensor else sensor_identity, timing
+            )
             observed_start, observed_close = self._observed_interval(
                 transaction.started_at,
                 transaction.closed_at,

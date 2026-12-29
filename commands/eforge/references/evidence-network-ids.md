@@ -16,9 +16,13 @@ or Cisco ASA evidence. For HTTP bodies, SMTP artifacts, web servers, and proxies
 
 ## Zeek
 
-Files are NDJSON at `<sensor-name>/<logtype>.json`. Evidence is emitted only for configured sensors
+Files are NDJSON at `<zeek-directory>/<logtype>.json`. Evidence is emitted only for configured sensors
 that can observe the connection according to segment, direction, topology, and source-observation
 policy. Protocol rows for one connection share its sensor-local Zeek UID.
+
+Under `data/<hostname>/`, repeated captures of one tool have separate `capture-<name>/`
+paths even when a sibling is disabled. Join UIDs and FUIDs within each capture. Compare NAT views
+and alert digests by `zeek:<name>` or `ids:<name>`. Legacy shared hostnames cannot prove ownership.
 
 | Zeek log | File | Contract |
 | --- | --- | --- |
@@ -49,7 +53,7 @@ capture loss rather than a real PCAP counter. Exact SMB fields follow the versio
 
 ## Snort/Suricata IDS
 
-`<ids-sensor-name>/snort_alert.log` uses Snort fast-alert text. Baseline false positives and
+`<ids-directory>/snort_alert.log` uses Snort fast-alert text. Baseline false positives and
 storyline true positives are projected from canonical network/DNS/HTTP context through each IDS
 sensor's visibility, clock, and NAT/PAT view.
 

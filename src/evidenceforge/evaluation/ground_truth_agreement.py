@@ -19,7 +19,6 @@ import pytz
 from pydantic import BaseModel, ConfigDict, Field
 
 from evidenceforge.config.observation_profiles import get_observation_profile
-from evidenceforge.events.collection_policy import canonical_source_hostname, sensor_source_hostname
 from evidenceforge.events.evidence_projection import (
     NativeEvidenceRequirement,
     candidate_formats,
@@ -45,6 +44,7 @@ from evidenceforge.events.ground_truth_occurrence import (
     read_ground_truth_occurrences,
 )
 from evidenceforge.events.proxy import proxy_tunnel_id
+from evidenceforge.events.sensor_routes import SensorRoutes
 from evidenceforge.events.source_catalog import DEFAULT_SOURCE_CATALOG, SourceOwnerKind
 from evidenceforge.generation.activity.timing_profiles import load_timing_profiles
 from evidenceforge.generation.collection_deployment import SourceInstanceDeployment
@@ -62,6 +62,7 @@ from evidenceforge.models.scenario import (
     System,
 )
 from evidenceforge.output_targets import read_output_target_marker
+from evidenceforge.source_families import SOURCE_FORMATS
 from evidenceforge.utils.rng import generation_seed_scope
 
 from ._shared import NATIVE_HOST_FIELDS
@@ -142,24 +143,14 @@ class _RecordIndex:
         original_hosts = {
             host.hostname.casefold(): host.hostname for host in scenario.environment.systems
         }
-        if scenario.environment.network:
-            original_hosts.update(
-                {
-                    str(sensor.hostname or sensor.name).casefold(): str(
-                        sensor.hostname or sensor.name
-                    )
-                    for sensor in scenario.environment.network.sensors
-                }
-            )
         for host in scenario.environment.systems:
             name = host.hostname.casefold()
             self.aliases[name] = name
             self.aliases[f"{name}.{domain}".casefold()] = name
-        for sensor in scenario.environment.network.sensors if scenario.environment.network else []:
-            name = str(sensor.hostname or sensor.name).casefold()
-            self.aliases[name] = name
-            self.aliases[sensor.name.casefold()] = name
-            self.aliases[f"{name}.{domain}".casefold()] = name
+        network = scenario.environment.network
+        self.routes = SensorRoutes(network.sensors if network else [])
+        for key, sensor in self.routes.by_key.items():
+            original_hosts[key] = sensor.hostname or sensor.name
         self.times = {}
         self.timestamps = bounded_map()
         self._scenario = scenario
@@ -193,6 +184,8 @@ class _RecordIndex:
             or record.source_instance
             or str(record.fields.get("hostname") or record.fields.get("Computer") or "")
         )
+        if SOURCE_FORMATS.get(fmt, ("", ""))[1] == "sensor" and record.source_instance:
+            host = record.source_instance.casefold()
         sort_time = 0.0
         if record.timestamp is not None:
             timestamp = record.timestamp
@@ -314,7 +307,8 @@ class _RecordIndex:
         output_target: str = "default",
     ) -> Sequence[ParsedRecord]:
         """Return the original time window or its exact source-port subset."""
-        fmt, host = expectation.format, self.host(expectation.source_host)
+        fmt = expectation.format
+        host = self.routes.keys.get(expectation.source_instance, self.host(expectation.source_host))
         for context in (row.facts.get("src_host"), row.facts.get("dst_host")):
             if (
                 isinstance(context, dict)
@@ -922,14 +916,7 @@ def _sensor_visible(scenario: Scenario, source_host: str, facts: dict, *, denied
     network = facts.get("network") or {}
     if config is None or not network or facts.get("local_only"):
         return False
-    sensor = next(
-        (
-            s
-            for s in config.sensors
-            if source_host.casefold() in {s.name.casefold(), str(s.hostname or s.name).casefold()}
-        ),
-        None,
-    )
+    sensor = next((s for s in config.sensors if s.name.casefold() == source_host.casefold()), None)
     if sensor is None:
         return False
     if config.routing is not None and not (facts.get("dhcp") and network.get("link_local")):
@@ -1128,6 +1115,7 @@ def _expectation_errors(
     scenario: Scenario,
     inventory: dict,
     sensor_id_encoding: SensorIdentifierEncoding,
+    routes: SensorRoutes,
 ) -> list[str]:
     errors = []
     source = inventory.get(expectation.source_instance)
@@ -1197,32 +1185,18 @@ def _expectation_errors(
     ):
         known["capability"] = False
     if descriptor.owner is SourceOwnerKind.SENSOR:
+        sensor = routes.by_source.get(expectation.source_instance)
+        if sensor is None:
+            return [*errors, "unknown_sensor_source"]
         known["placement"] = _sensor_visible(
             scenario,
-            expectation.source_host,
+            sensor.name,
             row.facts,
             denied=(row.facts.get("firewall") or {}).get("action") == "deny",
         )
         from evidenceforge.evaluation.ground_truth_policy import sensor_identifier
 
-        sensor = (
-            next(
-                (
-                    item
-                    for item in scenario.environment.network.sensors
-                    if str(item.hostname or item.name).casefold()
-                    == expectation.source_host.casefold()
-                ),
-                None,
-            )
-            if scenario.environment.network
-            else None
-        )
-        identity = (
-            sensor_source_hostname(sensor.hostname, sensor.name)
-            if sensor is not None
-            else canonical_source_hostname(expectation.source_host)
-        )
+        identity = routes.keys[expectation.source_instance]
         network = row.facts.get("network") or {}
         if network.get("zeek_uid") and expectation.identifiers.get("zeek_uid") != sensor_identifier(
             network["zeek_uid"], identity, sensor_id_encoding
@@ -1265,23 +1239,11 @@ def _expectation_errors(
         view = row.source_views[expectation.source_instance]
         rules = load_timing_profiles().get("network_sensor_observation", {})
         errors.extend(capture_errors(row, view, rules, scenario.generation_seed))
-        sensor = (
-            next(
-                (
-                    item
-                    for item in scenario.environment.network.sensors
-                    if str(item.hostname or item.name).casefold()
-                    == expectation.source_host.casefold()
-                ),
-                None,
-            )
-            if scenario.environment.network
-            else None
-        )
+        sensor = routes.by_source.get(expectation.source_instance)
         if (
             sensor is None
             or view.profile != (sensor.capture_profile or rules.get("default_profile"))
-            or view.sensor_identity != sensor_source_hostname(sensor.hostname, sensor.name)
+            or view.sensor_identity != routes.keys.get(expectation.source_instance)
         ):
             errors.append("capture_profile_identity_disagreement")
         # Earlier bundles recorded OCSP file-level absence under a present source envelope.
@@ -1806,6 +1768,16 @@ def _verify_observations(
         )
 
     contract = document.expectation_contract
+    routes = index.routes
+    legacy_shared = (
+        routes.shared
+        and contract is not None
+        and not any("capture_key" in metadata for metadata in contract.sources.values())
+    )
+    if legacy_shared:
+        limitations.add(
+            "Earlier shared-appliance bundles cannot prove individual capture ownership. Regenerate to verify sensor evidence."
+        )
     data = scenario.model_dump(mode="json")
     data["output"].pop("destination", None)
     digest = hashlib.sha256(
@@ -1845,6 +1817,11 @@ def _verify_observations(
             identity: {
                 "hostname": source.identity.hostname,
                 "family": source.identity.family,
+                **(
+                    {"capture_key": routes.keys[identity]}
+                    if routes.shared and not legacy_shared and identity in routes.keys
+                    else {}
+                ),
                 "formats": list(source.formats),
                 "enabled": source.policy.enabled,
                 "capabilities": int(source.policy.capabilities),
@@ -2080,8 +2057,8 @@ def _verify_observations(
         expected_pairs = set()
         for fmt in formats:
             descriptor = DEFAULT_SOURCE_CATALOG.descriptor(fmt)
-            routes = host_routes(fmt, row.kind, row.facts)
-            hosts = {host.casefold() for host, _ in routes}
+            host_paths = host_routes(fmt, row.kind, row.facts)
+            hosts = {host.casefold() for host, _ in host_paths}
             for source in inventory.values():
                 if fmt in source.formats and (
                     descriptor.owner is SourceOwnerKind.SENSOR
@@ -2092,7 +2069,7 @@ def _verify_observations(
                         if descriptor.owner is SourceOwnerKind.SENSOR
                         else [
                             role
-                            for host, role in routes
+                            for host, role in host_paths
                             if host.casefold() == source.identity.hostname.casefold()
                         ]
                     )
@@ -2140,7 +2117,15 @@ def _verify_observations(
                 scenario,
                 inventory,
                 contract.sensor_id_encoding if contract is not None else "legacy",
+                routes,
             )
+            capture_key = routes.keys.get(expectation.source_instance, expectation.source_host)
+            if (
+                legacy_shared
+                and capture_key != expectation.source_host
+                and expectation.expected == "present"
+            ):
+                errors.append("unverifiable_legacy_capture")
             errors.extend(_history_retention_errors(row, expectation, history_clears))
             if expectation.format == "ecar" and (
                 row.kind.startswith("process_") or row.kind == "system_process_create"
@@ -2325,8 +2310,7 @@ def _verify_observations(
                 and expectation.expected == "present"
                 and bool(row.facts.get("ids_alerts"))
                 and any(
-                    (expectation.source_host, int(item.get("gid", 1)), int(item["sid"]))
-                    in verified_ids
+                    (capture_key, int(item.get("gid", 1)), int(item["sid"])) in verified_ids
                     for item in row.facts["ids_alerts"]
                 )
             )
@@ -2338,7 +2322,7 @@ def _verify_observations(
                 )
             policy_only = policy_verified and all(
                 (
-                    expectation.source_host,
+                    capture_key,
                     int(requirement.selector.get("gid", 1)),
                     int(requirement.selector.get("sid", 0)),
                 )
@@ -2358,7 +2342,7 @@ def _verify_observations(
                 if (
                     policy_verified
                     and (
-                        expectation.source_host,
+                        capture_key,
                         int(requirement.selector.get("gid", 1)),
                         int(requirement.selector.get("sid", 0)),
                     )

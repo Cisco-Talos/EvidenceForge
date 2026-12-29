@@ -12,7 +12,7 @@ record fields and source behavior.
 
 ## Bundle Layout
 
-Successful runs write one matched bundle; source files depend on formats, topology and activity.
+Successful runs write one matched bundle. Under `data/`, Zeek and IDS each use the lowercase hostname (defaulting to the sensor name). Multiple configured captures of one tool on a host use `<hostname>/capture-<name>/` even when a sibling is disabled.
 
 ```text
 <bundle-root>/
@@ -28,7 +28,7 @@ Successful runs write one matched bundle; source files depend on formats, topolo
       <year>/windows_event_security_snare.log
       <year>/windows_event_sysmon_snare.log
       <year>/syslog.log
-    <sensor-name>/
+    <zeek-directory>/
       conn.json
       dns.json
       http.json
@@ -36,7 +36,7 @@ Successful runs write one matched bundle; source files depend on formats, topolo
       files.json
       smtp.json
       ...
-    <ids-sensor-name>/snort_alert.log
+    <ids-directory>/snort_alert.log
     <firewall-name>/cisco_asa.log
     <firewall-name>/<year>/cisco_asa.log
   artifacts/email/<artifact-id>.eml

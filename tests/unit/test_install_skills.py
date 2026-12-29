@@ -125,6 +125,7 @@ EXPECTED_CHATGPT_REFERENCES = {
     },
     "validate": PROJECT_CONTEXT_REFERENCE
     | {
+        "references/scenario-environment-network.md",
         "references/validation-safety.md",
         "references/validation-storage.md",
     },
@@ -317,6 +318,20 @@ class TestInstallSkills:
         assert "retirement remains provable after the shared channel tombstone expires" in endpoint
         assert "`sleep 30`, `sleep 30.5`, and `sleep .5`" in endpoint
         assert "1,425 ms release" in endpoint
+
+    def test_shared_capture_guidance_installs_with_consumer_skills(self, tmp_path: Path) -> None:
+        install_chatgpt_skills(tmp_path)
+        for name in ("scenario", "organization-pack", "validate", "generate", "evaluate"):
+            root = tmp_path / f"eforge-{name}" / "references"
+            reference = (
+                "evidence-network-ids.md"
+                if name in {"generate", "evaluate"}
+                else "scenario-environment-network.md"
+            )
+            guidance = (root / reference).read_text(encoding="utf-8")
+            assert "capture-" in guidance
+            assert "ids:" in guidance and "zeek:" in guidance
+            assert "can confuse captures" not in guidance
 
     def test_chatgpt_manifest_covers_every_canonical_command(self):
         """Every canonical top-level command has an explicit ChatGPT install mapping."""
@@ -512,6 +527,7 @@ class TestInstallChatGPTSkills:
             "references/artifact-lifecycle.md",
             "references/record-validation.md",
             "references/project-context.md",
+            "references/scenario-environment-network.md",
             "references/validation-safety.md",
             "references/validation-storage.md",
             "references/workflow-authoring.md",
