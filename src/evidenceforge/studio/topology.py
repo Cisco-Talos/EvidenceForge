@@ -6,6 +6,7 @@ import base64
 import binascii
 import ipaddress
 from collections import Counter
+from collections.abc import Sequence
 from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
@@ -372,8 +373,45 @@ def _representative(network: ipaddress.IPv4Network | ipaddress.IPv6Network, offs
     return str(network.network_address + max(1, min(offset, size - 2)))
 
 
+type _DeviceKey = tuple[Literal["sensor", "firewall"], str]
+
+
+def _device_key(sensor: _SensorDeclaration | NetworkSensor) -> _DeviceKey:
+    # Firewalls represent forwarding appliances. Each capture declaration on a shared
+    # appliance has its own placement and evidence, even for two TAPs using the same tool.
+    if sensor.type == "firewall":
+        return ("firewall", sensor.hostname or sensor.name)
+    return ("sensor", sensor.name)
+
+
+def _device_ids(
+    sensors: Sequence[_SensorDeclaration | NetworkSensor], findings: list[TopologyFinding]
+) -> dict[_DeviceKey, str]:
+    """Assign IDs only to unambiguous devices, shared by placements and coverage paths."""
+    device_ids: dict[_DeviceKey, str] = {}
+    counts = Counter(_device_key(sensor) for sensor in sensors)
+    for key, count in sorted(counts.items()):
+        kind, name = key
+        # Keep historic firewall IDs even when a sensor name matches a firewall hostname.
+        prefix = "sensor" if kind == "sensor" and ("firewall", name) in counts else "device"
+        device_id = f"{prefix}:{name}"
+        if count > 1:
+            field = "firewall hostname" if kind == "firewall" else "sensor name"
+            findings.append(
+                TopologyFinding(
+                    entity_id=device_id, message=f"Multiple entries use {field} {name}."
+                )
+            )
+        else:
+            device_ids[key] = device_id
+    return device_ids
+
+
 def project_coverage(
-    environment: dict[str, Any], segments: list[TopologySegment], hosts: list[TopologyHost]
+    environment: dict[str, Any],
+    segments: list[TopologySegment],
+    hosts: list[TopologyHost],
+    device_ids: dict[_DeviceKey, str] | None = None,
 ) -> TopologyCoverage | None:
     """Ask the engine which sensors observe traffic between every pair of subnets.
 
@@ -388,6 +426,10 @@ def project_coverage(
         systems = [System.model_validate(entry) for entry in environment.get("systems") or []]
         engine = NetworkVisibilityEngine(network, systems)
     except (ValidationError, ValueError, TypeError):
+        return None
+    if device_ids is None:
+        device_ids = _device_ids(network.sensors, [])
+    if not device_ids:
         return None
     ranges: dict[str, ipaddress.IPv4Network | ipaddress.IPv6Network] = {}
     for segment in segments:
@@ -421,10 +463,6 @@ def project_coverage(
         ):
             endpoints[INTERNET_ENDPOINT] = candidate
             break
-    device_ids = {
-        (sensor.hostname or sensor.name): f"device:{sensor.hostname or sensor.name}"
-        for sensor in network.sensors
-    }
     paths: list[CoveragePath] = []
     for source, source_ip in endpoints.items():
         for destination, destination_ip in endpoints.items():
@@ -444,7 +482,9 @@ def project_coverage(
                     source=source,
                     destination=destination,
                     sensors=sorted(
-                        device_ids[sensor.hostname or sensor.name] for sensor in observed
+                        device_id
+                        for sensor in observed
+                        if (device_id := device_ids.get(_device_key(sensor))) is not None
                     ),
                     delivered=None if flow is None else flow.forward.delivered,
                     reason="" if flow is None else flow.forward.reason,
@@ -487,13 +527,11 @@ def project_topology(environment: dict[str, Any]) -> RoutedTopologyGraph:
     )
     segment_counts = Counter(segment.name for segment in segments)
     host_counts = Counter(host.hostname for host in systems)
-    device_counts = Counter(sensor.hostname or sensor.name for sensor in sensors)
     segment_ids = {name: f"segment:{name}" for name, count in segment_counts.items() if count == 1}
     findings: list[TopologyFinding] = []
     for kind, counts in (
         ("segment", segment_counts),
         ("host", host_counts),
-        ("device", device_counts),
     ):
         for name, count in sorted(counts.items()):
             if count > 1:
@@ -570,11 +608,15 @@ def project_topology(environment: dict[str, Any]) -> RoutedTopologyGraph:
             )
         )
     devices: list[TopologyDevice] = []
-    for sensor in sorted(sensors, key=lambda item: item.hostname or item.name):
+    device_ids = _device_ids(sensors, findings)
+    link_taps: dict[str, LinkTap] = {}
+    for sensor in sorted(sensors, key=lambda item: (item.hostname or item.name, item.name)):
         hostname = sensor.hostname or sensor.name
-        if device_counts[hostname] != 1:
+        device_id = device_ids.get(_device_key(sensor))
+        if device_id is None:
             continue
-        device_id = f"device:{hostname}"
+        if sensor.link_tap is not None:
+            link_taps[device_id] = sensor.link_tap
         monitored = set(sensor.monitoring_segments)
         interfaces = sensor.interfaces if sensor.type == "firewall" else {}
         associations: list[TopologyAssociation] = []
@@ -584,7 +626,7 @@ def project_topology(environment: dict[str, Any]) -> RoutedTopologyGraph:
                 findings.append(
                     TopologyFinding(
                         entity_id=device_id,
-                        message=f"{hostname} refers to segment {name}, which {reason} in this environment.",
+                        message=f"{sensor.name} refers to segment {name}, which {reason} in this environment.",
                     )
                 )
                 continue
@@ -633,7 +675,7 @@ def project_topology(environment: dict[str, Any]) -> RoutedTopologyGraph:
                 default_action=sensor.default_action if sensor.type == "firewall" else None,
             )
         )
-    coverage = project_coverage(environment, diagram_segments, hosts)
+    coverage = project_coverage(environment, diagram_segments, hosts, device_ids)
     return RoutedTopologyGraph(
         coverage=coverage,
         segments=diagram_segments,
@@ -642,9 +684,5 @@ def project_topology(environment: dict[str, Any]) -> RoutedTopologyGraph:
         findings=findings,
         routing=declaration.network.routing if declaration.network else None,
         public_cidrs=public_cidrs,
-        link_taps={
-            f"device:{sensor.hostname or sensor.name}": sensor.link_tap
-            for sensor in sensors
-            if sensor.link_tap is not None and device_counts[sensor.hostname or sensor.name] == 1
-        },
+        link_taps=link_taps,
     )

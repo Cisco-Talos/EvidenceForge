@@ -82,6 +82,12 @@ Each sensor supports these exact fields:
   `drop_mode: drop|reject`, `threat_detection_rate` (nonnegative, default 10), and `nat_rules`.
 - Optional `description`.
 
+Give each network or IDS capture a distinct `name`. Several can share an appliance
+`hostname`, such as `edge-zeek` and `edge-ids` on `edge01`. Studio maps each capture by
+name, including inherited sensors whose formats the scenario omits. Check generated
+files and source attribution separately when exporting sensor logs. Some runtime and
+evaluation lookups use only the hostname and can confuse captures on the same appliance.
+
 A SPAN sensor sees eligible intra-segment traffic. A TAP sees traffic crossing its monitored
 boundary. `monitoring_segments` must use exact declared segment names. To capture an ordinary
 routed network link, use a bidirectional network or IDS sensor with `placement: tap` and

@@ -11,7 +11,7 @@ import { captureNetworkView, captureViewImage, copyViewImage } from "./captureNe
 import { changesSinceLastShown, rememberShown, type DiagramChanges } from "./networkDiff";
 import { Modal } from "./Modal";
 import {
-  buildDiagramModel, categoryLabel, hostCategory, layoutNetworkDiagram, MIN_READABLE_SCALE, shortOs, siteDeviceLine, textWidth,
+  buildDiagramModel, categoryLabel, deviceLabel, hostCategory, layoutNetworkDiagram, MIN_READABLE_SCALE, shortOs, siteDeviceLine, textWidth,
   type DiagramDevice, type DiagramEntity, type DiagramHost, type DiagramLayers, type DiagramLinkKind, type DiagramScene,
   type Bounds, type Detail, type Equipment, type HostCategory, type PlacedChip, type PlacedHost, type PlacedZone, type Zone,
 } from "./networkDiagramLayout";
@@ -22,7 +22,7 @@ const KIND_LABELS = { firewall: "Firewall", router: "Router", switch: "Switch", 
 const SENSOR_LABELS: Record<DiagramDevice["kind"], string> = { network: "Network sensor", ids: "IDS sensor", firewall: "Firewall" };
 const LAYER_LABELS = { sensors: "Sensors", hosts: "Hosts" };
 const LAYER_HELP = {
-  sensors: "Network sensors appear as chips on the subnets and links they observe. Zeek writes network logs and Snort raises IDS alerts. Hover over a chip to see its logs.",
+  sensors: "Show all configured network and IDS sensors, even when their logs are excluded from output. Hover over a chip to see its capture point and log formats.",
   hosts: "Endpoints in each subnet. When hidden, subnets show only their address ranges, attached devices and sensors.",
   scopes: "Outlines subnets that share a firewall policy interface, such as every subnet behind inside. Firewall rules apply per interface.",
 };
@@ -74,7 +74,7 @@ function entityLabel(entity: DiagramEntity): string {
   switch (entity.kind) {
     case "zone": return entity.zone.name;
     case "equipment": return entity.equipment.name;
-    case "sensor": return entity.device.hostname;
+    case "sensor": return deviceLabel(entity.device);
     case "host": return entity.host.hostname;
     case "internet": return entity.internet.name;
     case "transit": return entity.transit.name;
@@ -104,7 +104,16 @@ function sensorLogs(device: DiagramDevice): string[] {
 
 function sensorLabel(device: DiagramDevice): string {
   const evidence = (device.evidence ?? []).map(({ label }) => label).join(" and ") || device.log_formats.join(", ");
-  return `Sensor ${device.hostname}, ${evidence}, ${device.placement.toUpperCase()}`;
+  const label = deviceLabel(device);
+  const identity = label === device.hostname ? label : `${label} on ${device.hostname}`;
+  return `Sensor ${identity}, ${evidence}, ${device.placement.toUpperCase()}`;
+}
+
+function capturePoint(device: DiagramDevice, graph: TopologyGraph): string {
+  const tap = graph.link_taps?.[device.id];
+  const target = tap?.link ?? device.associations.filter((item) => item.monitored)
+    .map((item) => graph.segments.find(({ id }) => id === item.segment_id)?.name).filter(Boolean).join(", ");
+  return [device.placement.toUpperCase(), target].filter(Boolean).join(" on ");
 }
 
 function activateByKey(event: KeyboardEvent<SVGGElement>, action: () => void) {
@@ -203,7 +212,10 @@ function CoverageSection({ zone, coverage, scene, onTrace, onSelect, hostNote }:
   const groups = groupRows(coverage.rows(zone.id, direction), zone.id);
   if (!groups.length) return null;
   const peerName = (peer: string) => peer === INTERNET ? "the Internet" : scene.model.zones.get(peer)?.name ?? peer;
-  const sensorName = (id: string) => coverage.devices.get(id)?.hostname ?? id;
+  const sensorName = (id: string) => {
+    const device = coverage.devices.get(id);
+    return device ? deviceLabel(device) : id;
+  };
   return <section className="diagram-coverage" aria-label="Network evidence">
     <h5>Network evidence</h5>
     <div className="diagram-coverage-direction" role="group" aria-label="Traffic direction">
@@ -223,7 +235,7 @@ function CoverageSection({ zone, coverage, scene, onTrace, onSelect, hostNote }:
         {path.delivered === false && <small>Not delivered{path.reason ? `: ${path.reason}` : ""}</small>}
       </li>)}</ul>
     </div>)}
-    <p className="muted diagram-coverage-note">From the generation engine's routing and visibility rules for this revision. Hover over a row to trace its path.</p>
+    <p className="muted diagram-coverage-note">Coverage reflects configured sensors. Generated logs depend on the selected output formats. Hover over a row to trace its path.</p>
   </section>;
 }
 
@@ -294,7 +306,7 @@ function DiagramInspector({ entity, scene, graph, coverage, onTrace, onSelect, o
         </li>)}
       </ul></>}
       {zone.sensors.length > 0 && <><h5>Sensors</h5><ul className="diagram-associations">
-        {zone.sensors.map(({ device, via, scope }) => <li key={device.id}>{link(device.id, device.hostname)}
+        {zone.sensors.map(({ device, via, scope }) => <li key={device.id}>{link(device.id, deviceLabel(device))}
           <span>{(device.evidence ?? []).map(({ label }) => label).join(" + ")}</span>
           <span>{device.placement.toUpperCase()}{via === "tap" ? ` on link${scope === "internet" ? " · Internet traffic" : ""}` : ""}</span>
         </li>)}
@@ -353,7 +365,7 @@ function DiagramInspector({ entity, scene, graph, coverage, onTrace, onSelect, o
     body = <>
       <dl className="diagram-facts">
         <dt>Type</dt><dd>{SENSOR_LABELS[device.kind]}</dd>
-        {device.hostname !== device.name && <><dt>Name</dt><dd>{device.name}</dd></>}
+        {deviceLabel(device) !== device.hostname && <><dt>Hostname</dt><dd>{device.hostname}</dd></>}
         <dt>Placement</dt><dd>{device.placement.toUpperCase()}</dd>
         <dt>Direction</dt><dd>{device.direction}</dd>
         {tap && <><dt>Link</dt><dd>{tap.link}</dd><dt>Traffic</dt><dd>{tap.scope === "internet" ? "Internet traffic" : "All traffic"}</dd></>}
@@ -380,7 +392,7 @@ function DiagramInspector({ entity, scene, graph, coverage, onTrace, onSelect, o
           {attachment.interfaceName && <span>{attachment.interfaceName}</span>}{attachment.ip && <code>{attachment.ip}</code>}</li>)}
       </ul></>}
       {internet.sensors.length > 0 && <><h5>Sensors</h5><ul className="diagram-associations">
-        {internet.sensors.map(({ device }) => <li key={device.id}>{link(device.id, device.hostname)}<span>{device.placement.toUpperCase()}</span></li>)}
+        {internet.sensors.map(({ device }) => <li key={device.id}>{link(device.id, deviceLabel(device))}<span>{device.placement.toUpperCase()}</span></li>)}
       </ul></>}
       {publicHosts.length > 0 && <><h5>Hosts with public addresses</h5><ul className="diagram-associations">
         {publicHosts.map((host) => <li key={host.id}>{link(host.id, host.hostname)}<code>{host.public_address}</code></li>)}
@@ -398,7 +410,7 @@ function DiagramInspector({ entity, scene, graph, coverage, onTrace, onSelect, o
         {transit.ends.map((end) => <li key={end.equipmentId}>{link(end.equipmentId, equipmentName(end.equipmentId))}<span>{end.interfaceName}</span><code>{end.ip}</code></li>)}
       </ul>
       {transit.sensors.length > 0 && <><h5>Sensors</h5><ul className="diagram-associations">
-        {transit.sensors.map(({ device, scope }) => <li key={device.id}>{link(device.id, device.hostname)}<span>{scope === "internet" ? "Internet traffic" : "All traffic"}</span></li>)}
+        {transit.sensors.map(({ device, scope }) => <li key={device.id}>{link(device.id, deviceLabel(device))}<span>{scope === "internet" ? "Internet traffic" : "All traffic"}</span></li>)}
       </ul></>}
     </>;
   }
@@ -1027,7 +1039,7 @@ export function NetworkDiagram({ graph, context, description, actions, revision,
       {placed.device.placement === "tap" ? <circle className="diagram-chip-mark" cx={10} cy={9} r={3.4} />
         : <path className="diagram-chip-mark" d="M 10 5 l 4 4 -4 4 -4 -4 z" />}
       <text x={19} y={12.6} className="diagram-chip-label" aria-hidden="true">{placed.label}</text>
-      <title>{[placed.device.hostname, ...sensorLogs(placed.device)].join("\n")}</title>
+      <title>{[sensorLabel(placed.device), capturePoint(placed.device, graph), ...sensorLogs(placed.device)].join("\n")}</title>
     </g>;
   };
 
@@ -1136,7 +1148,7 @@ export function NetworkDiagram({ graph, context, description, actions, revision,
         {hasNodes && <div className="diagram-lens" role="group" aria-label="Diagram view">
           <button type="button" aria-pressed={lens === "topology"} onClick={() => setLens("topology")}>Topology</button>
           <button type="button" aria-pressed={lens === "coverage"} disabled={!coverage} onClick={() => setLens("coverage")}
-            title={coverage ? "Outline each subnet by the weakest network evidence for traffic reaching it from elsewhere"
+            title={coverage ? "Show configured sensor coverage for incoming traffic, regardless of selected output formats"
               : "Visibility needs network sensors and a compiled environment"}>Visibility</button>
         </div>}
         {hasNodes && <DiagramSearch search={search} onChoose={({ id }) => selectFromDetails(id)} />}
@@ -1230,14 +1242,15 @@ export function NetworkDiagram({ graph, context, description, actions, revision,
           <strong>{entityLabel(preview)}</strong>
           {preview.kind === "zone" && preview.zone.cidr && <code>{preview.zone.cidr}</code>}
           {preview.kind === "sensor" && <>
-            <span>{SENSOR_LABELS[preview.device.kind]} · {preview.device.placement.toUpperCase()}</span>
+            {deviceLabel(preview.device) !== preview.device.hostname && <span>Host · {preview.device.hostname}</span>}
+            <span>{SENSOR_LABELS[preview.device.kind]} · {capturePoint(preview.device, graph)}</span>
             {sensorLogs(preview.device).map((line) => <span key={line} className="diagram-preview-logs">{line}</span>)}
           </>}
           {preview.kind === "host" && <span>{preview.host.ip} · {preview.host.os}</span>}
           {preview.kind === "equipment" && <span>{preview.equipment.subtitle}</span>}
         </div>}
         {lens === "coverage" && coverage ? <details className="diagram-key" open aria-label="Diagram key">
-          <summary>Weakest evidence for traffic into each subnet from elsewhere</summary>
+          <summary>Weakest configured coverage for traffic entering each subnet</summary>
           <ul>{TIER_ORDER.map((tier) => <li key={tier}><span className="diagram-tier-mark" data-tier={tier} aria-hidden="true" />{TIER_LABELS[tier]}</li>)}
             <li><span className="diagram-within-key" aria-hidden="true">Unobserved within</span>No sensor sees traffic between the subnet's own hosts</li></ul>
         </details> : <DiagramKey scene={scene} showScopes={showScopes} scopes={scopes} segments={graph.segments} />}

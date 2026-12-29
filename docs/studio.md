@@ -605,10 +605,16 @@ policy interface map, and a dotted line to each subnet it only monitors. An Inte
 one. Subnets that no modeled device connects are grouped under **Not attached to a modeled
 device**.
 
-Sensors are chips named by their tool: green **Zeek** chips write network logs and violet
-**Snort** chips raise IDS alerts. Hover over a chip to see exactly which Zeek logs that sensor
-writes, such as only `conn` and `weird`. A circle marks a TAP and a diamond a SPAN. Chips show the sensor name when it fits, and **+N** opens the subnet's full
-sensor list. Hover over or select a sensor to highlight every subnet and link it observes. A TAP
+**Layers → Sensors** shows configured network and IDS sensors, including those inherited from
+an organization pack. It stays available even if the scenario exports only web access logs.
+Firewalls remain on the map when you hide the layer.
+
+Green **Zeek** chips represent network logs and violet **Snort** chips represent IDS alerts.
+A circle marks a TAP and a diamond a SPAN. Chips include the appliance hostname when space
+allows. **+N** opens the subnet's full sensor list. Hover over a chip to see the sensor name,
+hostname, capture point and configured logs. Select it to highlight the links and subnets it
+observes. One appliance can have several chips. Search by hostname to find all its sensors,
+or by sensor name to select a particular tool and capture point. A TAP
 on an ordinary link can capture all traffic or only Internet traffic. For WAN circuits and VPN
 tunnels, place sensors on the termination-side network.
 
@@ -635,9 +641,11 @@ site in the breadcrumb, or double-click a site's label on the map, to fit the wh
 collapsed site expands first. While you are zoomed in, a small overview map shows the visible
 area; select a point on it, or drag across it, to move the view.
 
-Select **Visibility** to outline each subnet by the weakest network evidence for traffic reaching it
-from other subnets and the Internet: protocol logs and IDS alerts, protocol logs, IDS alerts alone,
-connection records only, firewall logs only, or nothing. **Unobserved within** marks a subnet whose
+**Visibility** shows what the configured sensors can observe. Output selections and collection
+settings determine which logs a run actually produces. Each subnet's outline shows the weakest
+coverage for traffic reaching it from other subnets and the Internet. The key distinguishes
+protocol logs with IDS alerts, protocol logs alone, IDS alerts without protocol logs,
+connection records only, firewall logs only and no coverage. **Unobserved within** marks a subnet whose
 own hosts can talk to each other without any network sensor seeing it, as with a TAP on its
 uplink. The generation engine's own routing and visibility rules compute this for
 the displayed revision, from one representative address in each subnet and one Internet address.

@@ -69,6 +69,62 @@ const graph = graphForProbe;
 beforeEach(resetShownRevisions);
 afterEach(cleanup);
 
+test("one appliance exposes each capture separately in search, details and path traces", async () => {
+  const devices = ["users", "servers"].flatMap((link) => [zeek, snort].map((tool) => {
+    const name = `${tool === zeek ? "zeek" : "ids"}-${link}`;
+    return { ...tool("monitor1", []), id: `device:${name}`, name };
+  }));
+  const shared: TopologyGraph = {
+    ...graph, devices: [graph.devices[0], ...devices],
+    link_taps: Object.fromEntries(devices.map(({ id, name }) => [id, { link: name.split("-")[1], scope: "all" }])),
+    coverage: { endpoints: graph.coverage!.endpoints, paths: [
+      { source: "internet", destination: "segment:servers", sensors: ["device:zeek-servers", "device:ids-servers"] },
+    ] },
+  };
+  const { container } = render(<NetworkDiagram graph={shared} />);
+  const user = userEvent.setup();
+  await user.click(screen.getByRole("button", { name: /^Layers/ }));
+  const layer = screen.getByRole("checkbox", { name: "Sensors" });
+  expect(layer).toBeEnabled();
+  expect(layer).toBeChecked();
+  await user.click(layer);
+  await user.click(screen.getByRole("button", { name: /^Layers/ }));
+  expect(container.querySelectorAll(".diagram-chip")).toHaveLength(0);
+  const box = screen.getByRole("combobox", { name: "Find in diagram" });
+  await user.type(box, "monitor");
+  expect(screen.getAllByRole("option")).toHaveLength(4);
+  for (const { name } of devices) expect(screen.getByRole("option", { name: new RegExp(name) })).toHaveTextContent("monitor");
+  await user.click(screen.getByRole("option", { name: /zeek-servers/ }));
+  const details = screen.getByRole("complementary");
+  expect(within(details).getByRole("heading", { name: "zeek-servers" })).toBeVisible();
+  expect(details).toHaveTextContent("Hostnamemonitor1");
+  expect(details).toHaveTextContent("Linkservers");
+  expect(container.querySelectorAll(".diagram-chip")).toHaveLength(4);
+  const chip = screen.getByRole("button", { name: "Sensor zeek-users on monitor1, Zeek, TAP" });
+  expect(chip.querySelector("text")).toHaveTextContent("monitor1 · Zeek");
+  await user.hover(chip);
+  const preview = container.querySelector(".diagram-preview");
+  expect(preview).toHaveTextContent("zeek-users");
+  expect(preview).toHaveTextContent("monitor");
+  expect(preview).toHaveTextContent("TAP on users");
+  await user.click(screen.getByRole("button", { name: /Segment servers/ }));
+  const row = within(details).getByRole("button", { name: "From the Internet" });
+  expect(row.closest("li")).toHaveTextContent("zeek-servers, ids-servers");
+  expect(row.closest(".diagram-coverage-group")).toHaveAttribute("data-tier", "full");
+  await user.hover(row);
+  const traced = [...container.querySelectorAll(".diagram-chip[data-related='true']")];
+  expect(traced.map((item) => item.getAttribute("aria-label")).sort()).toEqual([
+    "Sensor ids-servers on monitor1, Snort, TAP", "Sensor zeek-servers on monitor1, Zeek, TAP",
+  ]);
+});
+
+test("moving a capture to another appliance changes the same logical sensor", () => {
+  const devices = graph.devices.map((device) => device.id === "device:ZEEK-USERS" ? { ...device, hostname: "other" } : device);
+  expect(diffTopology(graph, { ...graph, devices })).toEqual({
+    added: new Set(), removed: [], changed: new Set(["device:ZEEK-USERS"]),
+  });
+});
+
 test("evidence tiers rank what the observing sensors actually write", () => {
   const devices = new Map(graph.devices.map((device) => [device.id, device]));
   expect(tierOf(["device:IDS-SERVERS", "device:ZEEK-SERVERS"], devices)).toBe("full");

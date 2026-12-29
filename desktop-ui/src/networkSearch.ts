@@ -1,5 +1,5 @@
 import type { TopologyGraph } from "./api";
-import type { DiagramModel } from "./networkDiagramLayout";
+import { deviceLabel, type DiagramModel } from "./networkDiagramLayout";
 
 /*
  * Diagram search. Matches hostnames, addresses, subnets, sensors and devices, and answers
@@ -94,8 +94,10 @@ export function searchDiagram(graph: TopologyGraph, model: DiagramModel, rawQuer
   for (const device of graph.devices.filter(({ kind }) => kind !== "firewall")) {
     const score = [rank(device.hostname, query), rank(device.name, query)].filter((value): value is number => value !== null);
     if (score.length) {
-      add({ id: device.id, kind: "sensor", label: device.hostname,
-        detail: `${(device.evidence ?? []).map(({ label }) => label).join(" + ") || "Sensor"} · ${device.placement.toUpperCase()}` }, Math.min(...score));
+      const label = deviceLabel(device);
+      const tool = (device.evidence ?? []).map(({ label }) => label).join(" + ") || "Sensor";
+      const detail = [label !== device.hostname && device.hostname, tool, device.placement.toUpperCase()].filter(Boolean).join(" · ");
+      add({ id: device.id, kind: "sensor", label, detail }, Math.min(...score));
     }
   }
   for (const item of model.equipment.values()) {

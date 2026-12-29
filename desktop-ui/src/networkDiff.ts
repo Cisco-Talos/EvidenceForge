@@ -1,4 +1,5 @@
 import type { TopologyGraph } from "./api";
+import { deviceLabel } from "./networkDiagramLayout";
 
 /*
  * What changed between two revisions of an environment's topology, by stable diagram IDs. Studio
@@ -32,7 +33,8 @@ function entries(graph: TopologyGraph): Map<string, Entry> {
       segment: host.primary_segment_id ?? host.segment_ids, public: host.public_address });
   }
   for (const device of graph.devices) {
-    add(device.id, device.hostname, device.kind === "firewall" ? "firewall" : "sensor", {
+    add(device.id, deviceLabel(device), device.kind === "firewall" ? "firewall" : "sensor", {
+      hostname: device.hostname, name: device.name,
       kind: device.kind, placement: device.placement, direction: device.direction, formats: device.log_formats,
       associations: device.associations, nat: device.nat_rules, policy: device.policy, tap: graph.link_taps?.[device.id],
     });

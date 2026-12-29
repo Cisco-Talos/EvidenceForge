@@ -33,6 +33,12 @@ export const EXPANDED_SITE_LIMIT = 4;
 
 export type SensorPlacement = { device: DiagramDevice; via: "segment" | "tap"; scope?: "all" | "internet" };
 
+/** Keep appliance labels for firewalls and distinguish captures sharing one hostname. */
+export function deviceLabel(device: DiagramDevice): string {
+  return device.kind === "firewall" || device.name.toLowerCase() === device.hostname.toLowerCase()
+    ? device.hostname : device.name;
+}
+
 export type Equipment = {
   id: string; name: string; kind: EquipmentKind; subtitle: string;
   device?: DiagramDevice; routed?: { name: string; device: RoutedDevice }; host?: DiagramHost;
@@ -435,9 +441,12 @@ function measureZone(zone: Zone, options: ZoneOptions): PlacedZone {
   const overflow: DiagramDevice[] = [];
   const chipY = 42;
   if (options.sensors && zone.sensors.length) {
-    const room = width - pad * 2;
     const named = zone.sensors.map((placement) => chipLabel(placement, true));
-    const useNames = named.reduce((sum, label) => sum + chipWidth(label) + 6, 0) <= room;
+    const namedWidth = named.reduce((sum, label) => sum + chipWidth(label) + 6, -6);
+    // Allow a card to grow by its padding to keep paired tool labels on one row.
+    if (namedWidth <= width) width = Math.max(width, Math.ceil(namedWidth) + pad * 2);
+    const room = width - pad * 2;
+    const useNames = namedWidth <= room;
     let x = pad;
     zone.sensors.forEach((placement, index) => {
       const label = useNames ? named[index] : chipLabel(placement, false);

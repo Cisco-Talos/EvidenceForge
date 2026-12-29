@@ -80,6 +80,13 @@ candidate histories. The previous benchmark is preserved at
 
 ### Active and Near-Term
 
+- [ ] **Preserve logical capture identity on shared sensor appliances.** Studio distinguishes
+  network and IDS captures by name. The event dispatcher still projects observed sensors to
+  hostnames and can resolve a different capture on the same appliance. Ground-truth evaluation
+  can select the first matching hostname, and typed visibility checks compare hostnames.
+  Carry exact source identity through these paths and test two tools on one TAP and one tool
+  on two TAPs, including sensor-specific output, attribution and overrides.
+
 - [ ] **P0 — Hash CI inputs per job:** Replace the shared whole-repository hash with a
   fingerprint for each reusable check. Include
   the source, dependencies, fixtures, configuration, workflow policy, runner,

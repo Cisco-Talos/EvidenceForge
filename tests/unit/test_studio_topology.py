@@ -14,9 +14,12 @@ from evidenceforge.artifacts.lifecycle import create_draft
 from evidenceforge.composition.packs import PackRepository
 from evidenceforge.generation.network_visibility import NetworkVisibilityEngine
 from evidenceforge.models.scenario import NetworkConfig, System
+from evidenceforge.studio.environment import inspect_environment
+from evidenceforge.studio.pack_lifecycle import inspect_pack_topology
 from evidenceforge.studio.service import create_app
-from evidenceforge.studio.topology import project_topology
-from tests.unit.test_studio_pack_lifecycle import HEADERS, _pack
+from evidenceforge.studio.settings import StudioSettings
+from evidenceforge.studio.topology import project_coverage, project_topology
+from tests.unit.test_studio_pack_lifecycle import HEADERS, _consumer, _pack
 from tests.unit.test_studio_service import _paths
 
 
@@ -360,3 +363,97 @@ def test_routed_coverage_records_the_hops_each_flow_crosses() -> None:
     inbound = paths[("internet", "segment:dmz")]
     assert [hop.link for hop in inbound.hops][0] == "upstream"
     assert {"device:EDGE", "device:zeek-outside", "device:zeek-dmz"} <= set(inbound.sensors)
+
+
+def test_web_only_scenario_inherits_shared_span_sensors_from_organization(tmp_path: Path) -> None:
+    pack = _pack(tmp_path, "organization")
+    source = _consumer(tmp_path, "organization")
+    data = yaml.safe_load(source.read_text())
+    environment = data.pop("environment")
+    environment["systems"][0].update(type="server", services=["nginx"], roles=["web_server"])
+    environment["network"]["sensors"] = [
+        {
+            "type": kind,
+            "name": name,
+            "hostname": "monitor",
+            "placement": "span",
+            "monitoring_segments": ["workstations"],
+            "log_formats": [format_name],
+        }
+        for kind, name, format_name in [
+            ("network", "lan-zeek", "zeek"),
+            ("ids", "lan-ids", "snort_alert"),
+        ]
+    ]
+    (pack.parent / "model/environment.yaml").write_text(
+        yaml.safe_dump({"environment": environment})
+    )
+    data["output"]["logs"] = [{"format": "web_access"}]
+    source.write_text(yaml.safe_dump(data))
+
+    report = inspect_environment(StudioSettings(workspace=tmp_path), source, tmp_path)
+    assert report.valid, report.error
+    graph = report.topology
+    assert graph is not None
+    assert graph == inspect_pack_topology(pack, tmp_path).topology
+    assert not graph.findings
+    assert [(d.id, d.hostname) for d in graph.devices] == [
+        ("device:lan-ids", "monitor"),
+        ("device:lan-zeek", "monitor"),
+    ]
+    assert graph.coverage is not None
+    within = next(p for p in graph.coverage.paths if p.source == p.destination)
+    assert within.sensors == ["device:lan-ids", "device:lan-zeek"]
+
+
+def test_shared_tap_host_preserves_per_sensor_links_and_routed_coverage() -> None:
+    fixture = Path(__file__).parents[1] / "fixtures" / "scenarios" / "routed-two-site.yaml"
+    environment = yaml.safe_load(fixture.read_text())["environment"]
+    sensors = environment["network"]["sensors"]
+    for sensor in sensors:
+        if sensor["type"] != "firewall":
+            sensor["hostname"] = "monitor"
+    graph = project_topology(environment)
+    assert not graph.findings
+    assert {key: tap.link for key, tap in graph.link_taps.items()} == {
+        "device:zeek-core": "edge-core",
+        "device:ids-core": "edge-core",
+        "device:zeek-wan": "intersite",
+        "device:zeek-outside": "upstream",
+        "device:zeek-dmz": "dmz-uplink",
+    }
+    assert graph.coverage is not None
+    paths = {(p.source, p.destination): p.sensors for p in graph.coverage.paths}
+    assert set(paths["internet", "segment:hq-clients"]) == {
+        "device:EDGE",
+        "device:zeek-outside",
+        "device:zeek-core",
+        "device:ids-core",
+    }
+    assert set(paths["internet", "segment:dmz"]) == {
+        "device:EDGE",
+        "device:zeek-outside",
+        "device:zeek-dmz",
+    }
+    assert {item for ids in paths.values() for item in ids} <= {d.id for d in graph.devices}
+    assert project_coverage(environment, graph.segments, graph.hosts) == graph.coverage
+    sensors.reverse()
+    assert graph == project_topology(environment)
+
+
+def test_ambiguous_names_do_not_leave_dangling_coverage_or_hide_firewalls() -> None:
+    fixture = Path(__file__).parents[1] / "fixtures" / "scenarios" / "routed-two-site.yaml"
+    environment = yaml.safe_load(fixture.read_text())["environment"]
+    sensors = {s["name"]: s for s in environment["network"]["sensors"]}
+    sensors["zeek-dmz"].update(name="EDGE", hostname="monitor")
+    sensors["zeek-core"].update(name="duplicate", hostname="one")
+    sensors["zeek-outside"].update(name="duplicate", hostname="two")
+    graph = project_topology(environment)
+    assert [finding.entity_id for finding in graph.findings] == ["device:duplicate"]
+    assert "device:duplicate" not in graph.link_taps
+    assert graph.link_taps["sensor:EDGE"].link == "dmz-uplink"
+    assert graph.coverage is not None
+    ids = {d.id for d in graph.devices}
+    assert "device:duplicate" not in ids
+    assert all(set(path.sensors) <= ids for path in graph.coverage.paths)
+    assert any({"sensor:EDGE", "device:EDGE"} <= set(p.sensors) for p in graph.coverage.paths)

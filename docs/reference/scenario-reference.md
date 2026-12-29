@@ -833,8 +833,13 @@ network:
   # sensors may be omitted when output.logs only requests host/proxy formats
 ```
 
-Add sensors when output logs need packet/flow, IDS, or firewall evidence. Each
-sensor type produces different log formats:
+Add sensors when output logs need packet/flow, IDS, or firewall evidence. Give each
+network or IDS capture a distinct `name`. The optional `hostname` identifies its appliance.
+Studio can display several captures on one appliance, including separate TAPs on different
+links. The diagram includes inherited sensors even when their formats are excluded from
+`output.logs`. When exporting sensor logs, check the resulting files and attribution.
+Some generation and evaluation lookups use the hostname alone and can confuse captures
+on a shared appliance.
 
 ```yaml
 network:

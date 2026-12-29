@@ -113,6 +113,9 @@ order:
 4. Author the partial or complete `baseline_activity` fragment.
 5. Reconcile users, personas, systems, groups, roles, services, segments, routed links, sensors,
    email routes, storage shares/mappings, and catalog references across the effective composed model.
+   Give each network or IDS capture its own name. Keep the appliance hostname when tools
+   or capture points share hardware. Check the shared-host guidance in
+   `/eforge:references:scenario-environment-network` before testing sensor-backed output.
 
 Pack custom applications use the public pack process shape: exact native path and commands plus
 complete Windows PE/module metadata where applicable. Compilation adapts that shape into the typed
