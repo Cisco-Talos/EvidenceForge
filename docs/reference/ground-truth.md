@@ -201,6 +201,21 @@ resolved inventory, format family and complete directory path. It independently 
 placement and scopes alert counts and digests to the capture. Older shared-host bundles
 remain readable. A present capture without proof of ownership is reported as
 `unverifiable_legacy_capture`. Regenerate into a fresh bundle for individual attribution.
+Earlier ledgers use the appliance name to derive UIDs and FUIDs, including for excluded
+sources. A filtered or topologically excluded source does not need evidence of individual
+ownership. Older deployments can reuse one name across distinct families when the
+family-qualified source IDs are unambiguous. New declarations require unique names.
+
+For present passive observations, evaluation checks the source view and independently
+reconstructs the expected address pair from canonical transport facts, the NAT mapping and
+the sensor location. Zeek connection and Snort checks include translated ports. A missing
+view produces `missing_capture_view`. The wrong side of the translation produces
+`capture_tuple_disagreement`, even if the generated receipt and native record agree.
+
+For current shared-appliance bundles, evaluation also counts records by capture and format
+across the whole run. An unknown directory, disabled capture or undeployed format produces
+`unexpected_capture_evidence` even when none of its UIDs match an authored action.
+A source and format already charged for contradictory evidence receive no second penalty.
 
 Evaluation verifies three layers without running a renderer: typed authored actions and their
 required canonical consequences; source expectation completeness and policy justification;
@@ -221,7 +236,8 @@ adds a failure. Unattributable semantic defects add an incorrect check to the af
 An action scores `100 * correct / checks`; legitimate zero-check actions score **100%** with
 a reason. A valid run without authored actions also reports 100% and zero counts. Missing,
 invalid or unsupported contracts cannot earn a zero-check success. The pillar averages action
-scores, not records or observations. Full counts, scope, coverage, zero-check reasons and
+scores. Each otherwise unaccounted deployment failure contributes one additional zero to the
+average, regardless of the number of records in that capture and format. Full counts, scope, coverage, zero-check reasons and
 bounded examples are retained even when the score passes. CLI JSON includes these in
 `supplementary.ground_truth_agreement`; CLI text and Studio show the summary and diagnostics.
 Authored accounting and integrity/schema gates remain independent requirements.

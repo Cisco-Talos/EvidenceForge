@@ -224,11 +224,6 @@ def _drafts_for_sensors(
     if network is None:
         return []
 
-    routes = SensorRoutes(network.sensors)
-    if routes.errors:
-        raise SourceDeploymentCompilationError(
-            "ambiguous source-instance identities: " + "; ".join(routes.errors.values())
-        )
     sensors = sorted(
         network.sensors,
         key=lambda sensor: (
@@ -655,6 +650,7 @@ def compile_scenario_source_deployment(
     named_profile: Mapping[str, Any] | None = None,
     project_pack_overrides: Mapping[str, SourceCollectionOverride] | None = None,
     catalog: SourceCatalog = DEFAULT_SOURCE_CATALOG,
+    for_evaluation: bool = False,
 ) -> SourceDeploymentCompilation:
     """Compile exact host and sensor collection sources for a resolved scenario.
 
@@ -685,6 +681,12 @@ def compile_scenario_source_deployment(
         )
     _validate_profile_catalog(profile_data, catalog)
 
+    network = scenario.environment.network
+    routes = SensorRoutes(network.sensors if network else [], for_evaluation=for_evaluation)
+    if routes.errors:
+        raise SourceDeploymentCompilationError(
+            "ambiguous source-instance identities: " + "; ".join(routes.errors.values())
+        )
     drafts = [
         *_drafts_for_hosts(scenario.environment.systems, enabled_formats, catalog),
         *_drafts_for_sensors(scenario, enabled_formats, catalog),

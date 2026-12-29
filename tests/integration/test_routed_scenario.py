@@ -314,6 +314,18 @@ def _check_shared_evidence_faults(bundle: Path) -> None:
     assert result.failure_counts["unverifiable_legacy_capture"]
     assert any("shared-appliance" in message for message in result.verification_limitations)
 
+    from tests.integration.test_ground_truth_reconciliation import _truth
+    from tests.integration.test_ground_truth_source_agreement import _audit
+
+    _, rows = _truth(bundle)
+    del rows[0].source_views["ids:ids-outside"]
+    missing = _audit((bundle, scenario, document, rows, records), bundle.parent / "missing-view")
+    assert missing.failure_counts["missing_capture_view"]
+    incomplete = document.model_copy(deep=True)
+    incomplete.expectation_contract.sources["ids:ids-outside"].pop("capture_key")
+    bad_contract, _ = evaluate_ground_truth(bundle, incomplete, scenario, records)
+    assert bad_contract.failure_counts["missing_or_invalid_expectation_contract"]
+
     # Exercise the evaluator beneath the public bundle hash guard. Both copies
     # have valid syntax, signature and destination but belong to the inside TAP.
     root = bundle / "data/monitor"
@@ -384,3 +396,204 @@ def test_only_enabled_ids_capture_keeps_inventory_path(tmp_path: Path) -> None:
     assert result.exit_code == 0, result.output
     agreement = json.loads(result.stdout)["supplementary"]["ground_truth_agreement"]
     assert agreement["score"] == 100, agreement["failure_counts"]
+
+
+def test_pre_split_filtered_captures_keep_appliance_ids(tmp_path: Path) -> None:
+    """Use real dev (f23af7da) receipts and the single applicable eCAR FLOW."""
+    from evidenceforge.composition.compiler import compile_scenario
+    from evidenceforge.evaluation.engine import EvaluationEngine
+    from evidenceforge.evaluation.ground_truth_agreement import evaluate_ground_truth
+    from tests.integration.test_ground_truth_reconciliation import _truth
+
+    path = _shared_scenario(tmp_path, split=True, reverse=False)
+    data = yaml.safe_load(path.read_text())
+    data["output"]["logs"] = [{"format": "ecar"}]
+    sensors = data["environment"]["network"]["sensors"]
+    sensors[:] = [s for s in sensors if s["name"] in {"edge-asa", "zeek-core", "zeek-outside"}]
+    for sensor in sensors[1:]:
+        sensor["log_formats"] = ["zeek_conn", "zeek_files"]
+    data["storyline"][0]["events"][0].pop("ids_alerts")
+    path.write_text(yaml.safe_dump(data))
+    scenario = compile_scenario(path).scenario
+    scenario.generation_seed = 17
+    root = FIXTURE.parents[1] / "capture_legacy"
+    document, _ = _truth(root)
+    records, _ = EvaluationEngine(root / "data", scenario)._parse_all_logs()
+    result, _ = evaluate_ground_truth(root, document, scenario, records)
+    assert result.score == 100, result.findings
+    assert result.expected_absences and not result.failure_counts
+
+
+def test_historical_cross_family_labels_only_allowed_for_readers(tmp_path: Path) -> None:
+    from evidenceforge.composition.compiler import compile_scenario
+    from evidenceforge.evaluation.ground_truth_agreement import _sensor_visible, _source_inventory
+    from evidenceforge.evaluation.visibility import VisibilityModel
+    from evidenceforge.generation.source_deployment_compiler import (
+        SourceDeploymentCompilationError,
+        compile_scenario_source_deployment,
+    )
+
+    scenario = compile_scenario(_shared_scenario(tmp_path, split=True, reverse=False)).scenario
+    sensors = {s.name: s for s in scenario.environment.network.sensors}
+    for name in ("zeek-dmz", "ids-core"):
+        sensor = sensors[name]
+        sensor.hostname = sensor.type + "-one"
+        sensor.name = "probe"
+    with pytest.raises(SourceDeploymentCompilationError, match="Duplicate sensor name"):
+        compile_scenario_source_deployment(scenario)
+    assert VisibilityModel(scenario).deployment_verified
+    inventory = _source_inventory(scenario)
+    assert inventory["zeek:probe"].identity.hostname == "network-one"
+    assert inventory["ids:probe"].identity.hostname == "ids-one"
+    facts = {"network": {"src_ip": "10.40.10.10", "dst_ip": "198.51.100.30"}}
+    assert _sensor_visible(scenario, sensors["ids-core"], facts, denied=False)
+    assert not _sensor_visible(scenario, sensors["zeek-dmz"], facts, denied=False)
+
+
+@pytest.mark.slow
+@pytest.mark.parametrize("loss", [False, True])
+def test_companions_and_unexpected_capture_files(tmp_path: Path, loss: bool) -> None:
+    from evidenceforge.evaluation.engine import EvaluationEngine
+    from evidenceforge.evaluation.ground_truth_agreement import evaluate_ground_truth
+    from evidenceforge.models.scenario import Scenario
+    from tests.integration.test_ground_truth_reconciliation import _truth
+
+    path = _shared_scenario(tmp_path, split=True, reverse=False)
+    data = yaml.safe_load(path.read_text())
+    env = data["environment"]
+    sensors = {s["name"]: s for s in env["network"]["sensors"]}
+    sensors["zeek-outside"]["link_tap"] = sensors["zeek-core"]["link_tap"]
+    sensors["zeek-wan"]["hostname"] = "monitor"
+    env["observation_overrides"] = [{"source_instance": "zeek:zeek-wan", "enabled": False}]
+    if loss:
+        env["observation_overrides"].append(
+            {"source_instance": "zeek:zeek-core", "format_missingness": {"zeek_files": 1.0}}
+        )
+    else:
+        sensors["zeek-core"]["log_formats"] = ["zeek_conn", "zeek_http"]
+    path.write_text(yaml.safe_dump(data))
+    bundle = tmp_path / "test"
+    result = CliRunner().invoke(app, ["generate", str(path), "-o", str(bundle), "--seed", "17"])
+    assert result.exit_code == 0, (result.output, result.exception)
+    core, outside = [
+        next(
+            row
+            for row in _records(bundle, f"monitor/capture-zeek-{name}", "http")
+            if row.get("uri") == "/internet"
+        )
+        for name in ("core", "outside")
+    ]
+    assert "resp_fuids" not in core
+    assert outside["resp_fuids"]
+    scenario = Scenario.model_validate(
+        yaml.safe_load((bundle / "RESOLVED_SCENARIO.yaml").read_text())["scenario"]
+    )
+    doc, _ = _truth(bundle)
+    engine = EvaluationEngine(bundle / "data", scenario)
+    records, _ = engine._parse_all_logs()
+    agreement, _ = evaluate_ground_truth(bundle, doc, scenario, records)
+    assert agreement.score == 100, agreement.findings
+    root = bundle / "data/monitor"
+    extra = (root / "capture-zeek-outside/files.json").read_bytes()
+    # A collection-loss probability is not a deployment ban. For example,
+    # X.509 can promote its files parent even under 100% file missingness.
+    invalid = {"capture-zeek-wan": "disabled_source", "unknown": "unrecognized_capture_path"}
+    if not loss:
+        invalid["capture-zeek-core"] = "undeployed_format"
+    for name in invalid:
+        folder = root / name
+        folder.mkdir(exist_ok=True)
+        (folder / "files.json").write_bytes(extra)
+    damaged, _ = engine._parse_all_logs()
+    agreement, _ = evaluate_ground_truth(bundle, doc, scenario, damaged)
+    assert agreement.score < 100
+    assert agreement.failure_counts["unexpected_capture_evidence"] == len(invalid)
+    # Exercise streaming ingestion and report rendering in addition to the in-memory audit.
+    report = engine.run()
+    assert (
+        report.supplementary["ground_truth_agreement"]["failure_counts"] == agreement.failure_counts
+    )
+    assert {
+        finding["details"]["reason"]
+        for finding in agreement.findings
+        if finding["rule"] == "unexpected_capture_evidence"
+    } == set(invalid.values())
+
+
+@pytest.mark.slow
+def test_consistent_wrong_side_of_nat_does_not_self_verify(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from evidenceforge.events.contexts import NatContext
+    from evidenceforge.generation.network_visibility import NetworkVisibilityEngine
+    from evidenceforge.models.scenario import NetworkSensor
+
+    path = _shared_scenario(tmp_path, split=True, reverse=False)
+    bundle = tmp_path / "fault"
+    runner = CliRunner()
+    # Inject the fault before observation planning. The native row, receipt,
+    # integrity ledger and bundle hashes will all agree on the wrong address.
+    original = NetworkVisibilityEngine.tap_uses_external_tuple
+
+    def inside(
+        self: NetworkVisibilityEngine,
+        sensor: NetworkSensor,
+        src_ip: str,
+        dst_ip: str,
+        nat: NatContext,
+    ) -> bool:
+        return (
+            False if sensor.name == "ids-outside" else original(self, sensor, src_ip, dst_ip, nat)
+        )
+
+    with monkeypatch.context() as patch:
+        patch.setattr(NetworkVisibilityEngine, "tap_uses_external_tuple", inside)
+        result = runner.invoke(app, ["generate", str(path), "-o", str(bundle), "--seed", "17"])
+        assert result.exit_code == 0, (result.output, result.exception)
+    verify_generation_bundle(bundle)
+    alert = (bundle / "data/monitor/capture-ids-outside/snort_alert.log").read_text()
+    assert "10.40.10.10:" in alert
+    result = runner.invoke(app, ["eval", str(bundle), "--format", "json"])
+    assert result.exit_code == 0, result.output
+    agreement = json.loads(result.stdout)["supplementary"]["ground_truth_agreement"]
+    assert agreement["score"] < 100
+    assert agreement["failure_counts"]["capture_tuple_disagreement"] == 1
+    assert {f["source_instance"] for f in agreement["findings"]} == {"ids:ids-outside"}
+
+
+@pytest.mark.slow
+def test_legacy_snort_receipt_uses_native_pat_port(tmp_path: Path) -> None:
+    from evidenceforge.evaluation.engine import EvaluationEngine
+    from evidenceforge.models.scenario import Scenario
+    from tests.integration.test_ground_truth_reconciliation import _truth
+    from tests.integration.test_ground_truth_source_agreement import _audit
+
+    path = _shared_scenario(tmp_path, split=False, reverse=False)
+    data = yaml.safe_load(path.read_text())
+    sensors = data["environment"]["network"]["sensors"]
+    for sensor in sensors:
+        if sensor["type"] != "firewall":
+            sensor.pop("hostname", None)
+        if sensor["name"] == "ids-core":
+            sensor["link_tap"] = {"link": "upstream"}
+    path.write_text(yaml.safe_dump(data))
+    root = tmp_path / "individual"
+    result = CliRunner().invoke(app, ["generate", str(path), "-o", str(root), "--seed", "17"])
+    assert result.exit_code == 0, (result.output, result.exception)
+    scenario = Scenario.model_validate(
+        yaml.safe_load((root / "RESOLVED_SCENARIO.yaml").read_text())["scenario"]
+    )
+    doc, rows = _truth(root)
+    alert = next(item for item in rows[0].source_expectations if item.format == "snort_alert")
+    # Historical Snort contracts recorded only the destination requirement
+    # and no translated port. Their native alert still contains both ports.
+    translated = int(alert.identifiers.pop("src_port"))
+    records, _ = EvaluationEngine(root / "data", scenario)._parse_all_logs()
+    record = records["snort_alert"][0]
+    assert record.fields["src_port"] == translated
+    bundle = (root, scenario, doc, rows, records)
+    agreement = _audit(bundle, tmp_path / "historical")
+    assert agreement.score == 100, agreement.findings
+    record.fields["src_port"] = rows[0].facts["network"]["src_port"]
+    damaged = _audit(bundle, tmp_path / "wrong-port")
+    assert damaged.failure_counts["factual_disagreement"]

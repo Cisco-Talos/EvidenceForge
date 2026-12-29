@@ -39,6 +39,7 @@ class NetworkVisibilityParticipant:
         OwnerStateField("_sensors", "deterministically-rebuilt"),
         OwnerStateField("_vip_firewall", "deterministically-rebuilt"),
         OwnerStateField("_vip_to_real_ip", "deterministically-rebuilt"),
+        OwnerStateField("routes", "deterministically-rebuilt"),
         OwnerStateField("routing", "deterministically-rebuilt"),
     )
 

@@ -39,7 +39,7 @@ def appliance(sensor: NetworkSensor) -> str:
 class SensorRoutes:
     """Index the full inventory before output selection or policy filtering."""
 
-    def __init__(self, sensors: Sequence[NetworkSensor]) -> None:
+    def __init__(self, sensors: Sequence[NetworkSensor], *, for_evaluation: bool = False) -> None:
         hosts = Counter(appliance(s) for s in sensors)
         families = Counter((appliance(s), s.type) for s in sensors)
         self.by_source: dict[str, NetworkSensor] = {}
@@ -57,7 +57,9 @@ class SensorRoutes:
             source = sensor_id(sensor)
             family = _FAMILY[sensor.type]
             split = families[host, sensor.type] > 1
-            if name in self.by_name:
+            # Historical deployments permitted the same label in different
+            # families. Readers resolve them by exact ID, never by bare label.
+            if source in self.by_source or (not for_evaluation and name in self.by_name):
                 self.errors[index] = f"Duplicate sensor name {sensor.name!r} (case insensitive)"
             elif not sanitize_path_component(name) or not sanitize_path_component(host):
                 self.errors[index] = f"Unsafe sensor name or hostname for {sensor.name!r}"

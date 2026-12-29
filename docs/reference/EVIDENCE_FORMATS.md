@@ -314,6 +314,11 @@ hostname (defaulting to the sensor name) for one capture of a tool. Two or more
 configured captures of that tool on the same appliance use
 `<hostname>/capture-<name>/` apiece, even when one is disabled. Zeek and Snort
 can share the host directory because their filenames differ.
+
+HTTP and SMTP retain file references only when the same capture observes the files format.
+SSL certificate references also require X.509 visibility on that capture. A sibling's
+collection settings cannot supply these references.
+
 **Format:** NDJSON (one JSON object per line)
 
 Zeek logs are per sensor. Which connections appear depends on sensor placement (SPAN/TAP), monitored segments, and direction. Records for the same connection share its UID within each sensor. Connection UIDs and file FUIDs use Zeek's default 96-bit encoding. If no Zeek sensors are configured, EvidenceForge does not emit Zeek logs.

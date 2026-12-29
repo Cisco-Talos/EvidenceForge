@@ -79,7 +79,7 @@ class VisibilityModel:
         deployed_formats: dict[str, set[str]] = {}
         try:
             deployment = compile_scenario_source_deployment(
-                scenario, emitter_formats=enabled_formats
+                scenario, emitter_formats=enabled_formats, for_evaluation=True
             ).deployment
         except SourceDeploymentCompilationError:
             # Legacy evaluation inputs may omit sensor topology. Report catalog

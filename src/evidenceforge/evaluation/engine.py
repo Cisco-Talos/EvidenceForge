@@ -712,7 +712,7 @@ class EvaluationEngine:
         from evidenceforge.source_families import SOURCE_FORMATS
 
         network = self.scenario.environment.network
-        routes = SensorRoutes(network.sensors if network else [])
+        routes = SensorRoutes(network.sensors if network else [], for_evaluation=True)
         declared_hosts = {
             system.hostname.casefold(): system.hostname
             for system in self.scenario.environment.systems

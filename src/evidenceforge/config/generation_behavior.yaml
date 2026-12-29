@@ -1,7 +1,7 @@
 schema_version: '1.0'
-current_revision: 698
+current_revision: 699
 history_start_revision: 1
-behavior_surface_sha256: 9437ace20bef0e560c41ab52209a28bcb6f2d73f2e742a4ab42130ed04e52fe7
+behavior_surface_sha256: b425a015cf7ab7c7b8f014c349654315465a227d29be6b4d293ed0de07625abd
 changes:
 - revision: 1
   id: initial-generation-behavior-contract
@@ -8002,3 +8002,10 @@ changes:
   formats: [zeek, snort_alert, cisco_asa]
   summary: Preserve logical captures on shared appliances through placement, observation,
     output ownership, IDS policy and evidence attribution. Split same-family capture paths.
+- revision: 699
+  id: capture-local-zeek-companions
+  impact: material
+  domains: [network-observation, sensor-routing]
+  formats: [zeek_http, zeek_ssl, zeek_smtp]
+  summary: Limit companion references to file and certificate evidence visible
+    to the same logical capture.

@@ -1,0 +1,1 @@
+{"timestamp_ms":1768219391500,"id":"d9a19f88-a121-4e3e-b5a7-8f071d1dfcd0","hostname":"HQ-CLIENT","object":"FLOW","action":"CONNECT","objectID":"148045e7-54f5-4d6d-9d36-30d093763b38","properties":{"src_ip":"10.40.10.10","src_port":"46695","dst_ip":"198.51.100.30","dst_port":"80","protocol":"tcp","direction":"OUTBOUND","connection_state":"SF","outcome":"success"}}

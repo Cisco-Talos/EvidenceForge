@@ -68,6 +68,8 @@ schema, catalog, dependency, digest or collision work to `/eforge pack`; keep ma
 
 ## Interpret compactly
 
+New scenario and pack declarations need unique sensor names across families. Historical
+bundles with distinct family-qualified IDs can still be evaluated without renaming sources.
 For shared appliances, check each capture by name using `/eforge:references:scenario-environment-network`.
 
 Read structured severity, field path, message, suggestion, and declaring source when present.

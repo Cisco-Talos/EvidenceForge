@@ -99,3 +99,23 @@ def test_zeek_x509_capability_matches_documented_transport_state(case: dict[str,
     facts = {"network": {"conn_state": case["conn_state"]}}
     assert semantic_source_admission("zeek_x509", "connection", facts) is case["eligible"]
     assert _source_semantic_admission("zeek_x509", "connection", facts, "tap") is case["eligible"]
+
+
+@pytest.mark.parametrize(
+    ("source", "destination", "public", "inbound"),
+    [
+        ("10.1.10.21", "198.51.100.7", "203.0.113.18", False),
+        ("10.1.20.20", "198.51.100.7", "203.0.113.20", False),
+        ("198.51.100.7", "203.0.113.20", "203.0.113.20", True),
+    ],
+)
+def test_independent_tap_position_at_translator(
+    source: str, destination: str, public: str, inbound: bool
+) -> None:
+    data = yaml.safe_load((FIXTURES / "core-router-edge-firewall.yaml").read_text())
+    placement = RoutedPlacement(
+        NetworkConfig.model_validate(data["network"]),
+        [System.model_validate(host) for host in data["systems"]],
+    )
+    assert placement.external_tap("internet", source, destination, public, inbound=inbound)
+    assert not placement.external_tap("transit", source, destination, public, inbound=inbound)

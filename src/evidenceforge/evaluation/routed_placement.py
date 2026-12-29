@@ -21,6 +21,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from ipaddress import IPv4Address, IPv4Network, IPv6Address, IPv6Network, ip_address, ip_network
 
+from evidenceforge.events.sensor_routes import sensor_id
 from evidenceforge.models.scenario import NetworkConfig, NetworkSensor, System
 
 Address = IPv4Address | IPv6Address
@@ -166,8 +167,45 @@ class RoutedPlacement:
             return _Flow(tuple(hops), bool(arrived))
         return _Flow(tuple(hops), False)  # Routing loop.
 
-    def observing(self, src_ip: str, dst_ip: str, *, denied: bool = False) -> set[str]:
-        """Names of the sensors placed on a flow, including its response path."""
+    def external_tap(
+        self, link: str, src_ip: str, dst_ip: str, mapped_ip: str, *, inbound: bool
+    ) -> bool:
+        """Locate a TAP relative to the firewall owning the public address."""
+        source = ip_address(src_ip)
+        destination = ip_address(self._published.get(dst_ip, (dst_ip, ""))[0])
+        translators = {
+            sensor.name
+            for sensor in self._network.sensors
+            if sensor.type == "firewall"
+            for rule in sensor.nat_rules
+            if rule.mapped_ip == mapped_ip
+            and (rule.type != "static" or rule.real_ip == str(destination if inbound else source))
+        }
+        forward = self._trace(source, destination)
+        translator = next(
+            (
+                name
+                for _, device in forward.hops
+                if (name := self._firewall.get(device or "")) in translators
+            ),
+            None,
+        )
+        if translator is None:
+            return False
+        # A hop records the outgoing link, so the translator's own hop is
+        # already on the far side. A return-only TAP sees the inverse order.
+        for path, external in ((forward, inbound), (self._trace(destination, source), not inbound)):
+            for current, device in path.hops:
+                if self._firewall.get(device or "") == translator:
+                    external = not external
+                if current == link:
+                    return external
+        return False
+
+    def observing(
+        self, src_ip: str, dst_ip: str, *, denied: bool = False, exact: bool = False
+    ) -> set[str]:
+        """Sensors placed on a flow, optionally keyed by family-qualified identity."""
         source = ip_address(self._published.get(src_ip, (src_ip, ""))[0])
         destination = ip_address(self._published.get(dst_ip, (dst_ip, ""))[0])
         forward = self._trace(source, destination)
@@ -224,7 +262,7 @@ class RoutedPlacement:
             else:
                 seen = _segment_sensor_sees(sensor, visible_source, visible_destination)
             if seen:
-                names.add(sensor.name)
+                names.add(sensor_id(sensor) if exact else sensor.name)
         return names
 
 

@@ -78,7 +78,12 @@ Treat these exits as distinct outcomes:
 Compare shared-appliance evidence by exact source and file path. Check expected
 absences and IDS integrity alongside Ground Truth Agreement. Report any
 `unverifiable_legacy_capture` limitation and recommend a fresh run when individual
-ownership matters. Preserve the original bundle.
+ownership matters. Preserve the original bundle. Older filtered projections use
+appliance-based IDs. An absent projection alone needs no individual attribution.
+For `unexpected_capture_evidence`, check the full directory, deployment status
+and selected formats even when the UID belongs to another source. For
+`capture_tuple_disagreement`, compare the TAP, firewall and NAT mapping. A valid
+IDS digest alone cannot establish which side of the firewall the TAP observed.
 
 Do not hard-code the number of sub-scores, gate names, or thresholds. The JSON report is
 authoritative for the installed EvidenceForge version. Interpret it in this order:

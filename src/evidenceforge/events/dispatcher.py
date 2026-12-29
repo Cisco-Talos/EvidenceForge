@@ -3913,16 +3913,7 @@ class EventDispatcher:
                 or target.projected_timestamp is None
             ):
                 continue
-            event_to_emit = replace(
-                event,
-                timestamp=target.projected_timestamp,
-                source_timing=target.source_timing,
-                network_observations=(
-                    target.network_observations
-                    if target.network_observations is not None
-                    else event.network_observations
-                ),
-            )
+            event_to_emit = self._projected_occurrence(event, target)
             if not self._admit_projection_target(event_to_emit, target):
                 continue
             status: ObservationStatus = (
@@ -18805,6 +18796,25 @@ class EventDispatcher:
             filtered_targets,
         )
 
+    @staticmethod
+    def _projected_occurrence(
+        event: CanonicalOccurrence, target: _ProjectionTarget
+    ) -> CanonicalOccurrence:
+        """Freeze companion availability at the same scope as the rendered tuple."""
+        observations = target.network_observations
+        formats = event._observed_formats
+        if target.role is ProjectionRole.SENSOR and observations:
+            formats = observations[0].visible_formats
+        return replace(
+            event,
+            timestamp=target.projected_timestamp,
+            source_timing=target.source_timing,
+            network_observations=observations
+            if observations is not None
+            else event.network_observations,
+            _observed_formats=formats,
+        )
+
     def _render_projection_targets(
         self,
         event: CanonicalOccurrence,
@@ -18843,16 +18853,7 @@ class EventDispatcher:
             status = "delayed" if decision.delay.total_seconds() > 0 else "visible"
             if target.source_timing is None or target.projected_timestamp is None:
                 raise RuntimeError("projection timing must be frozen before rendering")
-            event_to_emit = replace(
-                event,
-                timestamp=target.projected_timestamp,
-                source_timing=target.source_timing,
-                network_observations=(
-                    target.network_observations
-                    if target.network_observations is not None
-                    else event.network_observations
-                ),
-            )
+            event_to_emit = self._projected_occurrence(event, target)
             if not self._admit_projection_target(event_to_emit, target):
                 self._merge_projection_status(
                     statuses,

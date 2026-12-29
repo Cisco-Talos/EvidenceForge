@@ -44,7 +44,7 @@ from evidenceforge.events.ground_truth_occurrence import (
     read_ground_truth_occurrences,
 )
 from evidenceforge.events.proxy import proxy_tunnel_id
-from evidenceforge.events.sensor_routes import SensorRoutes
+from evidenceforge.events.sensor_routes import SensorRoutes, sensor_id
 from evidenceforge.events.source_catalog import DEFAULT_SOURCE_CATALOG, SourceOwnerKind
 from evidenceforge.generation.activity.timing_profiles import load_timing_profiles
 from evidenceforge.generation.collection_deployment import SourceInstanceDeployment
@@ -148,9 +148,12 @@ class _RecordIndex:
             self.aliases[name] = name
             self.aliases[f"{name}.{domain}".casefold()] = name
         network = scenario.environment.network
-        self.routes = SensorRoutes(network.sensors if network else [])
+        self.routes = SensorRoutes(network.sensors if network else [], for_evaluation=True)
         for key, sensor in self.routes.by_key.items():
             original_hosts[key] = sensor.hostname or sensor.name
+        # Count per configured path and format, including rows outside authored
+        # occurrences. The parser collapses all unknown paths to one sentinel.
+        self.capture_counts: Counter[tuple[str, str]] = Counter()
         self.times = {}
         self.timestamps = bounded_map()
         self._scenario = scenario
@@ -186,6 +189,8 @@ class _RecordIndex:
         )
         if SOURCE_FORMATS.get(fmt, ("", ""))[1] == "sensor" and record.source_instance:
             host = record.source_instance.casefold()
+            if self.routes.shared:
+                self.capture_counts[host, fmt] += 1
         sort_time = 0.0
         if record.timestamp is not None:
             timestamp = record.timestamp
@@ -906,7 +911,32 @@ def _routed_placement(scenario: Scenario) -> RoutedPlacement:
     return cached[1]
 
 
-def _sensor_visible(scenario: Scenario, source_host: str, facts: dict, *, denied: bool) -> bool:
+def _segments(scenario: Scenario, ip: str) -> set[str]:
+    config = scenario.environment.network
+    assert config is not None
+    for item in config.sensors:
+        for rule in item.nat_rules:
+            if rule.type == "static" and rule.mapped_ip == ip and rule.real_ip:
+                ip = rule.real_ip
+                break
+    explicit = {
+        seg.name
+        for seg in config.segments
+        for host in scenario.environment.systems
+        if host.ip == ip and host.hostname in seg.systems
+    }
+    if explicit:
+        return explicit
+    return {
+        seg.name
+        for seg in config.segments
+        if ipaddress.ip_address(ip) in ipaddress.ip_network(seg.cidr, strict=False)
+    }
+
+
+def _sensor_visible(
+    scenario: Scenario, source_host: str | NetworkSensor, facts: dict, *, denied: bool
+) -> bool:
     """Verify placement without invoking the generator's runtime routing.
 
     Authored routing uses the evaluator's own routed model; other networks use the declared
@@ -916,37 +946,21 @@ def _sensor_visible(scenario: Scenario, source_host: str, facts: dict, *, denied
     network = facts.get("network") or {}
     if config is None or not network or facts.get("local_only"):
         return False
-    sensor = next((s for s in config.sensors if s.name.casefold() == source_host.casefold()), None)
+    sensor = (
+        source_host
+        if isinstance(source_host, NetworkSensor)
+        else next((s for s in config.sensors if s.name.casefold() == source_host.casefold()), None)
+    )
     if sensor is None:
         return False
     if config.routing is not None and not (facts.get("dhcp") and network.get("link_local")):
         placement = _routed_placement(scenario)
-        return sensor.name in placement.observing(
-            str(network["src_ip"]), str(network["dst_ip"]), denied=denied
+        return sensor_id(sensor) in placement.observing(
+            str(network["src_ip"]), str(network["dst_ip"]), denied=denied, exact=True
         )
 
-    def segments(ip: str) -> set[str]:
-        for item in config.sensors:
-            for rule in item.nat_rules:
-                if rule.type == "static" and rule.mapped_ip == ip and rule.real_ip:
-                    ip = rule.real_ip
-                    break
-        explicit = {
-            seg.name
-            for seg in config.segments
-            for host in scenario.environment.systems
-            if host.ip == ip and host.hostname in seg.systems
-        }
-        if explicit:
-            return explicit
-        return {
-            seg.name
-            for seg in config.segments
-            if ipaddress.ip_address(ip) in ipaddress.ip_network(seg.cidr, strict=False)
-        }
-
-    src = segments(str(network["src_ip"]))
-    dst = segments(str(network["dst_ip"]))
+    src = _segments(scenario, str(network["src_ip"]))
+    dst = _segments(scenario, str(network["dst_ip"]))
     if facts.get("dhcp") and network.get("link_local"):
         return (
             sensor.placement == "span"
@@ -1099,7 +1113,7 @@ def _source_inventory(scenario: Scenario) -> dict[str, SourceInstanceDeployment]
         for sensor in scenario.environment.network.sensors:
             inventory_formats.update(DEFAULT_SOURCE_CATALOG.expand(sensor.log_formats))
     deployment = compile_scenario_source_deployment(
-        scenario, emitter_formats=inventory_formats
+        scenario, emitter_formats=inventory_formats, for_evaluation=True
     ).deployment
     return {source.identity.source_instance: source for source in deployment}
 
@@ -1109,6 +1123,50 @@ def _source_semantic_admission(format_name: str, kind: str, facts: dict, hostnam
     return semantic_source_admission(format_name, kind, facts, hostname)
 
 
+def _expected_capture_tuple(
+    scenario: Scenario,
+    sensor: NetworkSensor,
+    facts: dict,
+    format_name: str,
+) -> dict[str, str | int]:
+    """Rebuild the passive tuple from the canonical transport and NAT boundary."""
+    network = facts["network"]
+    nat = facts.get("nat") or {}
+    fields = ["src_ip", "dst_ip"]
+    if format_name == "zeek_conn" or (
+        format_name == "snort_alert" and network.get("protocol", "").lower() in {"tcp", "udp"}
+    ):
+        fields.extend(("src_port", "dst_port"))
+    expected = {field: network.get(field) for field in fields}
+    if nat:
+        inbound = nat["nat_type"] == "static" and bool(
+            nat.get("pre_nat_dst_ip")
+            or nat.get("mapped_dst_ip")
+            and nat["mapped_dst_ip"] != network["dst_ip"]
+        )
+        public_dst = nat.get("pre_nat_dst_ip") or network["dst_ip"]
+        local_dst = nat.get("mapped_dst_ip") or network["dst_ip"]
+        if sensor.link_tap is not None:
+            external = _routed_placement(scenario).external_tap(
+                sensor.link_tap.link,
+                network["src_ip"],
+                public_dst,
+                public_dst if inbound else nat["mapped_src_ip"],
+                inbound=inbound,
+            )
+        else:
+            local = local_dst if inbound else network["src_ip"]
+            external = not _segments(scenario, local).intersection(sensor.monitoring_segments)
+        if inbound:
+            prefix = "pre_nat_" if external else "mapped_"
+            for field in fields:
+                if field.startswith("dst_"):
+                    expected[field] = nat.get(prefix + field) or network.get(field)
+        elif external:
+            expected = {field: nat.get("mapped_" + field) or network.get(field) for field in fields}
+    return {field: value for field, value in expected.items() if value is not None}
+
+
 def _expectation_errors(
     row: GroundTruthOccurrence,
     expectation: GroundTruthSourceExpectation,
@@ -1116,6 +1174,8 @@ def _expectation_errors(
     inventory: dict,
     sensor_id_encoding: SensorIdentifierEncoding,
     routes: SensorRoutes,
+    *,
+    legacy_shared: bool,
 ) -> list[str]:
     errors = []
     source = inventory.get(expectation.source_instance)
@@ -1190,14 +1250,25 @@ def _expectation_errors(
             return [*errors, "unknown_sensor_source"]
         known["placement"] = _sensor_visible(
             scenario,
-            sensor.name,
+            sensor,
             row.facts,
             denied=(row.facts.get("firewall") or {}).get("action") == "deny",
         )
         from evidenceforge.evaluation.ground_truth_policy import sensor_identifier
 
-        identity = routes.keys[expectation.source_instance]
+        # Pre-split ledgers derived both present and absent IDs from the appliance.
+        identity = (
+            expectation.source_host if legacy_shared else routes.keys[expectation.source_instance]
+        )
         network = row.facts.get("network") or {}
+        if (
+            network
+            and expectation.expected == "present"
+            and sensor.type != "firewall"
+            and not legacy_shared
+            and expectation.source_instance not in row.source_views
+        ):
+            errors.append("missing_capture_view")
         if network.get("zeek_uid") and expectation.identifiers.get("zeek_uid") != sensor_identifier(
             network["zeek_uid"], identity, sensor_id_encoding
         ):
@@ -1243,7 +1314,12 @@ def _expectation_errors(
         if (
             sensor is None
             or view.profile != (sensor.capture_profile or rules.get("default_profile"))
-            or view.sensor_identity != routes.keys.get(expectation.source_instance)
+            or view.sensor_identity
+            != (
+                expectation.source_host
+                if legacy_shared
+                else routes.keys.get(expectation.source_instance)
+            )
         ):
             errors.append("capture_profile_identity_disagreement")
         # Earlier bundles recorded OCSP file-level absence under a present source envelope.
@@ -1849,6 +1925,7 @@ def _verify_observations(
         for action in actions.values():
             action.incorrect += 1
             fail(action, "missing_or_invalid_expectation_contract")
+    unexpected_projections: set[tuple[str, str]] = set()
     if document.event_stream is None:
         stream = ()
     else:
@@ -2118,6 +2195,7 @@ def _verify_observations(
                 inventory,
                 contract.sensor_id_encoding if contract is not None else "legacy",
                 routes,
+                legacy_shared=legacy_shared,
             )
             capture_key = routes.keys.get(expectation.source_instance, expectation.source_host)
             if (
@@ -2256,6 +2334,38 @@ def _verify_observations(
                     ]
                 if expectation.requirements not in (expected_requirements, legacy_requirements):
                     errors.append("invalid_required_fact_contract")
+                sensor = routes.by_source.get(expectation.source_instance)
+                if (
+                    sensor is not None
+                    and sensor.type != "firewall"
+                    and expectation.expected == "present"
+                    and not legacy_shared
+                    and row.facts.get("network")
+                ):
+                    expected_tuple = _expected_capture_tuple(
+                        scenario, sensor, row.facts, expectation.format
+                    )
+                    # Pre-split Snort receipts omitted translated ports. Verify
+                    # the native alert directly even when its contract was sparse.
+                    if expectation.format == "snort_alert":
+                        requirements = [
+                            item.model_copy(
+                                update={"required": {**item.required, **expected_tuple}}
+                            )
+                            for item in requirements
+                        ]
+                    if any(
+                        str(expectation.identifiers.get(field, row.facts["network"].get(field)))
+                        != str(value)
+                        for field, value in expected_tuple.items()
+                        if not (
+                            expectation.format == "snort_alert"
+                            and not capture_key.startswith("ids:")
+                            and field.endswith("_port")
+                            and field not in expectation.identifiers
+                        )
+                    ):
+                        errors.append("capture_tuple_disagreement")
             except (ValueError, KeyError) as exc:
                 errors.append("unsupported_evidence_contract")
                 requirements = []
@@ -2570,6 +2680,7 @@ def _verify_observations(
                 action.expected_absences += 1
                 if found:
                     errors.append("unexpected_evidence")
+                    unexpected_projections.add((capture_key, expectation.format))
             else:
                 action.fact_checks += 1
                 action.timing_checks += int(not policy_only)
@@ -2828,6 +2939,45 @@ def _verify_observations(
             action.zero_check_reason = outcome.get("reason") or (
                 "expected_absence" if action.expected_absences else "no_configured_source"
             )
+    # An extra file can contain only foreign UIDs. No per-occurrence selector
+    # would see those rows, so audit deployment independently of the authored facts.
+    deployment_failures = 0
+    if routes.shared and not legacy_shared:
+        selected_formats = DEFAULT_SOURCE_CATALOG.expand(
+            item["format"] for item in scenario.output.logs
+        )
+        for (key, fmt), count in sorted(index.capture_counts.items()):
+            if (key, fmt) in unexpected_projections:
+                # Already charged as an unexpected projection in its action.
+                continue
+            sensor = routes.by_key.get(key)
+            source_id = sensor_id(sensor) if sensor else None
+            source = inventory.get(source_id) if source_id else None
+            if source is None:
+                reason = "unrecognized_capture_path"
+            elif not source.policy.enabled:
+                reason = "disabled_source"
+            elif fmt not in source.formats or fmt not in selected_formats:
+                reason = "undeployed_format"
+            else:
+                continue
+            deployment_failures += 1
+            code = "unexpected_capture_evidence"
+            counts[code] += 1
+            samples.add(
+                code,
+                fmt,
+                {
+                    "check_id": f"deployment:{key}:{fmt}",
+                    "intent_id": "deployment",
+                    "storyline_id": None,
+                    "occurrence_id": None,
+                    "source_instance": source_id,
+                    "format": fmt,
+                    "rule": code,
+                    "details": {"reason": reason, "records": count},
+                },
+            )
     values = list(actions.values())
     findings = samples.examples()
     uncertain = sorted(legacy_proxy_intents & other_http_destinations)
@@ -2836,12 +2986,16 @@ def _verify_observations(
             f"{len(uncertain)} historical HTTP intents contain transactions to other destinations. Their native records can be verified, but the older ledger does not establish whether those transactions were caused by the authored action."
         )
     result = GroundTruthAgreementResult(
-        score=sum(a.score for a in values) / len(values) if values else 100,
+        # Each failing deployment is a separate failed check, independent
+        # of the number of authored actions (including baseline-only runs).
+        score=sum(a.score for a in values) / (len(values) + deployment_failures)
+        if values or deployment_failures
+        else 100,
         actions=values,
         findings=findings,
         failure_counts=dict(sorted(counts.items())),
         correct=sum(a.correct for a in values),
-        incorrect=sum(a.incorrect for a in values),
+        incorrect=sum(a.incorrect for a in values) + deployment_failures,
         expected_absences=sum(a.expected_absences for a in values),
         coverage_gaps=sum(a.coverage_gaps for a in values),
         total_findings=sum(counts.values()),

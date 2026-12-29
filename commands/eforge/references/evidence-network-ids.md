@@ -23,6 +23,10 @@ policy. Protocol rows for one connection share its sensor-local Zeek UID.
 Under `data/<hostname>/`, repeated captures of one tool have separate `capture-<name>/`
 paths even when a sibling is disabled. Join UIDs and FUIDs within each capture. Compare NAT views
 and alert digests by `zeek:<name>` or `ids:<name>`. Legacy shared hostnames cannot prove ownership.
+Check HTTP and SMTP file references against that capture's file visibility. SSL certificate
+references also require X.509 visibility there. Another TAP's file record cannot supply
+the missing companion. Check the full transport tuple against the translating firewall,
+including the translated port for PAT.
 
 | Zeek log | File | Contract |
 | --- | --- | --- |
