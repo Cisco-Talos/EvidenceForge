@@ -1033,8 +1033,14 @@ def _score_email_evidence_consistency(
 ) -> tuple[int, int, list[str]]:
     """Return basic email cross-source consistency counts."""
     smtp_records = records.get("zeek_smtp", [])
-    conn_uids = bounded_set(record.fields.get("uid") for record in records.get("zeek_conn", []))
-    file_fuids = bounded_set(record.fields.get("fuid") for record in records.get("zeek_files", []))
+    conn_uids = bounded_set(
+        (record.source_instance, record.fields.get("uid"))
+        for record in records.get("zeek_conn", [])
+    )
+    file_fuids = bounded_set(
+        (record.source_instance, record.fields.get("fuid"))
+        for record in records.get("zeek_files", [])
+    )
     artifacts_by_msg_id = bounded_map(
         (record.fields.get("message_id"), record)
         for record in records.get("email_artifacts", [])
@@ -1049,7 +1055,7 @@ def _score_email_evidence_consistency(
         uid = smtp.fields.get("uid")
         if uid:
             matched += 1
-            if uid in conn_uids:
+            if (smtp.source_instance, uid) in conn_uids:
                 agreeing += 1
             elif len(failures) < 10:
                 failures.append(f"email SMTP uid {uid} has no matching zeek_conn row")
@@ -1058,7 +1064,7 @@ def _score_email_evidence_consistency(
         if isinstance(fuids, list):
             for fuid in fuids:
                 matched += 1
-                if fuid in file_fuids:
+                if (smtp.source_instance, fuid) in file_fuids:
                     agreeing += 1
                 elif len(failures) < 10:
                     failures.append(f"email SMTP fuid {fuid} has no matching zeek_files row")
@@ -1225,12 +1231,12 @@ def _score_cryptographic_protocol_consistency(
                 failures.append(f"DKIM TXT key for {query} is not valid RSA SPKI")
 
     ocsp_by_id = bounded_map(
-        (str(record.fields.get("id")), record)
+        ((record.source_instance, str(record.fields.get("id"))), record)
         for record in records.get("zeek_ocsp", [])
         if record.fields.get("id")
     )
     files_by_id = bounded_map(
-        (str(record.fields.get("fuid")), record)
+        ((record.source_instance, str(record.fields.get("fuid"))), record)
         for record in records.get("zeek_files", [])
         if record.fields.get("fuid")
     )
@@ -1241,12 +1247,19 @@ def _score_cryptographic_protocol_consistency(
         fuids = record.fields.get("resp_fuids") or []
         if not isinstance(fuids, list):
             fuids = [fuids]
-        response = next((ocsp_by_id.get(str(fuid)) for fuid in fuids if fuid), None)
+        response = next(
+            (
+                ocsp_by_id[(record.source_instance, str(fuid))]
+                for fuid in fuids
+                if (record.source_instance, str(fuid)) in ocsp_by_id
+            ),
+            None,
+        )
         if (
             response is None
             and fuids
             and all(
-                (file := files_by_id.get(str(fuid))) is not None
+                (file := files_by_id.get((record.source_instance, str(fuid)))) is not None
                 and type(file.fields.get("missing_bytes")) is int
                 and file.fields["missing_bytes"] > 0
                 for fuid in fuids
@@ -1287,10 +1300,11 @@ def _score_cryptographic_protocol_consistency(
             failures.append("OCSP HTTP request does not match its ocsp.log response identity")
 
     x509_by_id = bounded_map(
-        (str(record.fields.get("id")), record.fields)
+        ((record.source_instance, str(record.fields.get("id"))), record.fields)
         for record in records.get("zeek_x509", [])
         if record.fields.get("id")
     )
+    known_ids = bounded_set(identity for _, identity in x509_by_id)
     presentations = bounded_map()
     for record in records.get("zeek_ssl", []):
         fuids = record.fields.get("cert_chain_fuids") or []
@@ -1300,19 +1314,26 @@ def _score_cryptographic_protocol_consistency(
         # common when evaluating a filtered source slice, so only score fully
         # observable presentations rather than treating missing x509 rows as
         # malformed cryptographic material.
-        if any(str(fuid) not in x509_by_id for fuid in fuids):
+        certificates = [x509_by_id.get((record.source_instance, str(fuid))) for fuid in fuids]
+        if any(cert is None for cert in certificates):
+            if any(
+                cert is None and str(fuid) in known_ids
+                for cert, fuid in zip(certificates, fuids, strict=True)
+            ):
+                matched += 1
+                if len(failures) < 10:
+                    failures.append("TLS certificate reference belongs to another capture")
             continue
-        chain = tuple(str(x509_by_id.get(str(fuid), {}).get("fingerprint", "")) for fuid in fuids)
+        chain = tuple(str(cert.get("fingerprint", "")) for cert in certificates)
         if any(not fingerprint for fingerprint in chain):
             continue
         leaf_fingerprint = chain[0]
         key = (str(record.fields.get("server_name", "")), leaf_fingerprint)
         matched += 1
         root_transmitted = any(
-            x509_by_id.get(str(fuid), {}).get("basic_constraints.ca") is True
-            and x509_by_id.get(str(fuid), {}).get("certificate.subject")
-            == x509_by_id.get(str(fuid), {}).get("certificate.issuer")
-            for fuid in fuids[1:]
+            cert.get("basic_constraints.ca") is True
+            and cert.get("certificate.subject") == cert.get("certificate.issuer")
+            for cert in certificates[1:]
         )
         previous = presentations.setdefault(key, chain)
         valid = bool(leaf_fingerprint) and not root_transmitted and previous == chain

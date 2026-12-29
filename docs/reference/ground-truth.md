@@ -208,7 +208,12 @@ family-qualified source IDs are unambiguous. The reader also retains historical 
 such as `probe..01` on a safe hostname and can load inventories with multiple firewalls on
 one host. It never uses an unsafe label as a path or assigns a shared firewall directory
 to one of those firewalls. New declarations require safe, unique names and at most one
-firewall per host.
+firewall per host. An ambiguous legacy directory affects only its own captures.
+Evaluation still checks ports, addresses, file ownership and deployment on other sensors.
+
+For routed denials, the enforcing appliance owns the deny message. Earlier firewalls
+can record the attempted connection and its teardown. A TAP on a traversed link can
+observe the attempt. A TAP beyond the enforcing firewall cannot.
 
 For present passive observations, evaluation checks the source view and independently
 reconstructs the expected address pair from canonical transport facts, the NAT mapping and
@@ -217,14 +222,22 @@ translation type and the applicable PAT source segment, IP or CIDR. Zeek connect
 tuple-bearing Zeek protocol and TCP/UDP Snort checks include translated ports. This
 also covers native protocol endpoints such as `id.orig_p` in HTTP-only output when
 the receipt omits the port. A missing view produces `missing_capture_view`. The wrong side
-of the translation produces `capture_tuple_disagreement`, even if the generated receipt and native record agree.
+of the translation produces `capture_tuple_disagreement`, even if the generated receipt
+and native record agree. A source view that contradicts the canonical mapping's type,
+direction or local/global endpoints produces `capture_nat_disagreement`. A present
+projection missing from that view's format list produces `capture_format_disagreement`.
+A captured format can still be excluded at the final timestamp cutoff.
 
 For standalone and shared captures with attributable paths, evaluation also counts
 records by capture and format across the whole run. Unknown directories, disabled sources,
 undeployed formats, missing collection capabilities and policies with no collection window
 overlapping the run produce `unexpected_capture_evidence` even when none of the UIDs
-match an authored action.
-A source and format already charged for contradictory evidence receive no second penalty.
+match an authored action. A partially active source can also produce this finding with
+reason `outside_collection_window`. The count includes only records incompatible with
+every active interval. The audit allows for sensor clock skew at opening, uses the
+Zeek connection close for the exclusive cutoff and accounts for ASA's whole-second
+timestamps and teardown durations. A source and format already charged for contradictory
+evidence receive no second penalty.
 
 Evaluation verifies three layers without running a renderer: typed authored actions and their
 required canonical consequences; source expectation completeness and policy justification;

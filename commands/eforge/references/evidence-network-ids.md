@@ -22,7 +22,9 @@ digests by `zeek:<name>` or `ids:<name>`. Legacy shared hostnames cannot prove o
 HTTP/SMTP file references and SSL certificate references require same-capture companions
 within the cutoff, including X.509 for certificates. Verify protocol-only `id.orig_h`,
 `id.orig_p`, `id.resp_h` and `id.resp_p` against the TAP's tuple. Match PAT source
-selectors before checking translated ports on reused addresses.
+selectors before checking translated ports on reused addresses. Join SMTP, OCSP and
+certificate IDs by capture. Only the enforcing firewall logs 106023. Earlier
+firewalls can log Built and Teardown.
 
 | Zeek log | File | Contract |
 | --- | --- | --- |

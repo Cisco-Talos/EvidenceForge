@@ -319,7 +319,10 @@ HTTP and SMTP retain file references only when the same capture observes the fil
 SSL certificate references also require X.509 visibility on that capture. Each companion
 must fit the collection and output windows at its own final timestamp. For example, HTTP
 can appear without its file vector when collection ends just before the file observation.
-A sibling's collection settings cannot supply these references.
+A sibling's collection settings cannot supply these references. Evaluation joins
+SMTP connection and file IDs, OCSP responses and certificate chains within the same
+logical capture. A chain seen only by another capture cannot verify the observed TLS
+session. An unavailable certificate in a partial sample leaves the chain unscored.
 
 **Format:** NDJSON (one JSON object per line)
 
@@ -554,6 +557,10 @@ their `log_formats`. These entries model active firewall control points
 (policy, NAT, deny baseline, threat detection, and logging), even though they
 currently live in the `sensors` list for compatibility. Requesting `cisco_asa`
 without a matching firewall entry is a validation error.
+
+On a routed path through two firewalls, a denial on the second appliance produces
+106023 there. The first appliance can log its own Built and Teardown records for
+the attempt. Captures between the two can observe the unanswered packets.
 
 | Message ID | Severity | Protocol | Description |
 |------------|----------|----------|-------------|

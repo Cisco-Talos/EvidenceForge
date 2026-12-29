@@ -318,6 +318,23 @@ def _check_shared_evidence_faults(bundle: Path) -> None:
     from tests.integration.test_ground_truth_source_agreement import _audit
 
     _, rows = _truth(bundle)
+    views = rows[0].source_views
+    original = views["zeek:zeek-outside"]
+    assert original.nat is not None
+    for field, value in (
+        ("global_ip", "192.0.2.77"),
+        ("global_port", 333),
+        ("direction", "destination"),
+    ):
+        views["zeek:zeek-outside"] = original.model_copy(
+            update={"nat": original.nat.model_copy(update={field: value})}
+        )
+        damaged = _audit((bundle, scenario, document, rows, records), bundle.parent / field)
+        assert damaged.failure_counts["capture_nat_disagreement"]
+    views["zeek:zeek-outside"] = original.model_copy(update={"visible_formats": []})
+    damaged = _audit((bundle, scenario, document, rows, records), bundle.parent / "empty-formats")
+    assert damaged.failure_counts["capture_format_disagreement"]
+    views["zeek:zeek-outside"] = original
     del rows[0].source_views["ids:ids-outside"]
     missing = _audit((bundle, scenario, document, rows, records), bundle.parent / "missing-view")
     assert missing.failure_counts["missing_capture_view"]
@@ -671,8 +688,7 @@ def _capture_agreement(root: Path) -> dict:
     return json.loads(result.stdout)["supplementary"]["ground_truth_agreement"]
 
 
-@pytest.mark.slow
-def test_pat_pool_reuse_does_not_move_the_translation_boundary(tmp_path: Path) -> None:
+def _two_firewalls(tmp_path: Path) -> tuple[Path, dict]:
     path = _shared_scenario(tmp_path, split=True, reverse=False)
     data = yaml.safe_load(path.read_text())
     network = data["environment"]["network"]
@@ -691,6 +707,33 @@ def test_pat_pool_reuse_does_not_move_the_translation_boundary(tmp_path: Path) -
             ],
         }
     )
+    return path, data
+
+
+@pytest.mark.slow
+def test_later_firewall_denial_retains_permitted_prefix(tmp_path: Path) -> None:
+    path, data = _two_firewalls(tmp_path)
+    events = yaml.safe_load(FIXTURE.read_text())["storyline"][0]["events"]
+    data["storyline"][0]["events"] = [next(e for e in events if e.get("uri") == "/outbound-denied")]
+    root = _generate_capture_case(path, data)
+    internal = (root / "data/insidefw/cisco_asa.log").read_text()
+    edge = (root / "data/edge/cisco_asa.log").read_text()
+    endpoint = "198.51.100.30/8080"
+    assert any("302013" in line and endpoint in line for line in internal.splitlines())
+    assert any("106023" in line and endpoint in line for line in edge.splitlines())
+    for capture, visible in (("core", True), ("outside", False)):
+        rows = _records(root, f"monitor/capture-zeek-{capture}", "conn")
+        assert (
+            any(row["id.resp_h"] == "198.51.100.30" and row["id.resp_p"] == 8080 for row in rows)
+            is visible
+        )
+    agreement = _capture_agreement(root)
+    assert agreement["score"] == 100, agreement["findings"]
+
+
+@pytest.mark.slow
+def test_pat_pool_reuse_does_not_move_the_translation_boundary(tmp_path: Path) -> None:
+    path, data = _two_firewalls(tmp_path)
     root = _generate_capture_case(path, data)
     # The HQ client doesn't match the first firewall's PAT rule.
     assert "10.40.10.10:" in (root / "data/monitor/capture-ids-core/snort_alert.log").read_text()
@@ -780,7 +823,16 @@ def test_foreign_uids_do_not_hide_ineligible_capture_output(tmp_path: Path, shar
             sensor["hostname"] = "monitor" if shared else sensor["name"]
         elif not shared and sensor["type"] == "ids":
             sensor.pop("hostname", None)
+    partial = next(
+        sensor for sensor in env["network"]["sensors"] if sensor["name"] == "zeek-core"
+    ).copy()
+    partial.update(name="zeek-partial", hostname="monitor" if shared else "zeek-partial")
+    env["network"]["sensors"].append(partial)
     env["observation_overrides"] = [
+        {
+            "source_instance": "zeek:zeek-partial",
+            "windows": [{"end": "2026-01-12T12:01:00Z"}, {"start": "2026-01-12T12:05:00Z"}],
+        },
         {"source_instance": "zeek:zeek-core", "capabilities": []},
         {"source_instance": "zeek:zeek-wan", "enabled": False},
         {"source_instance": "zeek:zeek-dmz", "windows": []},
@@ -791,7 +843,18 @@ def test_foreign_uids_do_not_hide_ineligible_capture_output(tmp_path: Path, shar
     )
     base = root / "data"
     prefix = "monitor/capture-" if shared else ""
+    clean = _capture_agreement(root)
+    assert clean["score"] == 100, clean["findings"]
     extra = (base / f"{prefix}zeek-outside/conn.json").read_bytes()
+    folder = base / (prefix + "zeek-partial")
+    folder.mkdir(exist_ok=True)
+    http = next(
+        line
+        for line in (base / f"{prefix}zeek-outside/http.json").read_text().splitlines()
+        if "/internet" in line
+    )
+    with (folder / "http.json").open("a") as stream:
+        stream.write(http + "\n")
     for name in ["zeek-core", "zeek-wan", "zeek-dmz"]:
         folder = base / (prefix + name)
         folder.mkdir(exist_ok=True)
@@ -808,4 +871,45 @@ def test_foreign_uids_do_not_hide_ineligible_capture_output(tmp_path: Path, shar
         "zeek:zeek-core": "missing_capability",
         "zeek:zeek-wan": "disabled_source",
         "zeek:zeek-dmz": "inactive_collection_window",
+        "zeek:zeek-partial": "outside_collection_window",
     }
+
+
+def test_legacy_shared_exemption_is_local_to_ambiguous_captures(tmp_path: Path) -> None:
+    """Real dev (f23af7da) receipts with an unrelated pre-split shared directory."""
+    from evidenceforge.composition.compiler import compile_scenario
+    from evidenceforge.evaluation.engine import EvaluationEngine
+    from evidenceforge.evaluation.ground_truth_agreement import evaluate_ground_truth
+    from tests.integration.test_ground_truth_reconciliation import _truth
+
+    path = _shared_scenario(tmp_path, split=False, reverse=False)
+    data = yaml.safe_load(path.read_text())
+    for sensor in data["environment"]["network"]["sensors"]:
+        if sensor["name"] in {"zeek-wan", "zeek-dmz"}:
+            sensor["hostname"] = "offpath"
+        elif sensor["name"] == "zeek-core":
+            sensor["hostname"] = "core"
+        elif sensor["name"] == "ids-core":
+            sensor["hostname"] = "idscore"
+    data["output"]["logs"] = [{"format": "zeek_http"}]
+    data["storyline"][0]["events"][0].pop("ids_alerts")
+    path.write_text(yaml.safe_dump(data))
+    scenario = compile_scenario(path).scenario
+    scenario.generation_seed = 17
+    root = FIXTURE.parents[1] / "capture_legacy_mixed"
+    doc, _ = _truth(root)
+    records, _ = EvaluationEngine(root / "data", scenario)._parse_all_logs()
+    clean, _ = evaluate_ground_truth(root, doc, scenario, records)
+    assert clean.score == 100, clean.findings
+    outside = next(
+        r
+        for r in records["zeek_http"]
+        if r.source_instance == "zeek-outside" and r.fields["uri"] == "/internet"
+    )
+    outside.fields["id.orig_p"] = 10
+    damaged, _ = evaluate_ground_truth(root, doc, scenario, records)
+    assert damaged.failure_counts == {"factual_disagreement": 1}
+    outside.source_instance = "__unattributed_capture__"
+    outside.source_path = "unconfigured/http.json"
+    damaged, _ = evaluate_ground_truth(root, doc, scenario, records)
+    assert damaged.failure_counts["unexpected_capture_evidence"] == 1

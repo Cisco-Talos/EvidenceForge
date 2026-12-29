@@ -11,7 +11,7 @@ Rules, as documented in the scenario network reference:
 - A flow follows connected subnets, then the longest matching static route at each device.
 - Traffic to a static NAT address is delivered to its real host only through the translating
   firewall.
-- A firewall observes traffic it forwards, and denied traffic at the first firewall on the path.
+- A firewall observes traffic it forwards, including attempts stopped at a later firewall.
 - A link TAP observes traffic crossing its link (``scope: internet`` only Internet flows).
 - A segment sensor observes traffic on its segments' links, with its direction and TAP rules.
 """
@@ -222,7 +222,13 @@ class RoutedPlacement:
         return False
 
     def observing(
-        self, src_ip: str, dst_ip: str, *, denied: bool = False, exact: bool = False
+        self,
+        src_ip: str,
+        dst_ip: str,
+        *,
+        denied: bool = False,
+        exact: bool = False,
+        enforcing_entities: tuple[str, ...] = (),
     ) -> set[str]:
         """Sensors placed on a flow, optionally keyed by family-qualified identity."""
         source = ip_address(self._published.get(src_ip, (src_ip, ""))[0])
@@ -245,9 +251,17 @@ class RoutedPlacement:
             forward = _Flow(attempt.hops[:stop], False)
         denied_by: str | None = None
         if denied:
+            # Older denials carry no owner and stop at the first firewall.
+            owners = {name.casefold() for name in enforcing_entities}
+            enforcing = {
+                sensor.name
+                for sensor in self._network.sensors
+                if sensor.type == "firewall"
+                and (not owners or (sensor.hostname or sensor.name).casefold() in owners)
+            }
             for index, (_link, forwarder) in enumerate(forward.hops):
-                if forwarder in self._firewall:
-                    denied_by = self._firewall[forwarder]
+                if (name := self._firewall.get(forwarder or "")) in enforcing:
+                    denied_by = name
                     forward = _Flow(forward.hops[:index], False)
                     break
         if source == destination and not forward.hops:

@@ -257,6 +257,7 @@ def native_requirements(
     native_id: int | None = None,
     source_view: dict | None = None,
     *,
+    routed_firewall: str | None = None,
     legacy_web_and_samba: bool = False,
     legacy_source_values: bool = False,
     legacy_proxy: bool = False,
@@ -749,7 +750,15 @@ def native_requirements(
     elif format_name == "cisco_asa":
         firewall = facts.get("firewall") or {}
         protocol = network.get("protocol")
-        if firewall.get("action") == "deny":
+        # Earlier firewalls on the same path saw an attempted connection.
+        # Only the enforcing appliance emits the denial.
+        enforcing = firewall.get("enforcing_entities") or ()
+        denied = firewall.get("action") == "deny" and (
+            not routed_firewall
+            or not enforcing
+            or routed_firewall.casefold() in {name.casefold() for name in enforcing}
+        )
+        if denied:
             selector = {"msg_id": 106023}
         elif protocol == "icmp":
             selector = {"msg_id": 302020}
@@ -762,7 +771,7 @@ def native_requirements(
             "dst_port": network.get("dst_port"),
         }
         built_required = dict(required)
-        nat = (source_view or {}).get("nat") if firewall.get("action") != "deny" else None
+        nat = (source_view or {}).get("nat") if not denied else None
         if nat:
             # The firewall's own translation view owns which address is real and which
             # is mapped: Built rows show both, teardown rows only the real endpoints.
@@ -780,14 +789,14 @@ def native_requirements(
                     "mapped_src_ip": nat["global_ip"],
                     "mapped_src_port": nat["global_port"],
                 }
-        if protocol == "icmp" and firewall.get("action") != "deny":
+        if protocol == "icmp" and not denied:
             # ICMP lifecycle rows carry addresses, not transport ports.
             required = {key: required[key] for key in ("src_ip", "dst_ip")}
             built_required = {
                 key: value for key, value in built_required.items() if not key.endswith("_port")
             }
         selector.update(required)
-        if firewall.get("action") != "deny" and source_view and protocol in {"tcp", "udp", "icmp"}:
+        if not denied and source_view and protocol in {"tcp", "udp", "icmp"}:
             teardown_id = {"tcp": 302014, "udp": 302016, "icmp": 302021}[protocol]
             return [
                 NativeEvidenceRequirement(

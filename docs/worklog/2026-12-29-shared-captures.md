@@ -95,3 +95,29 @@ was outside this feature check.
 - Selected evaluation, generation, checkpoint and routing regressions passed,
   including all 22 routed integration cases. Skill, behavior manifest and
   CLI runtime checks passed. The full release suite was outside this check.
+
+## Third review follow-up
+
+- Revision 701 attributes routed denials to the enforcing appliance. The new
+  two-firewall regression checks the earlier Built record, the edge denial and
+  the intervening TAP. Replaying this case improved agreement from 0% to 100%.
+- Pre-split exceptions now apply to ambiguous captures individually. The
+  `capture_legacy_mixed` fixture uses dev at f23af7da, seed 17 and the public
+  HTTP-only routed scenario reconstructed in the test. Its two off-path
+  captures share a directory. Changing the standalone outside PAT port must
+  still fail. The original mixed bundle passes.
+- The evaluator verifies sensor NAT receipts and present format membership.
+  Partial deployment windows are audited against unrelated records too,
+  allowing for appliance clocks, Zeek close timing and ASA lifecycle precision.
+  Native SMTP, OCSP and TLS joins are capture-specific. Tests include forced
+  spill and independent SMTP, certificate file and X.509 cutoffs on siblings.
+- The six-minute Halcyon Trust verification used a temporary consumer with
+  three ordinary HTTP requests and a copy of the organization. All eight
+  passive captures appeared. Evaluation passed on 2,580 records with 100%
+  agreement and 31/31 IDS checks. Advisory targets missed for user diversity,
+  anomaly rate, burstiness and volume adequacy. The copied Lab 1.1 draft
+  validated and its existing 7,687-record bundle passed with 100% agreement.
+  All 62 original draft files retained their SHA-256 checksums.
+- Selected suites passed, including all 24 routed integration cases and 156
+  skill, CLI and behavior checks. The 22 Zeek sample tests skipped because
+  the ignored sample data was unavailable. The release suite was out of scope.

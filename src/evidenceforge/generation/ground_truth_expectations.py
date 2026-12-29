@@ -233,15 +233,21 @@ class GroundTruthExpectationPlanner:
                 sensor_id(s)
                 for s in visibility.get_observing_sensors(network.src_ip, network.dst_ip)
             }
-            eligible = (
-                visibility.get_link_local_sensors(network.src_ip)
-                if network.link_local
-                else (
-                    visibility.get_source_side_sensors(network.src_ip, network.dst_ip)
-                    if event.firewall is not None and event.firewall.action == "deny"
-                    else visibility.get_observing_sensors(network.src_ip, network.dst_ip)
-                )
-            )
+            if network.link_local:
+                eligible = visibility.get_link_local_sensors(network.src_ip)
+            elif event.firewall is not None and event.firewall.action == "deny":
+                if visibility.routing is not None:
+                    eligible = visibility.get_observing_sensors(
+                        network.src_ip,
+                        network.dst_ip,
+                        network.dst_port,
+                        denied_entities=event.firewall.enforcing_entities,
+                        has_response=False,
+                    )
+                else:
+                    eligible = visibility.get_source_side_sensors(network.src_ip, network.dst_ip)
+            else:
+                eligible = visibility.get_observing_sensors(network.src_ip, network.dst_ip)
             observed_path = {sensor_id(s) for s in eligible}
         for fmt in sorted(formats):
             descriptor = DEFAULT_SOURCE_CATALOG.descriptor(fmt)
@@ -586,6 +592,11 @@ class GroundTruthExpectationPlanner:
                                 self.source_rules,
                                 current_generation_seed(),
                                 output_target=self.output_target,
+                                routed_firewall=host
+                                if fmt == "cisco_asa"
+                                and visibility is not None
+                                and visibility.routing is not None
+                                else None,
                                 source_view=views[source_id].model_dump(mode="json")
                                 if source_id in views
                                 else None,

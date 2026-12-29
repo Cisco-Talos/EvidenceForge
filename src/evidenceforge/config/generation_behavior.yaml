@@ -1,7 +1,7 @@
 schema_version: '1.0'
-current_revision: 700
+current_revision: 701
 history_start_revision: 1
-behavior_surface_sha256: 0d69f11fba49e888785c7c6259b334c6fd5b296a8b49cd60f559601c0f198fc8
+behavior_surface_sha256: ea9dd602df496fcab514cfb90ab70ab9e729d9cdfd56e6a436ba7fa2510084a1
 changes:
 - revision: 1
   id: initial-generation-behavior-contract
@@ -8016,3 +8016,10 @@ changes:
   formats: [zeek_http, zeek_ssl, zeek_smtp]
   summary: Exclude Zeek companion references when the capture window closes
     before the associated file or certificate record.
+- revision: 701
+  id: routed-firewall-denial-ownership
+  impact: material
+  domains: [network-observation, sensor-routing]
+  formats: [cisco_asa, zeek_conn, snort_alert]
+  summary: Attribute routed denials to the enforcing firewall and preserve the
+    upstream connection and passive capture expectations.

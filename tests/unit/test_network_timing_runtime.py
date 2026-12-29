@@ -2949,3 +2949,106 @@ def test_admission_time_uses_last_frozen_row_for_multirow_formats() -> None:
     assert (
         SourceTimingPlanner(timing_runtime=runtime).admission_time(event, "zeek_files") == expected
     )
+
+
+@pytest.mark.parametrize(
+    ("parent", "cutoff_ms", "files_visible"),
+    [("zeek_smtp", 400, False), ("zeek_ssl", 400, False), ("zeek_ssl", 600, True)],
+)
+def test_shared_companion_cutoff_uses_last_native_row(
+    tmp_path: Path, parent: str, cutoff_ms: int, files_visible: bool
+) -> None:
+    """The second certificate can fall outside the window while the first fits."""
+    from evidenceforge.generation.emitters.zeek_smtp import ZeekSmtpEmitter
+    from evidenceforge.generation.network_visibility import NetworkVisibilityEngine
+    from evidenceforge.models.scenario import NetworkConfig, NetworkSegment, NetworkSensor
+
+    tls = parent == "zeek_ssl"
+    event = _protocol_event(17, rich=tls)
+    event.http = None
+    event.file_transfers = []
+    event.ocsp = None
+    event.pe_analyses = []
+    if tls:
+        event.file_transfer = None
+        event.network = replace(event.network, service="ssl")
+    else:
+        event.network = replace(event.network, service="smtp", dst_port=25)
+        event.file_transfer = replace(event.file_transfer, source="SMTP")
+        event.smtp = replace(_auxiliary_protocol_event(17).smtp, fuids=[event.file_transfer.fuid])
+    formats = (parent, "zeek_files", "zeek_x509") if tls else (parent, "zeek_files")
+    names = ("short", "full")
+    network = NetworkConfig(
+        segments=[NetworkSegment(name="lan", cidr="10.0.1.0/24", exposure="internal")],
+        sensors=[
+            NetworkSensor(
+                name=name,
+                hostname="monitor",
+                type="network",
+                monitoring_segments=["lan"],
+                log_formats=list(formats),
+            )
+            for name in names
+        ],
+    )
+    visibility = NetworkVisibilityEngine(network, [])
+    runtime = TimingRuntime(reference_time=T0, namespace="companion-cutoff")
+    views = NetworkObservationPlanner(visibility, timing_runtime=runtime).plan(
+        event, set(formats), sensor_formats={f"zeek:{name}": set(formats) for name in names}
+    )
+
+    # Freeze the parent at 100 ms, files at 200/400 ms and analyses at 300/600 ms.
+    def timed(view: NetworkSensorObservation) -> NetworkSensorObservation:
+        offsets = {
+            parent: iter([100]),
+            "zeek_files": iter([200, 400] if tls else [400]),
+            "zeek_x509": iter([300, 600]),
+        }
+        times = tuple(
+            (key, T0 + timedelta(milliseconds=next(offsets[key.split(":")[0]])))
+            for key, _ in view.source_times
+        )
+        assert len(times) == (5 if tls else 2)
+        return replace(view, source_times=times)
+
+    event.network_observations = tuple(timed(view) for view in views)
+    event.network_observations_planned = True
+    sources = tuple(
+        SourceInstanceDeployment(
+            identity=SourceInstanceIdentity(f"zeek:{name}", "monitor", "zeek"),
+            formats=formats,
+            policy=SourceCollectionPolicy(
+                capabilities=CollectionCapability.NETWORK
+                | CollectionCapability.FILE
+                | CollectionCapability.TLS
+                | CollectionCapability.FILE_ANALYZER
+                | CollectionCapability.TLS_ANALYZER,
+                windows=(
+                    CollectionWindow(
+                        end=T0 + timedelta(milliseconds=cutoff_ms) if name == "short" else None
+                    ),
+                ),
+            ),
+        )
+        for name in names
+    )
+    renderer = (ZeekSslEmitter if tls else ZeekSmtpEmitter)(load_format(parent), tmp_path)
+    companions = {fmt: MagicMock() for fmt in formats[1:]}
+    dispatcher = EventDispatcher(
+        state_manager=MagicMock(spec=StateManager),
+        emitters={parent: renderer, **companions},
+        visibility_engine=visibility,
+        collection_deployment=CompiledCollectionDeployment(sources),
+        timing_runtime=runtime,
+    )
+    with patch.object(renderer, "emit_event") as emit:
+        dispatcher.dispatch_builder(event)
+    field = "cert_chain_fuids" if tls else "fuids"
+    refs = {
+        args.args[0]["_sensor_hostnames"][0]: args.args[0][field] for args in emit.call_args_list
+    }
+    assert not refs["zeek:short"]
+    assert len(refs["zeek:full"]) == (2 if tls else 1)
+    assert companions["zeek_files"].emit.call_count == (2 if files_visible else 1)
+    if tls:
+        companions["zeek_x509"].emit.assert_called_once()
