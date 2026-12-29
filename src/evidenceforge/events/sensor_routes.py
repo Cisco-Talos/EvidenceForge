@@ -15,6 +15,9 @@ from evidenceforge.models.scenario import NetworkSensor
 from evidenceforge.source_families import FORMAT_FAMILIES
 from evidenceforge.utils.paths import sanitize_path_component
 
+# Safe components are ASCII, so the character and byte counts agree.
+_MAX_COMPONENT_BYTES = 255
+_CAPTURE_PREFIX = "capture-"
 _FAMILY = {
     "network": FORMAT_FAMILIES["zeek_conn"],
     "ids": FORMAT_FAMILIES["snort_alert"],
@@ -57,13 +60,23 @@ class SensorRoutes:
             source = sensor_id(sensor)
             family = _FAMILY[sensor.type]
             split = families[host, sensor.type] > 1
+            directory = (host, _CAPTURE_PREFIX + name) if split else (host,)
             # Historical deployments permitted the same label in different
             # families. Readers resolve them by exact ID, never by bare label.
             if source in self.by_source or (not for_evaluation and name in self.by_name):
                 self.errors[index] = f"Duplicate sensor name {sensor.name!r} (case insensitive)"
-            elif not sanitize_path_component(name) or not sanitize_path_component(host):
+            elif not for_evaluation and (
+                not sanitize_path_component(name) or not sanitize_path_component(host)
+            ):
                 self.errors[index] = f"Unsafe sensor name or hostname for {sensor.name!r}"
-            elif split and family == "asa":
+            elif not for_evaluation and len(host) > _MAX_COMPONENT_BYTES:
+                self.errors[index] = f"Sensor hostname exceeds {_MAX_COMPONENT_BYTES} bytes"
+            elif not for_evaluation and split and len(directory[-1]) > _MAX_COMPONENT_BYTES:
+                self.errors[index] = (
+                    f"Shared capture name exceeds {_MAX_COMPONENT_BYTES - len(_CAPTURE_PREFIX)} "
+                    f"bytes after reserving the {_CAPTURE_PREFIX!r} directory prefix"
+                )
+            elif not for_evaluation and split and family == "asa":
                 self.errors[index] = f"Multiple firewall definitions for appliance {host!r}"
             if index in self.errors:
                 continue
@@ -71,9 +84,15 @@ class SensorRoutes:
             # Preserve single-host identifiers and native ASA host routing.
             if hosts[host] == 1:
                 self.unique_hosts[host] = sensor
-            key = source if hosts[host] > 1 and family != "asa" else host
+            key = source if split or (hosts[host] > 1 and family != "asa") else host
             self.keys[source] = key
             self.by_key[key] = sensor
-            directory = (host, f"capture-{name}") if split else (host,)
+            # A reader may reconstruct legacy IDs without granting a filesystem
+            # route to an unsafe component or an ambiguous firewall directory.
+            if for_evaluation and (
+                (split and family == "asa")
+                or any(not sanitize_path_component(part) for part in directory)
+            ):
+                continue
             self.directories[key] = directory
             self.paths[family, directory] = key

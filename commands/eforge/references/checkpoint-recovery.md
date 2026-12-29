@@ -38,6 +38,8 @@ examples and detailed drift records.
 ## Interpret Compatibility
 
 Generation behavior revision 698 separates logical captures on shared appliances.
+Revisions 699 and 700 limit Zeek companion references to records visible on the
+same capture within its final collection and output windows.
 Preserve an older checkpoint with its original runtime for exact recovery. Use a
 fresh output root to regenerate with separate capture paths and receipts.
 

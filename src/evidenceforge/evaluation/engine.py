@@ -742,7 +742,7 @@ class EvaluationEngine:
                 logger.info("Parsing %s: %s", format_name, path.name)
                 source_instance = self._source_instance(path)
                 family, owner = SOURCE_FORMATS.get(format_name, ("", ""))
-                if routes.shared and owner == "sensor":
+                if routes.by_source and owner == "sensor":
                     # Resolve the entire configured path. A basename or a claim in
                     # the generated contract cannot establish capture ownership.
                     parts = tuple(

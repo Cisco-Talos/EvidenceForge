@@ -64,3 +64,34 @@ was outside this feature check.
   An earlier web-only Lab 1.1 bundle passed with 100% agreement. The current
   draft validated. An optional full-day replay was stopped during warm-up.
   All 62 files in the source drafts tree retained their original checksums.
+
+## Second review follow-up
+
+- The routed evaluator locates the translating firewall using NAT type and
+  source scope. Tests cover reused PAT addresses and segment, host and CIDR
+  selectors. Native Zeek protocol fields are checked even without conn.log
+  or a translated port in the historical receipt.
+- Historical readers can reconstruct labels containing consecutive dots and
+  distinct firewall IDs on one host without using unsafe or ambiguous paths.
+  Current writers reject oversized host components and reserve eight bytes
+  for the shared capture prefix before generation.
+- Generation behavior revision 700 uses final projection admission for Zeek
+  file and certificate references. The cutoff regression places the end of
+  one capture window between the HTTP and file timestamps while a sibling
+  capture retains its file reference.
+- The deployment audit now covers standalone and shared paths, missing
+  capabilities and collection windows with no overlap. The regression copies
+  unrelated UIDs into three ineligible destinations for each layout.
+- Three temporary bundles generated with dev retained their original passing
+  scores. An additional legacy bundle with missing evidence also reported
+  unverifiable ownership for the shared rows. Keep this distinction when
+  comparing old and new evaluations.
+- Both temporary Halcyon Trust runs yielded identical data across 22 files.
+  The six-minute consumer covered all eight passive sources with 5,063
+  records, 100% agreement and 23 passing IDS checks. Four advisory targets
+  missed (user diversity, anomaly rate, burstiness and volume adequacy).
+  The copied Lab 1.1 draft validated and its earlier bundle passed with 100%
+  agreement across 7,687 records. All 62 source draft checksums matched.
+- Selected evaluation, generation, checkpoint and routing regressions passed,
+  including all 22 routed integration cases. Skill, behavior manifest and
+  CLI runtime checks passed. The full release suite was outside this check.

@@ -204,17 +204,26 @@ remain readable. A present capture without proof of ownership is reported as
 Earlier ledgers use the appliance name to derive UIDs and FUIDs, including for excluded
 sources. A filtered or topologically excluded source does not need evidence of individual
 ownership. Older deployments can reuse one name across distinct families when the
-family-qualified source IDs are unambiguous. New declarations require unique names.
+family-qualified source IDs are unambiguous. The reader also retains historical labels
+such as `probe..01` on a safe hostname and can load inventories with multiple firewalls on
+one host. It never uses an unsafe label as a path or assigns a shared firewall directory
+to one of those firewalls. New declarations require safe, unique names and at most one
+firewall per host.
 
 For present passive observations, evaluation checks the source view and independently
 reconstructs the expected address pair from canonical transport facts, the NAT mapping and
-the sensor location. Zeek connection and Snort checks include translated ports. A missing
-view produces `missing_capture_view`. The wrong side of the translation produces
-`capture_tuple_disagreement`, even if the generated receipt and native record agree.
+the sensor location. When firewalls reuse an address, the routed check matches the
+translation type and the applicable PAT source segment, IP or CIDR. Zeek connection,
+tuple-bearing Zeek protocol and TCP/UDP Snort checks include translated ports. This
+also covers native protocol endpoints such as `id.orig_p` in HTTP-only output when
+the receipt omits the port. A missing view produces `missing_capture_view`. The wrong side
+of the translation produces `capture_tuple_disagreement`, even if the generated receipt and native record agree.
 
-For current shared-appliance bundles, evaluation also counts records by capture and format
-across the whole run. An unknown directory, disabled capture or undeployed format produces
-`unexpected_capture_evidence` even when none of its UIDs match an authored action.
+For standalone and shared captures with attributable paths, evaluation also counts
+records by capture and format across the whole run. Unknown directories, disabled sources,
+undeployed formats, missing collection capabilities and policies with no collection window
+overlapping the run produce `unexpected_capture_evidence` even when none of the UIDs
+match an authored action.
 A source and format already charged for contradictory evidence receive no second penalty.
 
 Evaluation verifies three layers without running a renderer: typed authored actions and their

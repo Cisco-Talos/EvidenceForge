@@ -10,23 +10,19 @@ description: "Zeek, Snort/Suricata IDS, and Cisco ASA evidence reference"
 - [Snort/Suricata IDS](#snortsuricata-ids)
 - [Cisco ASA](#cisco-asa)
 
-Read this reference for sensor visibility, Zeek paths and joins, IDS attachment/filter semantics,
-or Cisco ASA evidence. For HTTP bodies, SMTP artifacts, web servers, and proxies, also read
-`/eforge:references:evidence-web-email`.
+For HTTP bodies, SMTP artifacts, web servers and proxies, see `/eforge:references:evidence-web-email`.
 
 ## Zeek
 
-Files are NDJSON at `<zeek-directory>/<logtype>.json`. Evidence is emitted only for configured sensors
-that can observe the connection according to segment, direction, topology, and source-observation
-policy. Protocol rows for one connection share its sensor-local Zeek UID.
+Read NDJSON at `<zeek-directory>/<logtype>.json`. Visibility follows placement, direction
+and collection policy. Repeated captures per tool use `data/<hostname>/capture-<name>/`
+even with disabled siblings. Join UIDs/FUIDs within captures. Compare NAT views and
+digests by `zeek:<name>` or `ids:<name>`. Legacy shared hostnames cannot prove ownership.
 
-Under `data/<hostname>/`, repeated captures of one tool have separate `capture-<name>/`
-paths even when a sibling is disabled. Join UIDs and FUIDs within each capture. Compare NAT views
-and alert digests by `zeek:<name>` or `ids:<name>`. Legacy shared hostnames cannot prove ownership.
-Check HTTP and SMTP file references against that capture's file visibility. SSL certificate
-references also require X.509 visibility there. Another TAP's file record cannot supply
-the missing companion. Check the full transport tuple against the translating firewall,
-including the translated port for PAT.
+HTTP/SMTP file references and SSL certificate references require same-capture companions
+within the cutoff, including X.509 for certificates. Verify protocol-only `id.orig_h`,
+`id.orig_p`, `id.resp_h` and `id.resp_p` against the TAP's tuple. Match PAT source
+selectors before checking translated ports on reused addresses.
 
 | Zeek log | File | Contract |
 | --- | --- | --- |

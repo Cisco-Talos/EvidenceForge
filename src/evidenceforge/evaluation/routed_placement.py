@@ -167,8 +167,22 @@ class RoutedPlacement:
             return _Flow(tuple(hops), bool(arrived))
         return _Flow(tuple(hops), False)  # Routing loop.
 
+    def _pat_source_matches(self, source: Address, selectors: list[str]) -> bool:
+        """Match the source subnet, host or CIDR independently of generation."""
+        segment = self._segment(source)
+        for selector in selectors:
+            if selector == segment:
+                return True
+            try:
+                if source in ip_network(selector, strict=False):
+                    return True
+            except ValueError:
+                # A segment name that did not match this source.
+                continue
+        return False
+
     def external_tap(
-        self, link: str, src_ip: str, dst_ip: str, mapped_ip: str, *, inbound: bool
+        self, link: str, src_ip: str, dst_ip: str, mapped_ip: str, *, inbound: bool, nat_type: str
     ) -> bool:
         """Locate a TAP relative to the firewall owning the public address."""
         source = ip_address(src_ip)
@@ -178,8 +192,13 @@ class RoutedPlacement:
             for sensor in self._network.sensors
             if sensor.type == "firewall"
             for rule in sensor.nat_rules
-            if rule.mapped_ip == mapped_ip
-            and (rule.type != "static" or rule.real_ip == str(destination if inbound else source))
+            if rule.type == nat_type
+            and rule.mapped_ip == mapped_ip
+            and (
+                rule.real_ip == str(destination if inbound else source)
+                if rule.type == "static"
+                else self._pat_source_matches(source, rule.src)
+            )
         }
         forward = self._trace(source, destination)
         translator = next(

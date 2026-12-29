@@ -85,6 +85,26 @@ from .storage import (
     record_identity,
 )
 
+# Protocol logs that carry a native Zeek connection tuple. files.log and
+# certificate analyzers have separate, non-transport identity contracts.
+_ZEEK_PROTOCOL_TUPLES = frozenset(
+    {
+        "zeek_http",
+        "zeek_ssl",
+        "zeek_dns",
+        "zeek_smtp",
+        "zeek_ntp",
+        "zeek_weird",
+        "zeek_smb_mapping",
+        "zeek_smb_files",
+    }
+)
+_ZEEK_ENDPOINTS = {
+    "src_ip": "id.orig_h",
+    "dst_ip": "id.resp_h",
+    "src_port": "id.orig_p",
+    "dst_port": "id.resp_p",
+}
 _PORT_INDEX_FORMATS = frozenset({"cisco_asa", "ecar"})
 
 
@@ -189,8 +209,7 @@ class _RecordIndex:
         )
         if SOURCE_FORMATS.get(fmt, ("", ""))[1] == "sensor" and record.source_instance:
             host = record.source_instance.casefold()
-            if self.routes.shared:
-                self.capture_counts[host, fmt] += 1
+            self.capture_counts[host, fmt] += 1
         sort_time = 0.0
         if record.timestamp is not None:
             timestamp = record.timestamp
@@ -1133,8 +1152,10 @@ def _expected_capture_tuple(
     network = facts["network"]
     nat = facts.get("nat") or {}
     fields = ["src_ip", "dst_ip"]
-    if format_name == "zeek_conn" or (
-        format_name == "snort_alert" and network.get("protocol", "").lower() in {"tcp", "udp"}
+    if (
+        format_name == "zeek_conn"
+        or format_name in _ZEEK_PROTOCOL_TUPLES
+        or (format_name == "snort_alert" and network.get("protocol", "").lower() in {"tcp", "udp"})
     ):
         fields.extend(("src_port", "dst_port"))
     expected = {field: network.get(field) for field in fields}
@@ -1153,6 +1174,7 @@ def _expected_capture_tuple(
                 public_dst,
                 public_dst if inbound else nat["mapped_src_ip"],
                 inbound=inbound,
+                nat_type=nat["nat_type"],
             )
         else:
             local = local_dst if inbound else network["src_ip"]
@@ -2345,25 +2367,29 @@ def _verify_observations(
                     expected_tuple = _expected_capture_tuple(
                         scenario, sensor, row.facts, expectation.format
                     )
-                    # Pre-split Snort receipts omitted translated ports. Verify
-                    # the native alert directly even when its contract was sparse.
-                    if expectation.format == "snort_alert":
+                    # Protocol receipts and older Snort ledgers omit translated
+                    # ports. Check the real native fields even for sparse receipts.
+                    protocol_log = expectation.format in _ZEEK_PROTOCOL_TUPLES
+                    if protocol_log or expectation.format == "snort_alert":
+                        native_tuple = (
+                            {_ZEEK_ENDPOINTS[key]: value for key, value in expected_tuple.items()}
+                            if protocol_log
+                            else expected_tuple
+                        )
                         requirements = [
-                            item.model_copy(
-                                update={"required": {**item.required, **expected_tuple}}
-                            )
+                            item.model_copy(update={"required": {**item.required, **native_tuple}})
                             for item in requirements
                         ]
+                    sparse_ports = protocol_log or (
+                        expectation.format == "snort_alert" and not capture_key.startswith("ids:")
+                    )
                     if any(
                         str(expectation.identifiers.get(field, row.facts["network"].get(field)))
                         != str(value)
                         for field, value in expected_tuple.items()
-                        if not (
-                            expectation.format == "snort_alert"
-                            and not capture_key.startswith("ids:")
-                            and field.endswith("_port")
-                            and field not in expectation.identifiers
-                        )
+                        if not sparse_ports
+                        or not field.endswith("_port")
+                        or field in expectation.identifiers
                     ):
                         errors.append("capture_tuple_disagreement")
             except (ValueError, KeyError) as exc:
@@ -2942,7 +2968,10 @@ def _verify_observations(
     # An extra file can contain only foreign UIDs. No per-occurrence selector
     # would see those rows, so audit deployment independently of the authored facts.
     deployment_failures = 0
-    if routes.shared and not legacy_shared:
+    if index.capture_counts and not legacy_shared:
+        from evidenceforge.utils.time import resolve_time_window
+
+        start, end = resolve_time_window(scenario.time_window)
         selected_formats = DEFAULT_SOURCE_CATALOG.expand(
             item["format"] for item in scenario.output.logs
         )
@@ -2959,6 +2988,16 @@ def _verify_observations(
                 reason = "disabled_source"
             elif fmt not in source.formats or fmt not in selected_formats:
                 reason = "undeployed_format"
+            elif not source.policy.capabilities.covers(
+                required_capabilities(fmt, "", {}, "sensor")
+            ):
+                reason = "missing_capability"
+            elif not any(
+                (window.start is None or window.start < end)
+                and (window.end is None or start < window.end)
+                for window in source.policy.windows
+            ):
+                reason = "inactive_collection_window"
             else:
                 continue
             deployment_failures += 1

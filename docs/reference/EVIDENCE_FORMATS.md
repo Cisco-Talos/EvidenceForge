@@ -316,8 +316,10 @@ configured captures of that tool on the same appliance use
 can share the host directory because their filenames differ.
 
 HTTP and SMTP retain file references only when the same capture observes the files format.
-SSL certificate references also require X.509 visibility on that capture. A sibling's
-collection settings cannot supply these references.
+SSL certificate references also require X.509 visibility on that capture. Each companion
+must fit the collection and output windows at its own final timestamp. For example, HTTP
+can appear without its file vector when collection ends just before the file observation.
+A sibling's collection settings cannot supply these references.
 
 **Format:** NDJSON (one JSON object per line)
 

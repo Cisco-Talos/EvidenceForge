@@ -1,7 +1,7 @@
 schema_version: '1.0'
-current_revision: 699
+current_revision: 700
 history_start_revision: 1
-behavior_surface_sha256: b425a015cf7ab7c7b8f014c349654315465a227d29be6b4d293ed0de07625abd
+behavior_surface_sha256: 0d69f11fba49e888785c7c6259b334c6fd5b296a8b49cd60f559601c0f198fc8
 changes:
 - revision: 1
   id: initial-generation-behavior-contract
@@ -8009,3 +8009,10 @@ changes:
   formats: [zeek_http, zeek_ssl, zeek_smtp]
   summary: Limit companion references to file and certificate evidence visible
     to the same logical capture.
+- revision: 700
+  id: admitted-zeek-companions
+  impact: material
+  domains: [network-observation, sensor-routing]
+  formats: [zeek_http, zeek_ssl, zeek_smtp]
+  summary: Exclude Zeek companion references when the capture window closes
+    before the associated file or certificate record.

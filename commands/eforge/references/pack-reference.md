@@ -806,7 +806,9 @@ scenario schema reference loaded by the organization-pack authoring workflow for
 
 Keep shared appliance hostnames in the pack. Each sensor needs a unique logical name
 across the composed environment, ignoring case. Use the name in exact source settings
-such as `ids:edge-ids`. Test placement and overrides with a disposable consumer.
+such as `ids:edge-ids`. Allow up to 255 ASCII bytes for hostnames and 247 for names
+when the same tool repeats on one host. Validate the composed inventory, since a consumer
+can introduce a second capture. Test placement and overrides with a disposable consumer.
 
 An organization model may own stable exact-host deployment defaults and exact-source collection
 policy for systems and collectors it defines. `deployment_overrides.system` and

@@ -1,11 +1,9 @@
 ---
 name: eforge-evaluate
 description: >
-  Evaluate EvidenceForge bundles or legacy logs, interpret deterministic quality reports, diagnose
-  failures, and perform explicitly requested bounded record reviews. Use when the user asks to evaluate generated data, check quality or realism,
-  explain eval scores or failures, assess hunting feasibility, review output, or run `eforge eval`.
-  This workflow is read-only by default; use the generate skill when no output exists and route
-  requested scenario, configuration, or pack changes to their authoring skills.
+  Evaluate EvidenceForge bundles or legacy logs with `eforge eval`. Interpret quality,
+  realism, hunting feasibility and failures. Review bounded records on explicit request.
+  Default to read-only. Route missing output to generation and edits to authoring skills.
 ---
 
 # EvidenceForge Data Quality Evaluator
@@ -49,12 +47,10 @@ For a legacy dataset only:
 eforge eval "<log-directory>" --scenario "<scenario.yaml>" --format json
 ```
 
-In an EvidenceForge source checkout, use `uv run eforge` so evaluation exercises that checkout's
-code. Outside a source checkout, use the installed `eforge` command. Capture stdout, stderr, and the
-exit status separately. Never discard stderr, and do not run the full evaluation a second time
-merely to obtain text output.
-
-Treat these exits as distinct outcomes:
+In an EvidenceForge source checkout, use `uv run eforge` to evaluate with local code.
+Outside a source checkout, use the installed `eforge` command.
+Capture stdout, stderr, and the exit status separately. Preserve diagnostics and
+do not run the full evaluation a second time for text output.
 
 - `0`: parse the JSON report; its acceptance verdict may still be `FAIL` or `INDETERMINATE`.
 - `1`: input/path error or a legacy dataset missing `--scenario`; correct the invocation.
@@ -75,18 +71,14 @@ Treat these exits as distinct outcomes:
 
 ## 3. Interpret the report dynamically
 
-Compare shared-appliance evidence by exact source and file path. Check expected
-absences and IDS integrity alongside Ground Truth Agreement. Report any
-`unverifiable_legacy_capture` limitation and recommend a fresh run when individual
-ownership matters. Preserve the original bundle. Older filtered projections use
-appliance-based IDs. An absent projection alone needs no individual attribution.
-For `unexpected_capture_evidence`, check the full directory, deployment status
-and selected formats even when the UID belongs to another source. For
-`capture_tuple_disagreement`, compare the TAP, firewall and NAT mapping. A valid
-IDS digest alone cannot establish which side of the firewall the TAP observed.
+Check Ground Truth Agreement and IDS integrity by source and path. Preserve originals.
+Report `unverifiable_legacy_capture` and recommend regeneration for individual attribution.
+Filtered historical sources can use appliance IDs. For `unexpected_capture_evidence`,
+check path, enablement, formats, capabilities and windows even for unrelated UIDs.
+For `capture_tuple_disagreement` or native mismatches, verify TAP placement, PAT source
+selector and protocol endpoints using `/eforge:references:evidence-network-ids`.
 
-Do not hard-code the number of sub-scores, gate names, or thresholds. The JSON report is
-authoritative for the installed EvidenceForge version. Interpret it in this order:
+Do not hard-code the number of sub-scores, gate names, or thresholds. Follow the JSON report.
 
 1. `acceptance_passed`: lead with `PASS`, `FAIL`, or `INDETERMINATE`.
 2. Applicable `acceptance_criteria` with `level: hard` and `passed: false` identify failed requirements. Advisory misses are below target. A high overall score never overrides them.
@@ -120,10 +112,8 @@ principal, and effective UID/GID distinct; a fixed mapping may intentionally mak
 
 ## 4. Perform qualitative review only when requested
 
-Do not call this a blind review; genuine blindness requires isolation from all scenario, ground
-truth, resolved-document, and deterministic-report content.
-
-For an explicitly requested qualitative review:
+Do not call this a blind review. Blindness requires isolation from scenario, ground
+truth and evaluation materials.
 
 - Start from the report's bounded `sample_failures` and `failure_summary`.
 - Inspect about 10 representative records, then at most 20 nearby records for one narrative trace.

@@ -18611,6 +18611,7 @@ class EventDispatcher:
         ]
         base_source_timing = event.source_timing
         finalized_targets: list[_ProjectionTarget] = []
+        excluded: dict[str, set[str]] = {}
         for target in targets:
             envelope = target.envelope
             decision = target.decision
@@ -18655,15 +18656,38 @@ class EventDispatcher:
                 network_observations=target_observations,
             )
             observed_time = self._projection_admission_time(projected_event, target)
-            finalized_targets.append(
-                replace(
-                    target,
-                    envelope=envelope.with_observed_time(observed_time),
-                    projected_timestamp=planned_event.timestamp,
-                    source_timing=timing_snapshot,
-                    network_observations=target_observations,
-                )
+            finalized = replace(
+                target,
+                envelope=envelope.with_observed_time(observed_time),
+                projected_timestamp=planned_event.timestamp,
+                source_timing=timing_snapshot,
+                network_observations=target_observations,
             )
+            finalized_targets.append(finalized)
+            # A companion may miss the cutoff even when its parent fits.
+            # Use the renderer's final clock without changing the exclusion receipt.
+            if (
+                target.format_name in {"zeek_files", "zeek_x509"}
+                and target_observations
+                and not self._admit_projection_target(projected_event, finalized)
+            ):
+                key = target_observations[0].sensor_identity
+                excluded.setdefault(key, set()).add(target.format_name)
+        if excluded:
+            for index, target in enumerate(finalized_targets):
+                if (
+                    target.format_name not in {"zeek_http", "zeek_smtp", "zeek_ssl"}
+                    or not target.network_observations
+                ):
+                    continue
+                view = target.network_observations[0]
+                if removed := excluded.get(view.sensor_identity):
+                    finalized_targets[index] = replace(
+                        target,
+                        network_observations=(
+                            replace(view, visible_formats=view.visible_formats - removed),
+                        ),
+                    )
         return self._apply_compiled_source_native_filters(event, finalized_targets)
 
     def _apply_compiled_source_native_filters(

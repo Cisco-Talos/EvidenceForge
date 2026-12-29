@@ -597,3 +597,215 @@ def test_legacy_snort_receipt_uses_native_pat_port(tmp_path: Path) -> None:
     record.fields["src_port"] = rows[0].facts["network"]["src_port"]
     damaged = _audit(bundle, tmp_path / "wrong-port")
     assert damaged.failure_counts["factual_disagreement"]
+
+
+def test_historical_route_labels_are_readable_without_new_writer_paths(tmp_path: Path) -> None:
+    from evidenceforge.composition.compiler import compile_scenario
+    from evidenceforge.evaluation.ground_truth_agreement import _source_inventory
+    from evidenceforge.events.sensor_routes import SensorRoutes
+    from evidenceforge.generation.source_deployment_compiler import (
+        SourceDeploymentCompilationError,
+        compile_scenario_source_deployment,
+    )
+
+    scenario = compile_scenario(_shared_scenario(tmp_path, split=True, reverse=False)).scenario
+    sensors = scenario.environment.network.sensors
+    sensors[1].name = "probe..01"
+    sensors[1].hostname = "safe"
+    sensors.append(sensors[0].model_copy(update={"name": "second-firewall"}))
+    routes = SensorRoutes(sensors, for_evaluation=True)
+    assert routes.errors == {}
+    assert routes.paths["zeek", ("safe",)] == "safe"
+    assert ("asa", ("edge",)) not in routes.paths
+    assert {"asa:edge-asa", "asa:second-firewall", "zeek:probe..01"} <= _source_inventory(
+        scenario
+    ).keys()
+    with pytest.raises(SourceDeploymentCompilationError, match="Unsafe sensor name"):
+        compile_scenario_source_deployment(scenario)
+    sensors[1].name = "probe01"
+    with pytest.raises(SourceDeploymentCompilationError, match="Multiple firewall"):
+        compile_scenario_source_deployment(scenario)
+
+
+def test_capture_directory_component_limit_at_validation(tmp_path: Path) -> None:
+    from evidenceforge.events.sensor_routes import SensorRoutes
+    from evidenceforge.models.scenario import NetworkConfig
+
+    path = _shared_scenario(tmp_path, split=True, reverse=False)
+    data = yaml.safe_load(path.read_text())
+    network = data["environment"]["network"]
+    sensor = network["sensors"][1]
+    sensor["name"] = "z" * 247
+    routes = SensorRoutes(NetworkConfig.model_validate(network).sensors)
+    assert not routes.errors
+    assert len(routes.directories["zeek:" + sensor["name"]][-1]) == 255
+    sensor["name"] += "z"
+    path.write_text(yaml.safe_dump(data))
+    result = CliRunner().invoke(app, ["validate", str(path), "--no-record", "--json"])
+    assert result.exit_code != 0
+    assert any(
+        "247" in item["message"] and "capture-" in item["message"]
+        for item in json.loads(result.stdout)["issues"]
+    )
+    sensor["hostname"] = "standalone"
+    assert not SensorRoutes(NetworkConfig.model_validate(network).sensors).errors
+    sensor["hostname"] = "h" * 255
+    assert not SensorRoutes(NetworkConfig.model_validate(network).sensors).errors
+    sensor["hostname"] += "h"
+    routes = SensorRoutes(NetworkConfig.model_validate(network).sensors)
+    assert "255" in routes.errors[1]
+
+
+def _generate_capture_case(path: Path, data: dict) -> Path:
+    path.write_text(yaml.safe_dump(data))
+    root = path.parent / "capture-run"
+    result = CliRunner().invoke(app, ["generate", str(path), "-o", str(root), "--seed", "17"])
+    assert result.exit_code == 0, (result.output, result.exception)
+    verify_generation_bundle(root)
+    return root
+
+
+def _capture_agreement(root: Path) -> dict:
+    result = CliRunner().invoke(app, ["eval", str(root), "--format", "json"])
+    assert result.exit_code == 0, (result.output, result.exception)
+    return json.loads(result.stdout)["supplementary"]["ground_truth_agreement"]
+
+
+@pytest.mark.slow
+def test_pat_pool_reuse_does_not_move_the_translation_boundary(tmp_path: Path) -> None:
+    path = _shared_scenario(tmp_path, split=True, reverse=False)
+    data = yaml.safe_load(path.read_text())
+    network = data["environment"]["network"]
+    network["routing"]["devices"]["HQ-CORE"] = {"kind": "firewall", "firewall": "internal-fw"}
+    network["sensors"].append(
+        {
+            "name": "internal-fw",
+            "hostname": "insidefw",
+            "type": "firewall",
+            "log_formats": ["cisco_asa"],
+            "monitoring_segments": ["mfg-clients", "hq-clients", "hq-servers"],
+            "interfaces": {"hq-clients": "users", "hq-servers": "srv", "mfg-clients": "mfg"},
+            "policy": [{"action": "permit", "src": "any", "dst": "any"}],
+            "nat_rules": [
+                {"type": "dynamic_pat", "src": ["mfg-clients"], "mapped_ip": "192.0.2.1"}
+            ],
+        }
+    )
+    root = _generate_capture_case(path, data)
+    # The HQ client doesn't match the first firewall's PAT rule.
+    assert "10.40.10.10:" in (root / "data/monitor/capture-ids-core/snort_alert.log").read_text()
+    assert "192.0.2.1:" in (root / "data/monitor/capture-ids-outside/snort_alert.log").read_text()
+    agreement = _capture_agreement(root)
+    assert agreement["score"] == 100, agreement["findings"]
+
+
+@pytest.mark.slow
+def test_protocol_only_native_zeek_tuple_is_independently_checked(tmp_path: Path) -> None:
+    from evidenceforge.evaluation.engine import EvaluationEngine
+    from evidenceforge.evaluation.ground_truth_agreement import evaluate_ground_truth
+    from evidenceforge.models.scenario import Scenario
+    from tests.integration.test_ground_truth_reconciliation import _truth
+
+    path = _shared_scenario(tmp_path, split=True, reverse=False)
+    data = yaml.safe_load(path.read_text())
+    data["output"]["logs"] = [{"format": "zeek_http"}]
+    data["storyline"][0]["events"][0].pop("ids_alerts")
+    root = _generate_capture_case(path, data)
+    scenario = Scenario.model_validate(
+        yaml.safe_load((root / "RESOLVED_SCENARIO.yaml").read_text())["scenario"]
+    )
+    doc, rows = _truth(root)
+    records, _ = EvaluationEngine(root / "data", scenario)._parse_all_logs()
+    clean, _ = evaluate_ground_truth(root, doc, scenario, records)
+    assert clean.score == 100, clean.findings
+    assert "zeek_conn" not in records
+    outside = next(
+        r
+        for r in records["zeek_http"]
+        if r.source_instance == "zeek:zeek-outside" and r.fields["uri"] == "/internet"
+    )
+    for field, canonical in (("id.orig_h", "src_ip"), ("id.orig_p", "src_port")):
+        previous = outside.fields[field]
+        outside.fields[field] = rows[0].facts["network"][canonical]
+        damaged, _ = evaluate_ground_truth(root, doc, scenario, records)
+        assert damaged.failure_counts == {"factual_disagreement": 1}
+        outside.fields[field] = previous
+
+
+@pytest.mark.slow
+def test_collection_cutoff_between_http_and_files_omits_reference(tmp_path: Path) -> None:
+    from tests.integration.test_ground_truth_reconciliation import _truth
+
+    path = _shared_scenario(tmp_path, split=True, reverse=False)
+    data = yaml.safe_load(path.read_text())
+    # Seed 17 places HTTP at .225154 and its file record at .252835.
+    data["environment"]["observation_overrides"] = [
+        {
+            "source_instance": "zeek:zeek-core",
+            "windows": [{"end": "2026-01-12T12:03:11.245000Z"}],
+        }
+    ]
+    root = _generate_capture_case(path, data)
+    _, rows = _truth(root)
+    core = {
+        e.format: e for e in rows[0].source_expectations if e.source_instance == "zeek:zeek-core"
+    }
+    assert core["zeek_http"].expected == "present"
+    assert core["zeek_files"].reason == "collection_window_exclusion"
+    inside, outside = [
+        next(
+            row
+            for row in _records(root, f"monitor/capture-zeek-{name}", "http")
+            if row.get("uri") == "/internet"
+        )
+        for name in ("core", "outside")
+    ]
+    assert "resp_fuids" not in inside and "resp_mime_types" not in inside
+    assert outside["resp_fuids"]
+    agreement = _capture_agreement(root)
+    assert agreement["score"] == 100, agreement["findings"]
+
+
+@pytest.mark.slow
+@pytest.mark.parametrize("shared", [True, False])
+def test_foreign_uids_do_not_hide_ineligible_capture_output(tmp_path: Path, shared: bool) -> None:
+    from evidenceforge.evaluation.engine import EvaluationEngine
+    from evidenceforge.models.scenario import Scenario
+
+    path = _shared_scenario(tmp_path, split=True, reverse=False)
+    data = yaml.safe_load(path.read_text())
+    env = data["environment"]
+    for sensor in env["network"]["sensors"]:
+        if sensor["type"] == "network":
+            sensor["hostname"] = "monitor" if shared else sensor["name"]
+        elif not shared and sensor["type"] == "ids":
+            sensor.pop("hostname", None)
+    env["observation_overrides"] = [
+        {"source_instance": "zeek:zeek-core", "capabilities": []},
+        {"source_instance": "zeek:zeek-wan", "enabled": False},
+        {"source_instance": "zeek:zeek-dmz", "windows": []},
+    ]
+    root = _generate_capture_case(path, data)
+    scenario = Scenario.model_validate(
+        yaml.safe_load((root / "RESOLVED_SCENARIO.yaml").read_text())["scenario"]
+    )
+    base = root / "data"
+    prefix = "monitor/capture-" if shared else ""
+    extra = (base / f"{prefix}zeek-outside/conn.json").read_bytes()
+    for name in ["zeek-core", "zeek-wan", "zeek-dmz"]:
+        folder = base / (prefix + name)
+        folder.mkdir(exist_ok=True)
+        assert not (folder / "conn.json").exists()
+        (folder / "conn.json").write_bytes(extra)
+    report = EvaluationEngine(base, scenario).run()
+    agreement = report.supplementary["ground_truth_agreement"]
+    assert agreement["score"] < 100
+    assert {
+        f["source_instance"]: f["details"]["reason"]
+        for f in agreement["findings"]
+        if f["rule"] == "unexpected_capture_evidence"
+    } == {
+        "zeek:zeek-core": "missing_capability",
+        "zeek:zeek-wan": "disabled_source",
+        "zeek:zeek-dmz": "inactive_collection_window",
+    }
