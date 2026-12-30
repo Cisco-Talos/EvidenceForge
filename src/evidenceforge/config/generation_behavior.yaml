@@ -1,7 +1,7 @@
 schema_version: '1.0'
-current_revision: 702
+current_revision: 703
 history_start_revision: 1
-behavior_surface_sha256: 9ca80025a3d321aa52049d441db8810c8e89e81efb1f36886b6eac6d814a0d13
+behavior_surface_sha256: ed2c060f8e864305f3f10d03485a4a6dfda9baab5f5f1ac8836c4109463baac9
 changes:
 - revision: 1
   id: initial-generation-behavior-contract
@@ -8030,3 +8030,10 @@ changes:
   formats: [cisco_asa, zeek_conn, snort_alert]
   summary: Use appliance identity for routed denials and emit NAT lifecycle
     evidence only at the translating firewall. Transit firewalls see their local tuple.
+- revision: 703
+  id: asa-enforcement-and-year-rollover
+  impact: material
+  domains: [network-observation, sensor-routing]
+  formats: [cisco_asa]
+  summary: Normalize firewall enforcement hosts and order flat ASA lifecycles and
+    connection IDs chronologically across UTC New Year.

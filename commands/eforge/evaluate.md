@@ -75,9 +75,10 @@ Check Ground Truth Agreement and IDS integrity per capture. Preserve originals.
 For `unverifiable_legacy_capture`, recommend regeneration. Still check identifiable sensors.
 For `unexpected_capture_evidence`, check paths, capabilities, enabled formats and collection
 windows clipped to the run. For `unconfigured_pat`, verify the firewall's source selector
-and public IP. Compare `unknown_capture_view` and `capture_format_disagreement` with the
+and public IP. Check disabled, off-path and out-of-window views against deployment.
+Compare `unknown_capture_view` and `capture_format_disagreement` with the
 inventory and present projections. For `capture_nat_disagreement`, `capture_tuple_disagreement`
-or native mismatches, verify translation ownership, local endpoints and Zeek file
+or native mismatches, verify PAT build and teardown ownership, local endpoints and Zeek file
 connection UIDs with `/eforge:references:evidence-network-ids`.
 
 Do not hard-code the number of sub-scores, gate names, or thresholds. Follow the JSON report.

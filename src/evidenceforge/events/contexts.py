@@ -1118,6 +1118,10 @@ class FirewallContext:
     deny_hash_b: str = "0x0"  # ASA deny metadata hash field
     enforcing_entities: tuple[str, ...] = ()
 
+    def __post_init__(self) -> None:
+        # Match capture hostname normalization without rewriting scenario inputs.
+        self.enforcing_entities = tuple(name.strip() for name in self.enforcing_entities)
+
 
 @dataclass(slots=True)
 class NatContext:

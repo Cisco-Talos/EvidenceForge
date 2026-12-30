@@ -42,7 +42,9 @@ Revisions 699 and 700 limit Zeek companion references to records visible on the
 same capture within its final collection and output windows. Revision 701
 attributes routed denials to the enforcing appliance and retains upstream observations.
 Revision 702 resolves name and hostname collisions and restricts ASA translation
-records to the firewall applying the mapping.
+records to the firewall applying the mapping. Revision 703 trims enforcement
+hostnames and orders flat ASA records and connection IDs across UTC New Year,
+including restored sort runs.
 Preserve an older checkpoint with its original runtime for exact recovery. Use a
 fresh output root to regenerate with separate capture paths and receipts.
 

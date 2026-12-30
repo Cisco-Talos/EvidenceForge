@@ -239,10 +239,7 @@ class _RecordIndex:
         if fmt == "proxy_access" and record.fields.get("method") == "CONNECT":
             if tunnel := record.fields.get("tunnel_id"):
                 append_group(self.ids, (fmt, host, "tunnel_id", tunnel), record, sort=sort_time)
-        if (
-            fmt in _PORT_INDEX_FORMATS
-            and (port := _integer_field(record.fields.get("src_port"))) is not None
-        ):
+        if (port := _selector_source_port(fmt, record.fields)) is not None:
             append_group(self.buckets, (fmt, host, port), record, sort=sort_time)
         for field in ("uid", "fuid", "objectID", "execution_id", "logon_id", "ppid", "pid"):
             if record.fields.get(field):
@@ -453,6 +450,11 @@ class _RecordIndex:
             network = row.facts.get("network") or {}
             if network.get("closed_at"):
                 end = max(end, datetime.fromisoformat(network["closed_at"]).timestamp() + 2)
+            if fmt == "cisco_asa" and selector.get("msg_id") == 305012:
+                # UDP idle expiry can be much later than the canonical last packet.
+                for view in row.source_views.values():
+                    if view.firewall_teardown_time is not None and view.firewall_teardown_observed:
+                        end = max(end, view.firewall_teardown_time.timestamp() + tolerance)
         key = (fmt, host) if source_port is None else (fmt, host, source_port)
         items = self.buckets.get(key, [])
         exclusive = ecar_client_file or bool(quantum and timing == "point")
@@ -515,8 +517,16 @@ def _integer_field(value: object) -> int | None:
 
 
 def _selector_source_port(fmt: str, selector: dict) -> int | None:
-    port = selector.get("src_port")
-    return port if fmt in _PORT_INDEX_FORMATS and type(port) is int else None
+    if fmt not in _PORT_INDEX_FORMATS:
+        return None
+    # Translation messages use the real port. Index them too so an interval
+    # check on a long-lived flow need not scan every row on the appliance.
+    field = (
+        "real_port"
+        if fmt == "cisco_asa" and selector.get("msg_id") in {305011, 305012}
+        else "src_port"
+    )
+    return _integer_field(selector.get(field))
 
 
 def _equal(actual: object, expected: object, key: str) -> bool:
@@ -1229,6 +1239,11 @@ def _outside_capture_windows(
             if isinstance(duration, (int, float)) and duration > 0:
                 admission += duration
         elif fmt == "cisco_asa":
+            # A deployment may close before teardown, but publication never
+            # extends beyond the exclusive end of the entire run.
+            if timestamp >= end:
+                outside += 1
+                continue
             # ASA admits a lifecycle at build time. Both its timestamps and
             # its teardown duration are truncated to whole seconds.
             if record.fields.get("msg_id") == 302021:
@@ -1251,6 +1266,35 @@ def _outside_capture_windows(
         if not any(opened >= lower and admission < upper for lower, upper in intervals):
             outside += 1
     return outside
+
+
+def _pat_requirements(
+    scenario: Scenario, sensor: NetworkSensor, facts: dict, view: dict
+) -> list[NativeEvidenceRequirement]:
+    """Audit dynamic translations independently of the stored transport contract."""
+    network, nat = facts["network"], facts["nat"]
+    owner = _firewall_nat_role(scenario, sensor, facts) == "translator"
+    selector = {
+        "nat_type": "dynamic",
+        "protocol": network["protocol"].upper(),
+        "real_ip": network["src_ip"],
+        "real_port": network["src_port"],
+        "mapped_ip": nat["mapped_src_ip"],
+        "mapped_port": nat["mapped_src_port"],
+    }
+    close = bool(view.get("firewall_teardown_observed") and view.get("firewall_teardown_time"))
+    return [
+        NativeEvidenceRequirement(
+            selector={**selector, "msg_id": 305011},
+            expected="present" if owner else "absent",
+            timing="point" if owner else "interval",
+        ),
+        NativeEvidenceRequirement(
+            selector={**selector, "msg_id": 305012},
+            expected="present" if owner and close else "absent",
+            timing="transport_close" if owner and close else "interval",
+        ),
+    ]
 
 
 def _firewall_nat_role(scenario: Scenario, sensor: NetworkSensor, facts: dict) -> str:
@@ -1525,6 +1569,12 @@ def _expectation_errors(
             nat_matches = view.nat is None if transit else _capture_nat_matches(row.facts, view.nat)
             if not nat_matches:
                 errors.append("capture_nat_disagreement")
+            if expectation.format == "cisco_asa" and view.firewall_teardown_time is not None:
+                from evidenceforge.utils.time import resolve_time_window
+
+                _, run_end = resolve_time_window(scenario.time_window)
+                if view.firewall_teardown_observed != (view.firewall_teardown_time < run_end):
+                    errors.append("capture_teardown_disagreement")
         if (
             sensor is None
             or view.profile != (sensor.capture_profile or rules.get("default_profile"))
@@ -2379,11 +2429,30 @@ def _verify_observations(
                 action.incorrect += 1
                 fail(action, "unknown_capture_view", row, details=identity)
                 continue
+            # A view can precede final publication filters, but it cannot
+            # precede deployment, path selection or canonical window admission.
+            exclusion = None
+            if not source.policy.enabled:
+                exclusion = "disabled_capture_view"
+            elif not any(window.contains(row.time) for window in source.policy.windows):
+                exclusion = "outside_window_capture_view"
+            elif not _sensor_visible(
+                scenario,
+                routes.by_source[identity],
+                row.facts,
+                denied=(row.facts.get("firewall") or {}).get("action") == "deny",
+            ):
+                exclusion = "off_path_capture_view"
+            if exclusion:
+                action.incorrect += 1
+                fail(action, exclusion, row, details=identity)
+                continue
             visible = set(view.visible_formats)
             # A planned format can miss a later cutoff, but must still be a
             # selected candidate for this capture and occurrence.
             if (
-                len(visible) != len(view.visible_formats)
+                not visible
+                or len(visible) != len(view.visible_formats)
                 or not visible.issubset(source.formats)
                 or not visible.issubset(selected_formats)
                 or not visible.issubset(formats)
@@ -2575,6 +2644,25 @@ def _verify_observations(
                 if expectation.requirements not in (expected_requirements, legacy_requirements):
                     errors.append("invalid_required_fact_contract")
                 sensor = routes.by_source.get(expectation.source_instance)
+                # A configured pool on an off-path appliance cannot authorize a
+                # duplicate translation. Check absent paths even without a view.
+                if (
+                    expectation.format == "cisco_asa"
+                    and sensor is not None
+                    and not ambiguous
+                    and (row.facts.get("nat") or {}).get("nat_type") == "dynamic_pat"
+                    and row.facts.get("network")
+                    and requirements
+                    and requirements[0].selector.get("msg_id") != 106023
+                    and (
+                        (expectation.expected == "present" and source_view)
+                        or expectation.reason in {"topology_exclusion", "prevented_upstream"}
+                    )
+                ):
+                    requirements = [
+                        *requirements,
+                        *_pat_requirements(scenario, sensor, row.facts, source_view or {}),
+                    ]
                 if (
                     sensor is not None
                     and (sensor.type != "firewall" or row.facts.get("nat"))

@@ -148,3 +148,38 @@ was outside this feature check.
   SHA-256 checksums. No scenario schema or input migration is required.
 - Selected routing, visibility, checkpoint, parser, ground-truth, skill and CLI
   suites passed. The full release and soak suites were outside this verification.
+
+## Revision 703 and follow-up review
+
+- Trim physical firewall enforcement names at context creation, preserving the
+  original scenario and the distinction between logical name and hostname.
+  Use the UTC run calendar for flat ASA sorting, restored runs and final IDs.
+  SOF-ELK parsing carries bounded open builds across consecutive years on one
+  appliance. A flat four-digit appliance name remains a hostname.
+- Audit authored dynamic PAT by protocol, real and mapped address and port, and
+  observed lifetime. Require the pair on the translator when the close fits.
+  Reject native closes at or past the run end. Check SMTP companion rows only
+  for selected formats deployed on that capture.
+- The second pass extended disabled-view checks to inactive windows and off-path
+  sensors. It also checks the teardown observation flag and reads older flat
+  January-first files without rewriting them. The parser regression uses a
+  separate copy so the original generation manifest continues to verify.
+- The next review reproduced a false 100% score when copied translation records
+  landed on an excluded firewall with an eligible PAT pool. The corrected
+  evaluator detects either record in isolation, even without a source view.
+  The clean control scored 100% and each altered control scored 90%.
+- Two temporary consumers using a copied Halcyon Trust draft and seed 17
+  passed with 2,964 and 2,972 records, 100% agreement, and 39/39 and 40/40 IDS
+  checks. The second adds an explicit request from proxy01 and contains 46 PAT
+  pairs, all on fw01. A 1 MiB working budget forced spill with the same result.
+  Both short runs missed advisory user diversity, anomaly rate, burstiness and
+  volume targets. A separate SMTP-only CLI run passed.
+- A copied Quantum Entanglement draft validated without errors or warnings and
+  its existing 7,687-record bundle passed with 100% agreement. Anomaly rate and
+  volume remained advisory misses. SHA-256 checks matched all 62 original draft
+  files. No scenario or pack edits, schema migration, merge or version bump.
+- Review stopped after three passes with no remaining known blocker or
+  high-priority finding in the reviewed paths. The final 14 routing regressions
+  and 282 targeted unit tests passed. The broader ground-truth, skill,
+  checkpoint, ASA publication and email selections also passed during review.
+  These selections overlap. Full release and soak suites were not run.

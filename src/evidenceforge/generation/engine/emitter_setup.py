@@ -447,11 +447,19 @@ class EmitterSetupMixin:
             if format_name in _SENSOR_FORMATS:
                 sensor_hostnames = _sensor_hostnames_by_format.get(format_name, [])
                 emitter_class = emitter_classes[format_name]
+                sensor_options: dict[str, datetime] = {}
+                if format_name == "cisco_asa" and self.output_target != "sof-elk":
+                    from evidenceforge.utils.time import resolve_time_window
+
+                    start, end = resolve_time_window(self.scenario.time_window)
+                    if start.year != end.year:
+                        sensor_options["rollover_start"] = start
                 emitter = emitter_class(
                     format_def,
                     self.output_dir,
                     threaded=True,
                     sensor_hostnames=sensor_hostnames,
+                    **sensor_options,
                 )
                 if format_name != "cisco_asa":
                     emitter.configure_sensor_directories(

@@ -290,12 +290,12 @@ class RoutedPlacement:
         denied_by: str | None = None
         if denied:
             # Older denials carry no owner and stop at the first firewall.
-            owners = {name.casefold() for name in enforcing_entities}
+            owners = {name.strip().casefold() for name in enforcing_entities}
             enforcing = {
                 sensor.name
                 for sensor in self._network.sensors
                 if sensor.type == "firewall"
-                and (not owners or (sensor.hostname or sensor.name).casefold() in owners)
+                and (not owners or (sensor.hostname or sensor.name).strip().casefold() in owners)
             }
             for index, (_link, forwarder) in enumerate(forward.hops):
                 if (name := self._firewall.get(forwarder or "")) in enforcing:

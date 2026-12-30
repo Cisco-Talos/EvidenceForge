@@ -841,6 +841,8 @@ the same appliance `hostname`. When omitted, the hostname defaults to the name.
 A Zeek TAP named `edge-zeek` and an IDS TAP named `edge-ids` on `edge01` use
 `zeek:edge-zeek` and `ids:edge-ids` for observation overrides. Each has its own
 placement, capture profile, collection policy and evidence. Define one firewall per appliance.
+Enforcement ignores surrounding hostname whitespace and case. Four-digit appliance
+names work in both flat output and SOF-ELK year directories.
 
 Output uses lowercase directory names. One capture per tool keeps the usual paths,
 such as `data/edge01/conn.json` and `data/edge01/snort_alert.log`. With two Zeek

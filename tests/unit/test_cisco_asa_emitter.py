@@ -73,6 +73,21 @@ def asa_emitter(tmp_path):
 T0 = datetime(2024, 6, 15, 14, 23, 5, tzinfo=UTC)
 
 
+def test_asa_checkpoint_restore_uses_run_calendar(tmp_path: Path) -> None:
+    emitter = CiscoAsaEmitter(
+        load_format("cisco_asa"),
+        tmp_path,
+        sensor_hostnames=["fw01"],
+        rollover_start=datetime(2026, 12, 31, 23, 58, tzinfo=UTC),
+    )
+    run = tmp_path / "run"
+    built = "<166>Dec 31 23:59:59 fw01 %ASA-6-302013: Built outbound TCP connection 1 for outside"
+    close = "<166>Jan  1 00:00:01 fw01 %ASA-6-302014: Teardown TCP connection 1 for outside"
+    run.write_text(f"{close}\n{built}\n")
+    emitter.checkpoint_sorted_runs_restored((run,))
+    assert run.read_text().splitlines() == [built, close]
+
+
 def test_asa_route_writer_inherits_incremental_checkpoint_mode(asa_emitter) -> None:
     asa_emitter.enable_incremental_checkpointing()
 

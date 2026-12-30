@@ -76,6 +76,8 @@ from evidenceforge.evaluation.storage import (
 )
 from evidenceforge.evaluation.visibility import VisibilityModel
 from evidenceforge.events.ids_evaluation import new_ids_digest, update_ids_digest
+from evidenceforge.events.sensor_routes import SensorRoutes
+from evidenceforge.events.source_catalog import DEFAULT_SOURCE_CATALOG
 from evidenceforge.models.scenario import Scenario
 
 logger = logging.getLogger(__name__)
@@ -389,7 +391,9 @@ class PlausibilityScorer(DimensionScorer):
             if len(failures) < 10:
                 failures.extend(fails[: 10 - len(failures)])
 
-        email_matched, email_agreeing, email_failures = _score_email_evidence_consistency(records)
+        email_matched, email_agreeing, email_failures = _score_email_evidence_consistency(
+            records, scenario
+        )
         total_matched += email_matched
         total_agreeing += email_agreeing
         if len(failures) < 10:
@@ -1038,9 +1042,28 @@ def _file_connection_conflicts(file: ParsedRecord | None, parent: ParsedRecord) 
 
 def _score_email_evidence_consistency(
     records: RecordCorpus,
+    scenario: Scenario | None = None,
 ) -> tuple[int, int, list[str]]:
     """Return basic email cross-source consistency counts."""
     smtp_records = records.get("zeek_smtp", [])
+    selected: set[str] | None = None
+    deployed: dict[str, set[str]] = {}
+    if scenario is not None and smtp_records:
+        selected = set(
+            DEFAULT_SOURCE_CATALOG.expand(item["format"] for item in scenario.output.logs)
+        )
+        if network := scenario.environment.network:
+            routes = SensorRoutes(network.sensors, for_evaluation=True)
+            deployed = {
+                key: set(DEFAULT_SOURCE_CATALOG.expand(sensor.log_formats))
+                for key, sensor in routes.by_key.items()
+            }
+
+    def collected(record: ParsedRecord, fmt: str) -> bool:
+        return selected is None or (
+            fmt in selected and fmt in deployed.get(record.source_instance or "", selected)
+        )
+
     conn_uids = bounded_set(
         (record.source_instance, record.fields.get("uid"))
         for record in records.get("zeek_conn", [])
@@ -1062,7 +1085,7 @@ def _score_email_evidence_consistency(
 
     for smtp in smtp_records:
         uid = smtp.fields.get("uid")
-        if uid:
+        if uid and collected(smtp, "zeek_conn"):
             matched += 1
             if (smtp.source_instance, uid) in conn_uids:
                 agreeing += 1
@@ -1070,7 +1093,7 @@ def _score_email_evidence_consistency(
                 failures.append(f"email SMTP uid {uid} has no matching zeek_conn row")
 
         fuids = smtp.fields.get("fuids") or []
-        if isinstance(fuids, list):
+        if isinstance(fuids, list) and collected(smtp, "zeek_files"):
             for fuid in fuids:
                 matched += 1
                 file = files.get((smtp.source_instance, fuid))

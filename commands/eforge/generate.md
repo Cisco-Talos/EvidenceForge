@@ -99,8 +99,8 @@ eforge generate <input.yaml> --output <bundle-root> [--target <target>] [--forma
   [--seed <seed>] [--checkpoint-hours <hours>] [--oob-host <host>] [--overwrite]
 ```
 
-Use normal output for the first run. Retry with `--verbose` for INFO diagnostics; use `--debug` last
-for tracebacks.
+Use normal output for the first run. Retry with `--verbose` and use `--debug` last.
+Check ASA order across UTC New Year.
 
 Exit codes: `0` success, `1` input error, `2` compilation/schema/cross-reference error, `3`
 overwrite declined, `21` generation error, and `130` interruption.

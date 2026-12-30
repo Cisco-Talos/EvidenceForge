@@ -96,6 +96,9 @@ def test_other_capture_loss_cannot_excuse_missing_ocsp() -> None:
         ("zeek_conn", 12, {"duration": 7.999}, 0),
         ("cisco_asa", 43, {"msg_id": 302014, "duration": "0:00:30"}, 0),
         ("cisco_asa", 43, {"msg_id": 106023}, 1),
+        ("cisco_asa", 60, {"msg_id": 302014, "duration": "0:00:47"}, 1),
+        ("cisco_asa", 61, {"msg_id": 302016, "duration": "0:00:48"}, 1),
+        ("cisco_asa", 60, {"msg_id": 305012, "duration": "0:00:47"}, 1),
     ],
 )
 def test_native_capture_window_boundaries(
@@ -193,6 +196,12 @@ def test_asa_icmp_window_uses_matching_build_once(tmp_path: Path, budget: int) -
                 )
                 == 2
             )
+            assert (
+                _outside_capture_windows(
+                    index, "tap", "cisco_asa", source, sensor, start, start + timedelta(seconds=13)
+                )
+                == 3
+            )
     finally:
         workspace.close()
 
@@ -230,3 +239,48 @@ def test_yearless_timestamps_support_sparse_and_reordered_records(tmp_path: Path
         datetime(2027, 12, 31, 0, 1, 2, tzinfo=UTC),
         datetime(2028, 2, 29, 0, 1, 2, tzinfo=UTC),
     ]
+
+
+def test_smtp_companions_require_selection_and_same_capture_deployment() -> None:
+    from tests.unit.test_email_evidence import _email_scenario
+
+    scenario = _email_scenario()
+    scenario.output.logs[:] = [{"format": "zeek_smtp"}]
+    records = {"zeek_smtp": [_record("zeek_smtp", "zeek-core", uid="C1", fuids=["F1"])]}
+    assert _score_email_evidence_consistency(records, scenario) == (0, 0, [])
+    scenario.output.logs.extend([{"format": "zeek_conn"}, {"format": "zeek_files"}])
+    assert _score_email_evidence_consistency(records, scenario)[:2] == (2, 0)
+    sensor = scenario.environment.network.sensors[0]
+    sensor.log_formats[:] = ["zeek_smtp"]
+    scenario.environment.network.sensors.append(
+        sensor.model_copy(update={"name": "peer", "log_formats": ["zeek_conn", "zeek_files"]})
+    )
+    records["zeek_smtp"][0].source_instance = "zeek:core-zeek"
+    assert _score_email_evidence_consistency(records, scenario) == (0, 0, [])
+
+
+@pytest.mark.parametrize("same_appliance", [True, False])
+def test_icmp_build_state_crosses_only_matching_archive_boundary(
+    tmp_path: Path, same_appliance: bool
+) -> None:
+    from evidenceforge.evaluation.parsers.cisco_asa import CiscoAsaParser
+    from evidenceforge.output_targets import OutputTarget
+
+    parser = CiscoAsaParser()
+    parser.output_target = OutputTarget.SOF_ELK
+    build = tmp_path / "tap/2026/cisco_asa.log"
+    close = tmp_path / ("tap" if same_appliance else "peer") / "2027/cisco_asa.log"
+    endpoints = "for faddr 198.51.100.7/354 gaddr 10.0.3.10/0 laddr 10.0.3.10/0 type 8 code 0"
+    build.parent.mkdir(parents=True)
+    close.parent.mkdir(parents=True)
+    build.write_text(
+        "<166>Dec 31 23:59:59 tap %ASA-6-302020: Built outbound ICMP connection " + endpoints
+    )
+    close.write_text(
+        "<166>Jan  1 00:00:01 tap %ASA-6-302021: Teardown ICMP connection " + endpoints
+    )
+    (opened,) = parser.parse_file(build)
+    (closed,) = parser.parse_file(close)
+    assert closed.fields.get("icmp_build_epoch") == (
+        opened.timestamp.timestamp() if same_appliance else None
+    )

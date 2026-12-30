@@ -99,10 +99,9 @@ The same rule applies independently to IDS. The full configured inventory determ
 the layout, even when a sibling is disabled, off-path or excluded from output.
 Keep the effective hostname within 255 ASCII bytes. When the same tool repeats on
 that host, each logical name must fit in 247 bytes to leave room for `capture-`.
-If two firewalls use the same PAT address, check the source segment, IP or CIDR
-on each rule to determine where the flow is translated. Only the translating firewall
-owns the mapping. For denials, follow the enforcing appliance hostname even if it
-matches another device's logical sensor name.
+For shared PAT pools, the first applicable firewall on the path owns the mapping.
+Check source segments, IPs and CIDRs. Denials use the trimmed appliance hostname,
+even on logical name collisions.
 
 A SPAN sensor sees eligible intra-segment traffic. A TAP sees traffic crossing its monitored
 boundary. `monitoring_segments` must use exact declared segment names. To capture an ordinary

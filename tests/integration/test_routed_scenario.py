@@ -682,10 +682,12 @@ def test_capture_directory_component_limit_at_validation(tmp_path: Path) -> None
     assert "255" in routes.errors[1]
 
 
-def _generate_capture_case(path: Path, data: dict) -> Path:
+def _generate_capture_case(path: Path, data: dict, *, target: str = "default") -> Path:
     path.write_text(yaml.safe_dump(data))
     root = path.parent / "capture-run"
-    result = CliRunner().invoke(app, ["generate", str(path), "-o", str(root), "--seed", "17"])
+    result = CliRunner().invoke(
+        app, ["generate", str(path), "-o", str(root), "--seed", "17", "--target", target]
+    )
     assert result.exit_code == 0, (result.output, result.exception)
     verify_generation_bundle(root)
     return root
@@ -695,6 +697,19 @@ def _capture_agreement(root: Path) -> dict:
     result = CliRunner().invoke(app, ["eval", str(root), "--format", "json"])
     assert result.exit_code == 0, (result.output, result.exception)
     return json.loads(result.stdout)["supplementary"]["ground_truth_agreement"]
+
+
+def _capture_audit_bundle(root: Path) -> tuple:
+    from evidenceforge.evaluation.engine import EvaluationEngine
+    from evidenceforge.models.scenario import Scenario
+    from tests.integration.test_ground_truth_reconciliation import _truth
+
+    scenario = Scenario.model_validate(
+        yaml.safe_load((root / "RESOLVED_SCENARIO.yaml").read_text())["scenario"]
+    )
+    doc, rows = _truth(root)
+    records, _ = EvaluationEngine(root / "data", scenario)._parse_all_logs()
+    return root, scenario, doc, rows, records
 
 
 def _two_firewalls(tmp_path: Path) -> tuple[Path, dict]:
@@ -720,7 +735,7 @@ def _two_firewalls(tmp_path: Path) -> tuple[Path, dict]:
 
 
 @pytest.mark.slow
-@pytest.mark.parametrize("edge_host", ["edge", "internal-fw"])
+@pytest.mark.parametrize("edge_host", ["edge", "internal-fw", " edge "])
 def test_later_firewall_denial_retains_permitted_prefix(tmp_path: Path, edge_host: str) -> None:
     path, data = _two_firewalls(tmp_path)
     data["environment"]["network"]["sensors"][0]["hostname"] = edge_host
@@ -728,7 +743,7 @@ def test_later_firewall_denial_retains_permitted_prefix(tmp_path: Path, edge_hos
     data["storyline"][0]["events"] = [next(e for e in events if e.get("uri") == "/outbound-denied")]
     root = _generate_capture_case(path, data)
     internal = (root / "data/insidefw/cisco_asa.log").read_text()
-    edge = (root / "data" / edge_host / "cisco_asa.log").read_text()
+    edge = (root / "data" / edge_host.strip() / "cisco_asa.log").read_text()
     endpoint = "198.51.100.30/8080"
     assert any("302013" in line and endpoint in line for line in internal.splitlines())
     assert any("106023" in line and endpoint in line for line in edge.splitlines())
@@ -778,16 +793,53 @@ def test_pat_pool_reuse_does_not_move_the_translation_boundary(
                 ("305011" in line or "305012" in line) and f"10.40.10.10/{port} " in line
                 for line in lines
             )
-    if scope is None:
-        from evidenceforge.evaluation.engine import EvaluationEngine
-        from evidenceforge.models.scenario import Scenario
+    if first_translates:
         from tests.integration.test_ground_truth_source_agreement import _audit
 
-        scenario = Scenario.model_validate(
-            yaml.safe_load((root / "RESOLVED_SCENARIO.yaml").read_text())["scenario"]
+        bundle = _capture_audit_bundle(root)
+        _, _, _, occurrences, records = bundle
+        mapping = occurrences[0].source_views["asa:internal-fw"].nat
+        pair = [
+            record
+            for record in records["cisco_asa"]
+            if record.fields.get("msg_id") in {305011, 305012}
+            and record.fields.get("mapped_port") == mapping.global_port
+        ]
+        assert len(pair) == 2
+        for removed in pair:
+            damaged = _audit(
+                bundle,
+                tmp_path / f"missing-{removed.fields['msg_id']}",
+                records={**records, "cisco_asa": [r for r in records["cisco_asa"] if r != removed]},
+            )
+            assert damaged.failure_counts["missing_or_duplicate_evidence"]
+        copies = [
+            record.model_copy(
+                update={
+                    "source_instance": "edge",
+                    "source_path": "edge/cisco_asa.log",
+                    "fields": {**record.fields, "hostname": "edge"},
+                }
+            )
+            for record in pair
+        ]
+        damaged = _audit(
+            bundle,
+            tmp_path / "duplicate-pat",
+            records={**records, "cisco_asa": [*records["cisco_asa"], *copies]},
         )
-        doc, occurrences = _truth(root)
-        records, _ = EvaluationEngine(root / "data", scenario)._parse_all_logs()
+        assert damaged.failure_counts["missing_or_duplicate_evidence"]
+        views = occurrences[0].source_views
+        views["asa:internal-fw"] = views["asa:internal-fw"].model_copy(
+            update={"firewall_teardown_observed": False}
+        )
+        assert _audit(bundle, tmp_path / "hidden-close").failure_counts[
+            "capture_teardown_disagreement"
+        ]
+    if scope is None:
+        from tests.integration.test_ground_truth_source_agreement import _audit
+
+        _, scenario, doc, occurrences, records = _capture_audit_bundle(root)
         views = occurrences[0].source_views
         mapping = views["asa:edge-asa"].nat
         extra = [
@@ -815,6 +867,43 @@ def test_pat_pool_reuse_does_not_move_the_translation_boundary(
     assert "192.0.2.1:" in (root / "data/monitor/capture-ids-outside/snort_alert.log").read_text()
     agreement = _capture_agreement(root)
     assert agreement["score"] == 100, agreement["findings"]
+
+
+@pytest.mark.slow
+def test_excluded_firewall_cannot_copy_a_configured_pat_pair(tmp_path: Path) -> None:
+    from tests.integration.test_ground_truth_source_agreement import _audit
+
+    path, data = _two_firewalls(tmp_path)
+    network = data["environment"]["network"]
+    devices = network["routing"]["devices"]
+    devices["MFG-CORE"].update(devices["HQ-CORE"])
+    devices["HQ-CORE"] = {"kind": "router"}
+    network["sensors"][-1]["nat_rules"][0]["src"] = ["hq-clients"]
+    root = _generate_capture_case(path, data)
+    bundle = _capture_audit_bundle(root)
+    _, _, _, rows, records = bundle
+    assert "asa:internal-fw" not in rows[0].source_views
+    mapping = rows[0].source_views["asa:edge-asa"].nat
+    assert _audit(bundle, tmp_path / "clean").score == 100
+    copies = [
+        r.model_copy(
+            update={
+                "source_instance": "insidefw",
+                "source_path": "insidefw/cisco_asa.log",
+                "fields": {**r.fields, "hostname": "insidefw"},
+            }
+        )
+        for r in records["cisco_asa"]
+        if r.fields.get("mapped_port") == mapping.global_port
+    ]
+    assert len(copies) == 2
+    for record in copies:
+        damaged = _audit(
+            bundle,
+            tmp_path / str(record.fields["msg_id"]),
+            records={**records, "cisco_asa": [*records["cisco_asa"], record]},
+        )
+        assert damaged.failure_counts["unexpected_evidence"]
 
 
 @pytest.mark.slow
@@ -1042,3 +1131,95 @@ def test_static_translation_only_on_owner_with_transit_firewall(tmp_path: Path) 
     assert "10.40.20.10/80" in built and "192.0.2.2/" not in built
     agreement = _capture_agreement(root)
     assert agreement["score"] == 100, agreement["findings"]
+
+
+@pytest.mark.slow
+@pytest.mark.parametrize("target", ["default", "sof-elk"])
+def test_asa_lifecycles_span_new_year_on_numeric_appliance(tmp_path: Path, target: str) -> None:
+    from evidenceforge.evaluation.engine import EvaluationEngine
+    from evidenceforge.models.scenario import Scenario
+
+    path = _shared_scenario(tmp_path, split=True, reverse=False)
+    data = yaml.safe_load(path.read_text())
+    data["environment"]["network"]["sensors"][0]["hostname"] = "2024"
+    data["time_window"]["start"] = "2026-12-31T23:56:45Z"
+    step = data["storyline"][0]
+    step["events"] = [
+        {**step["events"][0], "uri": f"/{i}", "dst_ip": f"198.51.100.{30 + i}"} for i in range(15)
+    ]
+    root = _generate_capture_case(path, data, target=target)
+    scenario = Scenario.model_validate(
+        yaml.safe_load((root / "RESOLVED_SCENARIO.yaml").read_text())["scenario"]
+    )
+    records, _ = EvaluationEngine(root / "data", scenario)._parse_all_logs()
+    asa = records["cisco_asa"]
+    stamps = [r.timestamp for r in asa]
+    assert {stamp.year for stamp in stamps} == {2026, 2027}
+    assert stamps == sorted(stamps)
+    builds = {
+        r.fields["connection_id"]: r.timestamp.year
+        for r in asa
+        if r.fields["msg_id"] in (302013, 302015)
+    }
+    assert list(builds) == sorted(builds)
+    crossing = [
+        r
+        for r in asa
+        if r.fields["msg_id"] == 302014
+        and r.timestamp.year == 2027
+        and builds.get(r.fields["connection_id"]) == 2026
+    ]
+    assert crossing and all("direction" in r.fields for r in crossing)
+    agreement = _capture_agreement(root)
+    assert agreement["score"] == 100, agreement["findings"]
+    if target == "default":
+        # Month-sorted flat bundles produced before revision 703.
+        from evidenceforge.evaluation.parsers.cisco_asa import CiscoAsaParser
+        from evidenceforge.output_targets import OutputTarget
+
+        path = tmp_path / "legacy/2024/cisco_asa.log"
+        path.parent.mkdir(parents=True)
+        lines = (root / "data/2024/cisco_asa.log").read_text().splitlines(keepends=True)
+        legacy = sorted(lines, key=lambda line: "Dec 31" in line)
+        assert "Jan  1" in legacy[0]
+        path.write_text("".join(legacy))
+        parser = CiscoAsaParser()
+        parser.scenario = scenario
+        parser.output_target = OutputTarget.DEFAULT
+        restored = list(parser.parse_file(path))
+        assert [r.timestamp for r in restored] == stamps
+        assert [r.fields for r in restored] == [r.fields for r in asa]
+        assert all(r.raw == legacy[r.line_number - 1].rstrip() for r in restored)
+
+
+@pytest.mark.slow
+@pytest.mark.parametrize("exclusion", ["disabled", "off_path", "outside_window"])
+def test_excluded_standalone_capture_cannot_claim_view(tmp_path: Path, exclusion: str) -> None:
+    from tests.integration.test_ground_truth_source_agreement import _audit
+
+    path = _shared_scenario(tmp_path, split=True, reverse=False)
+    data = yaml.safe_load(path.read_text())
+    for sensor in data["environment"]["network"]["sensors"]:
+        if sensor["type"] == "ids":
+            sensor["hostname"] = sensor["name"] + "-box"
+    if exclusion == "off_path":
+        core = next(s for s in data["environment"]["network"]["sensors"] if s["name"] == "ids-core")
+        core["link_tap"] = {"link": "intersite"}
+    else:
+        override = (
+            {"enabled": False}
+            if exclusion == "disabled"
+            else {"windows": [{"start": "2030-01-01T00:00:00Z"}]}
+        )
+        data["environment"]["observation_overrides"] = [
+            {"source_instance": "ids:ids-core", **override}
+        ]
+    root = _generate_capture_case(path, data)
+    bundle = _capture_audit_bundle(root)
+    _, _, _, rows, _ = bundle
+    assert _audit(bundle, tmp_path / "clean").score == 100
+    views = rows[0].source_views
+    views["ids:ids-core"] = views["ids:ids-outside"].model_copy(
+        update={"sensor_identity": "ids-core-box"}
+    )
+    assert _audit(bundle, tmp_path / exclusion).failure_counts[exclusion + "_capture_view"] == 1

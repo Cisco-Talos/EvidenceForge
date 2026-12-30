@@ -202,7 +202,7 @@ class NetworkVisibilityEngine:
             forced_deny = denied_entities is not None and (
                 not denied_entities
                 # Enforcement receipts contain appliance hosts, never logical aliases.
-                or (sensor.hostname or sensor.name).casefold()
+                or (sensor.hostname or sensor.name).strip().casefold()
                 in {name.casefold() for name in denied_entities}
             )
             action, rule = (

@@ -28,6 +28,8 @@ from collections.abc import Iterator
 from datetime import UTC, datetime
 from pathlib import Path
 
+from evidenceforge.output_targets import OutputTarget
+
 from . import LogParser, ParsedRecord, iter_bounded_text_lines, register_parser
 from .sensor_time import parse_sensor_time, sensor_interval
 
@@ -141,17 +143,54 @@ class CiscoAsaParser(LogParser):
     def can_parse(self, path: Path) -> bool:
         return path.name == "cisco_asa.log"
 
+    def _lifecycle_lines(
+        self, path: Path, seed_year: int, interval: tuple[datetime, datetime] | None
+    ) -> Iterator[tuple[int, str]]:
+        """Read older January-first flat bundles in build order with original line numbers."""
+        lines = iter_bounded_text_lines(path)
+        if self.output_target is None or interval is None or interval[0].year == interval[1].year:
+            yield from lines
+            return
+        # Revision 702 and earlier sorted flat logs by month. Only rescan if
+        # the file starts in the later year. Avoid buffering the January rows.
+        boundary = 0
+        for number, line in lines:
+            match = ASA_HEADER.match(line)
+            if not match:
+                continue
+            try:
+                stamp = parse_sensor_time(match.group(2), "%b %d %H:%M:%S", seed_year, interval)
+            except ValueError:
+                continue
+            if stamp.year == interval[0].year:
+                boundary = number
+                yield number, line
+                yield from lines
+                if number == 1:
+                    return
+                break
+        for number, line in iter_bounded_text_lines(path):
+            if number == boundary:
+                break
+            yield number, line
+
     def parse_file(self, path: Path) -> Iterator[ParsedRecord]:
-        seed_year = _infer_seed_year(path, self.scenario)
-        # A teardown has native foreign/local endpoints, but no initiation direction.
-        # Bound remembered builds; unmatched/evicted closes remain explicitly native.
-        tracked_builds: dict[tuple[str, int], dict] = {}
-        tracked_icmp: dict[
-            tuple[str, str | None, str | None, str | None, int], tuple[str, datetime | None]
-        ] = {}
+        # Only SOF-ELK puts the year below the appliance. A flat appliance
+        # can itself be named "2024". Keep inference for unmarked archives.
+        year = _path_year(path) if self.output_target in (None, OutputTarget.SOF_ELK) else None
+        seed_year = year or _infer_seed_year(path, self.scenario)
+        interval = None if year is not None else sensor_interval(self.scenario)
+        # ASA teardowns omit initiation direction. Carry only bounded open
+        # builds into the next year of the same appliance, never another run.
+        if year is None or getattr(self, "_next_archive", None) != (path.parent.parent, year):
+            self._builds: dict[tuple[str, int], dict] = {}
+            self._icmp: dict[
+                tuple[str, str | None, str | None, str | None, int], tuple[str, datetime | None]
+            ] = {}
+        self._next_archive = (path.parent.parent, year + 1) if year is not None else None
+        tracked_builds, tracked_icmp = self._builds, self._icmp
         maximum_tracked_builds = 65_536
-        interval = None if _path_year(path) is not None else sensor_interval(self.scenario)
-        for line_num, line in iter_bounded_text_lines(path):
+        for line_num, line in self._lifecycle_lines(path, seed_year, interval):
             line = line.rstrip("\n")
             if not line:
                 continue
@@ -426,9 +465,6 @@ class CiscoAsaParser(LogParser):
 
 
 def _infer_seed_year(path: Path, scenario: object | None) -> int:
-    parent_year = _path_year(path)
-    if parent_year is not None:
-        return parent_year
     time_window = getattr(scenario, "time_window", None)
     start = getattr(time_window, "start", None)
     if isinstance(start, datetime):

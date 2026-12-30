@@ -44,7 +44,9 @@ The sibling `zeek:outside` and `ids:inside-ids` retain their own settings. The o
 `system` guard checks the appliance hostname. Check each interval independently.
 Intersect each interval with the run's half-open output window. An omitted start or end
 inherits the corresponding run boundary. A gap between windows excludes new observations. A file or certificate can miss
-the final cutoff even when the parent record fits.
+the final cutoff even when the parent record fits. Disabled, off-path and inactive
+collectors cannot claim views. A firewall teardown can follow a collection cutoff
+for an admitted build, but must occur before the run ends.
 
 Each `environment.observation_overrides` entry requires exact `source_instance` and at least one
 actual patch field. Optional `system` and `family` are identity guards, not selectors. Supported

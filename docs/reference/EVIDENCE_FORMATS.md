@@ -572,7 +572,11 @@ public address is visible before the translating firewall and the real address a
 
 The evaluator resolves yearless ASA and Snort timestamps against the UTC run
 interval, including a capture that first logged in January after a December start.
-An explicit ASA year directory takes precedence.
+Flat ASA logs and connection IDs follow UTC order across New Year. A four-digit
+hostname is an appliance even when it looks like a year. In SOF-ELK, the year
+directory under that appliance sets the year. Teardowns can inherit direction
+from an open build in the preceding archive on the same appliance. Evaluation also
+reads earlier flat bundles that sorted January ahead of December.
 
 | Message ID | Severity | Protocol | Description |
 |------------|----------|----------|-------------|

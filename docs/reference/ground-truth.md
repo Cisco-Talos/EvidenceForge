@@ -230,7 +230,21 @@ The same finding covers duplicate or undeployed formats on a receipt.
 An undeclared sensor receipt produces `unknown_capture_view`. A captured format
 can still be excluded at the final timestamp cutoff. For ASA, the evaluator
 identifies the translating firewall from the path and matching rule, checks
-the mapping there and checks the transit tuple at other firewalls.
+the mapping there and checks the transit tuple at other firewalls. For each
+observed authored PAT connection, evaluation checks one dynamic 305011 on the
+translator and one 305012 when the close is observed. It checks the protocol and
+both address/port pairs, even if another firewall has an eligible rule using the
+same address. A missing, duplicated or misplaced translation fails agreement.
+A copy on a firewall excluded from the path produces `unexpected_evidence` even
+if that firewall has no view for this occurrence. UDP checks include the
+translation's idle timeout after the last packet.
+A teardown observation flag inconsistent with the run end produces
+`capture_teardown_disagreement`.
+
+A sensor view from a disabled deployment, an off-path sensor or a source outside
+its active windows produces `disabled_capture_view`, `off_path_capture_view` or
+`outside_window_capture_view`. A valid planned observation can still miss the
+final publication cutoff.
 
 For standalone and shared captures with attributable paths, evaluation also counts
 records by capture and format across the whole run. Unknown directories, disabled sources,
@@ -245,7 +259,8 @@ Zeek connection close for the exclusive cutoff and accounts for ASA's whole-seco
 timestamps and teardown durations. An ICMP teardown has no duration. Its
 admission uses a matching build on the same appliance with the same endpoints
 and echo reference. Each build can justify one teardown. The run bounds also
-apply to open-ended and unrestricted collection windows. A source and format
+apply to open-ended and unrestricted collection windows. An ASA teardown may
+follow its deployment cutoff if its build qualified, but must precede the run end. A source and format
 already charged for contradictory evidence receive no second penalty.
 
 Evaluation verifies three layers without running a renderer: typed authored actions and their

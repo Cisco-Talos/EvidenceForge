@@ -756,7 +756,7 @@ def native_requirements(
         denied = firewall.get("action") == "deny" and (
             not routed_firewall
             or not enforcing
-            or routed_firewall.casefold() in {name.casefold() for name in enforcing}
+            or routed_firewall.casefold() in {name.strip().casefold() for name in enforcing}
         )
         if denied:
             selector = {"msg_id": 106023}

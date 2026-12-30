@@ -108,10 +108,12 @@ is required.
 | 305011 / 305012 | NAT translation built / teardown. |
 | 733100 | Automatic rate-based threat-detection scan alert. |
 
-Only the enforcing appliance logs 106023, even on a logical name collision.
-Only the translator logs dynamic NAT. Other firewalls and TAPs see their local tuple.
-ASA admission uses build time. Pair ICMP closes by appliance, endpoints and echo
-reference. Resolve yearless ASA/Snort dates against the UTC run or explicit ASA year.
+Match 106023 by trimmed appliance hostname. Check one 305011 and each observed
+305012 on the translator by protocol and both endpoints. Transit sees its local tuple.
+Check off-path firewalls for stray translations too.
+Admit ASA at build, close before run end. Pair ICMP by appliance, endpoints and
+echo reference. Use UTC run dates for ASA/Snort. Only SOF-ELK adds ASA years
+below appliance names. Carry open builds across New Year.
 
 Baseline denies follow `deny_ratio`. High-rate scans can trigger 733100. Upstream
 firewalls can log Built and Teardown for denied attempts. ASA omits IDFW user,

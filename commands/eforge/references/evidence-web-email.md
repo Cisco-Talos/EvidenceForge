@@ -25,7 +25,8 @@ Manifest rows include message ID, sender/recipient metadata, subject/date, optio
 blind-safe export status/reason. They exclude storyline IDs, verdict/classification labels, local
 filesystem paths, expanded delivery recipients, and transport-route internals.
 
-Match each SMTP FUID to the same capture's file and check the message connection UID
+Check SMTP companion rows only for formats selected and deployed on that capture.
+For `zeek_conn`, match the SMTP UID there. For `zeek_files`, match each FUID there and check the message connection UID
 against the file's `conn_uids`. A different connection on that capture cannot verify the file.
 Plaintext SMTP rows share the connection UID and may include envelope/header data. A client or relay
 hop that upgrades with STARTTLS before message transfer omits protected `subject`, `msg_id`, `from`,
