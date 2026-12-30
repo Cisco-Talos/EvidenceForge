@@ -50,6 +50,7 @@ from evidenceforge.generation.network_observation import (
 from evidenceforge.generation.network_visibility import NetworkVisibilityEngine
 from evidenceforge.generation.state_manager import StateManager
 from evidenceforge.models.scenario import (
+    NatRule,
     NetworkConfig,
     NetworkSegment,
     NetworkSensor,
@@ -1291,6 +1292,7 @@ def test_firewall_observation_keeps_dynamic_pat_alive_through_syn_timeout() -> N
                 type="firewall",
                 name="fw-perimeter",
                 monitoring_segments=["inside"],
+                nat_rules=[NatRule(type="dynamic_pat", src=["inside"], mapped_ip="203.0.113.10")],
                 log_formats=["cisco_asa"],
             )
         ],
