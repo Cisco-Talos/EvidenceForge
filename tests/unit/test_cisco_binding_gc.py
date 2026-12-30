@@ -15,6 +15,7 @@ def test_cisco_binding_gc_can_retire_another_owner_during_registry_operation() -
         from weakref import ref
         from evidenceforge.formats.loader import load_format
         from evidenceforge.generation.emitters.cisco_asa import (
+            _cisco_asa_sort_key,
             _new_cisco_exact_projection_binding_registry,
         )
 
@@ -27,8 +28,8 @@ def test_cisco_binding_gc_can_retire_another_owner_during_registry_operation() -
         gc.disable()
         bind, _, settings = _new_cisco_exact_projection_binding_registry()
         expired, retained = Owner(), Owner()
-        bind(expired, load_format("cisco_asa"), 100)
-        bind(retained, load_format("cisco_asa"), 100)
+        bind(expired, load_format("cisco_asa"), 100, _cisco_asa_sort_key)
+        bind(retained, load_format("cisco_asa"), 100, _cisco_asa_sort_key)
         expired_ref = ref(expired)
         del expired
         # Allocation under bind/binding_for can collect a different cyclic owner.
