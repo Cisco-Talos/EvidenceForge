@@ -842,7 +842,7 @@ A Zeek TAP named `edge-zeek` and an IDS TAP named `edge-ids` on `edge01` use
 `zeek:edge-zeek` and `ids:edge-ids` for observation overrides. Each has its own
 placement, capture profile, collection policy and evidence. Define one firewall per appliance.
 Enforcement ignores surrounding hostname whitespace and case. Four-digit appliance
-names work in both flat output and SOF-ELK year directories.
+names work in both flat output and SOF-ELK® year directories.
 
 Output uses lowercase directory names. One capture per tool keeps the usual paths,
 such as `data/edge01/conn.json` and `data/edge01/snort_alert.log`. With two Zeek
@@ -2397,7 +2397,7 @@ choose another location explicitly.
 Supported formats: `windows`, `zeek`, `ecar` (simulated EDR using the eCAR record format), `syslog`, `bash_history`, `zsh_history` (Mac history), `snort_alert`, `cisco_asa`, `web_access`, `proxy_access`.
 
 Output formats here are canonical and target-neutral. Choose target-specific
-file shapes, such as SOF-ELK® Snare Windows events or year-partitioned RFC3164
+file shapes, such as SOF-ELK Snare Windows events or year-partitioned RFC3164
 syslog, with `eforge generate --target default|sof-elk|splunk`; do not encode a parser
 target in scenario YAML.
 

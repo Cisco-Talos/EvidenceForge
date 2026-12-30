@@ -154,7 +154,7 @@ was outside this feature check.
 - Trim physical firewall enforcement names at context creation, preserving the
   original scenario and the distinction between logical name and hostname.
   Use the UTC run calendar for flat ASA sorting, restored runs and final IDs.
-  SOF-ELK parsing carries bounded open builds across consecutive years on one
+  SOF-ELK® parsing carries bounded open builds across consecutive years on one
   appliance. A flat four-digit appliance name remains a hostname.
 - Audit authored dynamic PAT by protocol, real and mapped address and port, and
   observed lifetime. Require the pair on the translator when the close fits.
