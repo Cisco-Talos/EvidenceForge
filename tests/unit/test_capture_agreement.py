@@ -142,8 +142,12 @@ def test_native_capture_window_boundaries(
 
 
 @pytest.mark.parametrize("budget", [1, 10_000_000])
-def test_asa_icmp_window_uses_matching_build_once(tmp_path: Path, budget: int) -> None:
+def test_asa_icmp_window_uses_matching_build_once(
+    tmp_path: Path, budget: int, caplog: pytest.LogCaptureFixture, monkeypatch: pytest.MonkeyPatch
+) -> None:
     from evidenceforge.evaluation.parsers.cisco_asa import CiscoAsaParser
+    from evidenceforge.evaluation.pillars.parseability import RecordValidationAccumulator
+    from evidenceforge.formats import validator
 
     scenario = Scenario(
         **load_yaml(Path(__file__).parents[1] / "fixtures/scenarios/retail-store-ftp-attack.yaml")
@@ -166,12 +170,15 @@ def test_asa_icmp_window_uses_matching_build_once(tmp_path: Path, budget: int) -
     )
     records = list(CiscoAsaParser().parse_file(log))
     assert len(records) == 4
-    assert [record.fields.get("icmp_build_epoch") for record in records] == [
-        None,
-        None,
-        start.timestamp() + 11,
-        None,
-    ]
+    # A warning from another test must not mask a leak into the native schema.
+    monkeypatch.setattr(validator, "_warned_unknown_fields", set())
+    validation = RecordValidationAccumulator()
+    for record in records:
+        validation.consume("cisco_asa", record)
+    assert validation.passing == {"schema": 4, "constraint": 4}
+    assert "Unknown field in cisco_asa" not in caplog.text
+    assert all("icmp_build_epoch" not in r.fields for r in records)
+    assert "asa_icmp_build_time" not in records[2].model_dump()
     source = SourceInstanceDeployment(
         identity=SourceInstanceIdentity("asa:tap", "tap", "asa"),
         formats=("cisco_asa",),
@@ -190,6 +197,14 @@ def test_asa_icmp_window_uses_matching_build_once(tmp_path: Path, budget: int) -
             index = _RecordIndex(
                 {"cisco_asa": [workspace.add_record(r) for r in records]}, scenario
             )
+            assert workspace.spilled is (budget == 1)
+            stored = index.buckets["cisco_asa", "tap"]
+            assert [r.asa_icmp_build_time for r in stored] == [
+                None,
+                None,
+                start + timedelta(seconds=11),
+                None,
+            ]
             assert (
                 _outside_capture_windows(
                     index, "tap", "cisco_asa", source, sensor, start, start + timedelta(minutes=1)
@@ -281,6 +296,4 @@ def test_icmp_build_state_crosses_only_matching_archive_boundary(
     )
     (opened,) = parser.parse_file(build)
     (closed,) = parser.parse_file(close)
-    assert closed.fields.get("icmp_build_epoch") == (
-        opened.timestamp.timestamp() if same_appliance else None
-    )
+    assert closed.asa_icmp_build_time == (opened.timestamp if same_appliance else None)

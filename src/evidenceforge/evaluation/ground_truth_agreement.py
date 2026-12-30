@@ -1249,9 +1249,8 @@ def _outside_capture_windows(
             if record.fields.get("msg_id") == 302021:
                 # ICMP has no duration. Only an exact, consumed native build
                 # on this appliance can admit a close after the cutoff.
-                built = record.fields.get("icmp_build_epoch")
-                if isinstance(built, (int, float)):
-                    opened = admission = built - start.timestamp()
+                if record.asa_icmp_build_time is not None:
+                    opened = admission = (record.asa_icmp_build_time - start).total_seconds()
             elif record.fields.get("msg_id") in {302014, 302016, 305012}:
                 duration = str(record.fields.get("duration", ""))
                 if re.fullmatch(r"[0-9]{1,9}:[0-9]{2}:[0-9]{2}", duration):

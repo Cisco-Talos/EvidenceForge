@@ -218,7 +218,7 @@ class CiscoAsaParser(LogParser):
                         and record.timestamp is not None
                         and opened <= record.timestamp
                     ):
-                        fields["icmp_build_epoch"] = opened.timestamp()
+                        record.asa_icmp_build_time = opened
             connection_id = fields.get("connection_id")
             if connection_id is not None:
                 key = (fields["hostname"], connection_id)
