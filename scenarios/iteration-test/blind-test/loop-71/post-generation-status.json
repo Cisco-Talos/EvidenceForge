@@ -1,0 +1,15 @@
+{
+  "exit_code": 0,
+  "quantitative_eval": 0,
+  "control_eval": 0,
+  "realism_probe": 1,
+  "control_probe": 1,
+  "completed_utc": "2026-12-30T01:55:27.990466+00:00",
+  "all_input_hashes_preserved": true,
+  "review_files": [
+    "threat-hunter-report.md",
+    "detection-engineer-report.md",
+    "network-forensics-report.md",
+    "host-forensics-report.md"
+  ]
+}

@@ -1,0 +1,258 @@
+{
+  "dev": {
+    "zeek-core": {
+      "three": [
+        "C8tAdB19O5qavLdjs8"
+      ],
+      "four_server_fin_first": 4
+    },
+    "zeek-db": {
+      "three": [],
+      "four_server_fin_first": 2
+    },
+    "mysql": {
+      "SF-server-first": 221,
+      "RSTO-client-first": 30,
+      "RSTR-client-first": 16,
+      "S2-client-first": 2,
+      "S3-client-first": 3
+    },
+    "zeek-dmz": {
+      "three": [
+        "C5aaSfy2kI4T3iLAj",
+        "CSA0Nf3FUs3U8OzQff"
+      ],
+      "four_server_fin_first": 121
+    },
+    "MAC-MROSS-01.meridianhcs.local": {
+      "zsh_forks": 28,
+      "repeated_fractions": {
+        "198588": 4,
+        "487145": 3
+      }
+    },
+    "MAC-MROSS-02.meridianhcs.local": {
+      "zsh_forks": 28,
+      "repeated_fractions": {
+        "965208": 3
+      }
+    },
+    "windows_security_pid_4": [
+      {
+        "host": "DC-01.meridianhcs.local",
+        "observations": 4579,
+        "block_shifts": {
+          "1": 15
+        }
+      },
+      {
+        "host": "DC-02.meridianhcs.local",
+        "observations": 3744,
+        "block_shifts": {
+          "1": 25
+        }
+      },
+      {
+        "host": "FILE-SRV-01.meridianhcs.local",
+        "observations": 887,
+        "block_shifts": {
+          "1": 27
+        }
+      },
+      {
+        "host": "MAIL-FIN-01.meridianhcs.local",
+        "observations": 704,
+        "block_shifts": {
+          "1": 20
+        }
+      },
+      {
+        "host": "WS-AJOHNSON-01.meridianhcs.local",
+        "observations": 774,
+        "block_shifts": {
+          "1": 23
+        }
+      },
+      {
+        "host": "WS-DRAMIREZ-01.meridianhcs.local",
+        "observations": 512,
+        "block_shifts": {
+          "1": 16
+        }
+      },
+      {
+        "host": "WS-EBROOKS-01.meridianhcs.local",
+        "observations": 512,
+        "block_shifts": {
+          "1": 27
+        }
+      },
+      {
+        "host": "WS-MCHEN-01.meridianhcs.local",
+        "observations": 650,
+        "block_shifts": {
+          "1": 21
+        }
+      },
+      {
+        "host": "WS-PPATEL-01.meridianhcs.local",
+        "observations": 643,
+        "block_shifts": {
+          "1": 16
+        }
+      },
+      {
+        "host": "WS-SMARTINEZ-01.meridianhcs.local",
+        "observations": 573,
+        "block_shifts": {
+          "1": 17
+        }
+      }
+    ],
+    "proxy_get": {
+      "total": 47,
+      "relative_uris": [
+        {
+          "uid": "Cgpg1BzXkuH3ZsAEd",
+          "host": "proxy.meridianhcs.com",
+          "uri": "/",
+          "user_agent": "curl/7.88.1"
+        },
+        {
+          "uid": "C0MUt22r9gXKZNxC74",
+          "host": "10.10.3.20",
+          "uri": "/",
+          "user_agent": "curl/7.88.1"
+        }
+      ]
+    }
+  },
+  "feature": {
+    "zeek-core": {
+      "three": [
+        "C8tAdB19O5qavLdjs8"
+      ],
+      "four_server_fin_first": 4
+    },
+    "zeek-db": {
+      "three": [],
+      "four_server_fin_first": 2
+    },
+    "mysql": {
+      "SF-server-first": 221,
+      "RSTO-client-first": 30,
+      "RSTR-client-first": 16,
+      "S2-client-first": 2,
+      "S3-client-first": 3
+    },
+    "zeek-dmz": {
+      "three": [
+        "C5aaSfy2kI4T3iLAj",
+        "CSA0Nf3FUs3U8OzQff"
+      ],
+      "four_server_fin_first": 121
+    },
+    "MAC-MROSS-01.meridianhcs.local": {
+      "zsh_forks": 28,
+      "repeated_fractions": {
+        "198588": 4,
+        "487145": 3
+      }
+    },
+    "MAC-MROSS-02.meridianhcs.local": {
+      "zsh_forks": 28,
+      "repeated_fractions": {
+        "965208": 3
+      }
+    },
+    "windows_security_pid_4": [
+      {
+        "host": "DC-01.meridianhcs.local",
+        "observations": 4579,
+        "block_shifts": {
+          "1": 15
+        }
+      },
+      {
+        "host": "DC-02.meridianhcs.local",
+        "observations": 3744,
+        "block_shifts": {
+          "1": 25
+        }
+      },
+      {
+        "host": "FILE-SRV-01.meridianhcs.local",
+        "observations": 887,
+        "block_shifts": {
+          "1": 27
+        }
+      },
+      {
+        "host": "MAIL-FIN-01.meridianhcs.local",
+        "observations": 704,
+        "block_shifts": {
+          "1": 20
+        }
+      },
+      {
+        "host": "WS-AJOHNSON-01.meridianhcs.local",
+        "observations": 774,
+        "block_shifts": {
+          "1": 23
+        }
+      },
+      {
+        "host": "WS-DRAMIREZ-01.meridianhcs.local",
+        "observations": 512,
+        "block_shifts": {
+          "1": 16
+        }
+      },
+      {
+        "host": "WS-EBROOKS-01.meridianhcs.local",
+        "observations": 512,
+        "block_shifts": {
+          "1": 27
+        }
+      },
+      {
+        "host": "WS-MCHEN-01.meridianhcs.local",
+        "observations": 650,
+        "block_shifts": {
+          "1": 21
+        }
+      },
+      {
+        "host": "WS-PPATEL-01.meridianhcs.local",
+        "observations": 643,
+        "block_shifts": {
+          "1": 16
+        }
+      },
+      {
+        "host": "WS-SMARTINEZ-01.meridianhcs.local",
+        "observations": 573,
+        "block_shifts": {
+          "1": 17
+        }
+      }
+    ],
+    "proxy_get": {
+      "total": 47,
+      "relative_uris": [
+        {
+          "uid": "Cgpg1BzXkuH3ZsAEd",
+          "host": "proxy.meridianhcs.com",
+          "uri": "/",
+          "user_agent": "curl/7.88.1"
+        },
+        {
+          "uid": "C0MUt22r9gXKZNxC74",
+          "host": "10.10.3.20",
+          "uri": "/",
+          "user_agent": "curl/7.88.1"
+        }
+      ]
+    }
+  }
+}

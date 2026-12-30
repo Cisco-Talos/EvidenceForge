@@ -1,0 +1,17 @@
+{
+  "data_file_count": 125,
+  "data_inventory_sha256": "5f0fe8179609105b7be92f374ed997d333e0bcff5f1571da13c9057b63bda65f",
+  "copy_verified_against_bundle_data": true,
+  "fork_turns": "none",
+  "targeted_review_instructions_added": false,
+  "source_instruction_sha256": {
+    "expert-briefing.md": "d1df479abe3c2b1f8968e7cf9b974a38454a38c3e9a0b371fb8d8d0dd8f31bd2",
+    "expert-personas.md": "4e693959fe22961c02d64f03205f03d58a8b24fd1516a147f540474f5832fab2"
+  },
+  "prompts_sha256": {
+    "threat-hunter": "5cadace36c230b452708255de876d5aad6fb533e3e45d03a7c53d5b703097034",
+    "detection-engineer": "bef53eefc6c45903f0145b6b445fbc363d928c33e48bee0448de584acac9c4f9",
+    "network-forensics": "e489f5b642e5a35109ac87de6efdc5522340fa1de7b2112d3fc22edecea4b877",
+    "host-forensics": "fa1c82300a7c12eb23ce51bcbe8af4dd2dc531ebaae1c16a8efef056a0721e34"
+  }
+}

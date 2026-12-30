@@ -1,0 +1,1175 @@
+{
+  "collection_window_epoch": [
+    1793624400.0,
+    1793646000.0
+  ],
+  "dataset": "scenarios/iteration-test/blind-test/loop-71/output",
+  "files": {
+    "json": {
+      "scenarios/iteration-test/blind-test/loop-71/output/data/APP-INT-01.meridianhcs.local/ecar.json": 961,
+      "scenarios/iteration-test/blind-test/loop-71/output/data/DB-PROD-01.meridianhcs.local/ecar.json": 641,
+      "scenarios/iteration-test/blind-test/loop-71/output/data/DC-01.meridianhcs.local/ecar.json": 5491,
+      "scenarios/iteration-test/blind-test/loop-71/output/data/DC-02.meridianhcs.local/ecar.json": 4535,
+      "scenarios/iteration-test/blind-test/loop-71/output/data/FILE-LNX-01.meridianhcs.local/ecar.json": 1519,
+      "scenarios/iteration-test/blind-test/loop-71/output/data/FILE-SRV-01.meridianhcs.local/ecar.json": 1336,
+      "scenarios/iteration-test/blind-test/loop-71/output/data/LOG-MON-01.meridianhcs.local/ecar.json": 1088,
+      "scenarios/iteration-test/blind-test/loop-71/output/data/LT-MRIVERA-02.meridianhcs.local/ecar.json": 409,
+      "scenarios/iteration-test/blind-test/loop-71/output/data/MAC-MROSS-01.meridianhcs.local/ecar.json": 661,
+      "scenarios/iteration-test/blind-test/loop-71/output/data/MAC-MROSS-02.meridianhcs.local/ecar.json": 540,
+      "scenarios/iteration-test/blind-test/loop-71/output/data/MAIL-CLIN-01.meridianhcs.local/ecar.json": 748,
+      "scenarios/iteration-test/blind-test/loop-71/output/data/MAIL-EDGE-01.meridianhcs.local/ecar.json": 777,
+      "scenarios/iteration-test/blind-test/loop-71/output/data/MAIL-FIN-01.meridianhcs.local/ecar.json": 938,
+      "scenarios/iteration-test/blind-test/loop-71/output/data/PROXY-01.meridianhcs.local/ecar.json": 7715,
+      "scenarios/iteration-test/blind-test/loop-71/output/data/WEB-EXT-01.meridianhcs.local/ecar.json": 4225,
+      "scenarios/iteration-test/blind-test/loop-71/output/data/WS-AJOHNSON-01.meridianhcs.local/ecar.json": 1551,
+      "scenarios/iteration-test/blind-test/loop-71/output/data/WS-DRAMIREZ-01.meridianhcs.local/ecar.json": 839,
+      "scenarios/iteration-test/blind-test/loop-71/output/data/WS-EBROOKS-01.meridianhcs.local/ecar.json": 801,
+      "scenarios/iteration-test/blind-test/loop-71/output/data/WS-LNGUYEN-01.meridianhcs.local/ecar.json": 1310,
+      "scenarios/iteration-test/blind-test/loop-71/output/data/WS-MCHEN-01.meridianhcs.local/ecar.json": 1350,
+      "scenarios/iteration-test/blind-test/loop-71/output/data/WS-OHADDAD-01.meridianhcs.local/ecar.json": 805,
+      "scenarios/iteration-test/blind-test/loop-71/output/data/WS-PPATEL-01.meridianhcs.local/ecar.json": 1030,
+      "scenarios/iteration-test/blind-test/loop-71/output/data/WS-SMARTINEZ-01.meridianhcs.local/ecar.json": 1011,
+      "scenarios/iteration-test/blind-test/loop-71/output/data/zeek-core/conn.json": 12735,
+      "scenarios/iteration-test/blind-test/loop-71/output/data/zeek-core/dhcp.json": 60,
+      "scenarios/iteration-test/blind-test/loop-71/output/data/zeek-core/dns.json": 3323,
+      "scenarios/iteration-test/blind-test/loop-71/output/data/zeek-core/files.json": 726,
+      "scenarios/iteration-test/blind-test/loop-71/output/data/zeek-core/http.json": 3102,
+      "scenarios/iteration-test/blind-test/loop-71/output/data/zeek-core/ocsp.json": 23,
+      "scenarios/iteration-test/blind-test/loop-71/output/data/zeek-core/packet_filter.json": 1,
+      "scenarios/iteration-test/blind-test/loop-71/output/data/zeek-core/pe.json": 1,
+      "scenarios/iteration-test/blind-test/loop-71/output/data/zeek-core/reporter.json": 3,
+      "scenarios/iteration-test/blind-test/loop-71/output/data/zeek-core/smb_files.json": 222,
+      "scenarios/iteration-test/blind-test/loop-71/output/data/zeek-core/smb_mapping.json": 125,
+      "scenarios/iteration-test/blind-test/loop-71/output/data/zeek-core/smtp.json": 79,
+      "scenarios/iteration-test/blind-test/loop-71/output/data/zeek-core/ssl.json": 421,
+      "scenarios/iteration-test/blind-test/loop-71/output/data/zeek-core/x509.json": 232,
+      "scenarios/iteration-test/blind-test/loop-71/output/data/zeek-db/conn.json": 413,
+      "scenarios/iteration-test/blind-test/loop-71/output/data/zeek-db/dns.json": 38,
+      "scenarios/iteration-test/blind-test/loop-71/output/data/zeek-db/files.json": 17,
+      "scenarios/iteration-test/blind-test/loop-71/output/data/zeek-db/http.json": 16,
+      "scenarios/iteration-test/blind-test/loop-71/output/data/zeek-db/ocsp.json": 1,
+      "scenarios/iteration-test/blind-test/loop-71/output/data/zeek-db/packet_filter.json": 1,
+      "scenarios/iteration-test/blind-test/loop-71/output/data/zeek-db/reporter.json": 3,
+      "scenarios/iteration-test/blind-test/loop-71/output/data/zeek-db/ssl.json": 13,
+      "scenarios/iteration-test/blind-test/loop-71/output/data/zeek-db/x509.json": 14,
+      "scenarios/iteration-test/blind-test/loop-71/output/data/zeek-dmz/conn.json": 11506,
+      "scenarios/iteration-test/blind-test/loop-71/output/data/zeek-dmz/dns.json": 1263,
+      "scenarios/iteration-test/blind-test/loop-71/output/data/zeek-dmz/files.json": 2276,
+      "scenarios/iteration-test/blind-test/loop-71/output/data/zeek-dmz/http.json": 3418,
+      "scenarios/iteration-test/blind-test/loop-71/output/data/zeek-dmz/ocsp.json": 128,
+      "scenarios/iteration-test/blind-test/loop-71/output/data/zeek-dmz/packet_filter.json": 1,
+      "scenarios/iteration-test/blind-test/loop-71/output/data/zeek-dmz/pe.json": 4,
+      "scenarios/iteration-test/blind-test/loop-71/output/data/zeek-dmz/reporter.json": 4,
+      "scenarios/iteration-test/blind-test/loop-71/output/data/zeek-dmz/ssl.json": 3776,
+      "scenarios/iteration-test/blind-test/loop-71/output/data/zeek-dmz/x509.json": 1576
+    },
+    "xml": {
+      "scenarios/iteration-test/blind-test/loop-71/output/data/DC-01.meridianhcs.local/windows_event_security.xml": 6236,
+      "scenarios/iteration-test/blind-test/loop-71/output/data/DC-01.meridianhcs.local/windows_event_sysmon.xml": 4395,
+      "scenarios/iteration-test/blind-test/loop-71/output/data/DC-02.meridianhcs.local/windows_event_security.xml": 5356,
+      "scenarios/iteration-test/blind-test/loop-71/output/data/DC-02.meridianhcs.local/windows_event_sysmon.xml": 3516,
+      "scenarios/iteration-test/blind-test/loop-71/output/data/FILE-SRV-01.meridianhcs.local/windows_event_security.xml": 1319,
+      "scenarios/iteration-test/blind-test/loop-71/output/data/FILE-SRV-01.meridianhcs.local/windows_event_sysmon.xml": 565,
+      "scenarios/iteration-test/blind-test/loop-71/output/data/MAIL-FIN-01.meridianhcs.local/windows_event_security.xml": 817,
+      "scenarios/iteration-test/blind-test/loop-71/output/data/MAIL-FIN-01.meridianhcs.local/windows_event_sysmon.xml": 483,
+      "scenarios/iteration-test/blind-test/loop-71/output/data/WS-AJOHNSON-01.meridianhcs.local/windows_event_security.xml": 826,
+      "scenarios/iteration-test/blind-test/loop-71/output/data/WS-AJOHNSON-01.meridianhcs.local/windows_event_sysmon.xml": 654,
+      "scenarios/iteration-test/blind-test/loop-71/output/data/WS-DRAMIREZ-01.meridianhcs.local/windows_event_security.xml": 538,
+      "scenarios/iteration-test/blind-test/loop-71/output/data/WS-DRAMIREZ-01.meridianhcs.local/windows_event_sysmon.xml": 376,
+      "scenarios/iteration-test/blind-test/loop-71/output/data/WS-EBROOKS-01.meridianhcs.local/windows_event_security.xml": 536,
+      "scenarios/iteration-test/blind-test/loop-71/output/data/WS-EBROOKS-01.meridianhcs.local/windows_event_sysmon.xml": 377,
+      "scenarios/iteration-test/blind-test/loop-71/output/data/WS-MCHEN-01.meridianhcs.local/windows_event_security.xml": 697,
+      "scenarios/iteration-test/blind-test/loop-71/output/data/WS-MCHEN-01.meridianhcs.local/windows_event_sysmon.xml": 519,
+      "scenarios/iteration-test/blind-test/loop-71/output/data/WS-PPATEL-01.meridianhcs.local/windows_event_security.xml": 677,
+      "scenarios/iteration-test/blind-test/loop-71/output/data/WS-PPATEL-01.meridianhcs.local/windows_event_sysmon.xml": 419,
+      "scenarios/iteration-test/blind-test/loop-71/output/data/WS-SMARTINEZ-01.meridianhcs.local/windows_event_security.xml": 601,
+      "scenarios/iteration-test/blind-test/loop-71/output/data/WS-SMARTINEZ-01.meridianhcs.local/windows_event_sysmon.xml": 478
+    }
+  },
+  "findings": [
+    {
+      "check": "ecar_linux_pid_chronology",
+      "evidence": {
+        "count": 1,
+        "sample": {
+          "hostname": "MAC-MROSS-02",
+          "pid": 229,
+          "prior_pid": 97321,
+          "prior_record_id": "0301983f-f1b6-4e88-9403-f79b9d5dc712",
+          "prior_timestamp_ms": 1793628772650,
+          "record_id": "9a1f2287-549c-4c11-8600-50cd93554265",
+          "timestamp_ms": 1793629472949
+        }
+      },
+      "message": "Linux process-create PIDs reverse outside a valid PID-space wrap",
+      "path": "scenarios/iteration-test/blind-test/loop-71/output/data/MAC-MROSS-02.meridianhcs.local/ecar.json",
+      "severity": "error"
+    },
+    {
+      "check": "zeek_unconfirmed_service",
+      "evidence": {
+        "conn_state": "S0",
+        "orig_bytes": null,
+        "resp_bytes": null,
+        "service": "syslog",
+        "uid": "C6LmK8zD5HU2haLn6"
+      },
+      "message": "A payload-free connection carries an analyzer-confirmed service label",
+      "path": "scenarios/iteration-test/blind-test/loop-71/output/data/zeek-core/conn.json",
+      "severity": "error"
+    },
+    {
+      "check": "zeek_unconfirmed_service",
+      "evidence": {
+        "conn_state": "S0",
+        "orig_bytes": null,
+        "resp_bytes": null,
+        "service": "syslog",
+        "uid": "CT4bwDc4GOFa3vJX"
+      },
+      "message": "A payload-free connection carries an analyzer-confirmed service label",
+      "path": "scenarios/iteration-test/blind-test/loop-71/output/data/zeek-core/conn.json",
+      "severity": "error"
+    },
+    {
+      "check": "zeek_unconfirmed_service",
+      "evidence": {
+        "conn_state": "S0",
+        "orig_bytes": null,
+        "resp_bytes": null,
+        "service": "syslog",
+        "uid": "CtkN8h1fGf1VbzII05"
+      },
+      "message": "A payload-free connection carries an analyzer-confirmed service label",
+      "path": "scenarios/iteration-test/blind-test/loop-71/output/data/zeek-core/conn.json",
+      "severity": "error"
+    },
+    {
+      "check": "zeek_unconfirmed_service",
+      "evidence": {
+        "conn_state": "S0",
+        "orig_bytes": null,
+        "resp_bytes": null,
+        "service": "syslog",
+        "uid": "CTZIk32JsiRS2q4jpa"
+      },
+      "message": "A payload-free connection carries an analyzer-confirmed service label",
+      "path": "scenarios/iteration-test/blind-test/loop-71/output/data/zeek-core/conn.json",
+      "severity": "error"
+    },
+    {
+      "check": "zeek_unconfirmed_service",
+      "evidence": {
+        "conn_state": "S0",
+        "orig_bytes": null,
+        "resp_bytes": null,
+        "service": "syslog",
+        "uid": "Cn0OHD4wWec8B5Co86"
+      },
+      "message": "A payload-free connection carries an analyzer-confirmed service label",
+      "path": "scenarios/iteration-test/blind-test/loop-71/output/data/zeek-core/conn.json",
+      "severity": "error"
+    },
+    {
+      "check": "zeek_unconfirmed_service",
+      "evidence": {
+        "conn_state": "S0",
+        "orig_bytes": null,
+        "resp_bytes": null,
+        "service": "syslog",
+        "uid": "C1Vkie3YAGQdUAqehb"
+      },
+      "message": "A payload-free connection carries an analyzer-confirmed service label",
+      "path": "scenarios/iteration-test/blind-test/loop-71/output/data/zeek-core/conn.json",
+      "severity": "error"
+    },
+    {
+      "check": "zeek_unconfirmed_service",
+      "evidence": {
+        "conn_state": "S0",
+        "orig_bytes": null,
+        "resp_bytes": null,
+        "service": "syslog",
+        "uid": "C70eOw1BkD6E953ni7"
+      },
+      "message": "A payload-free connection carries an analyzer-confirmed service label",
+      "path": "scenarios/iteration-test/blind-test/loop-71/output/data/zeek-core/conn.json",
+      "severity": "error"
+    },
+    {
+      "check": "zeek_unconfirmed_service",
+      "evidence": {
+        "conn_state": "S0",
+        "orig_bytes": null,
+        "resp_bytes": null,
+        "service": "syslog",
+        "uid": "CXAURdnKPjnuSxseb"
+      },
+      "message": "A payload-free connection carries an analyzer-confirmed service label",
+      "path": "scenarios/iteration-test/blind-test/loop-71/output/data/zeek-core/conn.json",
+      "severity": "error"
+    },
+    {
+      "check": "zeek_unconfirmed_service",
+      "evidence": {
+        "conn_state": "S0",
+        "orig_bytes": null,
+        "resp_bytes": null,
+        "service": "syslog",
+        "uid": "CYu8M41pGOwPodZiOj"
+      },
+      "message": "A payload-free connection carries an analyzer-confirmed service label",
+      "path": "scenarios/iteration-test/blind-test/loop-71/output/data/zeek-core/conn.json",
+      "severity": "error"
+    },
+    {
+      "check": "zeek_unconfirmed_service",
+      "evidence": {
+        "conn_state": "S0",
+        "orig_bytes": null,
+        "resp_bytes": null,
+        "service": "syslog",
+        "uid": "CwKFxU3vnk8cWVoPsc"
+      },
+      "message": "A payload-free connection carries an analyzer-confirmed service label",
+      "path": "scenarios/iteration-test/blind-test/loop-71/output/data/zeek-core/conn.json",
+      "severity": "error"
+    },
+    {
+      "check": "zeek_unconfirmed_service",
+      "evidence": {
+        "conn_state": "S0",
+        "orig_bytes": null,
+        "resp_bytes": null,
+        "service": "syslog",
+        "uid": "ClriT51E6eObFyPEwc"
+      },
+      "message": "A payload-free connection carries an analyzer-confirmed service label",
+      "path": "scenarios/iteration-test/blind-test/loop-71/output/data/zeek-core/conn.json",
+      "severity": "error"
+    },
+    {
+      "check": "zeek_unconfirmed_service",
+      "evidence": {
+        "conn_state": "S0",
+        "orig_bytes": null,
+        "resp_bytes": null,
+        "service": "syslog",
+        "uid": "CjD1Zt1jikrrhQNOI9"
+      },
+      "message": "A payload-free connection carries an analyzer-confirmed service label",
+      "path": "scenarios/iteration-test/blind-test/loop-71/output/data/zeek-core/conn.json",
+      "severity": "error"
+    },
+    {
+      "check": "zeek_unconfirmed_service",
+      "evidence": {
+        "conn_state": "S0",
+        "orig_bytes": null,
+        "resp_bytes": null,
+        "service": "syslog",
+        "uid": "CM9GZ92aVZtAKNLwhk"
+      },
+      "message": "A payload-free connection carries an analyzer-confirmed service label",
+      "path": "scenarios/iteration-test/blind-test/loop-71/output/data/zeek-core/conn.json",
+      "severity": "error"
+    },
+    {
+      "check": "zeek_unconfirmed_service",
+      "evidence": {
+        "conn_state": "S0",
+        "orig_bytes": null,
+        "resp_bytes": null,
+        "service": "syslog",
+        "uid": "CQVIgUcZYIHpgSh2e"
+      },
+      "message": "A payload-free connection carries an analyzer-confirmed service label",
+      "path": "scenarios/iteration-test/blind-test/loop-71/output/data/zeek-core/conn.json",
+      "severity": "error"
+    },
+    {
+      "check": "zeek_unconfirmed_service",
+      "evidence": {
+        "conn_state": "S0",
+        "orig_bytes": null,
+        "resp_bytes": null,
+        "service": "syslog",
+        "uid": "CHj3PA2QqmTpuuZMyf"
+      },
+      "message": "A payload-free connection carries an analyzer-confirmed service label",
+      "path": "scenarios/iteration-test/blind-test/loop-71/output/data/zeek-core/conn.json",
+      "severity": "error"
+    },
+    {
+      "check": "zeek_unconfirmed_service",
+      "evidence": {
+        "conn_state": "S0",
+        "orig_bytes": null,
+        "resp_bytes": null,
+        "service": "syslog",
+        "uid": "CaaEhHgPlvJJHgK"
+      },
+      "message": "A payload-free connection carries an analyzer-confirmed service label",
+      "path": "scenarios/iteration-test/blind-test/loop-71/output/data/zeek-core/conn.json",
+      "severity": "error"
+    },
+    {
+      "check": "zeek_unconfirmed_service",
+      "evidence": {
+        "conn_state": "S0",
+        "orig_bytes": null,
+        "resp_bytes": null,
+        "service": "syslog",
+        "uid": "C4HaWI1Ybv2IEOtDG7"
+      },
+      "message": "A payload-free connection carries an analyzer-confirmed service label",
+      "path": "scenarios/iteration-test/blind-test/loop-71/output/data/zeek-core/conn.json",
+      "severity": "error"
+    },
+    {
+      "check": "zeek_unconfirmed_service",
+      "evidence": {
+        "conn_state": "S0",
+        "orig_bytes": null,
+        "resp_bytes": null,
+        "service": "syslog",
+        "uid": "C90MIoL7V0aC8CL3f"
+      },
+      "message": "A payload-free connection carries an analyzer-confirmed service label",
+      "path": "scenarios/iteration-test/blind-test/loop-71/output/data/zeek-core/conn.json",
+      "severity": "error"
+    },
+    {
+      "check": "zeek_unconfirmed_service",
+      "evidence": {
+        "conn_state": "S0",
+        "orig_bytes": null,
+        "resp_bytes": null,
+        "service": "syslog",
+        "uid": "C5PNTD1EkLvog0xTBk"
+      },
+      "message": "A payload-free connection carries an analyzer-confirmed service label",
+      "path": "scenarios/iteration-test/blind-test/loop-71/output/data/zeek-core/conn.json",
+      "severity": "error"
+    },
+    {
+      "check": "zeek_unconfirmed_service",
+      "evidence": {
+        "conn_state": "S0",
+        "orig_bytes": null,
+        "resp_bytes": null,
+        "service": "syslog",
+        "uid": "CMMfI03UL4QZNEnrpf"
+      },
+      "message": "A payload-free connection carries an analyzer-confirmed service label",
+      "path": "scenarios/iteration-test/blind-test/loop-71/output/data/zeek-core/conn.json",
+      "severity": "error"
+    },
+    {
+      "check": "zeek_unconfirmed_service",
+      "evidence": {
+        "conn_state": "S0",
+        "orig_bytes": null,
+        "resp_bytes": null,
+        "service": "syslog",
+        "uid": "C0XFH92OoRSWeqNmVk"
+      },
+      "message": "A payload-free connection carries an analyzer-confirmed service label",
+      "path": "scenarios/iteration-test/blind-test/loop-71/output/data/zeek-core/conn.json",
+      "severity": "error"
+    },
+    {
+      "check": "zeek_unconfirmed_service",
+      "evidence": {
+        "conn_state": "S0",
+        "orig_bytes": null,
+        "resp_bytes": null,
+        "service": "syslog",
+        "uid": "CgM7ExglpWndLHeLe"
+      },
+      "message": "A payload-free connection carries an analyzer-confirmed service label",
+      "path": "scenarios/iteration-test/blind-test/loop-71/output/data/zeek-core/conn.json",
+      "severity": "error"
+    },
+    {
+      "check": "zeek_unconfirmed_service",
+      "evidence": {
+        "conn_state": "S0",
+        "orig_bytes": null,
+        "resp_bytes": null,
+        "service": "syslog",
+        "uid": "CrIT8IXoPup5OmQye"
+      },
+      "message": "A payload-free connection carries an analyzer-confirmed service label",
+      "path": "scenarios/iteration-test/blind-test/loop-71/output/data/zeek-core/conn.json",
+      "severity": "error"
+    },
+    {
+      "check": "zeek_unconfirmed_service",
+      "evidence": {
+        "conn_state": "S0",
+        "orig_bytes": null,
+        "resp_bytes": null,
+        "service": "syslog",
+        "uid": "Crid6D1Zg9XOfAY2i6"
+      },
+      "message": "A payload-free connection carries an analyzer-confirmed service label",
+      "path": "scenarios/iteration-test/blind-test/loop-71/output/data/zeek-core/conn.json",
+      "severity": "error"
+    },
+    {
+      "check": "zeek_unconfirmed_service",
+      "evidence": {
+        "conn_state": "S0",
+        "orig_bytes": null,
+        "resp_bytes": null,
+        "service": "syslog",
+        "uid": "CPhqyW1QomlTGggrkd"
+      },
+      "message": "A payload-free connection carries an analyzer-confirmed service label",
+      "path": "scenarios/iteration-test/blind-test/loop-71/output/data/zeek-core/conn.json",
+      "severity": "error"
+    },
+    {
+      "check": "zeek_unconfirmed_service",
+      "evidence": {
+        "conn_state": "S0",
+        "orig_bytes": null,
+        "resp_bytes": null,
+        "service": "syslog",
+        "uid": "CHYKYksvjpbUfPFdk"
+      },
+      "message": "A payload-free connection carries an analyzer-confirmed service label",
+      "path": "scenarios/iteration-test/blind-test/loop-71/output/data/zeek-core/conn.json",
+      "severity": "error"
+    },
+    {
+      "check": "zeek_unconfirmed_service",
+      "evidence": {
+        "conn_state": "S0",
+        "orig_bytes": null,
+        "resp_bytes": null,
+        "service": "syslog",
+        "uid": "C7QyUk4ZZYK0d44zPb"
+      },
+      "message": "A payload-free connection carries an analyzer-confirmed service label",
+      "path": "scenarios/iteration-test/blind-test/loop-71/output/data/zeek-core/conn.json",
+      "severity": "error"
+    },
+    {
+      "check": "zeek_unconfirmed_service",
+      "evidence": {
+        "conn_state": "S0",
+        "orig_bytes": null,
+        "resp_bytes": null,
+        "service": "syslog",
+        "uid": "CyoMnC1qebukvpN6S6"
+      },
+      "message": "A payload-free connection carries an analyzer-confirmed service label",
+      "path": "scenarios/iteration-test/blind-test/loop-71/output/data/zeek-core/conn.json",
+      "severity": "error"
+    },
+    {
+      "check": "zeek_unconfirmed_service",
+      "evidence": {
+        "conn_state": "S0",
+        "orig_bytes": null,
+        "resp_bytes": null,
+        "service": "syslog",
+        "uid": "CXegyx2avN8VxGMGzf"
+      },
+      "message": "A payload-free connection carries an analyzer-confirmed service label",
+      "path": "scenarios/iteration-test/blind-test/loop-71/output/data/zeek-core/conn.json",
+      "severity": "error"
+    },
+    {
+      "check": "zeek_unconfirmed_service",
+      "evidence": {
+        "conn_state": "S0",
+        "orig_bytes": null,
+        "resp_bytes": null,
+        "service": "syslog",
+        "uid": "CEGzqy4RNWMuh73jgd"
+      },
+      "message": "A payload-free connection carries an analyzer-confirmed service label",
+      "path": "scenarios/iteration-test/blind-test/loop-71/output/data/zeek-core/conn.json",
+      "severity": "error"
+    },
+    {
+      "check": "zeek_unconfirmed_service",
+      "evidence": {
+        "conn_state": "S0",
+        "orig_bytes": null,
+        "resp_bytes": null,
+        "service": "syslog",
+        "uid": "CtUwlP2KiQ1vc1HGab"
+      },
+      "message": "A payload-free connection carries an analyzer-confirmed service label",
+      "path": "scenarios/iteration-test/blind-test/loop-71/output/data/zeek-core/conn.json",
+      "severity": "error"
+    },
+    {
+      "check": "zeek_unconfirmed_service",
+      "evidence": {
+        "conn_state": "S0",
+        "orig_bytes": null,
+        "resp_bytes": null,
+        "service": "syslog",
+        "uid": "CylLP244KDCT59aWi4"
+      },
+      "message": "A payload-free connection carries an analyzer-confirmed service label",
+      "path": "scenarios/iteration-test/blind-test/loop-71/output/data/zeek-core/conn.json",
+      "severity": "error"
+    },
+    {
+      "check": "zeek_unconfirmed_service",
+      "evidence": {
+        "conn_state": "S0",
+        "orig_bytes": null,
+        "resp_bytes": null,
+        "service": "syslog",
+        "uid": "C2dhNV2s9iiLwG0pa5"
+      },
+      "message": "A payload-free connection carries an analyzer-confirmed service label",
+      "path": "scenarios/iteration-test/blind-test/loop-71/output/data/zeek-core/conn.json",
+      "severity": "error"
+    },
+    {
+      "check": "zeek_unconfirmed_service",
+      "evidence": {
+        "conn_state": "S0",
+        "orig_bytes": null,
+        "resp_bytes": null,
+        "service": "syslog",
+        "uid": "C4c06hSm1l6xMGbRd"
+      },
+      "message": "A payload-free connection carries an analyzer-confirmed service label",
+      "path": "scenarios/iteration-test/blind-test/loop-71/output/data/zeek-core/conn.json",
+      "severity": "error"
+    },
+    {
+      "check": "zeek_unconfirmed_service",
+      "evidence": {
+        "conn_state": "S0",
+        "orig_bytes": null,
+        "resp_bytes": null,
+        "service": "syslog",
+        "uid": "CXSiLe1FFol8RV2PYj"
+      },
+      "message": "A payload-free connection carries an analyzer-confirmed service label",
+      "path": "scenarios/iteration-test/blind-test/loop-71/output/data/zeek-core/conn.json",
+      "severity": "error"
+    },
+    {
+      "check": "zeek_unconfirmed_service",
+      "evidence": {
+        "conn_state": "S0",
+        "orig_bytes": null,
+        "resp_bytes": null,
+        "service": "syslog",
+        "uid": "CKUwvq2ssoq6b1oSke"
+      },
+      "message": "A payload-free connection carries an analyzer-confirmed service label",
+      "path": "scenarios/iteration-test/blind-test/loop-71/output/data/zeek-core/conn.json",
+      "severity": "error"
+    },
+    {
+      "check": "zeek_unconfirmed_service",
+      "evidence": {
+        "conn_state": "S0",
+        "orig_bytes": null,
+        "resp_bytes": null,
+        "service": "syslog",
+        "uid": "CdtEYh4MbnTfyQxQOa"
+      },
+      "message": "A payload-free connection carries an analyzer-confirmed service label",
+      "path": "scenarios/iteration-test/blind-test/loop-71/output/data/zeek-core/conn.json",
+      "severity": "error"
+    },
+    {
+      "check": "zeek_unconfirmed_service",
+      "evidence": {
+        "conn_state": "S0",
+        "orig_bytes": null,
+        "resp_bytes": null,
+        "service": "syslog",
+        "uid": "CLxgN81pgp9h5o7OEl"
+      },
+      "message": "A payload-free connection carries an analyzer-confirmed service label",
+      "path": "scenarios/iteration-test/blind-test/loop-71/output/data/zeek-core/conn.json",
+      "severity": "error"
+    },
+    {
+      "check": "zeek_unconfirmed_service",
+      "evidence": {
+        "conn_state": "S0",
+        "orig_bytes": null,
+        "resp_bytes": null,
+        "service": "syslog",
+        "uid": "ChW3kT1YtoA2ZpZbg5"
+      },
+      "message": "A payload-free connection carries an analyzer-confirmed service label",
+      "path": "scenarios/iteration-test/blind-test/loop-71/output/data/zeek-core/conn.json",
+      "severity": "error"
+    },
+    {
+      "check": "zeek_unconfirmed_service",
+      "evidence": {
+        "conn_state": "S0",
+        "orig_bytes": null,
+        "resp_bytes": null,
+        "service": "syslog",
+        "uid": "CC59HJ2Jm5WnJi9tu"
+      },
+      "message": "A payload-free connection carries an analyzer-confirmed service label",
+      "path": "scenarios/iteration-test/blind-test/loop-71/output/data/zeek-core/conn.json",
+      "severity": "error"
+    },
+    {
+      "check": "zeek_unconfirmed_service",
+      "evidence": {
+        "conn_state": "S0",
+        "orig_bytes": null,
+        "resp_bytes": null,
+        "service": "syslog",
+        "uid": "CR3UY015W3kFnTor3j"
+      },
+      "message": "A payload-free connection carries an analyzer-confirmed service label",
+      "path": "scenarios/iteration-test/blind-test/loop-71/output/data/zeek-core/conn.json",
+      "severity": "error"
+    },
+    {
+      "check": "zeek_unconfirmed_service",
+      "evidence": {
+        "conn_state": "S0",
+        "orig_bytes": null,
+        "resp_bytes": null,
+        "service": "syslog",
+        "uid": "CzV5db2BUwOIEVhBqd"
+      },
+      "message": "A payload-free connection carries an analyzer-confirmed service label",
+      "path": "scenarios/iteration-test/blind-test/loop-71/output/data/zeek-core/conn.json",
+      "severity": "error"
+    },
+    {
+      "check": "zeek_unconfirmed_service",
+      "evidence": {
+        "conn_state": "S0",
+        "orig_bytes": null,
+        "resp_bytes": null,
+        "service": "syslog",
+        "uid": "CKy3T216f1ISiAEMz"
+      },
+      "message": "A payload-free connection carries an analyzer-confirmed service label",
+      "path": "scenarios/iteration-test/blind-test/loop-71/output/data/zeek-core/conn.json",
+      "severity": "error"
+    },
+    {
+      "check": "zeek_unconfirmed_service",
+      "evidence": {
+        "conn_state": "S0",
+        "orig_bytes": null,
+        "resp_bytes": null,
+        "service": "syslog",
+        "uid": "CB0I4120k6Idn76H6d"
+      },
+      "message": "A payload-free connection carries an analyzer-confirmed service label",
+      "path": "scenarios/iteration-test/blind-test/loop-71/output/data/zeek-core/conn.json",
+      "severity": "error"
+    },
+    {
+      "check": "zeek_unconfirmed_service",
+      "evidence": {
+        "conn_state": "S0",
+        "orig_bytes": null,
+        "resp_bytes": null,
+        "service": "syslog",
+        "uid": "C2utjS2OZHtyMq8OQ4"
+      },
+      "message": "A payload-free connection carries an analyzer-confirmed service label",
+      "path": "scenarios/iteration-test/blind-test/loop-71/output/data/zeek-core/conn.json",
+      "severity": "error"
+    },
+    {
+      "check": "zeek_unconfirmed_service",
+      "evidence": {
+        "conn_state": "S0",
+        "orig_bytes": null,
+        "resp_bytes": null,
+        "service": "syslog",
+        "uid": "CCxN1mLDQDAh55hGk"
+      },
+      "message": "A payload-free connection carries an analyzer-confirmed service label",
+      "path": "scenarios/iteration-test/blind-test/loop-71/output/data/zeek-core/conn.json",
+      "severity": "error"
+    },
+    {
+      "check": "zeek_unconfirmed_service",
+      "evidence": {
+        "conn_state": "S0",
+        "orig_bytes": null,
+        "resp_bytes": null,
+        "service": "syslog",
+        "uid": "C2i21K1UxmsCYTHJJ2"
+      },
+      "message": "A payload-free connection carries an analyzer-confirmed service label",
+      "path": "scenarios/iteration-test/blind-test/loop-71/output/data/zeek-core/conn.json",
+      "severity": "error"
+    },
+    {
+      "check": "zeek_unconfirmed_service",
+      "evidence": {
+        "conn_state": "S0",
+        "orig_bytes": null,
+        "resp_bytes": null,
+        "service": "syslog",
+        "uid": "Cvl9Y93YAQRQNeHYZ5"
+      },
+      "message": "A payload-free connection carries an analyzer-confirmed service label",
+      "path": "scenarios/iteration-test/blind-test/loop-71/output/data/zeek-core/conn.json",
+      "severity": "error"
+    },
+    {
+      "check": "zeek_unconfirmed_service",
+      "evidence": {
+        "conn_state": "S0",
+        "orig_bytes": null,
+        "resp_bytes": null,
+        "service": "syslog",
+        "uid": "CgBnaV29HmXq82Lzfc"
+      },
+      "message": "A payload-free connection carries an analyzer-confirmed service label",
+      "path": "scenarios/iteration-test/blind-test/loop-71/output/data/zeek-core/conn.json",
+      "severity": "error"
+    },
+    {
+      "check": "zeek_unconfirmed_service",
+      "evidence": {
+        "conn_state": "S0",
+        "orig_bytes": null,
+        "resp_bytes": null,
+        "service": "syslog",
+        "uid": "C2LjQY2a9Kp8vGNElc"
+      },
+      "message": "A payload-free connection carries an analyzer-confirmed service label",
+      "path": "scenarios/iteration-test/blind-test/loop-71/output/data/zeek-core/conn.json",
+      "severity": "error"
+    },
+    {
+      "check": "zeek_unconfirmed_service",
+      "evidence": {
+        "conn_state": "S0",
+        "orig_bytes": null,
+        "resp_bytes": null,
+        "service": "syslog",
+        "uid": "C9Ihdg1ws1YL3nl1c4"
+      },
+      "message": "A payload-free connection carries an analyzer-confirmed service label",
+      "path": "scenarios/iteration-test/blind-test/loop-71/output/data/zeek-core/conn.json",
+      "severity": "error"
+    },
+    {
+      "check": "zeek_unconfirmed_service",
+      "evidence": {
+        "conn_state": "S0",
+        "orig_bytes": null,
+        "resp_bytes": null,
+        "service": "syslog",
+        "uid": "CdlrGT12FWcpOV4Kh6"
+      },
+      "message": "A payload-free connection carries an analyzer-confirmed service label",
+      "path": "scenarios/iteration-test/blind-test/loop-71/output/data/zeek-core/conn.json",
+      "severity": "error"
+    },
+    {
+      "check": "zeek_unconfirmed_service",
+      "evidence": {
+        "conn_state": "S0",
+        "orig_bytes": null,
+        "resp_bytes": null,
+        "service": "syslog",
+        "uid": "Cit1Lc4L8sgTXqCSU9"
+      },
+      "message": "A payload-free connection carries an analyzer-confirmed service label",
+      "path": "scenarios/iteration-test/blind-test/loop-71/output/data/zeek-core/conn.json",
+      "severity": "error"
+    },
+    {
+      "check": "zeek_ocsp_companion_reference",
+      "evidence": {
+        "fuid": "FQakrM36XVMbBX7uDe",
+        "uid": "CqHBNH14h85BkTPffd"
+      },
+      "message": "OCSP HTTP response references a file absent from ocsp.log",
+      "path": "scenarios/iteration-test/blind-test/loop-71/output/data/zeek-core/http.json",
+      "severity": "error"
+    },
+    {
+      "check": "zeek_ocsp_companion_reference",
+      "evidence": {
+        "fuid": "Fy2FKHutBiceKLGUb",
+        "uid": "CJAo5jQvtIp0u8hG9"
+      },
+      "message": "OCSP HTTP response references a file absent from ocsp.log",
+      "path": "scenarios/iteration-test/blind-test/loop-71/output/data/zeek-core/http.json",
+      "severity": "error"
+    },
+    {
+      "check": "zeek_ocsp_companion_reference",
+      "evidence": {
+        "fuid": "FnEmoH3Q57GOV8Or0b",
+        "uid": "C8rphIn4Rh7nltvR8"
+      },
+      "message": "OCSP HTTP response references a file absent from ocsp.log",
+      "path": "scenarios/iteration-test/blind-test/loop-71/output/data/zeek-core/http.json",
+      "severity": "error"
+    },
+    {
+      "check": "zeek_ocsp_companion_reference",
+      "evidence": {
+        "fuid": "FyoXjF3RttSe5Kzk7f",
+        "uid": "CZ7tu32ApUEKjQtmXh"
+      },
+      "message": "OCSP HTTP response references a file absent from ocsp.log",
+      "path": "scenarios/iteration-test/blind-test/loop-71/output/data/zeek-core/http.json",
+      "severity": "error"
+    },
+    {
+      "check": "zeek_ocsp_companion_reference",
+      "evidence": {
+        "fuid": "FagS6T1BUhV331Vfd9",
+        "uid": "CwniGB17qOqqp7pwh9"
+      },
+      "message": "OCSP HTTP response references a file absent from ocsp.log",
+      "path": "scenarios/iteration-test/blind-test/loop-71/output/data/zeek-core/http.json",
+      "severity": "error"
+    },
+    {
+      "check": "zeek_unconfirmed_service",
+      "evidence": {
+        "conn_state": "S0",
+        "orig_bytes": null,
+        "resp_bytes": null,
+        "service": "syslog",
+        "uid": "CRYoHI2uzYNWRdM8ca"
+      },
+      "message": "A payload-free connection carries an analyzer-confirmed service label",
+      "path": "scenarios/iteration-test/blind-test/loop-71/output/data/zeek-dmz/conn.json",
+      "severity": "error"
+    },
+    {
+      "check": "zeek_unconfirmed_service",
+      "evidence": {
+        "conn_state": "S0",
+        "orig_bytes": null,
+        "resp_bytes": null,
+        "service": "syslog",
+        "uid": "CiOpS74PqbSygblIce"
+      },
+      "message": "A payload-free connection carries an analyzer-confirmed service label",
+      "path": "scenarios/iteration-test/blind-test/loop-71/output/data/zeek-dmz/conn.json",
+      "severity": "error"
+    },
+    {
+      "check": "zeek_unconfirmed_service",
+      "evidence": {
+        "conn_state": "S0",
+        "orig_bytes": null,
+        "resp_bytes": null,
+        "service": "syslog",
+        "uid": "CzS23C1P4pubGIUa05"
+      },
+      "message": "A payload-free connection carries an analyzer-confirmed service label",
+      "path": "scenarios/iteration-test/blind-test/loop-71/output/data/zeek-dmz/conn.json",
+      "severity": "error"
+    },
+    {
+      "check": "zeek_unconfirmed_service",
+      "evidence": {
+        "conn_state": "S0",
+        "orig_bytes": null,
+        "resp_bytes": null,
+        "service": "syslog",
+        "uid": "CNSqyhay5KprfnAyf"
+      },
+      "message": "A payload-free connection carries an analyzer-confirmed service label",
+      "path": "scenarios/iteration-test/blind-test/loop-71/output/data/zeek-dmz/conn.json",
+      "severity": "error"
+    },
+    {
+      "check": "zeek_unconfirmed_service",
+      "evidence": {
+        "conn_state": "S0",
+        "orig_bytes": null,
+        "resp_bytes": null,
+        "service": "dns",
+        "uid": "C3s6y42CkUSHL3o9T4"
+      },
+      "message": "A payload-free connection carries an analyzer-confirmed service label",
+      "path": "scenarios/iteration-test/blind-test/loop-71/output/data/zeek-dmz/conn.json",
+      "severity": "error"
+    },
+    {
+      "check": "zeek_unconfirmed_service",
+      "evidence": {
+        "conn_state": "S0",
+        "orig_bytes": null,
+        "resp_bytes": null,
+        "service": "dns",
+        "uid": "CpREJ62rvuuET8ILde"
+      },
+      "message": "A payload-free connection carries an analyzer-confirmed service label",
+      "path": "scenarios/iteration-test/blind-test/loop-71/output/data/zeek-dmz/conn.json",
+      "severity": "error"
+    },
+    {
+      "check": "zeek_unconfirmed_service",
+      "evidence": {
+        "conn_state": "S0",
+        "orig_bytes": null,
+        "resp_bytes": null,
+        "service": "dns",
+        "uid": "COlPQh1odTiNmuPGqe"
+      },
+      "message": "A payload-free connection carries an analyzer-confirmed service label",
+      "path": "scenarios/iteration-test/blind-test/loop-71/output/data/zeek-dmz/conn.json",
+      "severity": "error"
+    },
+    {
+      "check": "zeek_unconfirmed_service",
+      "evidence": {
+        "conn_state": "S0",
+        "orig_bytes": null,
+        "resp_bytes": null,
+        "service": "dns",
+        "uid": "C5F1d13AnfBQGW0Kd"
+      },
+      "message": "A payload-free connection carries an analyzer-confirmed service label",
+      "path": "scenarios/iteration-test/blind-test/loop-71/output/data/zeek-dmz/conn.json",
+      "severity": "error"
+    },
+    {
+      "check": "zeek_unconfirmed_service",
+      "evidence": {
+        "conn_state": "S0",
+        "orig_bytes": null,
+        "resp_bytes": null,
+        "service": "dns",
+        "uid": "CLyXY3XXJhFFWdKGk"
+      },
+      "message": "A payload-free connection carries an analyzer-confirmed service label",
+      "path": "scenarios/iteration-test/blind-test/loop-71/output/data/zeek-dmz/conn.json",
+      "severity": "error"
+    },
+    {
+      "check": "zeek_unconfirmed_service",
+      "evidence": {
+        "conn_state": "S0",
+        "orig_bytes": null,
+        "resp_bytes": null,
+        "service": "dns",
+        "uid": "CvcOLt3EittICc4pP7"
+      },
+      "message": "A payload-free connection carries an analyzer-confirmed service label",
+      "path": "scenarios/iteration-test/blind-test/loop-71/output/data/zeek-dmz/conn.json",
+      "severity": "error"
+    },
+    {
+      "check": "zeek_unconfirmed_service",
+      "evidence": {
+        "conn_state": "S0",
+        "orig_bytes": null,
+        "resp_bytes": null,
+        "service": "dns",
+        "uid": "Cr5Gp51p3za3EbkTZ9"
+      },
+      "message": "A payload-free connection carries an analyzer-confirmed service label",
+      "path": "scenarios/iteration-test/blind-test/loop-71/output/data/zeek-dmz/conn.json",
+      "severity": "error"
+    },
+    {
+      "check": "zeek_ocsp_companion_reference",
+      "evidence": {
+        "fuid": "FOqllR1Ntfe36SfyG8",
+        "uid": "C89FDA2hqHK5k6uw13"
+      },
+      "message": "OCSP HTTP response references a file absent from ocsp.log",
+      "path": "scenarios/iteration-test/blind-test/loop-71/output/data/zeek-dmz/http.json",
+      "severity": "error"
+    },
+    {
+      "check": "zeek_ocsp_companion_reference",
+      "evidence": {
+        "fuid": "FxRuyWwHUZ8fSizvj",
+        "uid": "CAw1zh13LYxcvjqpL2"
+      },
+      "message": "OCSP HTTP response references a file absent from ocsp.log",
+      "path": "scenarios/iteration-test/blind-test/loop-71/output/data/zeek-dmz/http.json",
+      "severity": "error"
+    },
+    {
+      "check": "zeek_ocsp_companion_reference",
+      "evidence": {
+        "fuid": "FPeIjOWDQ42BJjPue",
+        "uid": "CnFR1E4qK9eQS4sjX"
+      },
+      "message": "OCSP HTTP response references a file absent from ocsp.log",
+      "path": "scenarios/iteration-test/blind-test/loop-71/output/data/zeek-dmz/http.json",
+      "severity": "error"
+    },
+    {
+      "check": "zeek_ocsp_companion_reference",
+      "evidence": {
+        "fuid": "FrWbv81dvMPEqhBX4g",
+        "uid": "CefRaX3vDcYVHJ5ei2"
+      },
+      "message": "OCSP HTTP response references a file absent from ocsp.log",
+      "path": "scenarios/iteration-test/blind-test/loop-71/output/data/zeek-dmz/http.json",
+      "severity": "error"
+    },
+    {
+      "check": "zeek_ocsp_companion_reference",
+      "evidence": {
+        "fuid": "FLdonima1D8Hp1fj",
+        "uid": "CTQ2GkwArGdPEear2"
+      },
+      "message": "OCSP HTTP response references a file absent from ocsp.log",
+      "path": "scenarios/iteration-test/blind-test/loop-71/output/data/zeek-dmz/http.json",
+      "severity": "error"
+    },
+    {
+      "check": "zeek_ocsp_companion_reference",
+      "evidence": {
+        "fuid": "Fx5BEw2rxJg6Tynlu9",
+        "uid": "CAC3zy4gePWQw78zc1"
+      },
+      "message": "OCSP HTTP response references a file absent from ocsp.log",
+      "path": "scenarios/iteration-test/blind-test/loop-71/output/data/zeek-dmz/http.json",
+      "severity": "error"
+    },
+    {
+      "check": "zeek_ocsp_companion_reference",
+      "evidence": {
+        "fuid": "FtFmoUZ2RHRM0auB3",
+        "uid": "CEbkYm2ovhwoKeyh04"
+      },
+      "message": "OCSP HTTP response references a file absent from ocsp.log",
+      "path": "scenarios/iteration-test/blind-test/loop-71/output/data/zeek-dmz/http.json",
+      "severity": "error"
+    },
+    {
+      "check": "zeek_ocsp_companion_reference",
+      "evidence": {
+        "fuid": "F6PK0D22xfgou7VBQf",
+        "uid": "CEBwVq4SYpqWF3t3K7"
+      },
+      "message": "OCSP HTTP response references a file absent from ocsp.log",
+      "path": "scenarios/iteration-test/blind-test/loop-71/output/data/zeek-dmz/http.json",
+      "severity": "error"
+    },
+    {
+      "check": "ssh_syslog_after_ecar_process_create",
+      "evidence": {
+        "count": 1,
+        "sample": {
+          "first_syslog_timestamp": 1793627737.055295,
+          "pid": 1380374,
+          "process_create_record_id": "4e4eddd9-e533-418b-a594-6a4ad7d9f851",
+          "process_create_timestamp": 1793627737.1,
+          "syslog_line": 48,
+          "syslog_text": "<86>1 2026-11-02T13:55:37.055295Z DB-PROD-01 sshd 1380374 - - Connection from 10.10.1.32 port 63704 on 10.10.4.10 port 22"
+        }
+      },
+      "message": "An sshd syslog message precedes the same PID's eCAR process create",
+      "path": "scenarios/iteration-test/blind-test/loop-71/output/data/DB-PROD-01.meridianhcs.local/syslog.log",
+      "severity": "error"
+    },
+    {
+      "check": "ssh_syslog_after_ecar_process_create",
+      "evidence": {
+        "count": 1,
+        "sample": {
+          "first_syslog_timestamp": 1793628486.371595,
+          "pid": 711215,
+          "process_create_record_id": "c2a1d752-e9a3-4e95-a182-baba82466398",
+          "process_create_timestamp": 1793628486.508,
+          "syslog_line": 90,
+          "syslog_text": "<86>1 2026-11-02T14:08:06.371595Z MAIL-CLIN-01 sshd 711215 - - Connection from 10.10.1.35 port 63917 on 10.10.2.26 port 22"
+        }
+      },
+      "message": "An sshd syslog message precedes the same PID's eCAR process create",
+      "path": "scenarios/iteration-test/blind-test/loop-71/output/data/MAIL-CLIN-01.meridianhcs.local/syslog.log",
+      "severity": "error"
+    },
+    {
+      "check": "ssh_syslog_after_ecar_process_create",
+      "evidence": {
+        "count": 1,
+        "sample": {
+          "first_syslog_timestamp": 1793630372.671297,
+          "pid": 3061523,
+          "process_create_record_id": "bb56a7b4-572c-4862-97a1-6e72ba0b6d64",
+          "process_create_timestamp": 1793630372.756,
+          "syslog_line": 357,
+          "syslog_text": "<86>1 2026-11-02T14:39:32.671297Z WEB-EXT-01 sshd 3061523 - - Connection from 10.10.1.21 port 44544 on 10.10.3.10 port 22"
+        }
+      },
+      "message": "An sshd syslog message precedes the same PID's eCAR process create",
+      "path": "scenarios/iteration-test/blind-test/loop-71/output/data/WEB-EXT-01.meridianhcs.local/syslog.log",
+      "severity": "error"
+    },
+    {
+      "check": "ecar_ssh_actor_overlapping_connections",
+      "evidence": {
+        "actor_id": "5f34f61a-70fa-4295-9893-ed9534eeeca7",
+        "first_interval": [
+          1793630410.404968,
+          1793630410.4911811
+        ],
+        "first_record_id": "95caf0a2-a1e5-4092-bf20-d7e95df13ab6",
+        "second_interval": [
+          1793630410.443591,
+          1793630410.443591
+        ],
+        "second_record_id": "6b022eda-3ac5-4b84-8ca1-2498a8bfaa19"
+      },
+      "message": "One SSH client process owns overlapping independent transports",
+      "path": "scenarios/iteration-test/blind-test/loop-71/output/data",
+      "severity": "error"
+    },
+    {
+      "check": "ecar_ssh_client_terminates_after_transport_close",
+      "evidence": {
+        "count": 1,
+        "sample": {
+          "actor_id": "2149777f-913d-477f-a159-98ce95d2671f",
+          "image_path": "/usr/bin/ssh",
+          "latest_transport_close": 1793637147.426991,
+          "process_create_record_id": "257fe3cb-31c8-450d-aa71-031e9f2bd4e5",
+          "process_terminate_record_id": "5a961f5c-eca8-4981-97eb-9384bfce0038",
+          "termination_lag_seconds": 813.3300089836121,
+          "termination_path": "scenarios/iteration-test/blind-test/loop-71/output/data/WS-LNGUYEN-01.meridianhcs.local/ecar.json",
+          "termination_timestamp": 1793637960.757
+        }
+      },
+      "message": "A one-transport SSH client outlives its final transport by over 30 seconds",
+      "path": "scenarios/iteration-test/blind-test/loop-71/output/data",
+      "severity": "error"
+    }
+  ],
+  "schema_version": 1,
+  "summary": {
+    "by_check": {
+      "ecar_linux_pid_chronology": 1,
+      "ecar_ssh_actor_overlapping_connections": 1,
+      "ecar_ssh_client_terminates_after_transport_close": 1,
+      "ssh_syslog_after_ecar_process_create": 3,
+      "zeek_ocsp_companion_reference": 13,
+      "zeek_unconfirmed_service": 64
+    },
+    "by_severity": {
+      "error": 83
+    },
+    "total": 83
+  }
+}

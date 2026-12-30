@@ -1,0 +1,28 @@
+{
+  "base": "f23af7dacc5c5a7480dc3601ceb2c29cd2866385",
+  "after": "4f927e8cb7f56137ac99ef5c65017880de966da2",
+  "base_files": 119,
+  "after_files": 125,
+  "base_inventory_sha256": "fb26c4ddf4d25d0315dd96eaa25da217af426a3d3756d999f5375de0657bc1a8",
+  "after_inventory_sha256": "5f0fe8179609105b7be92f374ed997d333e0bcff5f1571da13c9057b63bda65f",
+  "byte_identical": 117,
+  "removed": [],
+  "added": [
+    "zeek-core/packet_filter.json",
+    "zeek-core/reporter.json",
+    "zeek-db/packet_filter.json",
+    "zeek-db/reporter.json",
+    "zeek-dmz/packet_filter.json",
+    "zeek-dmz/reporter.json"
+  ],
+  "changed": {
+    "zeek-core/http.json": {
+      "dev": "c904eedfe54f7a8fcb3e78691614a7b5846fd3051a9146ed3a66f173af26975e",
+      "feature": "8fd01ff4099b603bb7dbcfdbb12c0fe797ce4fb6c6257bf0dcd48e1e0e53faa6"
+    },
+    "zeek-dmz/http.json": {
+      "dev": "0b788d03ab01fe3f1ab9291c0f65b97bc8227dac7a79ef6ee485e20eadbcaeba",
+      "feature": "755d192618a9febe228e7939d2644459a79e8396e229d40ae2ec7c8d65527eb8"
+    }
+  }
+}

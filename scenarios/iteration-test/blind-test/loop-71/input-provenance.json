@@ -1,0 +1,21 @@
+{
+  "loop": 71,
+  "epoch": "2026-11-20-realism",
+  "git_head": "4f927e8cb7f56137ac99ef5c65017880de966da2",
+  "base": "f23af7dacc5c5a7480dc3601ceb2c29cd2866385",
+  "started_utc": "2026-12-30T01:43:09.769987+00:00",
+  "generation_behavior_revision": 703,
+  "scenario": "scenarios/iteration-test/scenario.yaml",
+  "inputs": {
+    "scenarios/iteration-test/baseline_activity.yaml": "26349715dfc21e990af889c2af2eadc609b0b7619d356c75f575fe7aa4b60861",
+    "scenarios/iteration-test/email_corpus.yaml": "0d7429209923c521556e93f84c6e028745e027849b54ac5c820837a562cf3002",
+    "scenarios/iteration-test/environment.yaml": "05f421a6bca7557c4f86230dfdd40a71cdfda0afbc4d626209a42eed149e59f6",
+    "scenarios/iteration-test/scenario.yaml": "ccd1b117736c9a8e6a4c2a94bfd860113e115d5b414f710ee2f730ccccd5ea5b"
+  },
+  "source_worktree_changes": [],
+  "validation": {
+    "error": 0,
+    "info": 95,
+    "warning": 8
+  }
+}
