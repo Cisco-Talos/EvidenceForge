@@ -99,3 +99,68 @@ def test_zeek_x509_capability_matches_documented_transport_state(case: dict[str,
     facts = {"network": {"conn_state": case["conn_state"]}}
     assert semantic_source_admission("zeek_x509", "connection", facts) is case["eligible"]
     assert _source_semantic_admission("zeek_x509", "connection", facts, "tap") is case["eligible"]
+
+
+@pytest.mark.parametrize(
+    ("source", "destination", "public", "inbound", "nat_type"),
+    [
+        ("10.1.10.21", "198.51.100.7", "203.0.113.18", False, "dynamic_pat"),
+        ("10.1.20.20", "198.51.100.7", "203.0.113.20", False, "static"),
+        ("198.51.100.7", "203.0.113.20", "203.0.113.20", True, "static"),
+    ],
+)
+def test_independent_tap_position_at_translator(
+    source: str, destination: str, public: str, inbound: bool, nat_type: str
+) -> None:
+    data = yaml.safe_load((FIXTURES / "core-router-edge-firewall.yaml").read_text())
+    placement = RoutedPlacement(
+        NetworkConfig.model_validate(data["network"]),
+        [System.model_validate(host) for host in data["systems"]],
+    )
+    assert placement.external_tap(
+        "internet",
+        source,
+        destination,
+        public,
+        inbound=inbound,
+        nat_type=nat_type,
+    )
+    assert not placement.external_tap(
+        "transit",
+        source,
+        destination,
+        public,
+        inbound=inbound,
+        nat_type=nat_type,
+    )
+
+
+@pytest.mark.parametrize(
+    ("selector", "matches"),
+    [
+        ("office", True),
+        ("servers", False),
+        ("10.1.10.0/25", True),
+        ("10.1.10.128/25", False),
+        ("10.1.10.21", True),
+        ("10.1.10.22", False),
+    ],
+)
+def test_routed_pat_requires_matching_source(selector: str, matches: bool) -> None:
+    data = yaml.safe_load((FIXTURES / "core-router-edge-firewall.yaml").read_text())
+    data["network"]["sensors"][-1]["nat_rules"][-1]["src"] = [selector]
+    placement = RoutedPlacement(
+        NetworkConfig.model_validate(data["network"]),
+        [System.model_validate(host) for host in data["systems"]],
+    )
+    assert (
+        placement.external_tap(
+            "internet",
+            "10.1.10.21",
+            "198.51.100.7",
+            "203.0.113.18",
+            inbound=False,
+            nat_type="dynamic_pat",
+        )
+        is matches
+    )

@@ -34,6 +34,7 @@ import random
 from dataclasses import dataclass
 
 from evidenceforge.events.contexts import NatContext
+from evidenceforge.events.sensor_routes import SensorRoutes
 from evidenceforge.generation.firewall_policy import resolve_firewall_policy
 from evidenceforge.generation.routing import Path, RoutingTable
 from evidenceforge.models.scenario import (
@@ -78,6 +79,7 @@ class NetworkVisibilityEngine:
                            all connections are visible (backward compat).
             systems: List of systems in the environment (for IP→segment mapping).
         """
+        self.routes = SensorRoutes(network_config.sensors if network_config else [])
         self._enabled = network_config is not None
         self._segment_networks: dict[str, ipaddress.IPv4Network | ipaddress.IPv6Network] = {}
         self._ip_to_segments: dict[str, set[str]] = {}
@@ -109,24 +111,17 @@ class NetworkVisibilityEngine:
         return self._enabled
 
     def get_sensor(self, hostname: str) -> NetworkSensor | None:
-        """Return the configured sensor identified by hostname or logical name.
+        """Prefer logical names for authored references, then unambiguous hosts."""
+        key = hostname.strip().casefold()
+        return self.routes.by_name.get(key) or self.routes.unique_hosts.get(key)
 
-        Deployed source identities fold hostname case, so lookups are case-insensitive.
-        """
-
-        key = hostname.casefold()
-        return next(
-            (
-                sensor
-                for sensor in self._sensors
-                if key in {sensor.name.casefold(), (sensor.hostname or sensor.name).casefold()}
-            ),
-            None,
-        )
+    def get_capture(self, key: str) -> NetworkSensor | None:
+        """Resolve a frozen capture key without confusing host and name aliases."""
+        return self.routes.by_key.get(key.casefold()) or self.get_sensor(key)
 
     def sensor_interface(self, hostname: str, ip: str) -> str:
         """Resolve a sensor's native interface from the canonical real-address topology."""
-        sensor = self.get_sensor(hostname)
+        sensor = self.get_capture(hostname)
         if sensor is None:
             return ""
         return self._interface_for(sensor, ip)
@@ -206,8 +201,9 @@ class NetworkVisibilityEngine:
                 continue
             forced_deny = denied_entities is not None and (
                 not denied_entities
-                or {sensor.name.casefold(), (sensor.hostname or sensor.name).casefold()}
-                & {name.casefold() for name in denied_entities}
+                # Enforcement receipts contain appliance hosts, never logical aliases.
+                or (sensor.hostname or sensor.name).strip().casefold()
+                in {name.casefold() for name in denied_entities}
             )
             action, rule = (
                 resolve_firewall_policy(src, dst, dst_port, sensor, self.routing.segments)
@@ -278,7 +274,7 @@ class NetworkVisibilityEngine:
 
     def forwarding_interfaces(self, hostname: str, src_ip: str, dst_ip: str) -> tuple[str, str]:
         """Get the actual ingress and egress interface names at one firewall."""
-        sensor = self.get_sensor(hostname)
+        sensor = self.get_capture(hostname)
         if sensor is None:
             return "", ""
         if self.routing is not None:
@@ -292,6 +288,56 @@ class NetworkVisibilityEngine:
                     )
         return self._interface_for(sensor, src_ip), self._interface_for(sensor, dst_ip)
 
+    def _nat_owner(
+        self, src_ip: str, dst_ip: str, nat: NatContext, flow: RoutedConnection | None
+    ) -> tuple[str | None, bool]:
+        """Find the first applicable translation in forwarding order without allocating PAT."""
+        public_dst = nat.pre_nat_dst_ip or dst_ip
+        inbound = nat.nat_type == "static" and nat.mapped_dst_ip != public_dst
+        if inbound:
+            return self._vip_firewall.get(public_dst), True
+        if self.routing is not None and flow is not None:
+            candidates = [
+                self.routes.by_name[name.casefold()]
+                for hop in flow.forward.hops
+                if (name := self.routing.firewalls.get(hop.forwarder))
+            ]
+        else:
+            segments = self._resolve_ip_segments(src_ip) | self._resolve_ip_segments(dst_ip)
+            candidates = [
+                item for item in self._sensors if segments.intersection(item.monitoring_segments)
+            ]
+        for firewall in candidates:
+            if firewall.type == "firewall" and any(
+                rule.type == nat.nat_type
+                and rule.mapped_ip == nat.mapped_src_ip
+                and (
+                    rule.real_ip == src_ip
+                    if rule.type == "static"
+                    else self._ip_matches_src(src_ip, rule)
+                )
+                for rule in firewall.nat_rules
+            ):
+                return firewall.name, False
+        return None, False
+
+    def firewall_nat_role(
+        self, sensor: NetworkSensor, src_ip: str, dst_ip: str, nat: NatContext
+    ) -> str:
+        """Return the address side observed by a firewall, or its translation role."""
+        flow = self.routed_connection(src_ip, dst_ip)
+        owner, external = self._nat_owner(src_ip, dst_ip, nat, flow)
+        if sensor.name == owner:
+            return "translator"
+        if flow is not None and self.routing is not None:
+            for hop in flow.forward.hops:
+                name = self.routing.firewalls.get(hop.forwarder)
+                if name == sensor.name:
+                    return "outside" if external else "inside"
+                if owner and name == owner:
+                    external = not external
+        return "inside"
+
     def tap_uses_external_tuple(
         self, sensor: NetworkSensor, src_ip: str, dst_ip: str, nat: NatContext
     ) -> bool:
@@ -301,27 +347,7 @@ class NetworkVisibilityEngine:
         flow = self.routed_connection(src_ip, dst_ip)
         if flow is None:
             return False
-        pre_nat_dst = nat.pre_nat_dst_ip or dst_ip
-        destination_nat = nat.nat_type == "static" and nat.mapped_dst_ip != pre_nat_dst
-        if destination_nat:
-            translator = self._vip_firewall.get(pre_nat_dst)
-        else:
-            translator = None
-            for hop in flow.forward.hops:
-                name = self.routing.firewalls.get(hop.forwarder)
-                firewall = self.get_sensor(name) if name else None
-                if firewall is not None and any(
-                    rule.type == nat.nat_type
-                    and rule.mapped_ip == nat.mapped_src_ip
-                    and (
-                        rule.real_ip == src_ip
-                        if rule.type == "static"
-                        else self._ip_matches_src(src_ip, rule)
-                    )
-                    for rule in firewall.nat_rules
-                ):
-                    translator = name
-                    break
+        translator, destination_nat = self._nat_owner(src_ip, dst_ip, nat, flow)
         if translator is None:
             return False
         for path, before_translation in (
@@ -346,7 +372,7 @@ class NetworkVisibilityEngine:
     ) -> str:
         """Return the sensor's topological role for one canonical connection."""
 
-        sensor = self.get_sensor(hostname)
+        sensor = self.get_capture(hostname)
         if sensor is None:
             return "unspecified"
         if link_local:

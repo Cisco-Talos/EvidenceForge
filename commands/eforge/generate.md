@@ -99,8 +99,8 @@ eforge generate <input.yaml> --output <bundle-root> [--target <target>] [--forma
   [--seed <seed>] [--checkpoint-hours <hours>] [--oob-host <host>] [--overwrite]
 ```
 
-Use normal output for the first run. Retry with `--verbose` for INFO diagnostics; use `--debug` last
-for tracebacks.
+Use normal output for the first run. Retry with `--verbose` and use `--debug` last.
+Check ASA order across UTC New Year.
 
 Exit codes: `0` success, `1` input error, `2` compilation/schema/cross-reference error, `3`
 overwrite declined, `21` generation error, and `130` interruption.
@@ -144,10 +144,10 @@ so otherwise reproducible replays need not have byte-identical manifest files.
   before treating it as an engine defect.
 
 Read only the smallest relevant reference when exact paths, fields, joins, or limitations matter:
-- `/eforge:references:generation-bundle-targets` for bundle paths, checkpoints, and targets.
+- `/eforge:references:generation-bundle-targets` for bundle paths, shared-appliance capture directories, checkpoints, and targets.
 - `/eforge:references:checkpoint-recovery` for status, verification, drift, and safe resume.
 - `/eforge:references:evidence-windows` for Windows Security and Sysmon.
-- `/eforge:references:evidence-network-ids` for Zeek, IDS, and Cisco ASA.
+- `/eforge:references:evidence-network-ids` for Zeek file and connection joins, IDS, and per-firewall ASA denial and NAT evidence.
 - `/eforge:references:evidence-web-email` for HTTP/files, web, proxy, email, and SMTP.
 - `/eforge:references:evidence-endpoint-linux` for eCAR, Linux syslog, and bash history.
 - `/eforge:references:evidence-endpoint-macos` for modeled Mac coverage and limits.

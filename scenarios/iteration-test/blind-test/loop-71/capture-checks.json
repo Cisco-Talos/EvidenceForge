@@ -1,0 +1,37 @@
+{
+  "zeek-core": {
+    "http_ocsp": 28,
+    "no_ocsp": 5,
+    "missing_file_bytes": 3,
+    "complete_files": 2,
+    "service_warnings": 53,
+    "services": {
+      "syslog": 53
+    },
+    "payload_counters_absent": 53,
+    "with_data_history": 53
+  },
+  "zeek-db": {
+    "http_ocsp": 1,
+    "no_ocsp": 0,
+    "missing_file_bytes": 0,
+    "complete_files": 0,
+    "service_warnings": 0,
+    "services": {},
+    "payload_counters_absent": 0,
+    "with_data_history": 0
+  },
+  "zeek-dmz": {
+    "http_ocsp": 136,
+    "no_ocsp": 8,
+    "missing_file_bytes": 6,
+    "complete_files": 2,
+    "service_warnings": 11,
+    "services": {
+      "syslog": 4,
+      "dns": 7
+    },
+    "payload_counters_absent": 11,
+    "with_data_history": 11
+  }
+}

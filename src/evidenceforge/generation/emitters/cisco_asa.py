@@ -40,6 +40,7 @@ from collections import deque
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from datetime import datetime, timedelta
+from functools import partial
 from pathlib import Path
 from threading import RLock
 from typing import Any, cast
@@ -106,7 +107,9 @@ _EXACT_FORMAT_SNAPSHOT_MAX_DEPTH = 64
 _EXACT_FORMAT_SNAPSHOT_MAX_NODES = 100_000
 
 
-def _cisco_asa_sort_key(line: str) -> tuple[int, int, int, int, int, int, str, int]:
+def _cisco_asa_sort_key(
+    line: str, *, pivot: tuple[int, ...] = ()
+) -> tuple[int, int, int, int, int, int, str, int]:
     """Return a total ASA order independent of external-sort run topology."""
 
     message_match = _ASA_MESSAGE_ID_RE.search(line)
@@ -122,8 +125,13 @@ def _cisco_asa_sort_key(line: str) -> tuple[int, int, int, int, int, int, str, i
             + line[connection_match.end("connection_id") :]
         )
         connection_id = int(connection_match.group("connection_id"))
+    stamp = rfc3164_timestamp_sort_key(line)
+    # Flat RFC3164 logs omit the year. Move January past December in every
+    # external sort run, including restored runs and final ID allocation.
+    if stamp < pivot:
+        stamp = (stamp[0] + 12, *stamp[1:])
     return (
-        *rfc3164_timestamp_sort_key(line),
+        *stamp,
         lifecycle_priority,
         stable_line,
         connection_id,
@@ -240,7 +248,7 @@ class _CiscoExactProjectionBinding:
 
 
 def _new_cisco_exact_projection_binding_registry() -> tuple[
-    Callable[[object, object, int], None],
+    Callable[[object, object, int, Callable[[str], Any]], None],
     Callable[[object], bool],
     Callable[[object], _CiscoExactWriterSettings | None],
 ]:
@@ -264,7 +272,9 @@ def _new_cisco_exact_projection_binding_registry() -> tuple[
             if retained is not None and retained[0] is owner_reference:
                 bindings.pop(owner_id, None)
 
-    def bind(owner: object, format_definition: object, buffer_size: int) -> None:
+    def bind(
+        owner: object, format_definition: object, buffer_size: int, sort_key: Callable[[str], Any]
+    ) -> None:
         current_snapshot: tuple[object, ...] | None = None
         if type(format_definition) is FormatDefinition:
             try:
@@ -300,7 +310,7 @@ def _new_cisco_exact_projection_binding_registry() -> tuple[
                 buffer_size=buffer_size,
                 sort_before_flush=True,
                 external_sorting=True,
-                sort_key=_cisco_asa_sort_key,
+                sort_key=sort_key,
             ),
         )
         with registry_lock:
@@ -491,6 +501,7 @@ class CiscoAsaEmitter(SensorMultiplexEmitter):
         buffer_size: int = 10000,
         threaded: bool = False,
         sensor_hostnames: list[str] | None = None,
+        rollover_start: datetime | None = None,
     ):
         super().__init__(format_def, output_path, buffer_size, threaded, sensor_hostnames)
         # Network segment config for interface resolution (set by emitter_setup)
@@ -514,7 +525,13 @@ class CiscoAsaEmitter(SensorMultiplexEmitter):
         self._canonical_connection_ids: set[tuple[str, int]] = set()
         self._final_connection_id_replacements: dict[tuple[str, int], int] | None = None
         self._connection_ids_finalized = False
-        _bind_cisco_exact_projection_publication(self, format_def, buffer_size)
+        if rollover_start is not None:
+            start = rollover_start
+            self._sort_key_func = partial(
+                _cisco_asa_sort_key,
+                pivot=(start.month, start.day, start.hour, start.minute, start.second),
+            )
+        _bind_cisco_exact_projection_publication(self, format_def, buffer_size, self._sort_key_func)
 
     @staticmethod
     def _source_year(path: Path) -> int:
@@ -544,7 +561,7 @@ class CiscoAsaEmitter(SensorMultiplexEmitter):
                 if (hostname, connection_id) not in self._canonical_connection_ids:
                     continue
                 builds.setdefault(hostname, []).append(
-                    (year, rfc3164_timestamp_sort_key(line), ordinal, connection_id)
+                    (year, self._sort_key_func(line)[:5], ordinal, connection_id)
                 )
 
         replacements: dict[tuple[str, int], int] = {}
@@ -565,7 +582,7 @@ class CiscoAsaEmitter(SensorMultiplexEmitter):
         for path in paths:
             path = filesystem_path(path)
             lines = path.read_text(encoding="utf-8").splitlines()
-            ordered = sorted(lines, key=_cisco_asa_sort_key)
+            ordered = sorted(lines, key=self._sort_key_func)
             if lines != ordered:
                 descriptor, raw_pending = tempfile.mkstemp(
                     prefix=".efasa-",

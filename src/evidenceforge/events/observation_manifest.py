@@ -291,6 +291,7 @@ def _source_deployment_digest(scenario: Scenario) -> str:
     return compile_scenario_source_deployment(
         scenario,
         emitter_formats=formats,
+        for_evaluation=True,
     ).digest
 
 

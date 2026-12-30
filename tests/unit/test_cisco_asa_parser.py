@@ -276,6 +276,18 @@ class TestParseDenyRecords:
         assert rec.fields["dst_port"] == 445
         assert rec.fields["access_group"] == "outside_access_in"
 
+    def test_deny_preserves_routed_interface_labels(self, tmp_path: Path) -> None:
+        log = tmp_path / "cisco_asa.log"
+        log.write_text(
+            "<164>Jan 14 12:03:29 edge %ASA-4-106023: Deny tcp src "
+            'tunnel-branch:10.1.2.10/64629 dst wan.2:203.0.113.55/80 by access-group "branch_in"\n'
+        )
+        (record,) = CiscoAsaParser().parse_file(log)
+        assert record.fields["src_interface"] == "tunnel-branch"
+        assert record.fields["dst_interface"] == "wan.2"
+        assert record.fields["src_port"] == 64629
+        assert record.fields["dst_ip"] == "203.0.113.55"
+
     def test_parse_106023_icmp_deny(self, tmp_path):
         log = tmp_path / "cisco_asa.log"
         log.write_text(

@@ -708,6 +708,11 @@ class EvaluationEngine:
         valid_records: dict[str, Sequence[ParsedRecord]] = {}
         source_counts: dict[str, int] = {}
         total_records = 0
+        from evidenceforge.events.sensor_routes import SensorRoutes
+        from evidenceforge.source_families import SOURCE_FORMATS
+
+        network = self.scenario.environment.network
+        routes = SensorRoutes(network.sensors if network else [], for_evaluation=True)
         declared_hosts = {
             system.hostname.casefold(): system.hostname
             for system in self.scenario.environment.systems
@@ -736,6 +741,21 @@ class EvaluationEngine:
             for path in bounded_sorted(paths, key=lambda path: path.as_posix()):
                 logger.info("Parsing %s: %s", format_name, path.name)
                 source_instance = self._source_instance(path)
+                family, owner = SOURCE_FORMATS.get(format_name, ("", ""))
+                if routes.by_source and owner == "sensor":
+                    # Resolve the entire configured path. A basename or a claim in
+                    # the generated contract cannot establish capture ownership.
+                    parts = tuple(
+                        part.casefold() for part in path.parent.relative_to(self.output_dir).parts
+                    )
+                    if (
+                        family == "asa"
+                        and len(parts) == 2
+                        and parts[-1].isdigit()
+                        and len(parts[-1]) == 4
+                    ):
+                        parts = parts[:-1]
+                    source_instance = routes.paths.get((family, parts), "__unattributed_capture__")
                 source_path = str(path.resolve().relative_to(self.output_dir, walk_up=True))
                 if format_name in {"bash_history", "zsh_history"} and path.parent.name in {
                     "bash_history",

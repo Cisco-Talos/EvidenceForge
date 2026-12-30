@@ -1343,6 +1343,12 @@ class EnvironmentFragment(BaseModel):
             **value,
         }
         validated = _PackStrictEnvironment.model_validate(complete)
+        if validated.network:
+            from evidenceforge.events.sensor_routes import SensorRoutes
+
+            routes = SensorRoutes(validated.network.sensors)
+            if routes.errors:
+                raise ValueError("; ".join(routes.errors.values()))
         return {field_name: getattr(validated, field_name) for field_name in value}
 
     model_config = ConfigDict(extra="forbid", frozen=True)

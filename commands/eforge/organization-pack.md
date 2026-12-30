@@ -114,7 +114,8 @@ order:
 5. Reconcile users, personas, systems, groups, roles, services, segments, routed links, sensors,
    email routes, storage shares/mappings, and catalog references across the effective composed model.
    Give each network or IDS capture its own name. Keep the appliance hostname when tools
-   or capture points share hardware. Check the shared-host guidance in
+   or capture points share hardware. Test each capture with an on-path flow and check
+   that off-path siblings stay absent. See
    `/eforge:references:scenario-environment-network` before testing sensor-backed output.
 
 Pack custom applications use the public pack process shape: exact native path and commands plus

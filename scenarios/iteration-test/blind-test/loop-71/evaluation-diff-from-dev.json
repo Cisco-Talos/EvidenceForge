@@ -1,0 +1,214 @@
+{
+  "dev": {
+    "score": 92.60952599398654,
+    "records": 155069,
+    "accepted": true,
+    "pillars": {
+      "Parseability": 100.0,
+      "Plausibility": 96.47156090952507,
+      "Causality": 99.99080882352942,
+      "Timing": 68.97556577863351,
+      "Ground Truth Agreement": 97.60969445824468
+    },
+    "gt_finding_counts": {
+      "authored_authentication_disagreement": 1,
+      "authored_enforcement_disagreement": 1,
+      "canonical_relationship_disagreement": 1,
+      "empty_evidence_contract": 6,
+      "invalid_capability_decision": 9,
+      "invalid_loss_decision": 1,
+      "missing_evidence": 14,
+      "missing_or_duplicate_evidence": 16,
+      "raw_evidence_disagreement": 1,
+      "unexpected_source_expectation": 18,
+      "unjustified_source_time": 1,
+      "unsupported_evidence_contract": 12,
+      "unverifiable_timing_dependency": 5
+    },
+    "subscores": {
+      "field_agreement": {
+        "score": 99.95571955719558,
+        "details": "40632/40650 matched pivot pairs agree; 183 ambiguous HTTP joins and 0 unresolved HTTP endpoints; 9 incomplete OCSP responses unscored"
+      },
+      "anomaly_rate": {
+        "score": null,
+        "details": "144/5000 eligible observations anomalous (2.88%) from 29313 eligible records. 17386 authored observations excluded. Noise medium, insufficient independent reference for bash_history, ecar, syslog, web_access, windows_event_sysmon, zeek_conn. By source: bash_history 5/66, ecar 1/497, proxy_access 20/643, syslog 2/87, web_access 0/73, windows_event_security 1/26, windows_event_sysmon 0/147, zeek_conn 115/3461. Proxy outcomes: challenge 13, gateway_failure 8, origin_failure 3, policy_denial 9, served 468, tunnel 142."
+      },
+      "ids_integrity": {
+        "score": 100.0,
+        "details": "133/133 IDS integrity checks pass"
+      },
+      "system_regularity": {
+        "score": 67.86968415271208,
+        "details": "48 independently identified service streams, 2173 starts; mean interval CV 0.315"
+      },
+      "volume_adequacy": {
+        "score": 0.0,
+        "details": "134610 background / 16721 distinct visible campaign records = 8.05:1 (target 200:1 for low). 449 red-herring records excluded across 78 campaign source/format pairs."
+      }
+    }
+  },
+  "branch": {
+    "score": 92.61067389246227,
+    "records": 155082,
+    "accepted": true,
+    "pillars": {
+      "Parseability": 100.0,
+      "Plausibility": 96.47730040190373,
+      "Causality": 99.99080882352942,
+      "Timing": 68.97556577863351,
+      "Ground Truth Agreement": 97.60969445824468
+    },
+    "gt_finding_counts": {
+      "authored_authentication_disagreement": 1,
+      "authored_enforcement_disagreement": 1,
+      "canonical_relationship_disagreement": 1,
+      "empty_evidence_contract": 6,
+      "invalid_capability_decision": 9,
+      "invalid_loss_decision": 1,
+      "missing_evidence": 14,
+      "missing_or_duplicate_evidence": 16,
+      "raw_evidence_disagreement": 1,
+      "unexpected_source_expectation": 18,
+      "unjustified_source_time": 1,
+      "unsupported_evidence_contract": 12,
+      "unverifiable_timing_dependency": 5
+    },
+    "subscores": {
+      "field_agreement": {
+        "score": 99.99015651146766,
+        "details": "40632/40636 matched pivot pairs agree; 183 ambiguous HTTP joins and 0 unresolved HTTP endpoints; 9 incomplete OCSP responses unscored"
+      },
+      "anomaly_rate": {
+        "score": null,
+        "details": "144/5000 eligible observations anomalous (2.88%) from 29313 eligible records. 17440 authored observations excluded. Noise medium, insufficient independent reference for bash_history, ecar, syslog, web_access, windows_event_sysmon, zeek_conn. By source: bash_history 5/66, ecar 1/497, proxy_access 20/643, syslog 2/87, web_access 0/73, windows_event_security 1/26, windows_event_sysmon 0/147, zeek_conn 115/3461. Proxy outcomes: challenge 13, gateway_failure 8, origin_failure 3, policy_denial 9, served 468, tunnel 142."
+      },
+      "ids_integrity": {
+        "score": 100.0,
+        "details": "133/133 IDS integrity checks pass"
+      },
+      "system_regularity": {
+        "score": 67.86968415271208,
+        "details": "48 independently identified service streams, 2173 starts; mean interval CV 0.315"
+      },
+      "volume_adequacy": {
+        "score": 0.0,
+        "details": "134556 background / 16771 distinct visible campaign records = 8.02:1 (target 200:1 for low). 453 red-herring records excluded across 78 campaign source/format pairs."
+      }
+    }
+  },
+  "identical_gt_action_results": true,
+  "identical_gt_finding_keys": true,
+  "probe_comparison": {
+    "dev": 90,
+    "feature": 83,
+    "new": {},
+    "removed": {
+      "zeek_file_reference": 7
+    }
+  },
+  "source_deltas": {
+    "zeek_packet_filter": 3,
+    "zeek_reporter": 10
+  },
+  "http_changes": [
+    {
+      "capture": "zeek-core",
+      "line": 60,
+      "uid": "C75uNH1svPpe2bxUYg",
+      "removed": [
+        "resp_fuids",
+        "resp_mime_types"
+      ],
+      "other_changes": [],
+      "prior_fuids": [
+        "FPbhE33W0DLPqWfmBg"
+      ],
+      "present_in_capture": false
+    },
+    {
+      "capture": "zeek-core",
+      "line": 682,
+      "uid": "CJrs5q4sK9IJ2unOxe",
+      "removed": [
+        "resp_fuids",
+        "resp_mime_types"
+      ],
+      "other_changes": [],
+      "prior_fuids": [
+        "FDLRmr3LhUAUjSUrN1"
+      ],
+      "present_in_capture": false
+    },
+    {
+      "capture": "zeek-core",
+      "line": 2137,
+      "uid": "Cgpg1BzXkuH3ZsAEd",
+      "removed": [
+        "resp_fuids",
+        "resp_mime_types"
+      ],
+      "other_changes": [],
+      "prior_fuids": [
+        "F7e3Vq1gUFJiXedms9"
+      ],
+      "present_in_capture": false
+    },
+    {
+      "capture": "zeek-core",
+      "line": 2536,
+      "uid": "CHL5SYRFQXTz0emF1",
+      "removed": [
+        "resp_fuids",
+        "resp_mime_types"
+      ],
+      "other_changes": [],
+      "prior_fuids": [
+        "Fbus0S1UcV9Zf1Ecz"
+      ],
+      "present_in_capture": false
+    },
+    {
+      "capture": "zeek-dmz",
+      "line": 1016,
+      "uid": "Cu1oIA6qphgQEQ7Ej",
+      "removed": [
+        "resp_fuids",
+        "resp_mime_types"
+      ],
+      "other_changes": [],
+      "prior_fuids": [
+        "FEhpb828uVTW5lVflg"
+      ],
+      "present_in_capture": false
+    },
+    {
+      "capture": "zeek-dmz",
+      "line": 1200,
+      "uid": "Ck4IQq1UnMmQixJJmf",
+      "removed": [
+        "resp_fuids",
+        "resp_mime_types"
+      ],
+      "other_changes": [],
+      "prior_fuids": [
+        "FapRxj16mLHGmiDuuh"
+      ],
+      "present_in_capture": false
+    },
+    {
+      "capture": "zeek-dmz",
+      "line": 3408,
+      "uid": "Co1Iyo1vaqBgqsQ0m1",
+      "removed": [
+        "resp_fuids",
+        "resp_mime_types"
+      ],
+      "other_changes": [],
+      "prior_fuids": [
+        "FA5yxS1oQrLqkoKvI7"
+      ],
+      "present_in_capture": false
+    }
+  ]
+}

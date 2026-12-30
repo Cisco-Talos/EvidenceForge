@@ -37378,6 +37378,8 @@ class ActivityGenerator:
         sensor_hostname: str,
         time: datetime,
         reporter_messages: list[tuple[str, str]] | None = None,
+        *,
+        capture_key: str | None = None,
     ) -> None:
         """Generate sensor startup events (packet_filter.log + reporter.log).
 
@@ -37385,16 +37387,18 @@ class ActivityGenerator:
         to ZeekPacketFilterEmitter and ZeekReporterEmitter.
 
         Args:
-            sensor_hostname: Hostname of the sensor
+            sensor_hostname: Physical hostname of the sensor
+            capture_key: Configured route for this logical capture
             time: Startup timestamp
             reporter_messages: Optional list of (level, message) tuples for reporter.log
         """
         from evidenceforge.events.contexts import ShellContext
 
-        # Packet filter startup
+        key = capture_key or sensor_hostname
         event = OccurrenceBuilder(
             timestamp=time,
             event_type="sensor_startup",
+            _sensor_hostnames_by_format={"zeek_packet_filter": [key]},
             src_host=HostContext(
                 hostname=sensor_hostname,
                 ip="",
@@ -37411,6 +37415,7 @@ class ActivityGenerator:
                 reporter_event = OccurrenceBuilder(
                     timestamp=time + timedelta(milliseconds=i * 50),
                     event_type="sensor_startup",
+                    _sensor_hostnames_by_format={"zeek_reporter": [key]},
                     src_host=HostContext(
                         hostname=sensor_hostname,
                         ip="",

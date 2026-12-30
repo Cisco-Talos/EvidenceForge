@@ -4873,3 +4873,71 @@ def test_store_rejects_unknown_segment_reference(tmp_path: Path) -> None:
 
     with pytest.raises(CheckpointCorruptionError, match="unknown segments"):
         store.recover(expected_fingerprint=_FINGERPRINT)
+
+
+def test_shared_ids_routes_resume_separate_candidate_streams(tmp_path: Path) -> None:
+    routes = {"ids:lan": ("probe", "capture-lan"), "ids:wan": ("probe", "capture-wan")}
+
+    def emitter(root: Path) -> SnortEmitter:
+        output = SnortEmitter(load_format("snort_alert"), root, sensor_hostnames=list(routes))
+        output.configure_sensor_directories(routes)
+        return output
+
+    before = emitter(tmp_path / "before")
+    participant = SnortSpoolParticipant(before)
+    for number, key in enumerate(routes):
+        before.emit_event(
+            {**_checkpoint_snort_event(number, candidate=True), "_sensor_hostnames": [key]}
+        )
+    before.barrier_flush()
+    seal = participant.prepare_checkpoint(0)
+    participant.checkpoint_committed(0)
+    after = emitter(tmp_path / "after")
+    SnortSpoolParticipant(after).restore_checkpoint(
+        seal.head.payload, tuple(segment.payload for segment in seal.segments)
+    )
+    before.close()
+    after.close()
+    assert before.ids_evaluation_summary == after.ids_evaluation_summary
+    assert set(after.ids_evaluation_summary) == set(routes)
+    for number, parts in enumerate(routes.values()):
+        path = Path(*parts, "snort_alert.log")
+        lines = (tmp_path / "after" / path).read_text()
+        assert lines == (tmp_path / "before" / path).read_text()
+        assert f"checkpoint row {number}" in lines
+        assert len(lines.splitlines()) == 1
+
+
+def test_shared_zeek_routes_resume_separate_sorted_streams(tmp_path: Path) -> None:
+    from evidenceforge.generation.emitters.zeek import ZeekEmitter
+
+    routes = {"zeek:lan": ("probe", "capture-lan"), "zeek:wan": ("probe", "capture-wan")}
+
+    def prepare(root: Path) -> tuple[ZeekEmitter, EmitterSpoolParticipant]:
+        output = ZeekEmitter(load_format("zeek_conn"), root, sensor_hostnames=list(routes))
+        output.configure_sensor_directories(routes)
+        output.enable_incremental_checkpointing()
+        return output, EmitterSpoolParticipant(emitters={"zeek_conn": output}, output_root=root)
+
+    before, original = prepare(tmp_path / "before")
+    for key in routes:
+        before.emit_to_sensors(json.dumps({"ts": 2.0, "uid": key}), [key])
+    before.barrier_flush()
+    seal = original.prepare_checkpoint(0)
+    original.checkpoint_committed(0)
+    after, restored = prepare(tmp_path / "after")
+    restored.restore_checkpoint(
+        seal.head.payload, tuple(segment.payload for segment in seal.segments)
+    )
+    for output in (before, after):
+        for key in routes:
+            output.emit_to_sensors(json.dumps({"ts": 1.0, "uid": key}), [key])
+        output.close()
+    for key, parts in routes.items():
+        path = Path(*parts, "conn.json")
+        payload = (tmp_path / "after" / path).read_text()
+        assert payload == (tmp_path / "before" / path).read_text()
+        assert [json.loads(line) for line in payload.splitlines()] == [
+            {"ts": 1.0, "uid": key},
+            {"ts": 2.0, "uid": key},
+        ]

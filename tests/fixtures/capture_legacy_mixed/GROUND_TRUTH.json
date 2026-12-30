@@ -1,0 +1,581 @@
+{
+  "schema_version": 5,
+  "scenario_name": "routed-two-site-test",
+  "scenario_description": "Two-site fixture for static routing, link capture, and firewall scope rendering.",
+  "generated_at": "2026-01-12T12:00:00Z",
+  "observation_profile": "complete",
+  "collection_window": {
+    "start": "2026-01-12T12:00:00Z",
+    "end": "2026-01-12T12:15:00Z"
+  },
+  "source_evidence_status": {
+    "reachability": {
+      "zeek": {
+        "visible": 1
+      }
+    }
+  },
+  "storyline_steps": [
+    {
+      "storyline_id": "reachability",
+      "index": 0,
+      "actor": "alex",
+      "system": "HQ-CLIENT",
+      "activity": "Normal HTTP requests to the site and Internet.",
+      "ground_truth_section": "storyline",
+      "event_types": [
+        "connection"
+      ]
+    }
+  ],
+  "red_herring_steps": [],
+  "intent_reconciliation": {
+    "complete": true,
+    "expected_count": 1,
+    "planned_count": 1,
+    "occurred_count": 1,
+    "observed_count": 1,
+    "duplicate_occurrence_count": 0,
+    "missing_intent_ids": [],
+    "unexpected_intent_ids": [],
+    "intents": [
+      {
+        "intent_id": "c8d173d8-701d-4000-a8f6-07181b02a59b",
+        "ground_truth_section": "storyline",
+        "storyline_id": "reachability",
+        "event_type": "connection",
+        "semantic_instance_key": "6099a39e6b1a3e983be993b8:0",
+        "authored_time": "+3m",
+        "actor": "alex",
+        "system": "HQ-CLIENT",
+        "activity": "Normal HTTP requests to the site and Internet.",
+        "planned": true,
+        "action_ids": [
+          "f073502e-7516-4f61-9578-a6649730c2a5"
+        ],
+        "occurrence_ids": [
+          "833a32a8-7765-48c7-8824-fd3986a54874"
+        ],
+        "action_reference_count": 1,
+        "occurrence_reference_count": 1,
+        "action_digest": "6d9be18084c9c81200ce46f2518359e0b75a8ee0ccff23ea079777a913e4a036",
+        "occurrence_digest": "9214f6242930963533deac0ed009774c3bd4c5363a99688c839655ab5e9259ea",
+        "duplicate_occurrence_count": 0,
+        "occurrence_window_counts": {
+          "24h": 1,
+          "7d": 1,
+          "30d": 1
+        },
+        "source_status": {
+          "zeek": {
+            "visible": 1
+          }
+        }
+      }
+    ]
+  },
+  "events": [
+    {
+      "record_id": "reachability#0",
+      "kind": "connection",
+      "intent_id": "c8d173d8-701d-4000-a8f6-07181b02a59b",
+      "storyline_id": "reachability",
+      "time": "2026-01-12T12:03:10.968857Z",
+      "actor": "alex",
+      "system": "HQ-CLIENT",
+      "activity": "Normal HTTP requests to the site and Internet.",
+      "ground_truth_section": "storyline",
+      "emitted": true,
+      "attributes": {
+        "canonical_occurrence_count": 1,
+        "http_statuses": [
+          200
+        ],
+        "network_destinations": [
+          "198.51.100.30"
+        ],
+        "dst_ip": "198.51.100.30",
+        "dst_port": 80,
+        "uid": "CGEBaU1hB5pSUuEEUSU"
+      }
+    }
+  ],
+  "event_stream": {
+    "schema_version": 2,
+    "path": "GROUND_TRUTH_EVENTS.jsonl",
+    "count": 1,
+    "sha256": "3d19714d85fdb3b3a17ac58eb05ec4d62ec0264fa2e6f55f998f8a744c8c489b"
+  },
+  "expectation_contract": {
+    "version": 1,
+    "rules_version": 1,
+    "sensor_id_encoding": "zeek_96bit",
+    "windows_smb_handle_encoding": "aligned",
+    "scenario_sha256": "d391c32f5535b8efbc9cab43d95140512a39b3eff53dbbcd6b90af87ca8fe56b",
+    "profile": "complete",
+    "profile_settings": {
+      "description": "Perfect source coverage for training-friendly datasets.",
+      "default": {
+        "missingness": 0.0,
+        "delay_ms": {
+          "min_ms": 0,
+          "max_ms": 0
+        },
+        "host_missingness_multiplier": {
+          "min": 1.0,
+          "max": 1.0
+        }
+      },
+      "sources": {}
+    },
+    "sources": {
+      "asa:edge-asa": {
+        "hostname": "edge",
+        "family": "asa",
+        "formats": [
+          "cisco_asa"
+        ],
+        "enabled": true,
+        "capabilities": 196616,
+        "missingness": 0.0,
+        "format_missingness": {},
+        "optional_fields": [],
+        "windows": [
+          {
+            "start": null,
+            "end": null
+          }
+        ]
+      },
+      "ids:ids-core": {
+        "hostname": "idscore",
+        "family": "ids",
+        "formats": [
+          "snort_alert"
+        ],
+        "enabled": true,
+        "capabilities": 229384,
+        "missingness": 0.0,
+        "format_missingness": {},
+        "optional_fields": [],
+        "windows": [
+          {
+            "start": null,
+            "end": null
+          }
+        ]
+      },
+      "zeek:zeek-core": {
+        "hostname": "core",
+        "family": "zeek",
+        "formats": [
+          "zeek_conn",
+          "zeek_dhcp",
+          "zeek_dns",
+          "zeek_files",
+          "zeek_http",
+          "zeek_ntp",
+          "zeek_ocsp",
+          "zeek_packet_filter",
+          "zeek_pe",
+          "zeek_reporter",
+          "zeek_smb_files",
+          "zeek_smb_mapping",
+          "zeek_smtp",
+          "zeek_ssl",
+          "zeek_weird",
+          "zeek_x509"
+        ],
+        "enabled": true,
+        "capabilities": 16453880,
+        "missingness": 0.0,
+        "format_missingness": {},
+        "optional_fields": [],
+        "windows": [
+          {
+            "start": null,
+            "end": null
+          }
+        ]
+      },
+      "zeek:zeek-dmz": {
+        "hostname": "offpath",
+        "family": "zeek",
+        "formats": [
+          "zeek_conn",
+          "zeek_dhcp",
+          "zeek_dns",
+          "zeek_files",
+          "zeek_http",
+          "zeek_ntp",
+          "zeek_ocsp",
+          "zeek_packet_filter",
+          "zeek_pe",
+          "zeek_reporter",
+          "zeek_smb_files",
+          "zeek_smb_mapping",
+          "zeek_smtp",
+          "zeek_ssl",
+          "zeek_weird",
+          "zeek_x509"
+        ],
+        "enabled": true,
+        "capabilities": 16453880,
+        "missingness": 0.0,
+        "format_missingness": {},
+        "optional_fields": [],
+        "windows": [
+          {
+            "start": null,
+            "end": null
+          }
+        ]
+      },
+      "zeek:zeek-outside": {
+        "hostname": "zeek-outside",
+        "family": "zeek",
+        "formats": [
+          "zeek_conn",
+          "zeek_dhcp",
+          "zeek_dns",
+          "zeek_files",
+          "zeek_http",
+          "zeek_ntp",
+          "zeek_ocsp",
+          "zeek_packet_filter",
+          "zeek_pe",
+          "zeek_reporter",
+          "zeek_smb_files",
+          "zeek_smb_mapping",
+          "zeek_smtp",
+          "zeek_ssl",
+          "zeek_weird",
+          "zeek_x509"
+        ],
+        "enabled": true,
+        "capabilities": 16453880,
+        "missingness": 0.0,
+        "format_missingness": {},
+        "optional_fields": [],
+        "windows": [
+          {
+            "start": null,
+            "end": null
+          }
+        ]
+      },
+      "zeek:zeek-wan": {
+        "hostname": "offpath",
+        "family": "zeek",
+        "formats": [
+          "zeek_conn",
+          "zeek_dhcp",
+          "zeek_dns",
+          "zeek_files",
+          "zeek_http",
+          "zeek_ntp",
+          "zeek_ocsp",
+          "zeek_packet_filter",
+          "zeek_pe",
+          "zeek_reporter",
+          "zeek_smb_files",
+          "zeek_smb_mapping",
+          "zeek_smtp",
+          "zeek_ssl",
+          "zeek_weird",
+          "zeek_x509"
+        ],
+        "enabled": true,
+        "capabilities": 16453880,
+        "missingness": 0.0,
+        "format_missingness": {},
+        "optional_fields": [],
+        "windows": [
+          {
+            "start": null,
+            "end": null
+          }
+        ]
+      }
+    },
+    "source_rules": {
+      "windows_event_sysmon": {
+        "network_connect": {
+          "enabled": true,
+          "mode": "include",
+          "include_images": [
+            "powershell.exe",
+            "cmd.exe",
+            "rundll32.exe",
+            "regsvr32.exe",
+            "mshta.exe",
+            "wscript.exe",
+            "cscript.exe",
+            "certutil.exe",
+            "bitsadmin.exe",
+            "msbuild.exe",
+            "wmic.exe",
+            "net.exe",
+            "net1.exe",
+            "psexec.exe",
+            "psexesvc.exe",
+            "msiexec.exe",
+            "sc.exe",
+            "schtasks.exe",
+            "reg.exe",
+            "installutil.exe",
+            "cmstp.exe",
+            "mmc.exe"
+          ],
+          "include_baseline_images": [
+            "svchost.exe",
+            "lsass.exe",
+            "services.exe",
+            "dns.exe",
+            "dfsr.exe"
+          ],
+          "baseline_sample_rate": 0.1,
+          "include_user_app_images": [
+            "slack.exe",
+            "zoom.exe",
+            "spotify.exe",
+            "code.exe",
+            "git.exe",
+            "onedrive.exe",
+            "teams.exe",
+            "outlook.exe",
+            "chrome.exe",
+            "msedge.exe",
+            "firefox.exe"
+          ],
+          "user_app_sample_rate": 0.08,
+          "include_dest_ports": [
+            22,
+            25,
+            3389,
+            4444,
+            5985,
+            5986,
+            8080,
+            8443,
+            9001
+          ],
+          "port_process_constraints": {
+            "22": [
+              "ssh.exe",
+              "putty.exe",
+              "plink.exe",
+              "powershell.exe",
+              "cmd.exe",
+              "wsl.exe"
+            ],
+            "3389": [
+              "mstsc.exe",
+              "powershell.exe"
+            ]
+          },
+          "exclude_dest_ips": [
+            "127.0.0.1",
+            "::1"
+          ]
+        },
+        "image_loaded": {
+          "enabled": true,
+          "mode": "exclude",
+          "exclude_image_loaded_prefixes": [
+            "C:\\Windows\\System32\\",
+            "C:\\Windows\\SysWOW64\\",
+            "C:\\Windows\\WinSxS\\",
+            "C:\\Windows\\assembly\\",
+            "C:\\Windows\\Microsoft.NET\\"
+          ],
+          "exclude_signatures": [
+            "Microsoft Windows",
+            "Microsoft Corporation"
+          ]
+        },
+        "file_create": {
+          "enabled": true,
+          "mode": "include",
+          "include_target_paths": [
+            "\\Start Menu\\",
+            "\\Startup\\",
+            "\\Downloads\\",
+            "\\AppData\\Roaming\\",
+            "\\Windows\\Temp\\",
+            "\\Windows\\System32\\Tasks\\",
+            "\\Windows\\System32\\Drivers\\",
+            "\\ProgramData\\",
+            "\\Users\\Public\\",
+            "\\Temp\\"
+          ],
+          "include_extensions": [
+            ".exe",
+            ".dll",
+            ".sys",
+            ".ps1",
+            ".bat",
+            ".cmd",
+            ".vbs",
+            ".hta",
+            ".scr",
+            ".jar",
+            ".lnk",
+            ".docm",
+            ".xlsm",
+            ".pptm"
+          ]
+        },
+        "registry_event": {
+          "enabled": true,
+          "mode": "include",
+          "include_key_patterns": [
+            "CurrentVersion\\Run",
+            "CurrentVersion\\RunOnce",
+            "Winlogon\\Shell",
+            "Winlogon\\Userinit",
+            "Winlogon\\Notify",
+            "\\ServiceDll",
+            "\\ImagePath",
+            "\\Start",
+            "Group Policy\\Scripts",
+            "EnableFirewall",
+            "DoNotAllowExceptions",
+            "DisableAntiSpyware",
+            "DisableRealtimeMonitoring",
+            "EnableLUA",
+            "LocalAccountTokenFilterPolicy",
+            "fDenyTSConnections",
+            "UseLogonCredential",
+            "SecurityProviders",
+            "Explorer\\Advanced",
+            "Explorer\\UserAssist",
+            "Explorer\\ComDlg32",
+            "Explorer\\Accent",
+            "Internet Settings",
+            "Themes\\Personalize",
+            "ContentDeliveryManager",
+            "Search\\SearchboxTaskbar",
+            "InputPersonalization",
+            "Office\\16.0",
+            "\\Parameters",
+            "Component Based Servicing",
+            "WINEVT\\Channels",
+            "EventLog\\Application",
+            "Real-Time Protection",
+            "Shell Folders",
+            "W32Time",
+            "LanmanWorkstation",
+            "Session Manager\\Memory Management",
+            "Policies\\System",
+            "WindowsUpdate",
+            "WBEM\\CIMOM"
+          ],
+          "log_create_key": false
+        },
+        "dns_query": {
+          "enabled": true,
+          "mode": "include_all",
+          "exclude_query_suffixes": []
+        }
+      },
+      "network_sensor_observation": [
+        "default_profile",
+        "profiles"
+      ],
+      "process_timing": {
+        "source.ecar_process_create": {
+          "class": "source_latency",
+          "position": "after",
+          "min_ms": 8,
+          "max_ms": 950
+        },
+        "source.ecar_process_terminate": {
+          "class": "source_latency",
+          "position": "after",
+          "min_ms": 25,
+          "max_ms": 220
+        },
+        "source.ecar_dependent_after_process_create": {
+          "class": "source_latency",
+          "position": "after",
+          "min_ms": 1,
+          "max_ms": 35
+        }
+      }
+    }
+  },
+  "source_expectation_summary": {
+    "present": 2,
+    "absent": 11,
+    "coverage_gaps": 3,
+    "by_source": {
+      "asa:edge-asa/cisco_asa": {
+        "absent": 1
+      },
+      "zeek:zeek-core/zeek_conn": {
+        "absent": 1
+      },
+      "zeek:zeek-core/zeek_files": {
+        "absent": 1
+      },
+      "zeek:zeek-core/zeek_http": {
+        "present": 1
+      },
+      "zeek:zeek-dmz/zeek_conn": {
+        "absent": 1
+      },
+      "zeek:zeek-dmz/zeek_files": {
+        "absent": 1
+      },
+      "zeek:zeek-dmz/zeek_http": {
+        "absent": 1
+      },
+      "zeek:zeek-outside/zeek_conn": {
+        "absent": 1
+      },
+      "zeek:zeek-outside/zeek_files": {
+        "absent": 1
+      },
+      "zeek:zeek-outside/zeek_http": {
+        "present": 1
+      },
+      "zeek:zeek-wan/zeek_conn": {
+        "absent": 1
+      },
+      "zeek:zeek-wan/zeek_files": {
+        "absent": 1
+      },
+      "zeek:zeek-wan/zeek_http": {
+        "absent": 1
+      }
+    },
+    "exclusion_reasons": {
+      "output_filtering": 5,
+      "topology_exclusion": 6
+    }
+  },
+  "intent_outcomes": {
+    "c8d173d8-701d-4000-a8f6-07181b02a59b": {
+      "outcome": null,
+      "reason": null,
+      "status": "completed"
+    }
+  },
+  "background_counts": {
+    "bash_command": 2,
+    "connection": 407,
+    "failed_logon": 15,
+    "file_modify": 10,
+    "file_read": 3,
+    "logoff": 1,
+    "logon": 4,
+    "process_create": 106,
+    "process_exec": 1,
+    "process_terminate": 184,
+    "sensor_startup": 4,
+    "ssh_session": 1,
+    "syslog": 498,
+    "system_process_create": 92
+  }
+}

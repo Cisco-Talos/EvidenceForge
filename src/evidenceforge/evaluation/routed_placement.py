@@ -11,7 +11,7 @@ Rules, as documented in the scenario network reference:
 - A flow follows connected subnets, then the longest matching static route at each device.
 - Traffic to a static NAT address is delivered to its real host only through the translating
   firewall.
-- A firewall observes traffic it forwards, and denied traffic at the first firewall on the path.
+- A firewall observes traffic it forwards, including attempts stopped at a later firewall.
 - A link TAP observes traffic crossing its link (``scope: internet`` only Internet flows).
 - A segment sensor observes traffic on its segments' links, with its direction and TAP rules.
 """
@@ -21,6 +21,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from ipaddress import IPv4Address, IPv4Network, IPv6Address, IPv6Network, ip_address, ip_network
 
+from evidenceforge.events.sensor_routes import sensor_id
 from evidenceforge.models.scenario import NetworkConfig, NetworkSensor, System
 
 Address = IPv4Address | IPv6Address
@@ -40,6 +41,37 @@ class _Flow:
 
     hops: tuple[tuple[str, str | None], ...]
     delivered: bool
+
+
+def translation_candidates(
+    network: NetworkConfig,
+    real: Address,
+    segments: set[str],
+    mapped_ip: str,
+    nat_type: str,
+) -> set[str]:
+    """Identify matching rules independently of the generator's allocation state."""
+
+    def matches(selectors: list[str]) -> bool:
+        for selector in selectors:
+            if selector in segments:
+                return True
+            try:
+                if real in ip_network(selector, strict=False):
+                    return True
+            except ValueError:
+                continue
+        return False
+
+    return {
+        sensor.name
+        for sensor in network.sensors
+        if sensor.type == "firewall"
+        for rule in sensor.nat_rules
+        if rule.type == nat_type
+        and rule.mapped_ip == mapped_ip
+        and (rule.real_ip == str(real) if rule.type == "static" else matches(rule.src))
+    }
 
 
 class RoutedPlacement:
@@ -166,8 +198,77 @@ class RoutedPlacement:
             return _Flow(tuple(hops), bool(arrived))
         return _Flow(tuple(hops), False)  # Routing loop.
 
-    def observing(self, src_ip: str, dst_ip: str, *, denied: bool = False) -> set[str]:
-        """Names of the sensors placed on a flow, including its response path."""
+    def _translation_path(
+        self, src_ip: str, dst_ip: str, mapped_ip: str, inbound: bool, nat_type: str
+    ) -> tuple[Address, Address, _Flow, str | None]:
+        source = ip_address(src_ip)
+        destination = ip_address(self._published.get(dst_ip, (dst_ip, ""))[0])
+        segment = self._segment(source)
+        translators = translation_candidates(
+            self._network,
+            destination if inbound else source,
+            {segment} if segment else set(),
+            mapped_ip,
+            nat_type,
+        )
+        forward = self._trace(source, destination)
+        translator = next(
+            (
+                name
+                for _, device in forward.hops
+                if (name := self._firewall.get(device or "")) in translators
+            ),
+            None,
+        )
+        return source, destination, forward, translator
+
+    def firewall_nat_role(
+        self, name: str, src_ip: str, dst_ip: str, mapped_ip: str, *, inbound: bool, nat_type: str
+    ) -> str:
+        """Reconstruct a firewall's position relative to the first applicable translation."""
+        _, _, forward, translator = self._translation_path(
+            src_ip, dst_ip, mapped_ip, inbound, nat_type
+        )
+        if name == translator:
+            return "translator"
+        external = inbound
+        for _, device in forward.hops:
+            current = self._firewall.get(device or "")
+            if current == name:
+                return "outside" if external else "inside"
+            if translator and current == translator:
+                external = not external
+        return "inside"
+
+    def external_tap(
+        self, link: str, src_ip: str, dst_ip: str, mapped_ip: str, *, inbound: bool, nat_type: str
+    ) -> bool:
+        """Locate a TAP relative to the firewall owning the public address."""
+        source, destination, forward, translator = self._translation_path(
+            src_ip, dst_ip, mapped_ip, inbound, nat_type
+        )
+        if translator is None:
+            return False
+        # A hop records the outgoing link, so the translator's own hop is
+        # already on the far side. A return-only TAP sees the inverse order.
+        for path, external in ((forward, inbound), (self._trace(destination, source), not inbound)):
+            for current, device in path.hops:
+                if self._firewall.get(device or "") == translator:
+                    external = not external
+                if current == link:
+                    return external
+        return False
+
+    def observing(
+        self,
+        src_ip: str,
+        dst_ip: str,
+        *,
+        denied: bool = False,
+        exact: bool = False,
+        enforcing_entities: tuple[str, ...] = (),
+    ) -> set[str]:
+        """Sensors placed on a flow, optionally keyed by family-qualified identity."""
         source = ip_address(self._published.get(src_ip, (src_ip, ""))[0])
         destination = ip_address(self._published.get(dst_ip, (dst_ip, ""))[0])
         forward = self._trace(source, destination)
@@ -188,9 +289,17 @@ class RoutedPlacement:
             forward = _Flow(attempt.hops[:stop], False)
         denied_by: str | None = None
         if denied:
+            # Older denials carry no owner and stop at the first firewall.
+            owners = {name.strip().casefold() for name in enforcing_entities}
+            enforcing = {
+                sensor.name
+                for sensor in self._network.sensors
+                if sensor.type == "firewall"
+                and (not owners or (sensor.hostname or sensor.name).strip().casefold() in owners)
+            }
             for index, (_link, forwarder) in enumerate(forward.hops):
-                if forwarder in self._firewall:
-                    denied_by = self._firewall[forwarder]
+                if (name := self._firewall.get(forwarder or "")) in enforcing:
+                    denied_by = name
                     forward = _Flow(forward.hops[:index], False)
                     break
         if source == destination and not forward.hops:
@@ -224,7 +333,7 @@ class RoutedPlacement:
             else:
                 seen = _segment_sensor_sees(sensor, visible_source, visible_destination)
             if seen:
-                names.add(sensor.name)
+                names.add(sensor_id(sensor) if exact else sensor.name)
         return names
 
 

@@ -833,13 +833,32 @@ network:
   # sensors may be omitted when output.logs only requests host/proxy formats
 ```
 
-Add sensors when output logs need packet/flow, IDS, or firewall evidence. Give each
-network or IDS capture a distinct `name`. The optional `hostname` identifies its appliance.
-Studio can display several captures on one appliance, including separate TAPs on different
-links. The diagram includes inherited sensors even when their formats are excluded from
-`output.logs`. When exporting sensor logs, check the resulting files and attribution.
-Some generation and evaluation lookups use the hostname alone and can confuse captures
-on a shared appliance.
+Studio shows configured captures, including those inherited from the organization
+pack, even when `output.logs` omits their formats.
+
+Use a unique sensor `name` for every capture, ignoring case. Several captures can share
+the same appliance `hostname`. When omitted, the hostname defaults to the name.
+A Zeek TAP named `edge-zeek` and an IDS TAP named `edge-ids` on `edge01` use
+`zeek:edge-zeek` and `ids:edge-ids` for observation overrides. Each has its own
+placement, capture profile, collection policy and evidence. Define one firewall per appliance.
+Enforcement ignores surrounding hostname whitespace and case. Four-digit appliance
+names work in both flat output and SOF-ELK® year directories.
+
+Output uses lowercase directory names. One capture per tool keeps the usual paths,
+such as `data/edge01/conn.json` and `data/edge01/snort_alert.log`. With two Zeek
+captures named `inside` and `outside` on that appliance, the paths become
+`data/edge01/capture-inside/conn.json` and `data/edge01/capture-outside/conn.json`.
+The same rule applies independently to IDS. The full configured inventory determines
+the layout, even when a sibling is disabled, off-path or excluded from output.
+Keep the effective hostname within 255 ASCII bytes. When the same tool repeats on
+that host, each logical name must fit in 247 bytes to leave room for `capture-`.
+If two firewalls use the same PAT address, check the source segment, IP or CIDR
+on each rule to determine where the flow is translated. Only the translating firewall
+records the mapping. Other firewalls log the tuple on their side of the translation.
+Routing identifies firewalls by sensor name. An enforcement receipt identifies the
+appliance by hostname, falling back to the sensor name. For a denial, follow the route
+to the enforcing firewall. Devices earlier on the route may still observe the attempt.
+Collection windows and companion records are evaluated separately for each capture.
 
 ```yaml
 network:
@@ -2378,7 +2397,7 @@ choose another location explicitly.
 Supported formats: `windows`, `zeek`, `ecar` (simulated EDR using the eCAR record format), `syslog`, `bash_history`, `zsh_history` (Mac history), `snort_alert`, `cisco_asa`, `web_access`, `proxy_access`.
 
 Output formats here are canonical and target-neutral. Choose target-specific
-file shapes, such as SOF-ELK® Snare Windows events or year-partitioned RFC3164
+file shapes, such as SOF-ELK Snare Windows events or year-partitioned RFC3164
 syslog, with `eforge generate --target default|sof-elk|splunk`; do not encode a parser
 target in scenario YAML.
 

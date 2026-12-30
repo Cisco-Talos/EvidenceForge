@@ -103,6 +103,10 @@ Sensor-backed formats require a compatible sensor in `environment.network.sensor
 
 Host-local Windows, eCAR, syslog, and bash-history outputs do not require a network sensor. Proxy
 access instead requires a modeled forward-proxy system and is not produced by a placeholder sensor.
+
+Output selection filters the deployment. Each configured capture still has its own
+placement, and multiple captures of the same tool on one host keep separate
+`data/<hostname>/capture-<name>/` paths even when only one emits records.
 The authored destination is a compatibility/provenance hint; the generate command owns the final
 bundle location. Rendering targets such as `default`, `sof-elk`, and `splunk` are CLI choices, not
 scenario fields.

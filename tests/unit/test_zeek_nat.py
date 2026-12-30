@@ -280,3 +280,46 @@ class TestZeekNatObservations:
         assert outside_record["id.orig_h"] == "10.0.10.50"
         assert inside_record["id.resp_h"] == "203.0.113.50"
         assert outside_record["id.resp_h"] == "203.0.113.50"
+
+
+def test_companion_formats_are_local_to_the_rendered_capture() -> None:
+    from dataclasses import replace
+    from unittest.mock import Mock
+
+    from evidenceforge.events.base import OccurrenceBuilder
+    from evidenceforge.events.collection_policy import CollectionCapability, ProjectionRole
+    from evidenceforge.events.dispatcher import EventDispatcher, _ProjectionTarget
+    from evidenceforge.generation.emitters.zeek_base import zeek_format_observed
+
+    for protocol, companion in (
+        ("zeek_http", "zeek_files"),
+        ("zeek_smtp", "zeek_files"),
+        ("zeek_ssl", "zeek_files"),
+        ("zeek_ssl", "zeek_x509"),
+    ):
+        inside = _observation("zeek:inside", visible_format=protocol)
+        outside = replace(
+            inside, sensor_identity="zeek:outside", visible_formats=frozenset({protocol, companion})
+        )
+        event = OccurrenceBuilder(
+            timestamp=T0,
+            event_type="connection",
+            _observed_formats={protocol, companion},
+            network_observations=(inside, outside),
+            network_observations_planned=True,
+        )
+        for view in (inside, outside):
+            target = _ProjectionTarget(
+                format_name=protocol,
+                emitter=Mock(),
+                source_ordinal=0,
+                role=ProjectionRole.SENSOR,
+                required_capabilities=CollectionCapability.NETWORK,
+                optional_capabilities=CollectionCapability.NONE,
+                projected_timestamp=T0,
+                network_observations=(view,),
+            )
+            projected = EventDispatcher._projected_occurrence(event, target)
+            assert zeek_format_observed(projected, companion) == (view is outside)
+            assert zeek_format_observed(projected, protocol)
+        assert event._observed_formats == {protocol, companion}

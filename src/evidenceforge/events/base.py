@@ -197,7 +197,7 @@ class OccurrenceBuilder:
     network_observations_planned: bool = False
 
     # Sensor routing metadata (not a context — set by dispatcher)
-    # Maps format_name → list of sensor hostnames that produce that format
+    # Maps format_name → capture keys (historically hostnames) producing that format
     _sensor_hostnames_by_format: dict[str, list[str]] = field(default_factory=dict)
     _visible_network_formats: set[str] = field(default_factory=set)
     # Format names that survived source-observation policy for this dispatch.

@@ -618,6 +618,10 @@ or by sensor name to select a particular tool and capture point. A TAP
 on an ordinary link can capture all traffic or only Internet traffic. For WAN circuits and VPN
 tunnels, place sensors on the termination-side network.
 
+The chip name also identifies the capture in observation overrides. If several chips of
+the same tool share an appliance, look under `data/<hostname>/capture-<name>/` for
+each capture’s exported logs. A chip can appear without any exported logs.
+
 Host icons follow each host's roles, or its declared type when no roles are set. A host with a
 public address (a static NAT address or a routable IP) is marked individually; when its subnet is
 summarized, that host is listed by name. Small environments open with every host card visible.

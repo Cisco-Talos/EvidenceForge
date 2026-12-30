@@ -10,15 +10,18 @@ description: "Zeek, Snort/Suricata IDS, and Cisco ASA evidence reference"
 - [Snort/Suricata IDS](#snortsuricata-ids)
 - [Cisco ASA](#cisco-asa)
 
-Read this reference for sensor visibility, Zeek paths and joins, IDS attachment/filter semantics,
-or Cisco ASA evidence. For HTTP bodies, SMTP artifacts, web servers, and proxies, also read
-`/eforge:references:evidence-web-email`.
+For HTTP bodies, SMTP artifacts, web servers and proxies, see `/eforge:references:evidence-web-email`.
 
 ## Zeek
 
-Files are NDJSON at `<sensor-name>/<logtype>.json`. Evidence is emitted only for configured sensors
-that can observe the connection according to segment, direction, topology, and source-observation
-policy. Protocol rows for one connection share its sensor-local Zeek UID.
+Read NDJSON at `<zeek-directory>/<logtype>.json`. Placement, direction and policy
+control visibility. Repeated captures per tool use `data/<hostname>/capture-<name>/`
+even with disabled siblings. Compare NAT views and digests by `zeek:<name>` or
+`ids:<name>`. Legacy shared hostnames cannot prove ownership.
+
+Join UIDs, FUIDs, OCSP and X.509 within captures and cutoffs. SMTP and TLS parent
+UIDs must match available file `conn_uids`. Check protocol-only `id.orig_h`, `id.orig_p`,
+`id.resp_h` and `id.resp_p` against TAP placement and PAT source selectors.
 
 | Zeek log | File | Contract |
 | --- | --- | --- |
@@ -49,7 +52,7 @@ capture loss rather than a real PCAP counter. Exact SMB fields follow the versio
 
 ## Snort/Suricata IDS
 
-`<ids-sensor-name>/snort_alert.log` uses Snort fast-alert text. Baseline false positives and
+`<ids-directory>/snort_alert.log` uses Snort fast-alert text. Baseline false positives and
 storyline true positives are projected from canonical network/DNS/HTTP context through each IDS
 sensor's visibility, clock, and NAT/PAT view.
 
@@ -105,8 +108,13 @@ is required.
 | 305011 / 305012 | NAT translation built / teardown. |
 | 733100 | Automatic rate-based threat-detection scan alert. |
 
-NAT rows accompany permitted boundary-crossing connections, and inside/outside Zeek sensors see
-their appropriate pre-/post-NAT address. Baseline deny noise follows the firewall's `deny_ratio`;
-high-rate scans can trigger 733100. Denied traffic is visible only on the firewall source side.
-The message model omits some device details such as IDFW user, internal port numbers, and rx-ring
-metadata.
+Match 106023 by trimmed appliance hostname. Check one 305011 and each observed
+305012 on the translator by protocol and both endpoints. Transit sees its local tuple.
+Check off-path firewalls for stray translations too.
+Admit ASA at build, close before run end. Pair ICMP by appliance, endpoints and
+echo reference. Use UTC run dates for ASA/Snort. Only SOF-ELK adds ASA years
+below appliance names. Carry open builds across New Year.
+
+Baseline denies follow `deny_ratio`. High-rate scans can trigger 733100. Upstream
+firewalls can log Built and Teardown for denied attempts. ASA omits IDFW user,
+internal port numbers and rx-ring metadata.

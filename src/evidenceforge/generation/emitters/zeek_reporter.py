@@ -38,6 +38,10 @@ class ZeekReporterEmitter(SensorMultiplexEmitter):
     _flat_filename = "zeek_reporter.json"
     _supported_types: set[str] = {"sensor_startup"}
 
+    def can_handle(self, event: CanonicalOccurrence) -> bool:
+        """Select only this startup record type for the sensor."""
+        return event.event_type in self._supported_types and event.shell is not None
+
     def emit(self, event: CanonicalOccurrence) -> None:
         """Render sensor startup reporter.log entries."""
         if event.event_type != "sensor_startup":
@@ -58,11 +62,11 @@ class ZeekReporterEmitter(SensorMultiplexEmitter):
             "level": level,
             "message": message,
             "location": "",
-            "_sensor_hostnames": [hostname],
+            "_sensor_hostnames": event._sensor_hostnames_by_format.get(
+                self.format_def.name, [hostname]
+            ),
         }
-        rendered = self._render_event(event_data)
-        if rendered:
-            self._buffer_event(rendered)
+        self.emit_event(event_data)
 
     def _render_event(self, event_data: dict[str, Any]) -> str:
         return self._render_zeek_json(event_data)

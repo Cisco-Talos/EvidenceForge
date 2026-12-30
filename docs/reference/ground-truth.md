@@ -194,6 +194,75 @@ historical attribution leaves the campaign/background split uncertain.
 
 ## Ground Truth Agreement (schema 5)
 
+On shared appliances, `expectation_contract.sources` records a `capture_key` for each
+sensor source. The physical `source_host` can repeat. Use `source_instance` to select the
+corresponding `source_views` entry. Evaluation reconstructs the file owner from the
+resolved inventory, format family and complete directory path. It independently checks
+placement and scopes alert counts and digests to the capture. Older shared-host bundles
+remain readable. A present capture without proof of ownership is reported as
+`unverifiable_legacy_capture`. Regenerate into a fresh bundle for individual attribution.
+Earlier ledgers use the appliance name to derive UIDs and FUIDs, including for excluded
+sources. A filtered or topologically excluded source does not need evidence of individual
+ownership. Older deployments can reuse one name across distinct families when the
+family-qualified source IDs are unambiguous. The reader also retains historical labels
+such as `probe..01` on a safe hostname and can load inventories with multiple firewalls on
+one host. It never uses an unsafe label as a path or assigns a shared firewall directory
+to one of those firewalls. New declarations require safe, unique names and at most one
+firewall per host. An ambiguous legacy directory affects only its own captures.
+Evaluation still checks ports, addresses, file ownership and deployment on other sensors.
+
+For routed denials, the enforcing appliance owns the deny message. Earlier firewalls
+can record the attempted connection and its teardown. A TAP on a traversed link can
+observe the attempt. A TAP beyond the enforcing firewall cannot.
+
+For present passive observations, evaluation checks the source view and independently
+reconstructs the expected address pair from canonical transport facts, the NAT mapping and
+the sensor location. When firewalls reuse an address, the routed check matches the
+translation type and the applicable PAT source segment, IP or CIDR. Zeek connection,
+tuple-bearing Zeek protocol and TCP/UDP Snort checks include translated ports. This
+also covers native protocol endpoints such as `id.orig_p` in HTTP-only output when
+the receipt omits the port. A missing view produces `missing_capture_view`. The wrong side
+of the translation produces `capture_tuple_disagreement`, even if the generated receipt
+and native record agree. A source view that contradicts the canonical mapping's type,
+direction or local/global endpoints produces `capture_nat_disagreement`. A present
+projection missing from that view's format list produces `capture_format_disagreement`.
+The same finding covers duplicate or undeployed formats on a receipt.
+An undeclared sensor receipt produces `unknown_capture_view`. A captured format
+can still be excluded at the final timestamp cutoff. For ASA, the evaluator
+identifies the translating firewall from the path and matching rule, checks
+the mapping there and checks the transit tuple at other firewalls. For each
+observed authored PAT connection, evaluation checks one dynamic 305011 on the
+translator and one 305012 when the close is observed. It checks the protocol and
+both address/port pairs, even if another firewall has an eligible rule using the
+same address. A missing, duplicated or misplaced translation fails agreement.
+A copy on a firewall excluded from the path produces `unexpected_evidence` even
+if that firewall has no view for this occurrence. UDP checks include the
+translation's idle timeout after the last packet.
+A teardown observation flag inconsistent with the run end produces
+`capture_teardown_disagreement`.
+
+A sensor view from a disabled deployment, an off-path sensor or a source outside
+its active windows produces `disabled_capture_view`, `off_path_capture_view` or
+`outside_window_capture_view`. A valid planned observation can still miss the
+final publication cutoff.
+
+For standalone and shared captures with attributable paths, evaluation also counts
+records by capture and format across the whole run. Unknown directories, disabled sources,
+undeployed formats, missing collection capabilities and policies with no collection window
+overlapping the run produce `unexpected_capture_evidence` even when none of the UIDs
+match an authored action. ASA 305011 and 305012 dynamic PAT rows without a matching
+source selector and public address on that firewall produce the same finding with
+reason `unconfigured_pat`. A partially active source can also produce this finding with
+reason `outside_collection_window`. The count includes only records incompatible with
+every active interval. The audit allows for sensor clock skew at opening, uses the
+Zeek connection close for the exclusive cutoff and accounts for ASA's whole-second
+timestamps and teardown durations. An ICMP teardown has no duration. Its
+admission uses a matching build on the same appliance with the same endpoints
+and echo reference. Each build can justify one teardown. The run bounds also
+apply to open-ended and unrestricted collection windows. An ASA teardown may
+follow its deployment cutoff if its build qualified, but must precede the run end. A source and format
+already charged for contradictory evidence receive no second penalty.
+
 Evaluation verifies three layers without running a renderer: typed authored actions and their
 required canonical consequences; source expectation completeness and policy justification;
 and independently parsed emitted records. Declarative semantic contracts are package-owned in
@@ -213,7 +282,8 @@ adds a failure. Unattributable semantic defects add an incorrect check to the af
 An action scores `100 * correct / checks`; legitimate zero-check actions score **100%** with
 a reason. A valid run without authored actions also reports 100% and zero counts. Missing,
 invalid or unsupported contracts cannot earn a zero-check success. The pillar averages action
-scores, not records or observations. Full counts, scope, coverage, zero-check reasons and
+scores. Each otherwise unaccounted deployment failure contributes one additional zero to the
+average, regardless of the number of records in that capture and format. Full counts, scope, coverage, zero-check reasons and
 bounded examples are retained even when the score passes. CLI JSON includes these in
 `supplementary.ground_truth_agreement`; CLI text and Studio show the summary and diagnostics.
 Authored accounting and integrity/schema gates remain independent requirements.

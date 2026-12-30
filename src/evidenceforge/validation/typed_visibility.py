@@ -15,6 +15,7 @@ from evidenceforge.events.evidence_requirements import (
     EvidenceReachabilitySeverity,
     EvidenceSourceScope,
 )
+from evidenceforge.events.sensor_routes import sensor_id
 from evidenceforge.events.source_catalog import DEFAULT_SOURCE_CATALOG, SourceOwnerKind
 from evidenceforge.generation.network_visibility import NetworkVisibilityEngine
 from evidenceforge.models import Scenario
@@ -175,9 +176,8 @@ def analyze_typed_fact_visibility(
                                             source.ip, destination, getattr(spec, "dst_port", None)
                                         )
                                     )
-                                    if candidate.identity.hostname not in {
-                                        str(sensor.hostname or sensor.name).casefold()
-                                        for sensor in observing
+                                    if candidate.identity.source_instance not in {
+                                        sensor_id(sensor) for sensor in observing
                                     }:
                                         reasons.append("topology exclusion")
                                 else:

@@ -8,6 +8,7 @@ from datetime import datetime, timedelta
 from typing import TYPE_CHECKING, Literal
 
 from evidenceforge.events.collection_policy import CollectionCapability
+from evidenceforge.events.sensor_routes import sensor_id
 from evidenceforge.generation.actions.email import (
     internal_mailbox_ips,
     internal_smtp_delivery_bounds,
@@ -656,19 +657,24 @@ def _http_evidence_coverage(
 ) -> Literal["none", "partial", "full"]:
     """Find collection for the request and result on the bound cleartext HTTP path."""
     assert actor.target is not None
-    sensor_hosts = {
-        str(sensor.hostname or sensor.name).casefold()
+    sensor_sources = {
+        sensor_id(sensor)
         for sensor in visibility.get_observing_sensors(actor.system.ip, actor.target.ip, 80)
     }
     possible: list[CollectionWindow] = []
     lossless: list[CollectionWindow] = []
     for fmt, hosts in (
         ("web_access", {actor.target.hostname.casefold()}),
-        ("zeek_http", sensor_hosts),
+        ("zeek_http", sensor_sources),
     ):
         for source in deployment.iter_format(fmt):
             if (
-                source.identity.hostname not in hosts
+                (
+                    source.identity.source_instance
+                    if fmt == "zeek_http"
+                    else source.identity.hostname
+                )
+                not in hosts
                 or not source.policy.enabled
                 or not source.policy.capabilities.covers(CollectionCapability.HTTP)
             ):

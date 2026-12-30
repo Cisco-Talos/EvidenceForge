@@ -75,6 +75,11 @@ class ParsedRecord(BaseModel):
     evaluation_id: int | None = Field(default=None, exclude=True)
     evaluation_owner: int | None = Field(default=None, exclude=True)
     evaluation_size: int | None = Field(default=None, exclude=True)
+    asa_icmp_build_time: datetime | None = Field(
+        default=None,
+        exclude=True,
+        description="Matched ASA build time for ICMP teardown admission.",
+    )
     source_format: str
     raw: str
     fields: dict[str, Any] = Field(default_factory=dict)

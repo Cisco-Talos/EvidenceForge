@@ -82,11 +82,26 @@ Each sensor supports these exact fields:
   `drop_mode: drop|reject`, `threat_detection_rate` (nonnegative, default 10), and `nat_rules`.
 - Optional `description`.
 
-Give each network or IDS capture a distinct `name`. Several can share an appliance
-`hostname`, such as `edge-zeek` and `edge-ids` on `edge01`. Studio maps each capture by
-name, including inherited sensors whose formats the scenario omits. Check generated
-files and source attribution separately when exporting sensor logs. Some runtime and
-evaluation lookups use only the hostname and can confuse captures on the same appliance.
+Studio shows configured captures, including those inherited from the organization
+pack, even when `output.logs` omits their formats.
+
+Use a unique sensor `name` for every capture, ignoring case. Several captures can share
+the same appliance `hostname`. When omitted, the hostname defaults to the name.
+A Zeek TAP named `edge-zeek` and an IDS TAP named `edge-ids` on `edge01` use
+`zeek:edge-zeek` and `ids:edge-ids` for observation overrides. Each has its own
+placement, capture profile, collection policy and evidence. Define one firewall per appliance.
+
+Output uses lowercase directory names. One capture per tool keeps the usual paths,
+such as `data/edge01/conn.json` and `data/edge01/snort_alert.log`. With two Zeek
+captures named `inside` and `outside` on that appliance, the paths become
+`data/edge01/capture-inside/conn.json` and `data/edge01/capture-outside/conn.json`.
+The same rule applies independently to IDS. The full configured inventory determines
+the layout, even when a sibling is disabled, off-path or excluded from output.
+Keep the effective hostname within 255 ASCII bytes. When the same tool repeats on
+that host, each logical name must fit in 247 bytes to leave room for `capture-`.
+For shared PAT pools, the first applicable firewall on the path owns the mapping.
+Check source segments, IPs and CIDRs. Denials use the trimmed appliance hostname,
+even on logical name collisions.
 
 A SPAN sensor sees eligible intra-segment traffic. A TAP sees traffic crossing its monitored
 boundary. `monitoring_segments` must use exact declared segment names. To capture an ordinary

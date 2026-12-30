@@ -68,8 +68,8 @@ schema, catalog, dependency, digest or collision work to `/eforge pack`; keep ma
 
 ## Interpret compactly
 
-Read structured severity, field path, message, suggestion, and declaring source when present.
-Inspect only the implicated authored fragment rather than loading every include or reference.
+New declarations require globally unique sensor names. Check hostnames (255 bytes) and names of repeated captures per tool (247 bytes) with `/eforge:references:scenario-environment-network`.
+Use severity, field path, message, suggestion and declaring source. Inspect only the implicated fragment.
 
 - Errors block generation. Report the root cause and smallest safe next action.
 - Repair and revalidate errors before warnings. Warnings do not block generation; after errors

@@ -1543,6 +1543,7 @@ def test_routine_resources_and_story_commitments_validate(tmp_path: Path) -> Non
         ("endpoint_only", "error"),
         ("wrong_server", "error"),
         ("sensor_off_path", "error"),
+        ("shared_disabled", "error"),
         ("before_request", "error"),
         ("after_deadline", "error"),
         ("dropped", "error"),
@@ -1568,17 +1569,29 @@ def test_required_http_milestone_checks_collection(
     env = raw["environment"]
     overrides: list[dict[str, Any]] = []
     formats = ["ecar"]
-    if case in {"sensor", "sensor_off_path", "adjacent_sources"}:
+    if case in {"sensor", "sensor_off_path", "shared_disabled", "adjacent_sources"}:
         formats.append("zeek")
-    if case not in {"endpoint_only", "sensor", "sensor_off_path", "no_required_milestone"}:
+    if case not in {
+        "endpoint_only",
+        "sensor",
+        "sensor_off_path",
+        "shared_disabled",
+        "no_required_milestone",
+    }:
         formats.append("web_access")
     raw["output"]["logs"] = [{"format": fmt} for fmt in formats]
 
-    if case == "sensor_off_path":
+    if case in {"sensor_off_path", "shared_disabled"}:
         env["network"]["segments"].append(
             {"name": "off-path", "cidr": "10.55.1.0/24", "exposure": "internal"}
         )
-        env["network"]["sensors"][0]["monitoring_segments"] = ["off-path"]
+        sensors = env["network"]["sensors"]
+        if case == "shared_disabled":
+            sensors[0]["hostname"] = "monitor"
+            sensors.append(dict(sensors[0], name="other", monitoring_segments=["off-path"]))
+            overrides.append({"source_instance": "zeek:office-zeek", "enabled": False})
+        else:
+            sensors[0]["monitoring_segments"] = ["off-path"]
     if case == "no_required_milestone":
         selected["required"].pop("milestones")
     if case == "wrong_server":

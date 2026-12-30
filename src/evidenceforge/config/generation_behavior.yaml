@@ -1,7 +1,7 @@
 schema_version: '1.0'
-current_revision: 697
+current_revision: 703
 history_start_revision: 1
-behavior_surface_sha256: b22639fd70bc48d31c1df3091b9cb7bbee6b5e7c7b215134504b9159407f141e
+behavior_surface_sha256: ed2c060f8e864305f3f10d03485a4a6dfda9baab5f5f1ac8836c4109463baac9
 changes:
 - revision: 1
   id: initial-generation-behavior-contract
@@ -7995,3 +7995,45 @@ changes:
   summary: Accept native Zeek identifiers under frozen stock validators and defer
     workstation workflow steps until their pending tools become observable.
     Separate attachment download and open with a sampled user-action delay.
+- revision: 698
+  id: shared-appliance-capture-identity
+  impact: material
+  domains: [network-observation, sensor-routing, ground-truth]
+  formats: [zeek, snort_alert, cisco_asa]
+  summary: Preserve logical captures on shared appliances through placement, observation,
+    output ownership, IDS policy and evidence attribution. Split same-family capture paths.
+- revision: 699
+  id: capture-local-zeek-companions
+  impact: material
+  domains: [network-observation, sensor-routing]
+  formats: [zeek_http, zeek_ssl, zeek_smtp]
+  summary: Limit companion references to file and certificate evidence visible
+    to the same logical capture.
+- revision: 700
+  id: admitted-zeek-companions
+  impact: material
+  domains: [network-observation, sensor-routing]
+  formats: [zeek_http, zeek_ssl, zeek_smtp]
+  summary: Exclude Zeek companion references when the capture window closes
+    before the associated file or certificate record.
+- revision: 701
+  id: routed-firewall-denial-ownership
+  impact: material
+  domains: [network-observation, sensor-routing]
+  formats: [cisco_asa, zeek_conn, snort_alert]
+  summary: Attribute routed denials to the enforcing firewall and preserve the
+    upstream connection and passive capture expectations.
+- revision: 702
+  id: routed-firewall-translation-scope
+  impact: material
+  domains: [network-observation, sensor-routing]
+  formats: [cisco_asa, zeek_conn, snort_alert]
+  summary: Use appliance identity for routed denials and emit NAT lifecycle
+    evidence only at the translating firewall. Transit firewalls see their local tuple.
+- revision: 703
+  id: asa-enforcement-and-year-rollover
+  impact: material
+  domains: [network-observation, sensor-routing]
+  formats: [cisco_asa]
+  summary: Normalize firewall enforcement hosts and order flat ASA lifecycles and
+    connection IDs chronologically across UTC New Year.

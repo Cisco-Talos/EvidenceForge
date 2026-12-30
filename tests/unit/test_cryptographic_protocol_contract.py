@@ -150,3 +150,9 @@ def test_rendered_cryptographic_evaluator_probe_accepts_valid_family() -> None:
     matched, agreeing, failures = _score_cryptographic_protocol_consistency(records)
 
     assert (matched, agreeing, failures) == (2, 2, [])
+
+    records["zeek_http"][0].source_instance = "zeek:inside"
+    records["zeek_ocsp"][0].source_instance = "zeek:outside"
+    assert _score_cryptographic_protocol_consistency(records)[:2] == (2, 1)
+    records["zeek_ocsp"][0].source_instance = "zeek:inside"
+    assert _score_cryptographic_protocol_consistency(records) == (2, 2, [])
